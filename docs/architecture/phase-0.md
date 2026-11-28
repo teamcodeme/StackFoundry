@@ -9,3 +9,6 @@ The previous architecture proposal is historical; NexKernel supersedes its worki
 Acceptance: legacy tree equality, npm ci, strict typecheck, build, unit tests, isolated tarball install and CLI smoke, no publishing, owner review. Phase 1 adds actual grammar parsers, canonical IR, linking, validation and equivalence fixtures. Phase 2 adds NestJS/PostgreSQL REST generation. Do not claim feature parity until tested.
 
 GitHub settings still require owner action: protect main/development, require PRs and CI checks, prevent force pushes, configure owner-controlled release approval. Keep the repository URL during the transition; rename separately when links and npm scope are verified.
+
+## Layout amendment
+CRUDForge-inspired feature-based-v1 is the default generated source structure. The pure entity path planner is now implemented and tested in packages/generator-core; template rendering and file writing remain future phases. See generated-source-layout.md and ADR 0003.

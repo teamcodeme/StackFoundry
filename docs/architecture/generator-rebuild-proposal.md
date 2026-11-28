@@ -1,5 +1,7 @@
 # Generator platform rebuild — architecture proposal
 
+> Historical proposal: the generated application layout is superseded by [feature-based-v1](generated-source-layout.md) and ADR 0003. Product name is NexKernel.
+
 Status: proposed, not implemented. Working name: NHipster (final name TBD by owner).
 Baseline: main @ 990eb23c46f2eb84ef3f7d6b8d260663b544f740.
 

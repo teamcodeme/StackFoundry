@@ -19,8 +19,8 @@ node packages/cli/bin/nexkernel.mjs --version
 ```
 
 ### Structure
-- packages/cli and packages/compiler: implemented foundation
-- packages/parser-jdl, parser-gdl, generator-* and other documented directories: reserved, not yet implemented
+- packages/cli, packages/compiler and packages/generator-core: implemented foundation (including pure entity path planning)
+- packages/parser-jdl, parser-gdl, remaining generator-* and other documented directories: reserved, not yet implemented
 - apps/studio and apps/docs: reserved Next.js applications
 - legacy/nhipster: exact original source tree, isolated from root workspaces
 - docs/: architecture, ADRs, contribution and release requirements
@@ -29,3 +29,6 @@ Work through feature branches and pull requests into development; main is releas
 
 ### Licensing
 Preferred future license is Apache-2.0, subject to upstream review. No new license grant or npm release is made by this change. See docs/legal/license-audit.md. Existing legacy materials retain their original metadata.
+
+## Generated application layout
+NexKernel uses a CRUDForge-inspired, feature-based-v1 layout. See [generated source layout](docs/architecture/generated-source-layout.md). The pure path planner does not generate source files yet.
