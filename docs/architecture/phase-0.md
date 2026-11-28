@@ -27,3 +27,6 @@ ADR 0007 adds target-neutral backend selection, ownership boundaries and tested 
 
 ## Authentication amendment
 ADR 0008 adds native JWT alongside Keycloak, OIDC and local sessions, with typed selection and fail-closed release requirements. No runtime token handling implemented.
+
+## Final audit amendment
+See [audit](phase-0-audit.md) and [Phase 1 plan](phase-1-implementation.md). The selection contract rejects unknown keys; tenant/feature config is Phase 1 work. No generated runtime, licensing clearance or branch protection implied.

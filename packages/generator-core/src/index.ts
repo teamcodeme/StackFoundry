@@ -1,3 +1,4 @@
+import { readSelection } from './selection.js';
 import { planAuthentication } from './auth.js';
 import type { AuthMode } from './auth.js';
 export * from './auth.js';
@@ -6,7 +7,7 @@ import type { BackendSelection } from './backend.js';
 export * from './backend.js';
 
 export type GenerationMode = 'api' | 'fullstack';
-export const FRONTEND_TARGETS = ['angular', 'react', 'nextjs'] as const;
+export const FRONTEND_TARGETS = Object.freeze(['angular', 'react', 'nextjs'] as const);
 export type FrontendTarget = typeof FRONTEND_TARGETS[number];
 export type AngularProvider = 'native' | 'crudforge';
 export type GenerationSelection = (
@@ -25,11 +26,14 @@ export interface FrontendDelegation {
 }
 
 /** Selection validation and provider boundary only; never executes or installs a CLI. */
-export function planFrontendDelegation(selection: GenerationSelection): FrontendDelegation | null {
+function validateSelection(value: unknown): GenerationSelection {
+  const selection = readSelection(value, ['mode', 'frontend', 'frontendGenerator', 'backend', 'auth'], 'generation selection');
+  planBackend(selection.backend);
+  planAuthentication(selection.auth);
   const { mode, frontend, frontendGenerator } = selection;
   if (mode === 'api') {
     if (frontend !== undefined || frontendGenerator !== undefined) throw new Error('API-only mode does not accept a frontend or provider');
-    return null;
+    return selection as GenerationSelection;
   }
   if (mode !== 'fullstack' || !FRONTEND_TARGETS.some(target => target === frontend)) {
     throw new Error('Fullstack requires angular, react or nextjs');
@@ -37,8 +41,16 @@ export function planFrontendDelegation(selection: GenerationSelection): Frontend
   if (frontendGenerator !== undefined && frontendGenerator !== 'native' && frontendGenerator !== 'crudforge') {
     throw new Error('Unsupported frontend generator');
   }
-  if (frontendGenerator !== 'crudforge') return null;
-  if (frontend !== 'angular') throw new Error('CRUDForge is an Angular-only provider');
+  if (frontendGenerator === 'crudforge' && frontend !== 'angular') throw new Error('CRUDForge is an Angular-only provider');
+  return selection as GenerationSelection;
+}
+
+export function planFrontendDelegation(value: unknown): FrontendDelegation | null {
+  return delegateFrontend(validateSelection(value));
+}
+
+function delegateFrontend(selection: GenerationSelection): FrontendDelegation | null {
+  if (selection.frontendGenerator !== 'crudforge') return null;
   return {
     provider: 'crudforge',
     packageName: '@crudforge/cli',
@@ -58,18 +70,18 @@ export const LAYOUT_VERSION = 'feature-based-v1' as const;
 
 /** Only normalized, portable kebab-case segments may enter the path planner. */
 function checkSegment(value: string): void {
-  if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value) ||
+  if (typeof value !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value) ||
       /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(value) ||
       value.length > 64) {
-    throw new Error('Invalid portable layout segment: ' + value);
+    throw new Error('Invalid portable layout segment');
   }
 }
 
 /** Pure path contract, not a file writer. Domain/module and entity names are normalized upstream. */
-export function planEntityLayout(domain: string, entity: string, selection: GenerationSelection): readonly LayoutEntry[] {
-  const delegation = planFrontendDelegation(selection);
+export function planEntityLayout(domain: string, entity: string, value: unknown): readonly LayoutEntry[] {
+  const selection = validateSelection(value);
+  const delegation = delegateFrontend(selection);
   const backend = planBackend(selection.backend);
-  planAuthentication(selection.auth);
   const { mode, frontend } = selection;
   checkSegment(domain);
   checkSegment(entity);

@@ -11,11 +11,12 @@
     "node": "^22.14.0 || ^24.0.0"
   },
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build": "node scripts/clean-dist.mjs && npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run build && node --test tests/*.test.mjs",
     "test:pack": "node scripts/pack-smoke.mjs",
-    "check": "npm run typecheck && npm test && npm run test:pack"
+    "check": "npm run check:foundation && npm run typecheck && npm test && npm run test:pack",
+    "check:foundation": "node scripts/foundation-guard.mjs"
   },
   "devDependencies": {
     "typescript": "5.8.3"

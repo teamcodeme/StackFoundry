@@ -1,5 +1,6 @@
+import { readSelection } from './selection.js';
 /** Phase 0 backend selection only. No provider is executable yet. */
-export const BACKEND_PROFILES = [
+export const BACKEND_PROFILES = Object.freeze([
   { language: 'nodejs', framework: 'nestjs', provider: 'native' },
   { language: 'golang', framework: 'gin-kratos', provider: 'go-duck' },
   { language: 'golang', framework: 'gin', provider: 'native' },
@@ -7,7 +8,8 @@ export const BACKEND_PROFILES = [
   { language: 'java', framework: 'spring-boot', provider: 'native' },
   { language: 'python', framework: 'fastapi', provider: 'native' },
   { language: 'php', framework: 'laravel', provider: 'native' },
-] as const;
+] as const);
+for (const profile of BACKEND_PROFILES) Object.freeze(profile);
 
 export type BackendSelection = typeof BACKEND_PROFILES[number];
 export type BackendLanguage = BackendSelection['language'];
@@ -23,11 +25,11 @@ export interface BackendPlan {
 }
 
 /** Match the full tuple, never silently downgrade a provider/framework. */
-export function planBackend(selection: BackendSelection = DEFAULT_BACKEND): BackendPlan {
-  if (selection === null || typeof selection !== 'object') throw new Error('Invalid backend selection');
+export function planBackend(selection: unknown = DEFAULT_BACKEND): BackendPlan {
+  const input = readSelection(selection, ['language', 'framework', 'provider'], 'backend selection');
   const match = BACKEND_PROFILES.find(profile =>
-    profile.language === selection.language && profile.framework === selection.framework &&
-    profile.provider === selection.provider);
+    profile.language === input.language && profile.framework === input.framework &&
+    profile.provider === input.provider);
   if (!match) throw new Error('Unsupported backend language/framework/provider combination');
   const external = match.provider !== 'native';
   const node = match.language === 'nodejs';

@@ -47,3 +47,6 @@ See [polyglot backend design](docs/architecture/backend-targets.md). Phase 0 val
 
 ## Authentication
 Native JWT, Keycloak, external OIDC and local sessions are selectable planned profiles. See [authentication architecture](docs/architecture/authentication.md). Phase 0 validates selection only.
+
+## Phase 0 audit
+See [audit findings](docs/architecture/phase-0-audit.md) and [Phase 1 plan](docs/architecture/phase-1-implementation.md). Run npm run check inside Git checkout; legacy remains archival and must not be deployed with its committed defaults.

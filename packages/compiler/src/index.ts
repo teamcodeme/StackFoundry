@@ -42,7 +42,10 @@ export type DialectResult =
   | { readonly ok: false; readonly diagnostic: Diagnostic };
 
 /** Detect a file dialect, not validity of its contents. Explicit overrides win. */
-export function detectDialect(file: string, explicit?: string): DialectResult {
+export function detectDialect(file: unknown, explicit?: unknown): DialectResult {
+  if (typeof file !== 'string' || file.trim().length === 0 || /[\u0000-\u001f\u007f]/.test(file)) {
+    return { ok: false, diagnostic: { code: 'NK1003', severity: 'error', message: 'Expected a nonempty schema file path without control characters.' } };
+  }
   if (explicit !== undefined) {
     if (explicit === 'jdl' || explicit === 'gdl') return { ok: true, dialect: explicit };
     return { ok: false, diagnostic: { code: 'NK1001', severity: 'error', message: 'Unsupported explicit dialect; expected jdl or gdl.' } };
