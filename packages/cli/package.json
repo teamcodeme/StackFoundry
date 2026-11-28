@@ -1,0 +1,28 @@
+{
+  "name": "@teamcodeme/nexkernel",
+  "version": "0.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": "^22.14.0 || ^24.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "description": "NexKernel model-driven engineering CLI (foundation only)",
+  "bin": {
+    "nexkernel": "./bin/nexkernel.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MS-Official/nhipster.git",
+    "directory": "packages/cli"
+  }
+}

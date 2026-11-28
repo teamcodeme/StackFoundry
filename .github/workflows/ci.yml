@@ -1,0 +1,32 @@
+name: NexKernel CI
+on:
+  pull_request:
+    branches: [development, main]
+  push:
+    branches: [development, main, 'feature/**', 'fix/**']
+permissions:
+  contents: read
+concurrency:
+  group: nexkernel-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  foundation:
+    name: Foundation (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - name: Enforce pre-release private package
+        run: node -e "const p=require('./packages/cli/package.json'); if(p.private!==true) process.exit(1)"
