@@ -1,52 +1,223 @@
 # NexKernel
 
-**Define. Generate. Evolve.**
+**Define. Generate. Integrate. Deploy. Evolve.**
 
-NexKernel is a TypeScript-first, model-driven application generation platform under development. Target inputs: JDL and GO-DUCK GDL. Target outputs: Node.js/NestJS, Go, Java/Spring Boot, Python/FastAPI and PHP/Laravel APIs and optional Angular, React/Vite or Next.js full-stack applications.
+NexKernel is a model-driven, polyglot application engineering platform under development. Its goal is to turn JDL and GO-DUCK GDL domain specifications into secure, maintainable API-only and full-stack applications through a unified CLI, native generators and pluggable external providers.
 
-## Phase 0 status
+> **Development preview — Phase 0.** The current foundation includes a minimal CLI, compiler primitives, validated technology selections, entity path planning and CI. It does not yet parse domain language contents, generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
 
-This workspace contains a working help/version CLI, typed compiler primitives, package smoke checks and CI. It does not parse DSL contents, generate applications or publish packages yet. All npm packages are private pending release approval and a licensing audit.
+## Contents
 
-### Development
-Requires Node.js 22.14+ in the 22.x line or Node.js 24.x and npm.
+- [Product vision](#product-vision)
+- [Technology targets](#technology-targets)
+- [Enterprise capabilities](#enterprise-capabilities)
+- [Architecture](#architecture)
+- [Quick start](#quick-start)
+- [Planned CLI](#planned-cli)
+- [Repository structure](#repository-structure)
+- [Roadmap](#roadmap)
+- [Development and security](#development-and-security)
+- [License and provenance](#license-and-provenance)
+
+## Product vision
+
+Define the business domain once, choose a compatible technology stack, and generate or evolve an application without coupling the domain specification to a single programming language. NexKernel's TypeScript-based orchestration is independent of the generated backend runtime.
+
+Design principles:
+
+- **One canonical domain model:** separate JDL/GDL parsers, a versioned intermediate representation (IR), source diagnostics and explicit capability validation.
+- **Independent technology choices:** backend language, framework, generation provider, frontend, authentication and tenant isolation.
+- **Plug-and-play providers:** integrate GO-DUCK, JHipster and CRUDForge through verified, version-pinned adapters rather than duplicating their implementations.
+- **Safe evolution:** deterministic generation plans, generated/custom file ownership, reviewed migrations and no silent semantic loss.
+- **Secure by design:** authenticated tenant membership, deny-by-default authorization, explicit federation and provider-specific security tests.
+- **Native conventions:** preserve framework-specific source structures and use shared API contracts to connect the frontend and backend.
+
+## Technology targets
+
+### Backend
+
+The following seven design profiles are recognized by the Phase 0 selection contract. Actual application generation is planned for each.
+
+| Language | Framework | Generation provider |
+|---|---|---|
+| Node.js / TypeScript | NestJS | NexKernel Native (initial reference) |
+| Go | Gin + Kratos | GO-DUCK |
+| Go | Gin | NexKernel Native |
+| Java | Spring Boot | JHipster |
+| Java | Spring Boot | NexKernel Native |
+| Python | FastAPI | NexKernel Native |
+| PHP | Laravel | NexKernel Native |
+
+Additional frameworks can be evaluated after the initial profiles are verified. See [backend targets](docs/architecture/backend-targets.md).
+
+### Frontend
+
+| Target | Generation provider |
+|---|---|
+| Angular | NexKernel Native or CRUDForge CLI |
+| React + Vite | NexKernel Native |
+| Next.js | NexKernel Native |
+| API-only | No frontend |
+
+Initially, a project selects one backend and at most one frontend. The proposed shared API profile enables independent UI selection; real compatibility must be tested. See [frontend targets](docs/architecture/frontend-targets.md) and [CRUDForge integration](docs/architecture/crudforge-integration.md).
+
+### Authentication
+
+| Mode | Identity source |
+|---|---|
+| Native JWT | Application-managed identity and signed JWT access tokens |
+| Keycloak | Centralized OIDC identity provider |
+| External OIDC | Existing compatible identity provider |
+| Local session | Application-managed server-side session |
+
+Native JWT is the default planning selection. No runtime token issuance, verification or session management exists yet. All modes require tested backend capabilities and independent tenant authorization. See [authentication architecture](docs/architecture/authentication.md).
+
+### Multi-tenancy
+
+Planned profiles: single-tenant, shared PostgreSQL database with row-level security, schema-per-tenant, database-per-tenant and hybrid placement. Controlled federation is a separate explicit opt-in. Tenant identity is not proof of membership. See [multi-tenancy architecture](docs/architecture/multi-tenancy.md).
+
+## Enterprise capabilities
+
+The roadmap includes documented GO-DUCK V3 parity requirements and additional NexKernel capabilities. These are targets, not claims of implemented support.
+
+| Area | Planned capabilities |
+|---|---|
+| APIs and contracts | REST CRUD, OpenAPI, typed SDKs, bulk operations, pagination, filtering, aggregation, GraphQL, gRPC/Protobuf |
+| Persistence | PostgreSQL, TypeORM reference adapter, MongoDB, hybrid persistence, migrations, Redis/Valkey, search |
+| Security | Native JWT, OIDC/Keycloak, tenant isolation, endpoint/row/field policies, RBAC/ABAC/ReBAC, audit, policy simulation |
+| Business engines | Configurable workflows and approvals, tenant lifecycle, SaaS plans/entitlements, feature flags, reports and dashboards |
+| Distributed systems | NATS/MQTT, outbox/inbox, sagas, CQRS, SSE/WebSockets, federation, versioned event contracts |
+| Infrastructure | Gateway, service discovery, WSO2, Docker, Kubernetes/Helm, storage, observability, serverless |
+| Developer experience | Safe regeneration, migration plans, schema conversion, automated contract/security tests, plugin SDK, Studio |
+
+Read the [GO-DUCK parity and advanced roadmap](docs/architecture/go-duck-parity-roadmap.md) for the full backlog, implementation phases and release criteria.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    JDL[JDL] --> IR[Versioned canonical IR]
+    GDL[GDL] --> IR
+    CFG[Project configuration] --> V[Semantic and capability validation]
+    IR --> V
+    V --> B[Backend adapter]
+    V --> C[Shared API contracts]
+    V --> F[Frontend adapter]
+    B --> S[Staged outputs]
+    C --> S
+    F --> S
+    V --> I[Infrastructure adapter]
+    I --> S
+    S --> T[Build, contract and security checks]
+    T --> W[Reviewed file and migration plan]
+```
+
+The diagram represents the target architecture. The current implementation only covers initial compiler types and pure selection/path planning.
+
+## Quick start
+
+Use Node.js 22.14+ (22.x) or Node.js 24.x, npm and Git. Work from the Phase 0 feature branch until the baseline is approved for integration.
 
 ```bash
-npm ci
+git clone --branch feature/nexkernel-phase-0 https://github.com/MS-Official/nhipster.git NexKernel
+cd NexKernel
+npm ci --ignore-scripts
 npm run check
 node packages/cli/bin/nexkernel.mjs --help
 node packages/cli/bin/nexkernel.mjs --version
 ```
 
-### Structure
-- packages/cli, packages/compiler and packages/generator-core: implemented foundation (including pure entity path planning)
-- packages/parser-jdl, parser-gdl, remaining generator-* and other documented directories: reserved, not yet implemented
-- apps/studio and apps/docs: reserved Next.js applications
-- legacy/nhipster: exact original source tree, isolated from root workspaces
-- docs/: architecture, ADRs, contribution and release requirements
+No database, Docker or Kubernetes installation is required for the Phase 0 checks. Run the checks inside a Git checkout so legacy integrity can be verified.
 
-Work through feature branches and pull requests into development; main is release-only. See CONTRIBUTING.md and docs/architecture/phase-0.md.
+### Available now
 
-### Licensing
-Preferred future license is Apache-2.0, subject to upstream review. No new license grant or npm release is made by this change. See docs/legal/license-audit.md. Existing legacy materials retain their original metadata.
+- CLI help and version.
+- JDL/GDL filename dialect detection.
+- Validated backend/frontend/provider/authentication selection.
+- Pure, CRUDForge-inspired entity layout planning.
+- Strict TypeScript build, regression tests, workspace privacy and legacy tree guards, dependency audit in CI and offline CLI package smoke test.
 
-## Generated application layout
-NexKernel uses a CRUDForge-inspired, feature-based-v1 layout. See [generated source layout](docs/architecture/generated-source-layout.md). The pure path planner does not generate source files yet.
+## Planned CLI
 
-## Frontend targets
-Fullstack projects explicitly select angular, react or nextjs. API-only projects omit frontend. See [frontend targets](docs/architecture/frontend-targets.md). Only layout planning is implemented in Phase 0.
+The following commands describe future interfaces. They are **not executable in Phase 0**.
 
-## CRUDForge integration
-Angular supports an optional external CRUDForge CLI provider in the Phase 0 selection contract. See [integration design](docs/architecture/crudforge-integration.md). Actual CLI execution is not implemented.
+```bash
+nexkernel validate ./domain.jdl
+nexkernel inspect ./domain.gdl
+nexkernel convert ./domain.jdl --to gdl
 
-## Enterprise roadmap
-Multi-tenancy is first-class in the target compiler and backend architecture, with explicit single-tenant support. See [multi-tenancy architecture](docs/architecture/multi-tenancy.md) and [GO-DUCK parity and advanced roadmap](docs/architecture/go-duck-parity-roadmap.md). Runtime features are planned, not implemented.
+nexkernel create example \
+  --preset fullstack \
+  --backend golang \
+  --backend-framework gin-kratos \
+  --backend-generator go-duck \
+  --frontend angular \
+  --frontend-generator crudforge \
+  --schema ./domain.gdl \
+  --auth keycloak \
+  --tenancy database
+```
 
-## Backend targets
-See [polyglot backend design](docs/architecture/backend-targets.md). Phase 0 validates explicit language/framework/provider profiles and output ownership; NestJS remains the default path-planning reference. No actual backend generator runs yet.
+The proposed package is `@teamcodeme/nexkernel`. Scope ownership, package availability, licensing and release approval remain prerequisites; do not attempt public npm installation or publishing yet.
 
-## Authentication
-Native JWT, Keycloak, external OIDC and local sessions are selectable planned profiles. See [authentication architecture](docs/architecture/authentication.md). Phase 0 validates selection only.
+## Repository structure
 
-## Phase 0 audit
-See [audit findings](docs/architecture/phase-0-audit.md) and [Phase 1 plan](docs/architecture/phase-1-implementation.md). Run npm run check inside Git checkout; legacy remains archival and must not be deployed with its committed defaults.
+```text
+NexKernel/
+├── apps/                     # Reserved Studio and documentation apps
+├── packages/
+│   ├── cli/                  # Implemented foundation CLI
+│   ├── compiler/             # Initial compiler contracts
+│   ├── generator-core/       # Selection and layout planning
+│   ├── parser-jdl/           # Reserved
+│   ├── parser-gdl/           # Reserved
+│   ├── generator-*/          # Reserved language/UI/infra renderers
+│   ├── integration-*/        # Reserved external adapters
+│   ├── runtime*/             # Reserved enterprise runtime modules
+│   ├── adapter-typeorm/      # Reserved persistence adapter
+│   ├── plugin-sdk/           # Reserved extension interface
+│   └── templates/            # Reserved templates
+├── docs/                     # Architecture, ADRs and licensing
+├── examples/                 # Illustrative examples
+├── fixtures/                 # Reserved compiler and golden fixtures
+├── tests/                    # Foundation and regression tests
+├── scripts/                  # Build and integrity checks
+├── legacy/nhipster/          # Exact original application tree
+└── .github/workflows/         # CI
+```
+
+Generated projects will use a separate, consistent root containing `apps/api`, optional `apps/web`, `packages/contracts`, `config`, domain files, infrastructure and a generation manifest. External providers retain their native structures. See [generated source layout](docs/architecture/generated-source-layout.md).
+
+## Roadmap
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Monorepo, CLI, selection and layout contracts, CI, legacy preservation | Implemented foundation; integration gates pending |
+| 1 | JDL/GDL specifications, grammar, canonical IR, semantic/capability validation and compiler CLI | Next |
+| 2 | Secure NestJS/PostgreSQL reference backend, REST, authentication, initial tenant isolation | Planned |
+| 3 | Safe regeneration, migrations, ownership and contract compatibility | Planned |
+| 4 | Advanced tenancy, authorization, audit and management | Planned |
+| 5 | Angular/CRUDForge, React, Next.js, GO-DUCK/JHipster adapters and business packs | Planned |
+| 6 | Additional native backends, distributed systems and hybrid persistence | Planned |
+| 7 | Gateway, Kubernetes, storage, operations and deployment | Planned |
+| 8 | Studio, plugins, offline clients and polyglot service evolution | Planned |
+
+See [Phase 1 implementation plan](docs/architecture/phase-1-implementation.md), [Phase 0 audit](docs/architecture/phase-0-audit.md) and [architecture decisions](docs/adr/).
+
+## Development and security
+
+Feature and fix branches target `development`; `main` is release-only and requires owner approval. Branch rulesets must be configured and verified before integration. No public npm publication is authorized.
+
+The original NHipster application is preserved as an archival baseline, outside the new npm workspace. Do not deploy it using committed default credentials or signing keys. Review and rotate any reused credentials. Do not include secrets in issues, configuration examples or logs.
+
+See [contributing](CONTRIBUTING.md), [security policy](SECURITY.md) and [changelog](CHANGELOG.md).
+
+## License and provenance
+
+Preferred future license: Apache-2.0, subject to upstream provenance and redistribution review. All active packages remain private and UNLICENSED; the legacy application's original license metadata is unchanged. No new license grant is made by this README. External tools are independent projects; integration references do not establish affiliation, endorsement or redistribution rights.
+
+See [license and provenance gate](docs/legal/license-audit.md).
+
+---
+
+**NexKernel — one domain model, many technology stacks.**
