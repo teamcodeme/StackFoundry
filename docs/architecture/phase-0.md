@@ -18,3 +18,6 @@ ADR 0004 adds selectable Angular, React and Next.js targets and strict generatio
 
 ## CRUDForge amendment
 ADR 0005 adds Angular-only provider selection and a pure delegation contract. No external CLI execution or installation yet; verified package/version and end-to-end integration are prerequisites.
+
+## Enterprise amendment
+ADR 0006 defines first-class tenant ownership and isolation before backend generation, GO-DUCK documented parity and advanced feature priorities. The revised roadmap is in go-duck-parity-roadmap.md. This amendment is documentation only; no multi-tenant runtime is implemented in Phase 0.

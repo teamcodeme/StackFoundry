@@ -38,3 +38,6 @@ Fullstack projects explicitly select angular, react or nextjs. API-only projects
 
 ## CRUDForge integration
 Angular supports an optional external CRUDForge CLI provider in the Phase 0 selection contract. See [integration design](docs/architecture/crudforge-integration.md). Actual CLI execution is not implemented.
+
+## Enterprise roadmap
+Multi-tenancy is first-class in the target compiler and backend architecture, with explicit single-tenant support. See [multi-tenancy architecture](docs/architecture/multi-tenancy.md) and [GO-DUCK parity and advanced roadmap](docs/architecture/go-duck-parity-roadmap.md). Runtime features are planned, not implemented.

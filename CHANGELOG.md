@@ -7,3 +7,4 @@
 - Adopt CRUDForge-inspired feature-based-v1 generated source layout and tested pure entity path planner.
 - Add explicit Angular, React and Next.js frontend selection and framework-specific entity layout tests.
 - Add Angular-only CRUDForge delegation selection and ownership contract, with compatibility gates and tests.
+- Define first-class tenancy architecture, documented GO-DUCK parity backlog and advanced capability roadmap (ADR 0006; documentation only).
