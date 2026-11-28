@@ -1,6 +1,6 @@
 # NexKernel Phase 0
 
-Approved product decisions: NexKernel, proposed @teamcodeme/nexkernel scope, Apache-2.0 preferred subject to audit, API-only and full-stack output modes. NestJS backend and optional Next.js web target. npm publication requires explicit owner approval.
+Approved product decisions: NexKernel, proposed @teamcodeme/nexkernel scope, Apache-2.0 preferred subject to audit, API-only and full-stack output modes. NestJS backend and selectable Angular, React/Vite or Next.js web target. npm publication requires explicit owner approval.
 
 This PR restructures the root, retains the prior app byte-for-byte as legacy/nhipster (original commit 990eb23c46f2eb84ef3f7d6b8d260663b544f740, original tree 640f551cb9dc4f1b3735befa7fbb2b0804cc11f1), and creates the first CLI/compiler workspace packages. The legacy package lock and app are deliberately excluded from new installs. Legacy build/test has not been established in Phase 0; run it separately from legacy/nhipster after reviewing its dependencies and environment.
 
@@ -12,3 +12,6 @@ GitHub settings still require owner action: protect main/development, require PR
 
 ## Layout amendment
 CRUDForge-inspired feature-based-v1 is the default generated source structure. The pure entity path planner is now implemented and tested in packages/generator-core; template rendering and file writing remain future phases. See generated-source-layout.md and ADR 0003.
+
+## Frontend amendment
+ADR 0004 adds selectable Angular, React and Next.js targets and strict generation selection. Phase 0 implements and tests entity path contracts only. Actual frontend generation remains a later milestone.

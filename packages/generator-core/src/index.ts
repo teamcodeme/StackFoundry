@@ -1,4 +1,7 @@
 export type GenerationMode = 'api' | 'fullstack';
+export const FRONTEND_TARGETS = ['angular', 'react', 'nextjs'] as const;
+export type FrontendTarget = typeof FRONTEND_TARGETS[number];
+export type GenerationSelection = { readonly mode: 'api'; readonly frontend?: never } | { readonly mode: 'fullstack'; readonly frontend: FrontendTarget };
 export type Ownership = 'generated' | 'custom' | 'shared';
 export interface LayoutEntry {
   readonly path: string;
@@ -16,12 +19,15 @@ function checkSegment(value: string): void {
 }
 
 /** Pure path contract, not a file writer. Domain/module and entity names are normalized upstream. */
-export function planEntityLayout(domain: string, entity: string, mode: GenerationMode): readonly LayoutEntry[] {
+export function planEntityLayout(domain: string, entity: string, selection: GenerationSelection): readonly LayoutEntry[] {
+  const { mode, frontend } = selection;
+  if (mode === 'api' && frontend !== undefined) throw new Error('API-only mode does not accept a frontend');
+  if (mode === 'fullstack' && !FRONTEND_TARGETS.some(target => target === frontend)) throw new Error('Fullstack requires angular, react or nextjs');
   checkSegment(domain);
   checkSegment(entity);
   if (mode !== 'api' && mode !== 'fullstack') throw new Error('Invalid generation mode');
   const api = 'apps/api/src/modules/' + domain + '/entities/' + entity;
-  const web = 'apps/web/src/features/' + domain + '/entities/' + entity;
+  const web = (frontend === 'angular' ? 'apps/web/src/app/features/' : 'apps/web/src/features/') + domain + '/entities/' + entity;
   const g = (base: string, file: string): LayoutEntry => ({ path: base + '/' + file, ownership: 'generated' });
   const c = (base: string, file: string): LayoutEntry => ({ path: base + '/' + file, ownership: 'custom' });
   const paths: LayoutEntry[] = [
@@ -46,21 +52,40 @@ export function planEntityLayout(domain: string, entity: string, mode: Generatio
     paths.push(
       g(web, 'models/' + entity + '.model.generated.ts'),
       g(web, 'services/' + entity + '.api.generated.ts'),
-      g(web, 'hooks/use-' + entity + '.generated.ts'),
-      g(web, 'components/presentation/list/' + entity + '-list.generated.tsx'),
-      g(web, 'components/presentation/detail/' + entity + '-detail.generated.tsx'),
-      g(web, 'components/presentation/card/' + entity + '-card.generated.tsx'),
-      g(web, 'components/forms/form/' + entity + '-form.generated.tsx'),
-      g(web, 'components/forms/form-page/' + entity + '-form-page.generated.tsx'),
-      g(web, 'components/interaction/actions/' + entity + '-actions.generated.tsx'),
-      g(web, 'components/interaction/filter/' + entity + '-filter.generated.tsx'),
       g(web, 'validators/' + entity + '.schema.generated.ts'),
       g(web, 'mappers/' + entity + '.mapper.generated.ts'),
       g(web, 'constants/' + entity + '.constants.generated.ts'),
-      g(web, 'routing/' + entity + '.routes.generated.ts'),
-      c(web, 'custom/' + entity + '-extensions.tsx'),
-      g(web, 'testing/' + entity + '.generated.spec.tsx'),
+      g(web, 'routing/' + entity + '.routes.generated.' + (frontend === 'react' ? 'tsx' : 'ts')),
     );
+    const components = [
+      ['presentation/list', 'list'], ['presentation/detail', 'detail'],
+      ['presentation/card', 'card'], ['forms/form', 'form'],
+      ['forms/form-page', 'form-page'], ['interaction/actions', 'actions'],
+      ['interaction/filter', 'filter'],
+    ] as const;
+    for (const [group, role] of components) {
+      const stem = 'components/' + group + '/' + entity + '-' + role;
+      if (frontend === 'angular') {
+        for (const ext of ['ts', 'html', 'scss'] as const) {
+          paths.push(g(web, stem + '.component.generated.' + ext));
+        }
+      } else {
+        paths.push(g(web, stem + '.generated.tsx'));
+      }
+    }
+    if (frontend === 'angular') {
+      paths.push(
+        g(web, 'services/' + entity + '-form.service.generated.ts'),
+        c(web, 'custom/' + entity + '-extensions.ts'),
+        g(web, 'testing/' + entity + '.generated.spec.ts'),
+      );
+    } else {
+      paths.push(
+        g(web, 'hooks/use-' + entity + '.generated.ts'),
+        c(web, 'custom/' + entity + '-extensions.tsx'),
+        g(web, 'testing/' + entity + '.generated.spec.tsx'),
+      );
+    }
   }
   return paths;
 }

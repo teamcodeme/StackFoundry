@@ -1,3 +1,3 @@
-# Next.js target
+# Next.js frontend generator
 
-Reserved for future milestones. No implementation or npm package exists here yet.
+Reserved target; no template rendering yet. See ../../docs/architecture/frontend-targets.md.

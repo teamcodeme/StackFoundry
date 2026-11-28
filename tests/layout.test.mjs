@@ -1,35 +1,60 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LAYOUT_VERSION, planEntityLayout } from '../packages/generator-core/dist/index.js';
+import { FRONTEND_TARGETS, LAYOUT_VERSION, planEntityLayout } from '../packages/generator-core/dist/index.js';
+
+const apiMode = { mode: 'api' };
+const full = frontend => ({ mode: 'fullstack', frontend });
+const plan = selection => planEntityLayout('finance', 'invoice', selection);
+const groups = ['presentation/list','presentation/detail','presentation/card','forms/form','forms/form-page','interaction/actions','interaction/filter'];
 
 test('API-only keeps backend and contracts with no frontend files', () => {
-  const plan = planEntityLayout('finance', 'invoice', 'api');
+  const paths = plan(apiMode);
   assert.equal(LAYOUT_VERSION, 'feature-based-v1');
-  assert(plan.some(x => x.path === 'apps/api/src/modules/finance/entities/invoice/models/invoice.entity.generated.ts'));
-  assert(plan.some(x => x.path === 'packages/contracts/src/finance/invoice.contract.generated.ts'));
-  assert(plan.every(x => !x.path.startsWith('apps/web/')));
+  assert(paths.some(x => x.path === 'apps/api/src/modules/finance/entities/invoice/models/invoice.entity.generated.ts'));
+  assert(paths.some(x => x.path === 'packages/contracts/src/finance/invoice.contract.generated.ts'));
+  assert(paths.every(x => !x.path.startsWith('apps/web/')));
 });
-test('fullstack preserves API layout and groups UI responsibilities', () => {
-  const api = planEntityLayout('finance', 'invoice', 'api');
-  const full = planEntityLayout('finance', 'invoice', 'fullstack');
-  assert.deepEqual(full.slice(0, api.length), api);
-  for (const group of ['presentation/list','presentation/detail','presentation/card','forms/form','forms/form-page','interaction/actions','interaction/filter']) {
-    assert(full.some(x => x.path.includes('/components/' + group + '/')));
+for (const frontend of FRONTEND_TARGETS) {
+  test(frontend + ': preserves backend, UI groups, deterministic unique paths and ownership', () => {
+    const api = plan(apiMode);
+    const paths = plan(full(frontend));
+    assert.deepEqual(paths.slice(0, api.length), api);
+    for (const group of groups) assert(paths.some(x => x.path.includes('/components/' + group + '/')));
+    assert.equal(new Set(paths.map(x => x.path)).size, paths.length);
+    assert.deepEqual(paths, plan(full(frontend)));
+    assert(paths.some(x => x.ownership === 'custom' && x.path.endsWith('/services/invoice.service.ts')));
+    assert(paths.some(x => x.ownership === 'custom' && x.path.includes('/custom/')));
+    assert(paths.filter(x => x.ownership === 'generated').every(x => x.path.includes('.generated.')));
+    assert(paths.filter(x => x.ownership === 'custom').every(x => !x.path.includes('.generated.')));
+  });
+}
+test('Angular uses feature-local component triples and form service', () => {
+  const paths = plan(full('angular')).map(x => x.path).filter(p => p.startsWith('apps/web/'));
+  assert(paths.every(p => p.startsWith('apps/web/src/app/features/finance/entities/invoice/')));
+  for (const group of groups) for (const ext of ['ts','html','scss']) {
+    assert(paths.some(p => p.includes('/components/' + group + '/') && p.endsWith('.component.generated.' + ext)));
   }
-  assert.equal(new Set(full.map(x => x.path)).size, full.length);
-  assert.deepEqual(full, planEntityLayout('finance', 'invoice', 'fullstack'));
+  assert(paths.some(p => p.endsWith('invoice-form.service.generated.ts')));
+  assert(paths.every(p => !p.endsWith('.tsx')));
 });
-test('custom extension ownership is separate from generated files', () => {
-  const plan = planEntityLayout('finance', 'invoice', 'fullstack');
-  assert(plan.some(x => x.ownership === 'custom' && x.path.endsWith('/services/invoice.service.ts')));
-  assert(plan.some(x => x.ownership === 'custom' && x.path.includes('/custom/')));
-  assert(plan.filter(x => x.ownership === 'generated').every(x => x.path.includes('.generated.')));
-  assert(plan.filter(x => x.ownership === 'custom').every(x => !x.path.includes('.generated.')));
+test('React and Next.js use TSX components and separate routing conventions', () => {
+  for (const frontend of ['react','nextjs']) {
+    const paths = plan(full(frontend)).map(x => x.path).filter(p => p.startsWith('apps/web/'));
+    assert(paths.every(p => p.startsWith('apps/web/src/features/finance/entities/invoice/')));
+    assert(paths.some(p => p.endsWith('invoice-list.generated.tsx')));
+    assert(paths.some(p => p.endsWith('use-invoice.generated.ts')));
+    assert(paths.every(p => !p.endsWith('.html') && !p.endsWith('.scss')));
+    assert(paths.some(p => p.endsWith(frontend === 'react' ? 'invoice.routes.generated.tsx' : 'invoice.routes.generated.ts')));
+  }
+});
+test('rejects missing, conflicting and unknown selection', () => {
+  for (const selection of [{mode:'fullstack'},full('vue'),{mode:'api',frontend:'angular'},{mode:'unknown'}]) {
+    assert.throws(() => plan(selection));
+  }
 });
 test('rejects unsafe, nonportable and invalid input segments', () => {
   for (const invalid of ['../x','foo/bar','foo\\bar','..','Invoice','con','lpt1','a--b','a'.repeat(65),'a\n']) {
-    assert.throws(() => planEntityLayout(invalid, 'invoice', 'api'));
-    assert.throws(() => planEntityLayout('finance', invalid, 'api'));
+    assert.throws(() => planEntityLayout(invalid, 'invoice', apiMode));
+    assert.throws(() => planEntityLayout('finance', invalid, apiMode));
   }
-  assert.throws(() => planEntityLayout('finance', 'invoice', 'unknown'));
 });

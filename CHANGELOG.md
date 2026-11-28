@@ -5,3 +5,4 @@
 - Preserve original NHipster tree in legacy/nhipster.
 - Add CI and package smoke testing; no publishing.
 - Adopt CRUDForge-inspired feature-based-v1 generated source layout and tested pure entity path planner.
+- Add explicit Angular, React and Next.js frontend selection and framework-specific entity layout tests.

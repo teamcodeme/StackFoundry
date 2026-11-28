@@ -2,7 +2,7 @@
 
 **Define. Generate. Evolve.**
 
-NexKernel is a TypeScript-first, model-driven application generation platform under development. Target inputs: JDL and GO-DUCK GDL. Target outputs: NestJS/Node.js APIs and optional Next.js full-stack applications.
+NexKernel is a TypeScript-first, model-driven application generation platform under development. Target inputs: JDL and GO-DUCK GDL. Target outputs: NestJS/Node.js APIs and optional Angular, React/Vite or Next.js full-stack applications.
 
 ## Phase 0 status
 
@@ -32,3 +32,6 @@ Preferred future license is Apache-2.0, subject to upstream review. No new licen
 
 ## Generated application layout
 NexKernel uses a CRUDForge-inspired, feature-based-v1 layout. See [generated source layout](docs/architecture/generated-source-layout.md). The pure path planner does not generate source files yet.
+
+## Frontend targets
+Fullstack projects explicitly select angular, react or nextjs. API-only projects omit frontend. See [frontend targets](docs/architecture/frontend-targets.md). Only layout planning is implemented in Phase 0.
