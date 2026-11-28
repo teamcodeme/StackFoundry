@@ -30,8 +30,8 @@ test('unknown config fields and inherited/accessor selections fail rather than d
 });
 test('unsafe/coerced path segments are rejected',()=>{
   for(const value of [null,undefined,1,['invoice'],{toString:()=> 'invoice'},'invoice\u0000','invoice\r','invoice\n','nul','com9','a/../../b']) {
-    assert.throws(()=>plan({mode:'api'},value,'invoice'));
-    assert.throws(()=>plan({mode:'api'},'finance',value));
+    assert.throws(()=>planEntityLayout(value,'invoice',{mode:'api'}));
+    assert.throws(()=>planEntityLayout('finance',value,{mode:'api'}));
   }
 });
 test('dialect detection rejects invalid path data even with an override',()=>{
