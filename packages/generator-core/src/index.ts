@@ -1,11 +1,15 @@
+import { planBackend } from './backend.js';
+import type { BackendSelection } from './backend.js';
+export * from './backend.js';
+
 export type GenerationMode = 'api' | 'fullstack';
 export const FRONTEND_TARGETS = ['angular', 'react', 'nextjs'] as const;
 export type FrontendTarget = typeof FRONTEND_TARGETS[number];
 export type AngularProvider = 'native' | 'crudforge';
-export type GenerationSelection =
+export type GenerationSelection = (
   | { readonly mode: 'api'; readonly frontend?: never; readonly frontendGenerator?: never }
   | { readonly mode: 'fullstack'; readonly frontend: 'angular'; readonly frontendGenerator?: AngularProvider }
-  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' };
+  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection };
 
 export interface FrontendDelegation {
   readonly provider: 'crudforge';
@@ -61,6 +65,7 @@ function checkSegment(value: string): void {
 /** Pure path contract, not a file writer. Domain/module and entity names are normalized upstream. */
 export function planEntityLayout(domain: string, entity: string, selection: GenerationSelection): readonly LayoutEntry[] {
   const delegation = planFrontendDelegation(selection);
+  const backend = planBackend(selection.backend);
   const { mode, frontend } = selection;
   checkSegment(domain);
   checkSegment(entity);
@@ -69,7 +74,7 @@ export function planEntityLayout(domain: string, entity: string, selection: Gene
   const web = (frontend === 'angular' ? 'apps/web/src/app/features/' : 'apps/web/src/features/') + domain + '/entities/' + entity;
   const g = (base: string, file: string): LayoutEntry => ({ path: base + '/' + file, ownership: 'generated' });
   const c = (base: string, file: string): LayoutEntry => ({ path: base + '/' + file, ownership: 'custom' });
-  const paths: LayoutEntry[] = [
+  const paths: LayoutEntry[] = backend.ownership === 'native-layout' ? [
     g(api, 'models/' + entity + '.entity.generated.ts'),
     g(api, 'dto/create-' + entity + '.dto.generated.ts'),
     g(api, 'dto/update-' + entity + '.dto.generated.ts'),
@@ -85,8 +90,9 @@ export function planEntityLayout(domain: string, entity: string, selection: Gene
     g(api, 'testing/' + entity + '.generated.spec.ts'),
     g(api, entity + '.module.generated.ts'),
     c(api, entity + '.module.ts'),
-    g('packages/contracts/src/' + domain, entity + '.contract.generated.ts'),
-  ];
+  ] : [];
+  // Backend providers own their actual paths. Shared TypeScript API client contracts are independent.
+  paths.push(g('packages/contracts/src/' + domain, entity + '.contract.generated.ts'));
   // External provider reports its own actual paths. Never invent native Angular files for it.
   if (mode === 'fullstack' && delegation === null) {
     paths.push(

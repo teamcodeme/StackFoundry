@@ -21,3 +21,6 @@ ADR 0005 adds Angular-only provider selection and a pure delegation contract. No
 
 ## Enterprise amendment
 ADR 0006 defines first-class tenant ownership and isolation before backend generation, GO-DUCK documented parity and advanced feature priorities. The revised roadmap is in go-duck-parity-roadmap.md. This amendment is documentation only; no multi-tenant runtime is implemented in Phase 0.
+
+## Polyglot backend amendment
+ADR 0007 adds target-neutral backend selection, ownership boundaries and tested path planning. Native NestJS remains the first implementation; GO-DUCK/JHipster adapters and native FastAPI/Laravel/Go/Java are planned. Runtime compatibility and migration are not implemented.

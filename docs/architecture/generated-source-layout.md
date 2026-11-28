@@ -101,3 +101,6 @@ Tests cover API-only exclusion, fullstack groups, identical backend paths, deter
 
 ## Multi-framework amendment
 Fullstack requires an explicit angular, react or nextjs selection; API-only forbids frontend. Generated backend paths and contracts are invariant. Angular component templates and styles use .generated.html and .generated.scss as well as .generated.ts. See ADR 0004.
+
+## Polyglot backend amendment
+The NestJS example is the first native layout only. Other backend adapters preserve framework-native structures under apps/api; see [backend targets](backend-targets.md). Phase 0 never emits NestJS paths for a non-Node backend.

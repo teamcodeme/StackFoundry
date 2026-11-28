@@ -2,7 +2,7 @@
 
 **Define. Generate. Evolve.**
 
-NexKernel is a TypeScript-first, model-driven application generation platform under development. Target inputs: JDL and GO-DUCK GDL. Target outputs: NestJS/Node.js APIs and optional Angular, React/Vite or Next.js full-stack applications.
+NexKernel is a TypeScript-first, model-driven application generation platform under development. Target inputs: JDL and GO-DUCK GDL. Target outputs: Node.js/NestJS, Go, Java/Spring Boot, Python/FastAPI and PHP/Laravel APIs and optional Angular, React/Vite or Next.js full-stack applications.
 
 ## Phase 0 status
 
@@ -41,3 +41,6 @@ Angular supports an optional external CRUDForge CLI provider in the Phase 0 sele
 
 ## Enterprise roadmap
 Multi-tenancy is first-class in the target compiler and backend architecture, with explicit single-tenant support. See [multi-tenancy architecture](docs/architecture/multi-tenancy.md) and [GO-DUCK parity and advanced roadmap](docs/architecture/go-duck-parity-roadmap.md). Runtime features are planned, not implemented.
+
+## Backend targets
+See [polyglot backend design](docs/architecture/backend-targets.md). Phase 0 validates explicit language/framework/provider profiles and output ownership; NestJS remains the default path-planning reference. No actual backend generator runs yet.

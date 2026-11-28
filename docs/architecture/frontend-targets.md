@@ -39,3 +39,6 @@ For each target, build generated apps, test CRUD list/detail/create/edit, routin
 
 ## Angular provider amendment
 Angular may use native or CRUDForge CLI via ADR 0005. See [integration contract](crudforge-integration.md). Delegated mode excludes native Angular paths; CRUDForge reports its own generated files. Fullstack orchestration is planned.
+
+## Polyglot backend amendment
+Frontend choices are independent of backend language; the common API profile is required. See [backend targets](backend-targets.md). Native/external provider compatibility must be tested before generation.

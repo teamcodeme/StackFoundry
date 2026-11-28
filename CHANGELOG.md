@@ -8,3 +8,4 @@
 - Add explicit Angular, React and Next.js frontend selection and framework-specific entity layout tests.
 - Add Angular-only CRUDForge delegation selection and ownership contract, with compatibility gates and tests.
 - Define first-class tenancy architecture, documented GO-DUCK parity backlog and advanced capability roadmap (ADR 0006; documentation only).
+- Add polyglot backend selection and provider ownership contracts with tests and ADR 0007.

@@ -83,3 +83,6 @@ Feature packs are independently opt-in. 1.0 means tested supported profiles, not
 - https://goduck.theheavenscode.com/observability.html
 - https://goduck.theheavenscode.com/serverless.html
 - https://goduck.theheavenscode.com/wizard.html
+
+## Polyglot amendment
+ADR 0007 adds backend provider tracks without reducing parity or security gates. See [backend targets](backend-targets.md). Capability status is per pinned provider/framework/version, not inherited from the NestJS target or GO-DUCK documentation.

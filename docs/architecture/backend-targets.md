@@ -1,0 +1,61 @@
+# Multi-backend generation and interoperability
+
+Status: accepted architecture direction; Phase 0 typed backend profiles, selection validation and ownership planning only. No backend renderer, external tool execution, migration or runtime compatibility is implemented.
+
+## Language/framework/provider registry (initial design tuples)
+| Language | Framework | Provider | Adapter |
+|---|---|---|---|
+| nodejs | nestjs | native | generator-nest |
+| golang | gin-kratos | go-duck | integration-go-duck |
+| golang | gin | native | generator-go |
+| java | spring-boot | jhipster | integration-jhipster |
+| java | spring-boot | native | generator-java |
+| python | fastapi | native | generator-python |
+| php | laravel | native | generator-laravel |
+
+GO-DUCK combines Gin REST and Kratos gRPC. JHipster supports generating Spring Boot with the client skipped; verify its pinned version and backend-only configuration. FastAPI's official full-stack template is a candidate scaffolding reference, not a JDL/GDL generator and not necessarily compatible with an independent frontend; evaluate Python/Copier or Cookiecutter integrations separately. Laravel Artisan and Composer are scaffolding/build tools, not complete NexKernel DSL engines. Native adapters may invoke verified tooling. Additional Express/Fastify, Fiber/Echo, Quarkus, Django REST Framework, Flask and Symfony profiles are candidates, not supported selection tuples.
+
+## Orchestration
+JDL/GDL -> canonical IR -> capability validation -> backend adapter projection + language-neutral OpenAPI/API profile and data model -> frontend adapter -> staged outputs -> contract/security/build validation -> reviewed write. External adapters receive versioned schema projection and config, report actual generated paths and own their backend tree. GO-DUCK accepts GDL; JHipster accepts JDL. Cross-dialect projection must report unsupported semantics, never silently discard constraints, tenancy or authorization. Native renderers consume IR directly. Shared TypeScript client SDK is independent of backend language; future neutral OpenAPI/JSON Schema/Protobuf contracts live in packages/contracts. TypeScript is the orchestration language, not a requirement of generated runtime. One backend and one optional frontend per project initially; polyglot services later.
+
+Default if backend omitted: nodejs/nestjs/native for compatibility. All other profiles explicit. Unsupported combinations fail, not silently downgrade. API-only and Angular(native or CRUDForge)/React/Next are independent frontend choices at selection level. Selection acceptance does not imply runtime compatibility: exact adapter version and capability matrix gate generation, including all enabled enterprise features. No silent tenancy/security downgrade. Provider lock, local trusted executable, version probe, no shell interpolation, timeout, staged ownership and no auto-install without consent.
+
+## Proposed command (not executable)
+```sh
+nexkernel create bloom --preset fullstack --backend golang --backend-framework gin-kratos --backend-generator go-duck --frontend angular --frontend-generator crudforge --schema ./bloom.gdl
+```
+
+```yaml
+project:
+  name: bloom
+  mode: fullstack
+  frontend: angular
+  frontendGenerator: crudforge
+backend:
+  language: golang
+  framework: gin-kratos
+  generator: go-duck
+  database: postgresql
+tenancy:
+  enabled: true
+  isolation: database
+```
+Configuration syntax is illustrative; exact compatible GO-DUCK version and tenancy profile must be tested. Backend provider version and manifest ownership pinned. Each target's build tooling is native (npm, Go modules, Maven/Gradle, Python packaging, Composer), not forced into npm workspaces. Root orchestrates per-target commands.
+
+## Backend-friendly structure
+Keep apps/api, apps/web, packages/contracts, config, jdl/gdl, infrastructure and .nexkernel stable. Within apps/api, use language/framework idioms: NestJS modules/entities; native Go internal/domain packages and cmd; Spring Boot src/main/java and src/test/java; FastAPI app/modules and tests; Laravel app/Domain, routes and database/migrations (autoload configured). External providers preserve native structures; never rename generated files blindly or put NestJS TS files in non-Node targets. CRUDForge retains its own output structure. Phase 0 planEntityLayout only emits native NestJS layout paths, shared TS contracts and native frontend layout paths; planBackend reports reserved/external backend ownership without inventing target files.
+
+## Contract portability
+Versioned paths, methods, request/response schemas, status/error format, paging, sort/filter grammar, decimal/bigint/date serialization, identity/tenant claims, relationship semantics, idempotency, optimistic locking, audit and event contracts. Actual provider defaults may differ. Use tested generated facade/adapter or fail incompatible features; do not expose weaker behavior. Tenant ownership is first-class in IR; each target independently enforces identity, membership, DB isolation, cache/search/jobs and events. Tests exercise equivalent schemas from JDL/GDL and contract, security and integration suites on real databases. No parity claims without evidence.
+
+## Existing backend replacement
+Not an automatic source translation or ordinary regenerate. Proposed backend migration plan command produces a staged replacement under a separate path, capability/contract diff, inventory of custom code, DB schema and migration ownership, tenant/security gap report and cutover/rollback plan. Port business logic explicitly; preserve frontend/API contracts where possible. Backup and test restore, validate data copy/mapping/constraints, compare reads, test tenant isolation, rehearse cutover and rollback; require approval before routing changes or destructive operations. No two ORMs applying migrations to same live schema concurrently. Use provider-native migration tooling after explicit transition. Polyglot microservices are a later architecture option with service-specific capability profiles, identity, data ownership and contracts.
+
+## Implementation order
+Phase 1 target-neutral IR and capability catalog; Phase 2 native NestJS reference and secure API profile; Phase 3 regeneration/migration plan safety; Phase 4 tenant/security profiles; Phase 5 frontend/CRUDForge and pinned GO-DUCK/JHipster adapters with actual end-to-end compatibility; Phase 6 native FastAPI and Laravel plus native Go/Java as justified; later extra frameworks and polyglot orchestration. Earlier enterprise roadmap remains baseline; this adds backend tracks, not a promise of feature parity at launch.
+
+## References
+- GO-DUCK https://goduck.theheavenscode.com/cli.html and https://goduck.theheavenscode.com/grpc.html
+- JHipster https://www.jhipster.tech/jdl/getting-started/ and https://www.jhipster.tech/creating-an-app/
+- FastAPI https://fastapi.tiangolo.com/project-generation/ and https://fastapi.tiangolo.com/features/
+- Laravel https://laravel.com/docs/12.x/artisan and https://laravel.com/docs/12.x/migrations
