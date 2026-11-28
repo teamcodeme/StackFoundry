@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FRONTEND_TARGETS, LAYOUT_VERSION, planEntityLayout } from '../packages/generator-core/dist/index.js';
+import { FRONTEND_TARGETS, LAYOUT_VERSION, planEntityLayout, planFrontendDelegation } from '../packages/generator-core/dist/index.js';
 
 const apiMode = { mode: 'api' };
 const full = frontend => ({ mode: 'fullstack', frontend });
@@ -56,5 +56,31 @@ test('rejects unsafe, nonportable and invalid input segments', () => {
   for (const invalid of ['../x','foo/bar','foo\\bar','..','Invoice','con','lpt1','a--b','a'.repeat(65),'a\n']) {
     assert.throws(() => planEntityLayout(invalid, 'invoice', apiMode));
     assert.throws(() => planEntityLayout('finance', invalid, apiMode));
+  }
+});
+
+test('CRUDForge is an opt-in Angular provider with separate output ownership', () => {
+  const selection = { mode: 'fullstack', frontend: 'angular', frontendGenerator: 'crudforge' };
+  assert.deepEqual(plan(selection), plan(apiMode));
+  assert.deepEqual(planFrontendDelegation(selection), {
+    provider: 'crudforge', packageName: '@crudforge/cli', executable: 'crudforge',
+    outputRoot: 'apps/web', configPath: 'config/crudforge.config.yml',
+    ownership: 'external-provider', requiresVerifiedVersion: true,
+  });
+  assert.equal(planFrontendDelegation(full('angular')), null);
+  assert.equal(planFrontendDelegation({ ...full('angular'), frontendGenerator: 'native' }), null);
+  assert.deepEqual(plan({ ...full('angular'), frontendGenerator: 'native' }), plan(full('angular')));
+});
+test('provider is rejected for incompatible targets or unknown selection', () => {
+  for (const selection of [
+    { mode: 'api', frontendGenerator: 'crudforge' },
+    { mode: 'api', frontendGenerator: 'native' },
+    { ...full('react'), frontendGenerator: 'crudforge' },
+    { ...full('nextjs'), frontendGenerator: 'crudforge' },
+    { ...full('angular'), frontendGenerator: 'unknown' },
+    { mode: 'fullstack', frontendGenerator: 'crudforge' },
+  ]) {
+    assert.throws(() => planFrontendDelegation(selection));
+    assert.throws(() => plan(selection));
   }
 });

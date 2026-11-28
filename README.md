@@ -35,3 +35,6 @@ NexKernel uses a CRUDForge-inspired, feature-based-v1 layout. See [generated sou
 
 ## Frontend targets
 Fullstack projects explicitly select angular, react or nextjs. API-only projects omit frontend. See [frontend targets](docs/architecture/frontend-targets.md). Only layout planning is implemented in Phase 0.
+
+## CRUDForge integration
+Angular supports an optional external CRUDForge CLI provider in the Phase 0 selection contract. See [integration design](docs/architecture/crudforge-integration.md). Actual CLI execution is not implemented.

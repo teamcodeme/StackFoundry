@@ -15,3 +15,6 @@ CRUDForge-inspired feature-based-v1 is the default generated source structure. T
 
 ## Frontend amendment
 ADR 0004 adds selectable Angular, React and Next.js targets and strict generation selection. Phase 0 implements and tests entity path contracts only. Actual frontend generation remains a later milestone.
+
+## CRUDForge amendment
+ADR 0005 adds Angular-only provider selection and a pure delegation contract. No external CLI execution or installation yet; verified package/version and end-to-end integration are prerequisites.

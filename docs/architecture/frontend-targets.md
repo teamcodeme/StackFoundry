@@ -36,3 +36,6 @@ packages/generator-angular, packages/generator-react and packages/generator-next
 
 ## Acceptance
 For each target, build generated apps, test CRUD list/detail/create/edit, routing, validation, permissions, API-only isolation and safe regeneration. Prove JDL/GDL produce equivalent frontend and backend outputs for equivalent schemas. Phase 0 tests only path contracts and selection validation; actual source rendering, route registration, compile and browser E2E are future milestones.
+
+## Angular provider amendment
+Angular may use native or CRUDForge CLI via ADR 0005. See [integration contract](crudforge-integration.md). Delegated mode excludes native Angular paths; CRUDForge reports its own generated files. Fullstack orchestration is planned.

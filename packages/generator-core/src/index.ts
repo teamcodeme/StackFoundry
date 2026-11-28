@@ -1,7 +1,47 @@
 export type GenerationMode = 'api' | 'fullstack';
 export const FRONTEND_TARGETS = ['angular', 'react', 'nextjs'] as const;
 export type FrontendTarget = typeof FRONTEND_TARGETS[number];
-export type GenerationSelection = { readonly mode: 'api'; readonly frontend?: never } | { readonly mode: 'fullstack'; readonly frontend: FrontendTarget };
+export type AngularProvider = 'native' | 'crudforge';
+export type GenerationSelection =
+  | { readonly mode: 'api'; readonly frontend?: never; readonly frontendGenerator?: never }
+  | { readonly mode: 'fullstack'; readonly frontend: 'angular'; readonly frontendGenerator?: AngularProvider }
+  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' };
+
+export interface FrontendDelegation {
+  readonly provider: 'crudforge';
+  readonly packageName: '@crudforge/cli';
+  readonly executable: 'crudforge';
+  readonly outputRoot: 'apps/web';
+  readonly configPath: 'config/crudforge.config.yml';
+  readonly ownership: 'external-provider';
+  readonly requiresVerifiedVersion: true;
+}
+
+/** Selection validation and provider boundary only; never executes or installs a CLI. */
+export function planFrontendDelegation(selection: GenerationSelection): FrontendDelegation | null {
+  const { mode, frontend, frontendGenerator } = selection;
+  if (mode === 'api') {
+    if (frontend !== undefined || frontendGenerator !== undefined) throw new Error('API-only mode does not accept a frontend or provider');
+    return null;
+  }
+  if (mode !== 'fullstack' || !FRONTEND_TARGETS.some(target => target === frontend)) {
+    throw new Error('Fullstack requires angular, react or nextjs');
+  }
+  if (frontendGenerator !== undefined && frontendGenerator !== 'native' && frontendGenerator !== 'crudforge') {
+    throw new Error('Unsupported frontend generator');
+  }
+  if (frontendGenerator !== 'crudforge') return null;
+  if (frontend !== 'angular') throw new Error('CRUDForge is an Angular-only provider');
+  return {
+    provider: 'crudforge',
+    packageName: '@crudforge/cli',
+    executable: 'crudforge',
+    outputRoot: 'apps/web',
+    configPath: 'config/crudforge.config.yml',
+    ownership: 'external-provider',
+    requiresVerifiedVersion: true,
+  };
+}
 export type Ownership = 'generated' | 'custom' | 'shared';
 export interface LayoutEntry {
   readonly path: string;
@@ -20,9 +60,8 @@ function checkSegment(value: string): void {
 
 /** Pure path contract, not a file writer. Domain/module and entity names are normalized upstream. */
 export function planEntityLayout(domain: string, entity: string, selection: GenerationSelection): readonly LayoutEntry[] {
+  const delegation = planFrontendDelegation(selection);
   const { mode, frontend } = selection;
-  if (mode === 'api' && frontend !== undefined) throw new Error('API-only mode does not accept a frontend');
-  if (mode === 'fullstack' && !FRONTEND_TARGETS.some(target => target === frontend)) throw new Error('Fullstack requires angular, react or nextjs');
   checkSegment(domain);
   checkSegment(entity);
   if (mode !== 'api' && mode !== 'fullstack') throw new Error('Invalid generation mode');
@@ -48,7 +87,8 @@ export function planEntityLayout(domain: string, entity: string, selection: Gene
     c(api, entity + '.module.ts'),
     g('packages/contracts/src/' + domain, entity + '.contract.generated.ts'),
   ];
-  if (mode === 'fullstack') {
+  // External provider reports its own actual paths. Never invent native Angular files for it.
+  if (mode === 'fullstack' && delegation === null) {
     paths.push(
       g(web, 'models/' + entity + '.model.generated.ts'),
       g(web, 'services/' + entity + '.api.generated.ts'),
