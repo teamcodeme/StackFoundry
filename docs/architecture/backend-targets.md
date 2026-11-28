@@ -59,3 +59,6 @@ Phase 1 target-neutral IR and capability catalog; Phase 2 native NestJS referenc
 - JHipster https://www.jhipster.tech/jdl/getting-started/ and https://www.jhipster.tech/creating-an-app/
 - FastAPI https://fastapi.tiangolo.com/project-generation/ and https://fastapi.tiangolo.com/features/
 - Laravel https://laravel.com/docs/12.x/artisan and https://laravel.com/docs/12.x/migrations
+
+## Authentication amendment
+See [authentication profiles](authentication.md): native JWT, Keycloak, external OIDC and local sessions are independent selection choices, gated by real provider capability and tests. No silent fallback.

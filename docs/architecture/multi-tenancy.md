@@ -13,7 +13,7 @@ Status: proposed implementation contract, not runtime code. Multi-tenancy is fir
 Opaque tenant IDs, verified identity/membership and private physical placement are separate. Tenant ID is a selector, never proof of authorization. Roles/users may be members of multiple tenants; tenant-specific role and permissions are verified server-side. No raw database/schema names in client responses, logs or metrics. Management plane authorization is separate, privileged ops audited and optionally require step-up/approval.
 
 ## Request flow
-1. Validate OIDC token issuer, audience, expiry/signature, service identity as applicable.
+1. Validate selected authentication profile (native JWT, Keycloak/OIDC access token or secure local session), including token issuer, audience, expiry/signature and service identity as applicable. See authentication.md.
 2. Resolve selected tenant (X-Tenant-ID or approved tenant route) from authoritative membership and tenant status; reject missing/ambiguous/spoofed/unassigned selections. Single-tenant selection rules explicit.
 3. Evaluate policy using authenticated principal, tenant, action, resource and attributes; deny by default. No implicit super-admin bypass on ordinary business APIs.
 4. Create immutable tenant context and explicit transaction-bound persistence session. AsyncLocalStorage may propagate context but cannot alone enforce isolation.

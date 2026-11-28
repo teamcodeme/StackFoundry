@@ -24,3 +24,6 @@ ADR 0006 defines first-class tenant ownership and isolation before backend gener
 
 ## Polyglot backend amendment
 ADR 0007 adds target-neutral backend selection, ownership boundaries and tested path planning. Native NestJS remains the first implementation; GO-DUCK/JHipster adapters and native FastAPI/Laravel/Go/Java are planned. Runtime compatibility and migration are not implemented.
+
+## Authentication amendment
+ADR 0008 adds native JWT alongside Keycloak, OIDC and local sessions, with typed selection and fail-closed release requirements. No runtime token handling implemented.

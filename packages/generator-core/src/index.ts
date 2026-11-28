@@ -1,3 +1,6 @@
+import { planAuthentication } from './auth.js';
+import type { AuthMode } from './auth.js';
+export * from './auth.js';
 import { planBackend } from './backend.js';
 import type { BackendSelection } from './backend.js';
 export * from './backend.js';
@@ -9,7 +12,7 @@ export type AngularProvider = 'native' | 'crudforge';
 export type GenerationSelection = (
   | { readonly mode: 'api'; readonly frontend?: never; readonly frontendGenerator?: never }
   | { readonly mode: 'fullstack'; readonly frontend: 'angular'; readonly frontendGenerator?: AngularProvider }
-  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection };
+  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection; readonly auth?: AuthMode };
 
 export interface FrontendDelegation {
   readonly provider: 'crudforge';
@@ -66,6 +69,7 @@ function checkSegment(value: string): void {
 export function planEntityLayout(domain: string, entity: string, selection: GenerationSelection): readonly LayoutEntry[] {
   const delegation = planFrontendDelegation(selection);
   const backend = planBackend(selection.backend);
+  planAuthentication(selection.auth);
   const { mode, frontend } = selection;
   checkSegment(domain);
   checkSegment(entity);

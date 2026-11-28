@@ -44,3 +44,6 @@ Multi-tenancy is first-class in the target compiler and backend architecture, wi
 
 ## Backend targets
 See [polyglot backend design](docs/architecture/backend-targets.md). Phase 0 validates explicit language/framework/provider profiles and output ownership; NestJS remains the default path-planning reference. No actual backend generator runs yet.
+
+## Authentication
+Native JWT, Keycloak, external OIDC and local sessions are selectable planned profiles. See [authentication architecture](docs/architecture/authentication.md). Phase 0 validates selection only.

@@ -9,3 +9,4 @@
 - Add Angular-only CRUDForge delegation selection and ownership contract, with compatibility gates and tests.
 - Define first-class tenancy architecture, documented GO-DUCK parity backlog and advanced capability roadmap (ADR 0006; documentation only).
 - Add polyglot backend selection and provider ownership contracts with tests and ADR 0007.
+- Add native JWT, Keycloak, OIDC and local session authentication selection contracts and tests.
