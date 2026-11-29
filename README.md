@@ -1,243 +1,225 @@
-# nhipster
+# Stackestra
 
-This application was generated using JHipster 8.10.0, you can find documentation and help at [https://www.jhipster.tech/documentation-archive/v8.10.0](https://www.jhipster.tech/documentation-archive/v8.10.0).
+**One blueprint. Every stack.**
 
-This application was generated using the [NodeJS blueprint](https://github.com/jhipster/generator-jhipster-nodejs) of JHipster 8.10.0, you can find documentation and help at [https://www.jhipster.tech/documentation-archive/v8.10.0](https://www.jhipster.tech/documentation-archive/v8.10.0). For any questions you can refer to the stream lead: [Angelo Manganiello](https://github.com/amanganiello90).
+*Stackestra = Stack + Orchestra.*
 
-## Project Structure
+Stackestra is a model-driven, polyglot application engineering platform under development. Its goal is to turn JDL and GO-DUCK GDL domain specifications into secure, maintainable API-only and full-stack applications through a unified CLI, native generators and pluggable external providers.
 
-Node is required for generation and recommended for development. `package.json` is always generated for a better development experience with prettier, commit hooks, scripts and so on.
+> **Development preview — Phase 0.** The current foundation includes a minimal CLI, compiler primitives, validated technology selections, entity path planning and CI. It does not yet parse domain language contents, generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
 
-In the project root, JHipster generates configuration files for tools like git, prettier, husky, and others that are well known and you can find references in the web.
+## Contents
 
-- `.yo-rc.json` - Yeoman configuration file
-  JHipster configuration is stored in this file at `generator-jhipster` key. You may find `generator-jhipster-*` for specific blueprints configuration.
-- `.yo-resolve` (optional) - Yeoman conflict resolver
-  Allows to use a specific action when conflicts are found skipping prompts for files that matches a pattern. Each line should match `[pattern] [action]` with pattern been a [Minimatch](https://github.com/isaacs/minimatch#minimatch) pattern and action been one of skip (default if ommited) or force. Lines starting with `#` are considered comments and are ignored.
-- `.jhipster/*.json` - JHipster entity configuration files
-- `/docker/` - Docker configurations for the application and services that the application depends on
-- `/client/` - Web application.
-- `/server/` - NodeJS server application.
+- [Product vision](#product-vision)
+- [Technology targets](#technology-targets)
+- [Enterprise capabilities](#enterprise-capabilities)
+- [Architecture](#architecture)
+- [Quick start](#quick-start)
+- [Planned CLI](#planned-cli)
+- [Repository structure](#repository-structure)
+- [Roadmap](#roadmap)
+- [Development and security](#development-and-security)
+- [License and provenance](#license-and-provenance)
 
-## Development
+## Product vision
 
-### JWT authentication and authorization
+Define the business domain once, choose a compatible technology stack, and generate or evolve an application without coupling the domain specification to a single programming language. Stackestra's TypeScript-based orchestration is independent of the generated backend runtime.
 
-Congratulations! You've selected an excellent way to secure your NHipster application. If you're not sure what JSON Web Token (JWT) is, please see [What the Heck is JWT?](https://jwt.io/introduction/)
+Design principles:
 
-Your app uses, to get and use the token, the `server//src/config/application.yml` settings:
+- **One canonical domain model:** separate JDL/GDL parsers, a versioned intermediate representation (IR), source diagnostics and explicit capability validation.
+- **Independent technology choices:** backend language, framework, generation provider, frontend, authentication and tenant isolation.
+- **Plug-and-play providers:** integrate GO-DUCK, JHipster and CRUDForge through verified, version-pinned adapters rather than duplicating their implementations.
+- **Safe evolution:** deterministic generation plans, generated/custom file ownership, reviewed migrations and no silent semantic loss.
+- **Secure by design:** authenticated tenant membership, deny-by-default authorization, explicit federation and provider-specific security tests.
+- **Native conventions:** preserve framework-specific source structures and use shared API contracts to connect the frontend and backend.
 
-```yaml
-  ...
-  security:
-    authentication:
-        jwt:
-            # This token must be encoded using Base64 and be at least 256 bits long (you can type `openssl rand -base64 64` on your command line to generate a 512 bits one)
-            base64-secret: {yourSecret}
-            # Token is valid 24 hours
-            token-validity-in-seconds: 86400
-            token-validity-in-seconds-for-remember-me: 2592000
+## Technology targets
+
+### Backend
+
+The following seven design profiles are recognized by the Phase 0 selection contract. Actual application generation is planned for each.
+
+| Language | Framework | Generation provider |
+|---|---|---|
+| Node.js / TypeScript | NestJS | Stackestra Native (initial reference) |
+| Go | Gin + Kratos | GO-DUCK |
+| Go | Gin | Stackestra Native |
+| Java | Spring Boot | JHipster |
+| Java | Spring Boot | Stackestra Native |
+| Python | FastAPI | Stackestra Native |
+| PHP | Laravel | Stackestra Native |
+
+Additional frameworks can be evaluated after the initial profiles are verified. See [backend targets](docs/architecture/backend-targets.md).
+
+### Frontend
+
+| Target | Generation provider |
+|---|---|
+| Angular | Stackestra Native or CRUDForge CLI |
+| React + Vite | Stackestra Native |
+| Next.js | Stackestra Native |
+| API-only | No frontend |
+
+Initially, a project selects one backend and at most one frontend. The proposed shared API profile enables independent UI selection; real compatibility must be tested. See [frontend targets](docs/architecture/frontend-targets.md) and [CRUDForge integration](docs/architecture/crudforge-integration.md).
+
+### Authentication
+
+| Mode | Identity source |
+|---|---|
+| Native JWT | Application-managed identity and signed JWT access tokens |
+| Keycloak | Centralized OIDC identity provider |
+| External OIDC | Existing compatible identity provider |
+| Local session | Application-managed server-side session |
+
+Native JWT is the default planning selection. No runtime token issuance, verification or session management exists yet. All modes require tested backend capabilities and independent tenant authorization. See [authentication architecture](docs/architecture/authentication.md).
+
+### Multi-tenancy
+
+Planned profiles: single-tenant, shared PostgreSQL database with row-level security, schema-per-tenant, database-per-tenant and hybrid placement. Controlled federation is a separate explicit opt-in. Tenant identity is not proof of membership. See [multi-tenancy architecture](docs/architecture/multi-tenancy.md).
+
+## Enterprise capabilities
+
+The roadmap includes documented GO-DUCK V3 parity requirements and additional Stackestra capabilities. These are targets, not claims of implemented support.
+
+| Area | Planned capabilities |
+|---|---|
+| APIs and contracts | REST CRUD, OpenAPI, typed SDKs, bulk operations, pagination, filtering, aggregation, GraphQL, gRPC/Protobuf |
+| Persistence | PostgreSQL, TypeORM reference adapter, MongoDB, hybrid persistence, migrations, Redis/Valkey, search |
+| Security | Native JWT, OIDC/Keycloak, tenant isolation, endpoint/row/field policies, RBAC/ABAC/ReBAC, audit, policy simulation |
+| Business engines | Configurable workflows and approvals, tenant lifecycle, SaaS plans/entitlements, feature flags, reports and dashboards |
+| Distributed systems | NATS/MQTT, outbox/inbox, sagas, CQRS, SSE/WebSockets, federation, versioned event contracts |
+| Infrastructure | Gateway, service discovery, WSO2, Docker, Kubernetes/Helm, storage, observability, serverless |
+| Developer experience | Safe regeneration, migration plans, schema conversion, automated contract/security tests, plugin SDK, Studio |
+
+Read the [GO-DUCK parity and advanced roadmap](docs/architecture/go-duck-parity-roadmap.md) for the full backlog, implementation phases and release criteria.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    JDL[JDL] --> IR[Versioned canonical IR]
+    GDL[GDL] --> IR
+    CFG[Project configuration] --> V[Semantic and capability validation]
+    IR --> V
+    V --> B[Backend adapter]
+    V --> C[Shared API contracts]
+    V --> F[Frontend adapter]
+    B --> S[Staged outputs]
+    C --> S
+    F --> S
+    V --> I[Infrastructure adapter]
+    I --> S
+    S --> T[Build, contract and security checks]
+    T --> W[Reviewed file and migration plan]
 ```
 
-You can use the default secret created from the app, or change it.
-So to get a token, you have to pass a POST request on the _api/authenticate_ url with **UserLoginDTO** as body.
-For this you can use **swagger ui** on **/api/v2/api-docs** path, or the client login page (if you have generated it).
+The diagram represents the target architecture. The current implementation only covers initial compiler types and pure selection/path planning.
 
-### Using NestJS CLI
+## Quick start
 
-You can also use [NestJS CLI][] to generate some custom server code.
-
-For example, the following command:
-
-    nest generate module my-module
-
-will generate the file:
-
-    create server//src/my-component/my-component.module.ts
-
-### Building and running
-
-#### Running
+Use Node.js 22.14+ (22.x) or Node.js 24.x, npm and Git. Work from the Phase 0 feature branch until the baseline is approved for integration.
 
 ```bash
-npm run start:app
+git clone --branch feature/nexkernel-phase-0 https://github.com/MS-Official/nhipster.git Stackestra
+cd Stackestra
+npm ci --ignore-scripts
+npm run check
+node packages/cli/bin/stackestra.mjs --help
+node packages/cli/bin/stackestra.mjs --version
 ```
 
-#### Building
+No database, Docker or Kubernetes installation is required for the Phase 0 checks. Run the checks inside a Git checkout so legacy integrity can be verified.
+
+### Available now
+
+- CLI help and version.
+- JDL/GDL filename dialect detection.
+- Validated backend/frontend/provider/authentication selection.
+- Pure, CRUDForge-inspired entity layout planning.
+- Strict TypeScript build, regression tests, workspace privacy and legacy tree guards, dependency audit in CI and offline CLI package smoke test.
+
+## Planned CLI
+
+The following commands describe future interfaces. They are **not executable in Phase 0**.
 
 ```bash
-npm run build:app
+stackestra validate ./domain.jdl
+stackestra inspect ./domain.gdl
+stackestra convert ./domain.jdl --to gdl
+
+stackestra create example \
+  --preset fullstack \
+  --backend golang \
+  --backend-framework gin-kratos \
+  --backend-generator go-duck \
+  --frontend angular \
+  --frontend-generator crudforge \
+  --schema ./domain.gdl \
+  --auth keycloak \
+  --tenancy database
 ```
 
-The build folder with all compiled sources will be **server//dist**.
+The proposed package is `@teamcodeme/stackestra`. Scope ownership, package availability, licensing and release approval remain prerequisites; do not attempt public npm installation or publishing yet.
 
-> For more explanation about full stack server/client build refer to [server//README.md](server//README.md)
-> Before you can build this project, you must install and configure the following dependencies on your machine:
+## Repository structure
 
-1. [Node.js](https://nodejs.org/): Node is used to run a development web server and build the project.
-   Depending on your system, you can install Node either from source or as a pre-packaged bundle.
-
-After installing Node, you should be able to run the following command to install development tools.
-You will only need to run this command when dependencies change in [package.json](package.json).
-
-```
-npm install
-```
-
-We use npm scripts and [Angular CLI][] with [Webpack][] as our build system.
-
-Run the following commands in two separate terminals to create a blissful development experience where your browser
-auto-refreshes when files change on your hard drive.
-
-```
-./mvnw
-npm start
-```
-
-Npm is also used to manage CSS and JavaScript dependencies used in this application. You can upgrade dependencies by
-specifying a newer version in [package.json](package.json). You can also run `npm update` and `npm install` to manage dependencies.
-Add the `help` flag on any command to see how you can use it. For example, `npm help update`.
-
-The `npm run` command will list all the scripts available to run for this project.
-
-### PWA Support
-
-JHipster ships with PWA (Progressive Web App) support, and it's turned off by default. One of the main components of a PWA is a service worker.
-
-The service worker initialization code is disabled by default. To enable it, uncomment the following code in `client/src/app/app.config.ts`:
-
-```typescript
-ServiceWorkerModule.register('ngsw-worker.js', { enabled: false }),
+```text
+Stackestra/
+├── apps/                     # Reserved Studio and documentation apps
+├── packages/
+│   ├── cli/                  # Implemented foundation CLI
+│   ├── compiler/             # Initial compiler contracts
+│   ├── generator-core/       # Selection and layout planning
+│   ├── parser-jdl/           # Reserved
+│   ├── parser-gdl/           # Reserved
+│   ├── generator-*/          # Reserved language/UI/infra renderers
+│   ├── integration-*/        # Reserved external adapters
+│   ├── runtime*/             # Reserved enterprise runtime modules
+│   ├── adapter-typeorm/      # Reserved persistence adapter
+│   ├── plugin-sdk/           # Reserved extension interface
+│   └── templates/            # Reserved templates
+├── docs/                     # Architecture, ADRs and licensing
+├── examples/                 # Illustrative examples
+├── fixtures/                 # Reserved compiler and golden fixtures
+├── tests/                    # Foundation and regression tests
+├── scripts/                  # Build and integrity checks
+├── legacy/nhipster/          # Exact original application tree
+└── .github/workflows/         # CI
 ```
 
-### Managing dependencies
+Generated projects will use a separate, consistent root containing `apps/api`, optional `apps/web`, `packages/contracts`, `config`, domain files, infrastructure and a generation manifest. External providers retain their native structures. See [generated source layout](docs/architecture/generated-source-layout.md).
 
-For example, to add [Leaflet][] library as a runtime dependency of your application, you would run following command:
+## Roadmap
 
-```
-npm install --save --save-exact leaflet
-```
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Monorepo, CLI, selection and layout contracts, CI, legacy preservation | Implemented foundation; integration gates pending |
+| 1 | JDL/GDL specifications, grammar, canonical IR, semantic/capability validation and compiler CLI | Next |
+| 2 | Secure NestJS/PostgreSQL reference backend, REST, authentication, initial tenant isolation | Planned |
+| 3 | Safe regeneration, migrations, ownership and contract compatibility | Planned |
+| 4 | Advanced tenancy, authorization, audit and management | Planned |
+| 5 | Angular/CRUDForge, React, Next.js, GO-DUCK/JHipster adapters and business packs | Planned |
+| 6 | Additional native backends, distributed systems and hybrid persistence | Planned |
+| 7 | Gateway, Kubernetes, storage, operations and deployment | Planned |
+| 8 | Studio, plugins, offline clients and polyglot service evolution | Planned |
 
-To benefit from TypeScript type definitions from [DefinitelyTyped][] repository in development, you would run following command:
+See [Phase 1 implementation plan](docs/architecture/phase-1-implementation.md), [Phase 0 audit](docs/architecture/phase-0-audit.md) and [architecture decisions](docs/adr/).
 
-```
-npm install --save-dev --save-exact @types/leaflet
-```
+## Development and security
 
-Then you would import the JS and CSS files specified in library's installation instructions so that [Webpack][] knows about them:
-Edit [client/src/app/app.config.ts](client/src/app/app.config.ts) file:
+Feature and fix branches target `development`; `main` is release-only and requires owner approval. Branch rulesets must be configured and verified before integration. No public npm publication is authorized.
 
-```
-import 'leaflet/dist/leaflet.js';
-```
+The original NHipster application is preserved as an archival baseline, outside the new npm workspace. Do not deploy it using committed default credentials or signing keys. Review and rotate any reused credentials. Do not include secrets in issues, configuration examples or logs.
 
-Edit [client/src/content/scss/vendor.scss](client/src/content/scss/vendor.scss) file:
+See [contributing](CONTRIBUTING.md), [security policy](SECURITY.md) and [changelog](CHANGELOG.md).
 
-```
-@import 'leaflet/dist/leaflet.css';
-```
+## License and provenance
 
-Note: There are still a few other things remaining to do for Leaflet that we won't detail here.
+Preferred future license: Apache-2.0, subject to upstream provenance and redistribution review. All active packages remain private and UNLICENSED; the legacy application's original license metadata is unchanged. No new license grant is made by this README. External tools are independent projects; integration references do not establish affiliation, endorsement or redistribution rights.
 
-For further instructions on how to develop with JHipster, have a look at [Using JHipster in development][].
+See [license and provenance gate](docs/legal/license-audit.md).
 
-### Using Angular CLI
+---
 
-You can also use [Angular CLI][] to generate some custom client code.
-
-For example, the following command:
-
-```
-ng generate component my-component
-```
-
-will generate few files:
-
-```
-create client/src/app/my-component/my-component.component.html
-create client/src/app/my-component/my-component.component.ts
-update client/src/app/app.config.ts
-```
-
-## Building for production
-
-## Testing
-
-### Client tests
-
-Unit tests are run by [Jest][]. They're located near components and can be run with:
-
-```
-npm test
-```
-
-UI end-to-end tests are powered by [Cypress][]. They're located in [client/test/cypress](client/test/cypress)
-and can be run by starting Spring Boot in one terminal (`./mvnw spring-boot:run`) and running the tests (`npm run e2e`) in a second one.
-
-#### Lighthouse audits
-
-You can execute automated [Lighthouse audits](https://developers.google.com/web/tools/lighthouse/) with [cypress-audit](https://github.com/mfrachet/cypress-audit) by running `npm run e2e:cypress:audits`.
-You should only run the audits when your application is packaged with the production profile.
-The lighthouse report is created in `target/cypress/lhreport.html`
-
-### E2E Webapp Code Coverage
-
-When using Cypress, you can generate code coverage report by running your dev server with instrumented code:
-
-Build your Angular application with instrumented code:
-
-    npm run webapp:instrumenter
-
-Start your backend without compiling frontend:
-
-    npm run backend:start
-
-Start your Cypress end to end testing:
-
-    npm run e2e:cypress:coverage
-
-The coverage report is generated under `./coverage/lcov-report/`
-
-## Others
-
-### Code quality using Sonar
-
-Sonar is used to analyse code quality. You can start a local Sonar server (accessible on http://localhost:9001) with:
-
-```
-docker compose -f src/main/docker/sonar.yml up -d
-```
-
-Note: we have turned off forced authentication redirect for UI in [src/main/docker/sonar.yml](src/main/docker/sonar.yml) for out of the box experience while trying out SonarQube, for real use cases turn it back on.
-
-You can run a Sonar analysis with using the [sonar-scanner](https://docs.sonarqube.org/display/SCAN/Analyzing+with+SonarQube+Scanner).
-Then, run a Sonar analysis in the server/ folder:
-
-```sh
-npm run sonar:scanner
-```
-
-For more information, refer to the [Code quality page][].
-
-[JHipster Homepage and latest documentation]: https://www.jhipster.tech
-[JHipster 8.10.0 archive]: https://www.jhipster.tech/documentation-archive/v8.10.0
-[Using JHipster in development]: https://www.jhipster.tech/documentation-archive/v8.10.0/development/
-[Using Docker and Docker-Compose]: https://www.jhipster.tech/documentation-archive/v8.10.0/docker-compose
-[Using JHipster in production]: https://www.jhipster.tech/documentation-archive/v8.10.0/production/
-[Running tests page]: https://www.jhipster.tech/documentation-archive/v8.10.0/running-tests/
-[Code quality page]: https://www.jhipster.tech/documentation-archive/v8.10.0/code-quality/
-[Setting up Continuous Integration]: https://www.jhipster.tech/documentation-archive/v8.10.0/setting-up-ci/
-[Node.js]: https://nodejs.org/
-[NPM]: https://www.npmjs.com/
-[Node.js]: https://nodejs.org/
-[Webpack]: https://webpack.github.io/
-[Jest]: https://facebook.github.io/jest/
-[NestJS]: https://nestjs.com/
-[NestJS CLI]: https://docs.nestjs.com/cli/usages
-[Webpack]: https://webpack.github.io/
-[BrowserSync]: https://www.browsersync.io/
-[Jest]: https://jestjs.io
-[Cypress]: https://www.cypress.io/
-[Leaflet]: https://leafletjs.com/
-[DefinitelyTyped]: https://definitelytyped.org/
-[Angular CLI]: https://cli.angular.io/
+**Stackestra — One blueprint. Every stack.**
