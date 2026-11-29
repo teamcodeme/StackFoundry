@@ -1,0 +1,67 @@
+{
+  "name": "nhipster",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Description for nhipster",
+  "license": "UNLICENSED",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "app:up": "docker compose -f docker/app.yml up --wait",
+    "build": "npm run build -w server && npm run build -w client",
+    "build:app": "npm run build -w server",
+    "ci:e2e:dev": "concurrently -k -s first -n application,e2e -c red,blue npm:app:start npm:e2e:headless",
+    "ci:e2e:prepare": "npm run ci:e2e:prepare:docker",
+    "ci:e2e:prepare:docker": "npm run services:up --if-present && docker ps -a",
+    "ci:e2e:run": "concurrently -k -s first -n application,e2e -c red,blue npm:ci:e2e:server:start npm:e2e:headless",
+    "ci:e2e:teardown": "npm run ci:e2e:teardown:docker --if-present",
+    "ci:e2e:teardown:docker": "docker compose -f docker/services.yml down -v && docker ps -a",
+    "ci:frontend:test": "npm run -w client/ ci:frontend:test",
+    "docker:db:down": "docker compose -f docker/postgresql.yml down -v",
+    "docker:db:up": "docker compose -f docker/postgresql.yml up --wait",
+    "e2e:dev": "concurrently -k -s first -n application,e2e -c red,blue npm:app:start npm:e2e",
+    "e2e:devserver": "concurrently -k -s first -n backend,frontend,e2e -c red,yellow,blue npm:backend:start npm:start \"wait-on -t 180000 http-get://127.0.0.1:9000 && npm run e2e:headless -- -c baseUrl=http://localhost:9000\"",
+    "e2e:headless": "npm run -w client/ e2e:headless",
+    "lint:fix": "echo \"INFO: no client found\"",
+    "prepare": "husky",
+    "prettier:check": "prettier --check \"{,src/**/,webpack/,.blueprint/**/}*.{md,json,yml,js,cjs,mjs,ts,cts,mts,html,css,scss}\"",
+    "prettier:format": "prettier --write \"{,src/**/,webpack/,.blueprint/**/}*.{md,json,yml,js,cjs,mjs,ts,cts,mts,html,css,scss}\"",
+    "services:up": "docker compose -f docker/services.yml up --wait",
+    "start": "concurrently -k -s first -n application,client -c red,green npm:start:server npm:start:client",
+    "start:client": "npm run start -w client",
+    "start:server": "npm run start -w server",
+    "test": "echo \"INFO: no client test found\"",
+    "test:client": "npm test -w client",
+    "test:server": "npm test -w server",
+    "test:server:e2e": "npm run test:e2e -w server",
+    "webapp:build": "npm run -w client/ webapp:build"
+  },
+  "config": {
+    "default_environment": "prod"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.23.0",
+    "browser-sync-client": "3.0.4",
+    "eslint": "9.14.0",
+    "eslint-config-prettier": "10.1.1",
+    "generator-jhipster": "8.10.0",
+    "generator-jhipster-nodejs": "3.2.0",
+    "globals": "16.0.0",
+    "husky": "9.1.7",
+    "lint-staged": "15.5.0",
+    "prettier": "3.5.3",
+    "prettier-plugin-packagejson": "2.5.10",
+    "typescript-eslint": "8.29.0"
+  },
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "cacheDirectories": [
+    "node_modules"
+  ],
+  "overrides": {
+    "browser-sync": "3.0.3"
+  }
+}
