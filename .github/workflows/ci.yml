@@ -1,4 +1,4 @@
-name: NexKernel CI
+name: Stackestra CI
 on:
   pull_request:
     branches: [development, main]
@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: nexkernel-ci-${{ github.workflow }}-${{ github.ref }}
+  group: stackestra-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   foundation:

@@ -1,0 +1,5 @@
+# ADR 0009 — Stackestra product identity
+
+Status: accepted by the product owner, 2026-11-29.
+
+Stackestra (Stack + Orchestra) replaces the NexKernel working name. Tagline: One blueprint. Every stack. The name reflects orchestration of multiple backend, frontend and generation providers through a common domain model. Active workspace identity: stackestra-workspace; CLI: stackestra; proposed private package names: @teamcodeme/stackestra, @teamcodeme/stackestra-compiler, @teamcodeme/stackestra-generator-core. Proposed project config and state names: stackestra.config.yaml and .stackestra. No architectural or runtime capability changes. Existing NK diagnostic identifiers are retained to avoid gratuitous contract changes. The existing feature branch, original repository URL, historical audit/proposal and exact legacy application tree are preserved. Repository rename requires owner administration access; scope, trademark and registry availability remain unverified. No merge or publication authorized by this branding decision.

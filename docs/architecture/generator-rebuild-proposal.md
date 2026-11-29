@@ -149,3 +149,6 @@ Benchmark against equivalent GO-DUCK workloads with same infrastructure, dataset
 - JDL: https://www.jhipster.tech/jdl/intro/
 - npm trusted publishing: https://docs.npmjs.com/trusted-publishers/
 - npm scoped packages: https://docs.npmjs.com/creating-and-publishing-scoped-public-packages/
+
+
+Historical note: the product subsequently adopted the name Stackestra; refer to the current README and ADRs for the active direction.

@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Establish NexKernel branding, private npm workspaces, strict TypeScript, compiler primitives and minimal CLI.
+- Establish Stackestra branding, private npm workspaces, strict TypeScript, compiler primitives and minimal CLI.
 - Preserve original NHipster tree in legacy/nhipster.
 - Add CI and package smoke testing; no publishing.
 - Adopt CRUDForge-inspired feature-based-v1 generated source layout and tested pure entity path planner.
@@ -11,3 +11,4 @@
 - Add polyglot backend selection and provider ownership contracts with tests and ADR 0007.
 - Add native JWT, Keycloak, OIDC and local session authentication selection contracts and tests.
 - Harden selection inputs and registries, package/legacy guard, CI pins, dependency audit and clean build; record audit and Phase 1 gates.
+- Adopt Stackestra branding (Stack + Orchestra), CLI and proposed npm identities; preserve archived legacy source and existing PR branch.

@@ -26,7 +26,7 @@ security:
   signingKeyRef: "secret://identity/signing-key"
   defaultPolicy: deny
 ```
-Proposed CLI: nexkernel create example --preset api --backend nodejs --backend-framework nestjs --backend-generator native --schema ./example.gdl --auth jwt
+Proposed CLI: stackestra create example --preset api --backend nodejs --backend-framework nestjs --backend-generator native --schema ./example.gdl --auth jwt
 Other modes: --auth keycloak | oidc | local. Config values are illustrative; no real secrets.
 
 ## Provider targets

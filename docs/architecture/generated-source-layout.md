@@ -1,4 +1,4 @@
-# NexKernel generated source layout — feature-based-v1
+# Stackestra generated source layout — feature-based-v1
 
 Status: accepted layout direction; pure entity path planner implemented in Phase 0. No files are generated yet. This supersedes the output tree in the historical generator-rebuild proposal. The generator repository monorepo is unchanged.
 
@@ -8,7 +8,7 @@ CRUDForge's existing Fuse generator groups model, service, form, form-page, deta
 ## Project root
 ```text
 my-app/
-  config/nexkernel.config.yaml
+  config/stackestra.config.yaml
   jdl/
   gdl/
   apps/api/
@@ -17,7 +17,7 @@ my-app/
   infrastructure/
   docs/
   tests/
-  .nexkernel/
+  .stackestra/
   .github/workflows/
   .env.example
   package.json

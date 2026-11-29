@@ -1,5 +1,5 @@
 {
-  "name": "@teamcodeme/nexkernel",
+  "name": "@teamcodeme/stackestra",
   "version": "0.0.0",
   "private": true,
   "license": "UNLICENSED",
@@ -11,9 +11,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
-  "description": "NexKernel model-driven engineering CLI (foundation only)",
+  "description": "Stackestra model-driven engineering CLI (foundation only)",
   "bin": {
-    "nexkernel": "./bin/nexkernel.mjs"
+    "stackestra": "./bin/stackestra.mjs"
   },
   "files": [
     "bin",

@@ -1,8 +1,10 @@
-# NexKernel
+# Stackestra
 
-**Define. Generate. Integrate. Deploy. Evolve.**
+**One blueprint. Every stack.**
 
-NexKernel is a model-driven, polyglot application engineering platform under development. Its goal is to turn JDL and GO-DUCK GDL domain specifications into secure, maintainable API-only and full-stack applications through a unified CLI, native generators and pluggable external providers.
+*Stackestra = Stack + Orchestra.*
+
+Stackestra is a model-driven, polyglot application engineering platform under development. Its goal is to turn JDL and GO-DUCK GDL domain specifications into secure, maintainable API-only and full-stack applications through a unified CLI, native generators and pluggable external providers.
 
 > **Development preview — Phase 0.** The current foundation includes a minimal CLI, compiler primitives, validated technology selections, entity path planning and CI. It does not yet parse domain language contents, generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
 
@@ -21,7 +23,7 @@ NexKernel is a model-driven, polyglot application engineering platform under dev
 
 ## Product vision
 
-Define the business domain once, choose a compatible technology stack, and generate or evolve an application without coupling the domain specification to a single programming language. NexKernel's TypeScript-based orchestration is independent of the generated backend runtime.
+Define the business domain once, choose a compatible technology stack, and generate or evolve an application without coupling the domain specification to a single programming language. Stackestra's TypeScript-based orchestration is independent of the generated backend runtime.
 
 Design principles:
 
@@ -40,13 +42,13 @@ The following seven design profiles are recognized by the Phase 0 selection cont
 
 | Language | Framework | Generation provider |
 |---|---|---|
-| Node.js / TypeScript | NestJS | NexKernel Native (initial reference) |
+| Node.js / TypeScript | NestJS | Stackestra Native (initial reference) |
 | Go | Gin + Kratos | GO-DUCK |
-| Go | Gin | NexKernel Native |
+| Go | Gin | Stackestra Native |
 | Java | Spring Boot | JHipster |
-| Java | Spring Boot | NexKernel Native |
-| Python | FastAPI | NexKernel Native |
-| PHP | Laravel | NexKernel Native |
+| Java | Spring Boot | Stackestra Native |
+| Python | FastAPI | Stackestra Native |
+| PHP | Laravel | Stackestra Native |
 
 Additional frameworks can be evaluated after the initial profiles are verified. See [backend targets](docs/architecture/backend-targets.md).
 
@@ -54,9 +56,9 @@ Additional frameworks can be evaluated after the initial profiles are verified. 
 
 | Target | Generation provider |
 |---|---|
-| Angular | NexKernel Native or CRUDForge CLI |
-| React + Vite | NexKernel Native |
-| Next.js | NexKernel Native |
+| Angular | Stackestra Native or CRUDForge CLI |
+| React + Vite | Stackestra Native |
+| Next.js | Stackestra Native |
 | API-only | No frontend |
 
 Initially, a project selects one backend and at most one frontend. The proposed shared API profile enables independent UI selection; real compatibility must be tested. See [frontend targets](docs/architecture/frontend-targets.md) and [CRUDForge integration](docs/architecture/crudforge-integration.md).
@@ -78,7 +80,7 @@ Planned profiles: single-tenant, shared PostgreSQL database with row-level secur
 
 ## Enterprise capabilities
 
-The roadmap includes documented GO-DUCK V3 parity requirements and additional NexKernel capabilities. These are targets, not claims of implemented support.
+The roadmap includes documented GO-DUCK V3 parity requirements and additional Stackestra capabilities. These are targets, not claims of implemented support.
 
 | Area | Planned capabilities |
 |---|---|
@@ -119,12 +121,12 @@ The diagram represents the target architecture. The current implementation only 
 Use Node.js 22.14+ (22.x) or Node.js 24.x, npm and Git. Work from the Phase 0 feature branch until the baseline is approved for integration.
 
 ```bash
-git clone --branch feature/nexkernel-phase-0 https://github.com/MS-Official/nhipster.git NexKernel
-cd NexKernel
+git clone --branch feature/nexkernel-phase-0 https://github.com/MS-Official/nhipster.git Stackestra
+cd Stackestra
 npm ci --ignore-scripts
 npm run check
-node packages/cli/bin/nexkernel.mjs --help
-node packages/cli/bin/nexkernel.mjs --version
+node packages/cli/bin/stackestra.mjs --help
+node packages/cli/bin/stackestra.mjs --version
 ```
 
 No database, Docker or Kubernetes installation is required for the Phase 0 checks. Run the checks inside a Git checkout so legacy integrity can be verified.
@@ -142,11 +144,11 @@ No database, Docker or Kubernetes installation is required for the Phase 0 check
 The following commands describe future interfaces. They are **not executable in Phase 0**.
 
 ```bash
-nexkernel validate ./domain.jdl
-nexkernel inspect ./domain.gdl
-nexkernel convert ./domain.jdl --to gdl
+stackestra validate ./domain.jdl
+stackestra inspect ./domain.gdl
+stackestra convert ./domain.jdl --to gdl
 
-nexkernel create example \
+stackestra create example \
   --preset fullstack \
   --backend golang \
   --backend-framework gin-kratos \
@@ -158,12 +160,12 @@ nexkernel create example \
   --tenancy database
 ```
 
-The proposed package is `@teamcodeme/nexkernel`. Scope ownership, package availability, licensing and release approval remain prerequisites; do not attempt public npm installation or publishing yet.
+The proposed package is `@teamcodeme/stackestra`. Scope ownership, package availability, licensing and release approval remain prerequisites; do not attempt public npm installation or publishing yet.
 
 ## Repository structure
 
 ```text
-NexKernel/
+Stackestra/
 ├── apps/                     # Reserved Studio and documentation apps
 ├── packages/
 │   ├── cli/                  # Implemented foundation CLI
@@ -220,4 +222,4 @@ See [license and provenance gate](docs/legal/license-audit.md).
 
 ---
 
-**NexKernel — one domain model, many technology stacks.**
+**Stackestra — One blueprint. Every stack.**

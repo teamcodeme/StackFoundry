@@ -4,9 +4,9 @@ export interface CommandResult {
 }
 
 export const HELP = [
-  'NexKernel — Define. Generate. Evolve.',
+  'Stackestra — One blueprint. Every stack.',
   '',
-  'Usage: nexkernel [--help | --version]',
+  'Usage: stackestra [--help | --version]',
   '',
   'Phase 0 foundation: JDL/GDL parsing and application generation are not implemented.',
 ].join('\n');
@@ -18,5 +18,5 @@ export function run(args: readonly string[], version: string): CommandResult {
   if (args.length === 1 && ['--version', '-v'].includes(args[0]!)) {
     return { output: version, exitCode: 0 };
   }
-  return { output: 'Unsupported command in Phase 0. Run nexkernel --help.', exitCode: 2 };
+  return { output: 'Unsupported command in Phase 0. Run stackestra --help.', exitCode: 2 };
 }
