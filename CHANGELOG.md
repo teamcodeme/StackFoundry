@@ -12,3 +12,5 @@
 - Add native JWT, Keycloak, OIDC and local session authentication selection contracts and tests.
 - Harden selection inputs and registries, package/legacy guard, CI pins, dependency audit and clean build; record audit and Phase 1 gates.
 - Adopt Stackestra branding (Stack + Orchestra), CLI and proposed npm identities; preserve archived legacy source and existing PR branch.
+
+- Introduce version-first working branches and CI coverage; retain permanent integration branches and release approval gates.
