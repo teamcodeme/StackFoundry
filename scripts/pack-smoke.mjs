@@ -22,6 +22,9 @@ try {
   const installed = join(dir, 'node_modules/@teamcodeme/stackestra/bin/stackestra.mjs');
   assert.match(exec(process.execPath, [installed, '--help'], dir), /Stackestra/);
   assert.equal(exec(process.execPath, [installed, '--version'], dir).trim(), packed.version);
+  // The CLI bundles the compiler: validating a schema must work from the installed tarball alone (offline).
+  writeFileSync(join(dir, 'smoke.jdl'), 'entity Smoke { name String required }\n');
+  assert.match(exec(process.execPath, [installed, 'validate', 'smoke.jdl'], dir), /^OK: 1 entity/);
   if (process.platform !== 'win32') {
     const bin = join(dir, 'node_modules/.bin/stackestra');
     assert.equal(exec(bin, ['--version'], dir).trim(), packed.version);

@@ -15,3 +15,9 @@ export type {
   SchemaIR, Entity, EntityFeatures, Field, FieldType, ScalarKind, EnumDef, Relationship, RelationshipKind, Constraints, DefaultValue, CrudAction,
   IRValidation,
 } from './ir.js';
+export { parseConfig, ProjectConfigSchema, CONFIG_FILE_NAMES } from './config.js';
+export type { ProjectConfig, ConfigResult } from './config.js';
+export { PROVIDERS, checkCapabilities, requiredCapabilities, ruleFor } from './capabilities.js';
+export type { CapabilityStatus, CapabilityRule, CapabilityFinding, CapabilityReport, ProviderEntry, ProviderVersion, Requirement } from './capabilities.js';
+export { emitSchema } from './emit.js';
+export type { EmitOptions, EmitResult } from './emit.js';

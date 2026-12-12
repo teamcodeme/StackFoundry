@@ -1,5 +1,17 @@
 # Stackestra roadmap (P0–P6)
 
+**One blueprint. Every stack.**
+
+Stackestra is a universal, model-driven application engineering and orchestration platform designed to transform
+JDL and GDL domain specifications into scalable, secure and maintainable applications across multiple programming
+languages, frameworks and infrastructure environments. By unifying native generators and external tools such as
+GO-DUCK, JHipster and CRUDForge, Stackestra aims to simplify full-stack application development, multi-tenancy,
+security, infrastructure provisioning and continuous software evolution.
+
+Each phase below delivers one part of that vision: P1 the shared blueprint (one compiler for JDL and GDL), P2–P4
+the first complete stack with its security and multi-tenancy, P5 every other stack and the infrastructure around
+it, P3 and P6 the continuous evolution and the tooling around the blueprint.
+
 Status: accepted planning baseline, 2026-12-12. This is the single phase numbering for Stackestra. It folds the
 earlier nine-stage dependency order (0–8, still used in the [GO-DUCK parity backlog](architecture/go-duck-parity-roadmap.md))
 into seven phases; the mapping is in the last section. Phases describe the order of work, not dates. Nothing here
@@ -14,7 +26,7 @@ All baseline phases target the **v1.0** release family (branches `v1.0/<kind>/<t
 | Phase | Theme | Main outcome | Status |
 |---|---|---|---|
 | P0 | Foundation | Private monorepo, CLI shell, selection contracts, CI, legacy preserved | Done (merged to `development`; release PR to `main` awaiting owner review) |
-| P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | In progress |
+| P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | Implemented; PRs in review |
 | P2 | NestJS backend | Secure reference backend generated from the IR | Planned |
 | P3 | Smart regeneration | Plan/apply, generated vs custom ownership, 3-way merge, reviewed migrations | Planned |
 | P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | Planned |

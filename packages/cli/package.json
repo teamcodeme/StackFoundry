@@ -8,10 +8,10 @@
     "node": "^22.14.0 || ^24.0.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
-  "description": "Stackestra model-driven engineering CLI (foundation only)",
+  "description": "Stackestra CLI: validate, inspect and convert JDL/GDL schemas (Phase 1)",
   "bin": {
     "stackestra": "./bin/stackestra.mjs"
   },
@@ -22,7 +22,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MS-Official/nhipster.git",
+    "url": "git+https://github.com/teamcodeme/Stackestra.git",
     "directory": "packages/cli"
+  },
+  "devDependencies": {
+    "@teamcodeme/stackestra-compiler": "0.0.0",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2"
   }
 }

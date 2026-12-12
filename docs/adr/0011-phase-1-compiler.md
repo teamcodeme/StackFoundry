@@ -34,3 +34,15 @@ generation bugs. Phase 0 reserved `parser-jdl` and `parser-gdl` package folders 
   test is unchanged; wiring `validate`/`inspect` must keep that test passing (bundle or publish order).
 - Some go-duck sample schemas fail to compile (e.g. `open X(read, list)`, the `->` relationship form). That is
   intended: the diagnostics name the construct go-duck ignores.
+
+## Addendum: config, capabilities and CLI
+9. **Config lives in the compiler package** (`src/config.ts`), parsed with `yaml` (2.x, ISC; YAML 1.2 also covers
+   JSON) and validated with Zod. Unknown keys, duplicate keys and YAML aliases are errors. Selection enums are taken
+   from `generator-core`, so the config and the Phase 0 selection contracts cannot drift.
+10. **Capability registry** (`src/capabilities.ts`) is data: provider → versions → rules keyed by capability id with
+    wildcards. Native rules are `planned` with their roadmap phase; external providers record documented limits as
+    `unsupported`. `supported` is reserved for capabilities with a tested generator, so `generationReady` is false
+    throughout Phase 1.
+11. **CLI bundling.** The CLI is bundled with esbuild (dev dependency) into one ESM file, so the published package keeps
+    zero runtime dependencies and the offline tarball smoke test can run `validate`. Licence comments of bundled
+    code are kept. The build order is explicit: generator-core, compiler, cli.
