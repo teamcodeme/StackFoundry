@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -25,10 +25,18 @@ try {
   // The CLI bundles the compiler: validating a schema must work from the installed tarball alone (offline).
   writeFileSync(join(dir, 'smoke.jdl'), 'entity Smoke { name String required }\n');
   assert.match(exec(process.execPath, [installed, 'validate', 'smoke.jdl'], dir), /^OK: 1 entity/);
+  // The NestJS generator and its templates are bundled too: generate a project offline.
+  mkdirSync(join(dir, 'app/config'), { recursive: true });
+  writeFileSync(join(dir, 'app/config/stackfoundry.config.yaml'), 'configVersion: 1\nproject: { name: smoke }\nschema: [../smoke.jdl]\n');
+  copyFileSync(join(dir, 'smoke.jdl'), join(dir, 'app/smoke.jdl'));
+  assert.match(exec(process.execPath, [installed, 'generate', '--config', 'app/config/stackfoundry.config.yaml'], dir), /created/);
+  for (const f of ['apps/api/src/main.ts', 'security/SECURITY.md', 'disaster-recovery/dr-plan.md', '.stackfoundry/manifest.json']) {
+    assert.ok(existsSync(join(dir, 'app', f)), f);
+  }
   if (process.platform !== 'win32') {
     const bin = join(dir, 'node_modules/.bin/stackfoundry');
     assert.equal(exec(bin, ['--version'], dir).trim(), packed.version);
-    const failed = spawnSync(bin, ['generate'], { cwd: dir, encoding: 'utf8', timeout: 10000 });
+    const failed = spawnSync(bin, ['frobnicate'], { cwd: dir, encoding: 'utf8', timeout: 10000 });
     assert.equal(failed.status, 2);
     assert.match(failed.stderr, /Unsupported command/);
     assert.equal(failed.stdout, '');

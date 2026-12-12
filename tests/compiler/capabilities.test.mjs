@@ -12,16 +12,35 @@ const blog = ok('blog.jdl', fixture('dialects/equivalent/blog.jdl'));
 const showcase = ok('s.gdl', fixture('dialects/gdl/go-duck-showcase.gdl'));
 const codes = report => report.diagnostics.map(d => d.code);
 
-test('no capability is claimed as supported in Phase 1', () => {
+test('only the native NestJS generator claims support (Phase 2); everything else stays planned', () => {
   for (const p of PROVIDERS) for (const v of p.versions) {
+    if (p.id === 'native-nestjs') continue;
     assert.equal(v.verified, false, p.id);
     for (const [key, rule] of Object.entries(v.rules)) assert.notEqual(rule.status, 'supported', `${p.id} ${key}`);
   }
+  const nest = PROVIDERS.find(p => p.id === 'native-nestjs').versions[0];
+  assert.equal(nest.verified, true);
+  assert.match(nest.source, /generated-app/);
   const r = checkCapabilities(blog, config('tenancy: { mode: shared }\nintegrations: { search: elasticsearch }\n'));
   assert.deepEqual(codes(r), []);
   assert.equal(r.generationReady, false);
-  assert.ok(r.findings.every(f => f.status === 'planned'));
-  assert.equal(r.findings.find(f => f.capability === 'feature.searchable').phase, 'P5');
+  const planned = Object.fromEntries(r.findings.filter(f => f.status !== 'supported').map(f => [f.capability, f.phase]));
+  assert.deepEqual(planned, {
+    'dr.tenantRestore': 'P4', 'entity.tenancy': 'P2', 'feature.audited': 'P4', 'feature.searchable': 'P5',
+    'feature.softDelete': 'P4', 'integration.search.elasticsearch': 'P5', 'tenancy.shared': 'P2',
+  });
+  for (const c of ['entity.crud', 'auth.jwt', 'relationship.ManyToMany', 'type.enum', 'dr.backup.postgresql', 'security.auditLog']) {
+    assert.equal(r.findings.find(f => f.capability === c).status, 'supported', c);
+  }
+});
+
+test('a single-tenant NestJS project with the P2 feature set is generation-ready', () => {
+  const simple = ok('s.jdl', 'entity Book { title String required, isbn String unique pattern(/^[0-9-]+$/) }\nentity Author { name String }\nrelationship OneToMany { Author to Book }\nenum Genre { FICTION, SCIENCE }');
+  const r = checkCapabilities(simple, config('auth: { mode: oidc }\n'));
+  assert.deepEqual(codes(r), []);
+  assert.equal(r.generationReady, true);
+  const nonNest = checkCapabilities(simple, config('backend: { language: golang, framework: gin-kratos, provider: go-duck }\n'));
+  assert.equal(nonNest.generationReady, false);
 });
 
 test('requirements come from the schema and the config', () => {
@@ -74,8 +93,9 @@ test('every project requires the security baseline and a disaster recovery plan'
     assert.ok(caps.includes(c), c);
   }
   const r = checkCapabilities(blog, config('tenancy: { mode: shared }\nintegrations: { search: elasticsearch }\n'));
-  assert.equal(r.findings.find(f => f.capability === 'dr.backup.postgresql').phase, 'P2');
-  assert.equal(r.findings.find(f => f.capability === 'security.auditLog').phase, 'P2');
+  assert.equal(r.findings.find(f => f.capability === 'dr.backup.postgresql').status, 'supported');
+  assert.equal(r.findings.find(f => f.capability === 'security.auditLog').status, 'supported');
+  assert.equal(r.findings.find(f => f.capability === 'dr.tenantRestore').phase, 'P4');
   const goDuck = checkCapabilities(showcase, config('backend: { language: golang, framework: gin-kratos, provider: go-duck }\nauth: { mode: keycloak }\ntenancy: { mode: database, federation: true }\npersistence: { document: mongodb }\nintegrations: { search: elasticsearch }\ndisasterRecovery: { tier: critical, standby: hot }\n'));
   assert.deepEqual(goDuck.diagnostics, []);
   assert.match(goDuck.findings.find(f => f.capability === 'dr.standby.hot').note, /StackFoundry backup\/restore layer/);

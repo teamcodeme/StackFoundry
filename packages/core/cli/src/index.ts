@@ -1,6 +1,8 @@
 import { convert } from './commands/convert.js';
+import { generate } from './commands/generate.js';
 import { inspect } from './commands/inspect.js';
 import { validate } from './commands/validate.js';
+import { UnsafePathError } from './utils/write-files.js';
 import { UsageError, result, usage, type CommandResult, type Host } from './utils/result.js';
 
 export type { CommandResult, Host } from './utils/result.js';
@@ -12,14 +14,19 @@ export const HELP = [
   '  stackfoundry validate [schema...] [--config file] [--format human|json]',
   '  stackfoundry inspect  [schema...] [--config file] [--format json|human] [--canonical]',
   '  stackfoundry convert  <schema> --to jdl|gdl [--out file] [--allow-loss]',
+  '  stackfoundry generate [schema...] [--config file] [--out dir] [--dry-run] [--force] [--format human|json]',
   '  stackfoundry --help | --version',
   '',
   'Schemas are .jdl or .gdl files or directories. Without schema arguments, the files listed in',
-  'stackfoundry.config.yaml (or .yml/.json) in the current directory are used. --no-config skips the config.',
+  'stackfoundry.config.yaml (or .yml/.json) in the current directory or its config/ folder are used.',
+  '--no-config skips the config (not for generate).',
+  '',
+  'generate writes a NestJS API project (stackfoundry-project-v1 layout). Files named *.generated.* are rewritten,',
+  'your files are never overwritten, shared files keep their stackfoundry-custom zones. If you edited a generated',
+  'file, nothing is written until you move the change or pass --force. --dry-run shows the plan only.',
   'Every project is checked for its security baseline and disaster recovery plan (backups, RPO/RTO, drills).',
   '',
-  'Exit codes: 0 success, 1 the schema or config has errors, 2 usage error.',
-  'Phase 1: application generation is not implemented yet.',
+  'Exit codes: 0 success, 1 the schema or config has errors (or generation conflicts), 2 usage error.',
 ].join('\n');
 
 export function run(args: readonly string[], version: string, host: Host = { cwd: process.cwd() }): CommandResult {
@@ -31,10 +38,12 @@ export function run(args: readonly string[], version: string, host: Host = { cwd
       case 'validate': return validate(rest, host);
       case 'inspect': return inspect(rest, host);
       case 'convert': return convert(rest, host);
-      default: return usage(`Unsupported command '${command}' in Phase 1.`);
+      case 'generate': return generate(rest, host, version);
+      default: return usage(`Unsupported command '${command}'.`);
     }
   } catch (e) {
     if (e instanceof UsageError) return usage(e.message);
+    if (e instanceof UnsafePathError) return result(1, '', `Refusing to write: ${e.message}.`);
     if (e instanceof Error && 'code' in e && typeof e.code === 'string' && e.code.startsWith('ERR_PARSE_ARGS')) return usage(e.message);
     throw e;
   }

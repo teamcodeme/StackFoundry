@@ -93,3 +93,15 @@ export function planEntityLayout(domain: string, entity: string, value: unknown)
   }
   return paths;
 }
+
+/** Domain-level enum files: one TypeScript enum for the API and one string-union contract for clients. */
+export function planEnumLayout(domain: string, enumName: string, value: unknown): readonly LayoutEntry[] {
+  const selection = validateSelection(value);
+  const backend = planBackend(selection.backend);
+  checkSegment(domain);
+  checkSegment(enumName);
+  const paths: LayoutEntry[] = [];
+  if (backend.ownership === 'native-layout') paths.push({ path: 'apps/api/src/modules/' + domain + '/enums/' + enumName + '.enum.generated.ts', ownership: 'generated' });
+  paths.push({ path: 'packages/contracts/src/' + domain + '/' + enumName + '.enum.contract.generated.ts', ownership: 'generated' });
+  return paths;
+}

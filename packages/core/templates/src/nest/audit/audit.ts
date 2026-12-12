@@ -1,0 +1,100 @@
+import type { ProjectModel } from '../model.js';
+import { GENERATED_TS, file } from '../shared/code.js';
+
+/** apps/api/src/audit/audit-log.entity.generated.ts */
+export function auditEntity(): string {
+  return file(`${GENERATED_TS}
+// Append-only audit trail. The migration adds a trigger that rejects UPDATE and DELETE on this table.
+import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
+
+@Entity({ name: 'audit_log' })
+export class AuditLogEntry {
+  @PrimaryGeneratedColumn('identity', { type: 'bigint', generatedIdentity: 'ALWAYS' })
+  id!: string;
+
+  @Column({ name: 'occurred_at', type: 'timestamptz', default: () => 'now()' })
+  occurredAt!: Date;
+
+  @Column({ name: 'request_id', type: 'varchar', length: 128, nullable: true })
+  requestId!: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  actor!: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  ip!: string | null;
+
+  @Column({ type: 'varchar', length: 64 })
+  action!: string;
+
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  resource!: string | null;
+
+  @Column({ name: 'resource_id', type: 'varchar', length: 128, nullable: true })
+  resourceId!: string | null;
+
+  @Column({ type: 'varchar', length: 16 })
+  outcome!: 'success' | 'failure';
+
+  @Column({ type: 'jsonb', nullable: true })
+  details!: Record<string, unknown> | null;
+}
+`);
+}
+
+/** apps/api/src/audit/audit.service.generated.ts */
+export function auditService(m: ProjectModel): string {
+  return file(`${GENERATED_TS}
+// Records data changes and security events with actor, request id and client address (security.auditLog: ${m.security.auditLog}).
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
+import { loadConfig } from '../config/configuration.generated.js';
+import { currentContext } from '../common/request-context/request-context.generated.js';
+import type { AuditLogEntry } from './audit-log.entity.generated.js';
+
+@Injectable()
+export class AuditService {
+  private readonly enabled = loadConfig().audit.enabled;
+  private readonly logger = new Logger('Audit');
+
+  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+
+  /** A data change on an entity (create, update, delete). */
+  async change(action: 'create' | 'update' | 'delete', resource: string, resourceId: string): Promise<void> {
+    await this.write({ action: \`data.\${action}\`, resource, resourceId, outcome: 'success', details: null });
+  }
+
+  /** A security event such as a rejected token or a denied permission. Never includes the token itself. */
+  async security(action: string, outcome: 'success' | 'failure', details: Record<string, unknown> | null = null): Promise<void> {
+    await this.write({ action, resource: null, resourceId: null, outcome, details });
+  }
+
+  private async write(entry: Pick<AuditLogEntry, 'action' | 'resource' | 'resourceId' | 'outcome' | 'details'>): Promise<void> {
+    if (!this.enabled) return;
+    const ctx = currentContext();
+    try {
+      await this.dataSource.query(
+        'INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+        [ctx?.requestId ?? null, ctx?.principal?.subject ?? null, ctx?.ip ?? null, entry.action, entry.resource, entry.resourceId, entry.outcome, entry.details === null ? null : JSON.stringify(entry.details)],
+      );
+    } catch {
+      // Losing an audit record must be visible: log it (without the payload) and let monitoring alert.
+      this.logger.error({ msg: 'audit write failed', action: entry.action, requestId: ctx?.requestId });
+    }
+  }
+}
+`);
+}
+
+/** apps/api/src/audit/audit.module.generated.ts */
+export function auditModule(): string {
+  return file(`${GENERATED_TS}
+import { Global, Module } from '@nestjs/common';
+import { AuditService } from './audit.service.generated.js';
+
+@Global()
+@Module({ providers: [AuditService], exports: [AuditService] })
+export class AuditModule {}
+`);
+}

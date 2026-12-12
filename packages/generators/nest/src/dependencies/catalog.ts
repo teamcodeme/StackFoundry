@@ -1,0 +1,51 @@
+/**
+ * Pinned versions for generated NestJS projects. Exact versions (no ranges) so every generated project resolves the
+ * same tree; the generated CI runs `npm audit`. Update deliberately, regenerate the golden fixtures and run the
+ * generated-app CI job (.github/workflows/ci.yml) before merging.
+ *
+ * Stack: NestJS 12 (ESM) on Fastify 5, TypeORM 1.1 on PostgreSQL 17, TypeScript 6.0, Node 22+ test runner.
+ */
+export const CATALOG: Readonly<Record<string, string>> = {
+  // runtime
+  '@fastify/helmet': '13.2.1',
+  '@fastify/static': '10.1.12',
+  '@nestjs/common': '12.6.3',
+  '@nestjs/core': '12.6.3',
+  '@nestjs/platform-fastify': '12.6.3',
+  '@nestjs/swagger': '12.1.3',
+  '@nestjs/throttler': '6.8.0',
+  '@nestjs/typeorm': '12.0.3',
+  'class-transformer': '0.5.1',
+  'class-validator': '0.15.1',
+  jose: '6.3.1',
+  pg: '8.23.1',
+  'reflect-metadata': '0.2.2',
+  rxjs: '7.8.2',
+  typeorm: '1.1.4',
+  // development
+  '@eslint/js': '10.0.1',
+  '@types/node': '22.20.8',
+  eslint: '10.17.0',
+  typescript: '6.0.3',
+  'typescript-eslint': '8.75.0',
+};
+
+/** Packages a generated project needs although no generated file imports them directly. */
+export const IMPLIED: {
+  readonly runtime: Readonly<Record<string, readonly string[]>>;
+  readonly dev: Readonly<Record<string, readonly string[]>>;
+  readonly always: { readonly dev: readonly string[] };
+} = {
+  runtime: {
+    typeorm: ['pg'],
+    '@nestjs/common': ['rxjs', 'reflect-metadata', 'class-validator', 'class-transformer'],
+    '@nestjs/core': ['@nestjs/common'],
+    '@nestjs/swagger': ['@fastify/static'],
+    '@nestjs/platform-fastify': ['@nestjs/core'],
+  },
+  dev: {
+    'typescript-eslint': ['eslint', 'typescript'],
+  },
+  // tsc builds the project, eslint lints it, @types/node backs `types: ["node"]` in tsconfig.
+  always: { dev: ['typescript', '@types/node', 'eslint'] },
+};

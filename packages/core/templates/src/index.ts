@@ -1,0 +1,2 @@
+/** @teamcodeme/stackfoundry-templates — versioned templates per stack. Pure functions: view model in, file text out. */
+export * as nest from './nest/index.js';

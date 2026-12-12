@@ -90,22 +90,46 @@ const CI: readonly LayoutEntry[] = [
   g('.github/workflows/dr-drill.generated.yml'),
 ];
 
-/** NestJS reference backend: project-level wiring around apps/api/src/modules (entity paths come from planEntityLayout). */
+/** NestJS reference backend: project-level wiring around apps/api/src/modules (entity paths come from planEntityLayout).
+ * `.generated` files are rewritten; `tsconfig.json`, `eslint.config.mjs`, `main.ts`, `app.module.ts` and
+ * `policy-extensions.ts` are yours and extend or import their generated counterpart. */
 const NEST_API: readonly LayoutEntry[] = [
+  s('package.json'),
+  g('apps/api/Dockerfile.generated.dockerignore'),
+  s('packages/contracts/package.json'),
+  g('packages/contracts/tsconfig.generated.json'),
+  g('infrastructure/docker/postgres-init.generated.sh'),
   s('apps/api/package.json'),
   g('apps/api/Dockerfile.generated'),
+  g('apps/api/tsconfig.generated.json'),
+  c('apps/api/tsconfig.json'),
+  g('apps/api/tsconfig.test.generated.json'),
+  g('apps/api/eslint.config.generated.mjs'),
+  c('apps/api/eslint.config.mjs'),
   c('apps/api/src/main.ts'),
   g('apps/api/src/app.module.generated.ts'),
   c('apps/api/src/app.module.ts'),
+  g('apps/api/src/bootstrap/bootstrap.generated.ts'),
   g('apps/api/src/config/configuration.generated.ts'),
+  g('apps/api/src/common/errors/problem.filter.generated.ts'),
+  g('apps/api/src/common/query/list-query.generated.ts'),
+  g('apps/api/src/common/request-context/request-context.generated.ts'),
   g('apps/api/src/security/security.module.generated.ts'),
+  g('apps/api/src/security/decorators.generated.ts'),
+  g('apps/api/src/security/auth/token-verifier.generated.ts'),
+  g('apps/api/src/security/guards/authentication.guard.generated.ts'),
+  g('apps/api/src/security/guards/authorization.guard.generated.ts'),
   g('apps/api/src/security/policies/policies.generated.ts'),
   c('apps/api/src/security/policies/policy-extensions.ts'),
   g('apps/api/src/audit/audit.module.generated.ts'),
+  g('apps/api/src/audit/audit.service.generated.ts'),
+  g('apps/api/src/audit/audit-log.entity.generated.ts'),
   g('apps/api/src/database/data-source.generated.ts'),
+  g('apps/api/src/database/migrate.generated.ts'),
   g('apps/api/src/database/migrations/'),
   g('apps/api/src/health/health.controller.generated.ts'),
-  c('apps/api/src/common/.gitkeep'),
+  g('apps/api/src/health/health.module.generated.ts'),
+  g('tests/generated/support/'),
 ];
 
 const WEB_COMMON: readonly LayoutEntry[] = [

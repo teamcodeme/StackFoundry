@@ -1,0 +1,179 @@
+import type { EntityModel, ProjectModel } from '../model.js';
+import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+
+const API = '../../../apps/api/src/';
+const entityPath = (m: ProjectModel, e: EntityModel, sub: string) => `${API}modules/${m.domain}/entities/${e.kebab}/${sub}`;
+
+/** tests/generated/support/test-app.ts — boots the real app against PostgreSQL with a test token issuer. */
+export function testApp(m: ProjectModel): string {
+  const mode = m.auth.mode;
+  const rolesClaim = mode === 'keycloak' ? '{ realm_access: { roles } }' : '{ roles }';
+  return file(`${GENERATED_TS}
+// Boots the generated API in-process (Fastify inject, no network port) against the PostgreSQL in DATABASE_URL,
+// with a throwaway token issuer for the ${mode} auth profile. Each test file runs in its own process.
+import 'reflect-metadata';
+import { randomBytes, randomUUID } from 'node:crypto';
+${mode === 'jwt' ? '' : "import { createServer, type Server } from 'node:http';\nimport type { AddressInfo } from 'node:net';"}
+${mode === 'jwt' ? "import { SignJWT, type JWTPayload } from 'jose';" : "import { SignJWT, exportJWK, generateKeyPair, type JWTPayload } from 'jose';"}
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import type { DataSource } from 'typeorm';
+
+export interface Response {
+  readonly status: number;
+  readonly headers: Record<string, string | string[] | undefined>;
+  readonly body: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+export interface TestApp {
+  readonly app: NestFastifyApplication;
+  readonly dataSource: DataSource;
+  token(roles?: readonly string[], claims?: JWTPayload & { expiresIn?: string }): Promise<string>;
+  /** A token with a valid shape signed by an untrusted key. */
+  foreignToken(): Promise<string>;
+  request(method: string, url: string, options?: { token?: string | undefined; body?: unknown; headers?: Record<string, string>; raw?: string }): Promise<Response>;
+  admin(): Promise<string>;
+  user(): Promise<string>;
+  reset(): Promise<void>;
+  close(): Promise<void>;
+}
+
+const ENTITY_TABLES = ${JSON.stringify([...m.entities.map(e => e.table), ...m.entities.flatMap(e => e.relations.filter(r => r.joinTable).map(r => r.joinTable!.name))].sort())};
+
+export async function startTestApp(env: Record<string, string> = {}): Promise<TestApp> {
+  if (!process.env['DATABASE_URL']) throw new Error('DATABASE_URL must point at a disposable test database');
+  process.env['NODE_ENV'] = 'test';
+  process.env['DATABASE_SSL'] ??= 'false';
+  process.env['DATABASE_MIGRATIONS_RUN'] = 'true';
+  process.env['RATE_LIMIT_PER_MINUTE'] ??= '100000';
+  process.env['API_DOCS_ENABLED'] = 'false';
+  Object.assign(process.env, env);
+${mode === 'jwt' ? `  const secret = randomBytes(48).toString('base64');
+  process.env['JWT_SECRET'] = secret;
+  delete process.env['JWT_JWKS_URL'];
+  const issuer = process.env['JWT_ISSUER'] ?? ${q(m.name)};
+  const audience = process.env['JWT_AUDIENCE'] ?? ${q(m.name + '-api')};
+  const key = new TextEncoder().encode(secret);
+  const alg = 'HS256';
+` : `  const { privateKey, publicKey } = await generateKeyPair('ES256');
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'ES256', use: 'sig' };
+  const server: Server = createServer((_req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ keys: [jwk] })); });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  const issuer = \`http://127.0.0.1:\${port}${mode === 'keycloak' ? '/realms/test' : ''}\`;
+  const audience = ${q(m.name + '-api')};
+  process.env['OIDC_ISSUER_URL'] = issuer;
+  process.env['OIDC_JWKS_URL'] = \`http://127.0.0.1:\${port}/jwks\`;
+  process.env['OIDC_AUDIENCE'] = audience;
+${mode === 'keycloak' ? `  process.env['KEYCLOAK_CLIENT_ID'] = audience;\n` : ''}  const key = privateKey;
+  const alg = 'ES256';`}
+  const { AppModule } = await import('${API}app.module.js');
+  const { createApp } = await import('${API}bootstrap/bootstrap.generated.js');
+  const { DataSource: DataSourceClass } = await import('typeorm');
+  const app = await createApp(AppModule);
+  await app.init();
+  await app.getHttpAdapter().getInstance().ready();
+  const dataSource = app.get(DataSourceClass);
+
+  const sign = async (payload: JWTPayload, opts: { issuer?: string; audience?: string; expiresIn?: string; signer?: typeof key }) => {
+    const jwt = new SignJWT(payload).setProtectedHeader({ alg${mode === 'jwt' ? '' : ", kid: 'test'"} }).setSubject(String(payload.sub ?? 'user-' + randomUUID()))
+      .setIssuer(opts.issuer ?? issuer).setAudience(opts.audience ?? audience).setIssuedAt().setJti(randomUUID());
+    jwt.setExpirationTime(opts.expiresIn ?? '5m');
+    return jwt.sign(opts.signer ?? key);
+  };
+  const ctx: TestApp = {
+    app,
+    dataSource,
+    token: async (roles = [], claims = {}) => {
+      const { expiresIn, iss, aud, ...rest } = claims;
+      return sign({ ...${rolesClaim}, ...rest }, { ...(typeof iss === 'string' ? { issuer: iss } : {}), ...(typeof aud === 'string' ? { audience: aud } : {}), ...(expiresIn ? { expiresIn } : {}) });
+    },
+    foreignToken: async () => {
+      ${mode === 'jwt' ? "const other = new TextEncoder().encode(randomBytes(48).toString('base64'));" : "const other = (await generateKeyPair('ES256')).privateKey;"}
+      return sign({ ...${rolesClaim.replace('roles', "roles: ['ROLE_ADMIN']")} }, { signer: other });
+    },
+    request: async (method, url, options = {}) => {
+      const headers: Record<string, string> = { ...(options.headers ?? {}) };
+      if (options.token) headers['authorization'] = \`Bearer \${options.token}\`;
+      let payload: string | undefined = options.raw;
+      if (options.body !== undefined) { headers['content-type'] ??= 'application/json'; payload = JSON.stringify(options.body); }
+      const res = await app.inject({ method: method as 'GET', url, headers, ...(payload !== undefined ? { payload } : {}) });
+      let body: unknown = res.body;
+      try { body = res.body ? JSON.parse(res.body) : undefined; } catch { /* not JSON */ }
+      return { status: res.statusCode, headers: res.headers as Response['headers'], body };
+    },
+    admin: () => ctx.token(['ROLE_ADMIN']),
+    user: () => ctx.token(['ROLE_USER']),
+    reset: async () => {
+      if (ENTITY_TABLES.length) await dataSource.query(\`TRUNCATE \${ENTITY_TABLES.map(t => '"' + t + '"').join(', ')} CASCADE\`);
+    },
+    close: async () => {
+      await app.close();
+${mode === 'jwt' ? '' : '      await new Promise<void>(resolve => server.close(() => resolve()));'}
+    },
+  };
+  return ctx;
+}
+`);
+}
+
+/** tests/generated/support/fixtures.generated.ts — valid request bodies and database inserts per entity. */
+export function fixtures(m: ProjectModel): string {
+  const blocks: string[] = [];
+  const imports: string[] = [];
+  for (const e of m.entities) {
+    if (e.exampleBlocker) { blocks.push(`// ${e.name}: no fixture (${e.exampleBlocker}).`); continue; }
+    imports.push(`import { ${e.name} } from '${entityPath(m, e, `models/${e.kebab}.entity.generated.js`)}';`);
+    imports.push(`import { apply${e.name}Dto } from '${entityPath(m, e, `mappers/${e.kebab}.mapper.generated.js`)}';`);
+    const props: string[] = [];
+    for (const f of e.fields) {
+      if (f.version || f.example === undefined) continue;
+      if (f.kind === 'imageBlob') props.push(`    ${f.name}ContentType: 'image/png',`);
+      if (!f.required && !f.unique) { props.push(`    ${f.name}: ${f.example},`); continue; }
+      if (f.unique) {
+        if (f.kind === 'string' && f.pattern === undefined) props.push(`    ${f.name}: uniq(${f.example}, n, ${f.maxLength ?? 255}),`);
+        else if (['integer', 'long'].includes(f.kind)) props.push(`    ${f.name}: ${f.example} + n,`);
+        else if (f.kind === 'uuid') props.push(`    ${f.name}: randomUUID(),`);
+        else props.push(`    ${f.name}: pick([${f.examples.join(', ')}], n),`);
+      } else props.push(`    ${f.name}: ${f.example},`);
+    }
+    const refs = e.relations.filter(r => (r.side === 'many-to-one' || r.side === 'one-to-one-owner') && r.required);
+    blocks.push(lines(
+      `/** A valid create body for ${e.name}. Required references are inserted first. */`,
+      `export async function ${e.camel}Body(ds: DataSource, n = next()): Promise<Record<string, unknown>> {`,
+      ...refs.map(r => `  const ${r.name} = await insert${r.target}(ds);`),
+      '  return {',
+      ...props,
+      ...refs.map(r => `    ${r.dtoProperty}: ${r.name}.id,`),
+      '  };',
+      '}',
+      '',
+      `export async function insert${e.name}(ds: DataSource, n = next()): Promise<${e.name}> {`,
+      `  const body = await ${e.camel}Body(ds, n);`,
+      `  const entity = apply${e.name}Dto(ds.getRepository(${e.name}).create(), body as never);`,
+      `  return ds.getRepository(${e.name}).save(entity);`,
+      '}',
+    ));
+  }
+  return file(lines(
+    GENERATED_TS,
+    "import { randomUUID } from 'node:crypto';",
+    "import type { DataSource } from 'typeorm';",
+    ...imports,
+    '',
+    'let counter = 0;',
+    'export const next = (): number => ++counter;',
+    '',
+    '/** Unique variant of a string example within its maximum length. */',
+    'export function uniq(base: string, n: number, max: number): string {',
+    "  const suffix = '-' + n + '-' + randomUUID().slice(0, 8);",
+    '  return (base.slice(0, Math.max(0, max - suffix.length)) + suffix).slice(0, max);',
+    '}',
+    '',
+    '/** The n-th of a pool of distinct valid values (unique fields with a pattern or a closed set of values). */',
+    'export function pick<T>(pool: readonly T[], n: number): T {',
+    '  return pool[n % pool.length]!;',
+    '}',
+    '',
+    blocks.join('\n\n'),
+  ));
+}
