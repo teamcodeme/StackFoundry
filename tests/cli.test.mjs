@@ -8,7 +8,7 @@ import { run } from '../packages/cli/dist/index.js';
 
 const fixtures = new URL('../fixtures/dialects/', import.meta.url);
 function project(files) {
-  const dir = mkdtempSync(join(tmpdir(), 'stackestra-cli-'));
+  const dir = mkdtempSync(join(tmpdir(), 'stackfoundry-cli-'));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(join(dir, name, '..'), { recursive: true });
     writeFileSync(join(dir, name), text);
@@ -35,7 +35,7 @@ test('validate: explicit files, human output and exit codes', () => {
 
 test('validate: config discovery, schema directories and capability errors', () => {
   const dir = project({
-    'stackestra.config.yaml': 'configVersion: 1\nproject: { name: shop }\nschema: [domain]\nbackend: { language: golang, framework: gin-kratos, provider: go-duck }\n',
+    'stackfoundry.config.yaml': 'configVersion: 1\nproject: { name: shop }\nschema: [domain]\nbackend: { language: golang, framework: gin-kratos, provider: go-duck }\n',
     'domain/model.gdl': 'entity Car { string make }',
     'domain/nested/more.jdl': 'entity Owner { name String }',
   });
@@ -45,7 +45,7 @@ test('validate: config discovery, schema directories and capability errors', () 
     const body = JSON.parse(r.stdout);
     assert.deepEqual(body.files, ['domain/model.gdl', 'domain/nested/more.jdl']);
     assert.deepEqual(body.diagnostics.map(d => d.code), ['NK5101']); // go-duck cannot issue its own JWTs
-    writeFileSync(join(dir, 'stackestra.config.yaml'), readFileSync(join(dir, 'stackestra.config.yaml'), 'utf8') + 'auth: { mode: keycloak }\n');
+    writeFileSync(join(dir, 'stackfoundry.config.yaml'), readFileSync(join(dir, 'stackfoundry.config.yaml'), 'utf8') + 'auth: { mode: keycloak }\n');
     const fixed = JSON.parse(cli(dir, 'validate', '--format', 'json').stdout);
     assert.equal(fixed.ok, true);
     assert.equal(fixed.generationReady, false);
@@ -75,7 +75,7 @@ test('convert: stdout, --out, loss handling and input protection', () => {
   try {
     const out = cli(dir, 'convert', 'blog.jdl', '--to', 'gdl');
     assert.equal(out.exitCode, 0);
-    assert.match(out.stdout, /^\/\/ Converted from JDL by stackestra convert/);
+    assert.match(out.stdout, /^\/\/ Converted from JDL by stackfoundry convert/);
     assert.match(out.stderr, /NK6002/);
     const lossy = cli(dir, 'convert', 's.gdl', '--to', 'jdl', '--out', 's.jdl');
     assert.equal(lossy.exitCode, 1);
@@ -88,7 +88,7 @@ test('convert: stdout, --out, loss handling and input protection', () => {
 });
 
 test('real executable separates stdout and stderr', () => {
-  const r = spawnSync(process.execPath, ['packages/cli/bin/stackestra.mjs', 'validate', 'fixtures/dialects/jdl/store.jdl'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['packages/cli/bin/stackfoundry.mjs', 'validate', 'fixtures/dialects/jdl/store.jdl'], { encoding: 'utf8' });
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^OK: 4 entities, 2 enums, 3 relationships from 1 file, 1 warning\.\n$/);
   assert.match(r.stderr, /NK4101/);

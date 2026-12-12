@@ -92,4 +92,4 @@ Field
 | NK5103 | The schema uses something the config does not enable (e.g. `@Searchable` without a search integration) |
 | NK5104 | Setting has no effect on the selected provider (warning) |
 | NK6001 | Conversion would lose information (error; warning with `--allow-loss`) |
-| NK6002 | Conversion output uses a Stackestra extension (warning) |
+| NK6002 | Conversion output uses a StackFoundry extension (warning) |

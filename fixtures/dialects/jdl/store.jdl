@@ -1,5 +1,5 @@
 /**
- * Store sample written for Stackestra (JHipster-style JDL, entities only).
+ * Store sample written for StackFoundry (JHipster-style JDL, entities only).
  */
 @paginate(infinite-scroll)
 entity Product (store_product) {

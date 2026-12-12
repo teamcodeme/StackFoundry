@@ -1,14 +1,14 @@
 /**
- * Versioned project configuration (`stackestra.config.yaml`, also `.yml` or `.json`).
+ * Versioned project configuration (`stackfoundry.config.yaml`, also `.yml` or `.json`).
  * Strict: unknown keys are errors, so a typo never silently falls back to a default.
  * Secrets never belong here; credentials are referenced at runtime through the environment.
  */
-import { AUTH_PROFILES, BACKEND_PROFILES, FRONTEND_TARGETS } from '@teamcodeme/stackestra-generator-core';
+import { AUTH_PROFILES, BACKEND_PROFILES, FRONTEND_TARGETS } from '@teamcodeme/stackfoundry-generator-core';
 import { LineCounter, isNode, parseDocument, type Document } from 'yaml';
 import { z } from 'zod';
 import type { Diagnostic, SourceSpan } from './diagnostics.js';
 
-export const CONFIG_FILE_NAMES = Object.freeze(['stackestra.config.yaml', 'stackestra.config.yml', 'stackestra.config.json'] as const);
+export const CONFIG_FILE_NAMES = Object.freeze(['stackfoundry.config.yaml', 'stackfoundry.config.yml', 'stackfoundry.config.json'] as const);
 export const MAX_CONFIG_LENGTH = 262_144;
 
 const backendLanguages = [...new Set(BACKEND_PROFILES.map(p => p.language))] as [string, ...string[]];
@@ -29,6 +29,59 @@ export const FrontendConfigSchema = z.strictObject({
   framework: z.enum(FRONTEND_TARGETS as unknown as [string, ...string[]]),
   provider: z.enum(['native', 'crudforge']).default('native'),
   version: version.optional(),
+});
+
+/** Duration such as 5m, 1h, 24h or 7d. */
+const duration = z.string().regex(/^[1-9]\d*(m|h|d)$/, 'expected a duration such as 15m, 4h or 1d');
+export function durationMinutes(d: string): number {
+  const n = Number(d.slice(0, -1));
+  return d.endsWith('m') ? n : d.endsWith('h') ? n * 60 : n * 1440;
+}
+
+/** Recovery targets per tier (ADR 0013). Overrides may only tighten them. */
+export const DR_TIERS = Object.freeze({
+  critical: { rpo: '5m', rto: '30m' },
+  standard: { rpo: '1h', rto: '4h' },
+  basic: { rpo: '24h', rto: '24h' },
+} as const);
+
+/**
+ * High security is the default for every generated application (ADR 0013). Weakening any control needs
+ * `level: standard` and an explicit `acceptReducedSecurity: true`, so it is always a visible, reviewed decision.
+ */
+export const SecurityConfigSchema = z.strictObject({
+  level: z.enum(['high', 'standard']).default('high'),
+  acceptReducedSecurity: z.boolean().default(false),
+  encryptionAtRest: z.boolean().default(true),
+  auditLog: z.boolean().default(true),
+  rateLimiting: z.boolean().default(true),
+  /** Where runtime secrets come from. Never the config file, never the repository. */
+  secrets: z.strictObject({
+    provider: z.enum(['env', 'kubernetes', 'vault', 'aws-secrets-manager', 'gcp-secret-manager', 'azure-key-vault']).default('env'),
+  }).default({ provider: 'env' }),
+  /** Explicit browser origins allowed by CORS; wildcards are refused. Empty = same origin only. */
+  cors: z.strictObject({ origins: z.array(z.url({ protocol: /^https?$/ })).default([]) }).default({ origins: [] }),
+});
+
+/**
+ * Every generated application gets a disaster recovery plan (ADR 0013): encrypted backups, restore tooling,
+ * RPO/RTO targets, scheduled restore drills and runbooks. It cannot be switched off.
+ */
+export const DisasterRecoveryConfigSchema = z.strictObject({
+  tier: z.enum(['critical', 'standard', 'basic']).default('standard'),
+  /** Maximum tolerated data loss. Defaults to the tier target; may only be tighter. */
+  rpo: duration.optional(),
+  /** Maximum tolerated downtime. Defaults to the tier target; may only be tighter. */
+  rto: duration.optional(),
+  backups: z.strictObject({
+    retentionDays: z.number().int().min(7).max(3650).default(30),
+    encrypted: z.literal(true).default(true),
+    pointInTimeRecovery: z.boolean().default(true),
+    offsite: z.boolean().default(true),
+    immutable: z.boolean().default(true),
+  }).default({ retentionDays: 30, encrypted: true, pointInTimeRecovery: true, offsite: true, immutable: true }),
+  restoreDrill: z.enum(['weekly', 'monthly', 'quarterly']).default('monthly'),
+  standby: z.enum(['none', 'warm', 'hot']).default('none'),
 });
 
 export const ProjectConfigSchema = z.strictObject({
@@ -66,13 +119,19 @@ export const ProjectConfigSchema = z.strictObject({
     docker: z.boolean().default(true),
     kubernetes: z.boolean().default(false),
   }).default({ docker: true, kubernetes: false }),
+  security: SecurityConfigSchema.default({
+    level: 'high', acceptReducedSecurity: false, encryptionAtRest: true, auditLog: true, rateLimiting: true, secrets: { provider: 'env' }, cors: { origins: [] },
+  }),
+  disasterRecovery: DisasterRecoveryConfigSchema.default({
+    tier: 'standard', backups: { retentionDays: 30, encrypted: true, pointInTimeRecovery: true, offsite: true, immutable: true }, restoreDrill: 'monthly', standby: 'none',
+  }),
 }).superRefine((c, ctx) => {
   const b = c.backend;
   if (!BACKEND_PROFILES.some(p => p.language === b.language && p.framework === b.framework && p.provider === b.provider)) {
     ctx.addIssue({ code: 'custom', path: ['backend'], message: `unsupported backend combination ${b.language}/${b.framework}/${b.provider}; supported: ${BACKEND_PROFILES.map(p => `${p.language}/${p.framework}/${p.provider}`).join(', ')}` });
   }
   if (b.provider === 'native' && b.version !== undefined) {
-    ctx.addIssue({ code: 'custom', path: ['backend', 'version'], message: 'native providers are versioned with Stackestra; remove version' });
+    ctx.addIssue({ code: 'custom', path: ['backend', 'version'], message: 'native providers are versioned with StackFoundry; remove version' });
   }
   if (c.mode === 'api' && c.frontend) ctx.addIssue({ code: 'custom', path: ['frontend'], message: 'API-only mode does not take a frontend; set mode: fullstack' });
   if (c.mode === 'fullstack' && !c.frontend) ctx.addIssue({ code: 'custom', path: ['mode'], message: 'fullstack mode needs a frontend' });
@@ -80,7 +139,36 @@ export const ProjectConfigSchema = z.strictObject({
     ctx.addIssue({ code: 'custom', path: ['frontend', 'provider'], message: 'CRUDForge is an Angular-only provider' });
   }
   if (c.frontend?.provider === 'native' && c.frontend.version !== undefined) {
-    ctx.addIssue({ code: 'custom', path: ['frontend', 'version'], message: 'native providers are versioned with Stackestra; remove version' });
+    ctx.addIssue({ code: 'custom', path: ['frontend', 'version'], message: 'native providers are versioned with StackFoundry; remove version' });
+  }
+  const sec = c.security;
+  const weakened = (['encryptionAtRest', 'auditLog', 'rateLimiting'] as const).filter(k => !sec[k]);
+  if (sec.level === 'high' && weakened.length) {
+    ctx.addIssue({ code: 'custom', path: ['security', weakened[0]!], message: `high security requires ${weakened.join(', ')}; to weaken it set security.level: standard and security.acceptReducedSecurity: true` });
+  }
+  if (sec.level === 'standard' && !sec.acceptReducedSecurity) {
+    ctx.addIssue({ code: 'custom', path: ['security', 'level'], message: 'security.level: standard needs security.acceptReducedSecurity: true (high is the default)' });
+  }
+  if (sec.level === 'high' && sec.secrets.provider === 'env' && c.deployment.kubernetes) {
+    ctx.addIssue({ code: 'custom', path: ['security', 'secrets', 'provider'], message: 'high security on Kubernetes needs a secret store (kubernetes, vault or a cloud secret manager), not plain environment variables' });
+  }
+  const dr = c.disasterRecovery;
+  // Refinements also run when a field already failed validation, so guard every lookup.
+  const tier = (DR_TIERS as Record<string, { rpo: string; rto: string }>)[dr.tier];
+  for (const key of ['rpo', 'rto'] as const) {
+    const value = dr[key];
+    if (tier && value !== undefined && /^[1-9]\d*(m|h|d)$/.test(value) && durationMinutes(value) > durationMinutes(tier[key])) {
+      ctx.addIssue({ code: 'custom', path: ['disasterRecovery', key], message: `${key} ${value} is looser than the ${dr.tier} tier target ${tier[key]}; choose a lower tier instead` });
+    }
+  }
+  if (dr.tier === 'critical' && dr.standby === 'none') {
+    ctx.addIssue({ code: 'custom', path: ['disasterRecovery', 'standby'], message: 'the critical tier (RTO 30m) needs a warm or hot standby' });
+  }
+  if (dr.tier === 'critical' && !dr.backups.pointInTimeRecovery) {
+    ctx.addIssue({ code: 'custom', path: ['disasterRecovery', 'backups', 'pointInTimeRecovery'], message: 'the critical tier (RPO 5m) needs point-in-time recovery' });
+  }
+  if (sec.level === 'high' && (!dr.backups.offsite || !dr.backups.immutable)) {
+    ctx.addIssue({ code: 'custom', path: ['disasterRecovery', 'backups', dr.backups.offsite ? 'immutable' : 'offsite'], message: 'high security requires offsite, immutable backups (ransomware protection)' });
   }
   if (c.tenancy.federation && c.tenancy.mode === 'single') {
     ctx.addIssue({ code: 'custom', path: ['tenancy', 'federation'], message: 'federation needs a multi-tenant mode' });
@@ -140,4 +228,10 @@ function nodeSpan(doc: Document, path: (string | number)[], spanOf: (a: number, 
     if (isNode(node) && node.range) return spanOf(node.range[0], node.range[1]);
   }
   return undefined;
+}
+
+/** Effective recovery targets: explicit overrides, else the tier defaults. */
+export function recoveryTargets(config: ProjectConfig): { readonly tier: string; readonly rpo: string; readonly rto: string } {
+  const dr = config.disasterRecovery;
+  return { tier: dr.tier, rpo: dr.rpo ?? DR_TIERS[dr.tier].rpo, rto: dr.rto ?? DR_TIERS[dr.tier].rto };
 }

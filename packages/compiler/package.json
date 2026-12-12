@@ -1,5 +1,5 @@
 {
-  "name": "@teamcodeme/stackestra-compiler",
+  "name": "@teamcodeme/stackfoundry-compiler",
   "version": "0.0.0",
   "private": true,
   "license": "UNLICENSED",
@@ -22,7 +22,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@teamcodeme/stackestra-generator-core": "0.0.0",
+    "@teamcodeme/stackfoundry-generator-core": "0.0.0",
     "chevrotain": "13.3.0",
     "yaml": "2.9.1",
     "zod": "4.6.7"

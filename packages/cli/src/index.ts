@@ -2,9 +2,9 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  CONFIG_FILE_NAMES, canonicalize, checkCapabilities, compareDiagnostics, compile, emitSchema, formatDiagnostic, parseConfig,
+  CONFIG_FILE_NAMES, canonicalize, recoveryTargets, checkCapabilities, compareDiagnostics, compile, emitSchema, formatDiagnostic, parseConfig,
   type CapabilityReport, type Diagnostic, type ProjectConfig, type SchemaIR, type SourceInput,
-} from '@teamcodeme/stackestra-compiler';
+} from '@teamcodeme/stackfoundry-compiler';
 
 export interface CommandResult {
   /** What the bin prints to stdout. */
@@ -21,16 +21,17 @@ export interface Host {
 }
 
 export const HELP = [
-  'Stackestra — One blueprint. Every stack.',
+  'StackFoundry — One blueprint. Every stack.',
   '',
   'Usage:',
-  '  stackestra validate [schema...] [--config file] [--format human|json]',
-  '  stackestra inspect  [schema...] [--config file] [--format json|human] [--canonical]',
-  '  stackestra convert  <schema> --to jdl|gdl [--out file] [--allow-loss]',
-  '  stackestra --help | --version',
+  '  stackfoundry validate [schema...] [--config file] [--format human|json]',
+  '  stackfoundry inspect  [schema...] [--config file] [--format json|human] [--canonical]',
+  '  stackfoundry convert  <schema> --to jdl|gdl [--out file] [--allow-loss]',
+  '  stackfoundry --help | --version',
   '',
   'Schemas are .jdl or .gdl files or directories. Without schema arguments, the files listed in',
-  'stackestra.config.yaml (or .yml/.json) in the current directory are used. --no-config skips the config.',
+  'stackfoundry.config.yaml (or .yml/.json) in the current directory are used. --no-config skips the config.',
+  'Every project is checked for its security baseline and disaster recovery plan (backups, RPO/RTO, drills).',
   '',
   'Exit codes: 0 success, 1 the schema or config has errors, 2 usage error.',
   'Phase 1: application generation is not implemented yet.',
@@ -39,7 +40,7 @@ export const HELP = [
 const result = (exitCode: number, stdout: string, stderr = ''): CommandResult => ({
   exitCode, stdout, stderr, output: exitCode === 0 ? stdout : stderr || stdout,
 });
-const usage = (message: string) => result(2, '', `${message}\nRun stackestra --help.`);
+const usage = (message: string) => result(2, '', `${message}\nRun stackfoundry --help.`);
 
 export function run(args: readonly string[], version: string, host: Host = { cwd: process.cwd() }): CommandResult {
   if (args.length === 0 || (args.length === 1 && ['--help', '-h'].includes(args[0]!))) return result(0, HELP);
@@ -96,7 +97,7 @@ function load(positionals: readonly string[], values: { config?: string | undefi
     }
   }
   const roots = positionals.length ? positionals.map(p => resolve(host.cwd, p)) : (config?.schema ?? []).map(p => resolve(configDir, p));
-  if (roots.length === 0) throw new UsageError('No schema given: pass .jdl/.gdl files or directories, or add a stackestra.config.yaml.');
+  if (roots.length === 0) throw new UsageError('No schema given: pass .jdl/.gdl files or directories, or add a stackfoundry.config.yaml.');
   const files: string[] = [];
   for (const root of roots) {
     if (!existsSync(root)) {
@@ -179,7 +180,8 @@ function inspect(args: readonly string[], host: Host): CommandResult {
   if (hasErrors(l.diagnostics) || !l.ir) return result(1, '', diagText(l.diagnostics));
   const ir = values.canonical ? canonicalize(l.ir) : l.ir;
   if (fmt === 'json') {
-    return result(0, JSON.stringify({ ir, capabilities: l.capabilities ?? null }, null, 2), diagText(l.diagnostics));
+    const protection = l.config ? { security: l.config.security, disasterRecovery: { ...l.config.disasterRecovery, ...recoveryTargets(l.config) } } : null;
+    return result(0, JSON.stringify({ ir, capabilities: l.capabilities ?? null, protection }, null, 2), diagText(l.diagnostics));
   }
   const lines: string[] = [summary(l), ''];
   for (const e of l.ir.entities) {
@@ -191,6 +193,14 @@ function inspect(args: readonly string[], host: Host): CommandResult {
   }
   for (const en of l.ir.enums) lines.push(`enum ${en.name}: ${en.values.map(v => v.name).join(', ')}`);
   for (const r of l.ir.relationships) lines.push(`${r.kind} ${r.from.entity}.${r.from.field ?? '-'} -> ${r.to.entity}.${r.to.field ?? '-'}`);
+  if (l.config) {
+    const sec = l.config.security;
+    const dr = l.config.disasterRecovery;
+    const t = recoveryTargets(l.config);
+    const b = dr.backups;
+    lines.push('', `Security: ${sec.level}${sec.level === 'standard' ? ' (reduced, accepted)' : ''}; secrets from ${sec.secrets.provider}; encryption at rest ${sec.encryptionAtRest ? 'on' : 'off'}, audit log ${sec.auditLog ? 'on' : 'off'}, rate limiting ${sec.rateLimiting ? 'on' : 'off'}`);
+    lines.push(`Disaster recovery: ${t.tier} tier, RPO ${t.rpo}, RTO ${t.rto}; backups encrypted, kept ${b.retentionDays} days${b.pointInTimeRecovery ? ', point-in-time' : ''}${b.offsite ? ', offsite' : ''}${b.immutable ? ', immutable' : ''}; ${dr.restoreDrill} restore drill; standby ${dr.standby}`);
+  }
   if (l.capabilities) {
     lines.push('', `Providers: ${l.capabilities.providers.map(p => `${p.id}@${p.version}${p.verified ? '' : ' (unverified)'}`).join(', ')}`);
     for (const f of l.capabilities.findings) lines.push(`  ${f.provider} ${f.capability}: ${f.status}${f.phase ? ` (${f.phase})` : ''}${f.note ? ` — ${f.note}` : ''}`);
@@ -218,7 +228,7 @@ function convert(args: readonly string[], host: Host): CommandResult {
   const l = load(positionals, { 'no-config': true }, host);
   if (hasErrors(l.diagnostics) || !l.ir) return result(1, '', diagText(l.diagnostics));
   const from = [...new Set(l.ir.sources.map(s => s.dialect.toUpperCase()))].join('+');
-  const emitted = emitSchema(l.ir, values.to, { allowLoss: values['allow-loss'] === true, header: `Converted from ${from} by stackestra convert` });
+  const emitted = emitSchema(l.ir, values.to, { allowLoss: values['allow-loss'] === true, header: `Converted from ${from} by stackfoundry convert` });
   const all = [...l.diagnostics, ...emitted.diagnostics];
   if (!emitted.ok) return result(1, '', `${diagText(all)}\nNothing was written. Re-run with --allow-loss to drop these constructs.`);
   if (values.out !== undefined) {

@@ -1,5 +1,5 @@
 /**
- * Stackestra canonical IR, version 1. The Zod schema is the single source of truth: TypeScript types are
+ * StackFoundry canonical IR, version 1. The Zod schema is the single source of truth: TypeScript types are
  * inferred from it, every compile result is checked against it, and `irJsonSchema()` exports it for tools.
  */
 import { z } from 'zod';

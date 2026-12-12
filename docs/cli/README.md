@@ -1,10 +1,10 @@
-# Stackestra CLI
+# StackFoundry CLI
 
 ```text
-stackestra validate [schema...] [--config file | --no-config] [--format human|json]
-stackestra inspect  [schema...] [--config file | --no-config] [--format json|human] [--canonical]
-stackestra convert  <schema...> --to jdl|gdl [--out file] [--allow-loss]
-stackestra --help | --version
+stackfoundry validate [schema...] [--config file | --no-config] [--format human|json]
+stackfoundry inspect  [schema...] [--config file | --no-config] [--format json|human] [--canonical]
+stackfoundry convert  <schema...> --to jdl|gdl [--out file] [--allow-loss]
+stackfoundry --help | --version
 ```
 
 Exit codes: **0** success (warnings allowed), **1** the schema or config has errors, **2** usage error.
@@ -19,7 +19,7 @@ project config is used, relative to the config file.
 
 ## Project config
 
-The CLI looks for `stackestra.config.yaml`, `stackestra.config.yml` or `stackestra.config.json` in the current
+The CLI looks for `stackfoundry.config.yaml`, `stackfoundry.config.yml` or `stackfoundry.config.json` in the current
 directory (or `--config file`). When a config is present, `validate` and `inspect` also check the schema against the
 selected providers. Unknown keys are errors. Secrets never go in this file.
 
@@ -52,7 +52,26 @@ integrations:
   messaging: nats                # nats | mqtt | kafka
 api: { rest: true, graphql: false, grpc: false }
 deployment: { docker: true, kubernetes: false }
+security:                        # high security is the default for every generated app
+  level: high                    # high (default) | standard (needs acceptReducedSecurity: true)
+  encryptionAtRest: true         # default true; false only with standard + acceptance
+  auditLog: true                 # default true
+  rateLimiting: true             # default true
+  secrets: { provider: vault }   # env (default) | kubernetes | vault | aws-secrets-manager | gcp-secret-manager | azure-key-vault
+  cors: { origins: [https://app.example.com] }   # explicit http(s) origins, no wildcard
+disasterRecovery:                # always on; cannot be disabled
+  tier: standard                 # critical (RPO 5m/RTO 30m) | standard (1h/4h, default) | basic (24h/24h)
+  rpo: 30m                       # optional; may only tighten the tier
+  backups: { retentionDays: 30, pointInTimeRecovery: true, offsite: true, immutable: true }  # always encrypted
+  restoreDrill: monthly          # weekly | monthly (default) | quarterly
+  standby: none                  # none | warm | hot; critical needs warm or hot
 ```
+
+Security and DR rules (`NK5002`): under `level: high` no control may be turned off, Kubernetes deployments may not
+use `env` secrets, and backups must be offsite and immutable. Lowering anything needs `level: standard` plus
+`acceptReducedSecurity: true`. RPO/RTO overrides cannot be looser than the tier, and the critical tier needs a
+standby and point-in-time recovery. `inspect` prints the effective security level and recovery targets. Details:
+[security and disaster recovery](../architecture/security-and-disaster-recovery.md).
 
 ## Capability checks
 
@@ -63,7 +82,7 @@ version:
 - `unsupported`: the provider cannot do it (for example JHipster has no JSON fields or multi-tenancy; go-duck only
   isolates tenants by database and does not issue its own JWTs). Error `NK5101`.
 - `not-applicable`: the setting means nothing for that provider (for example `dto` on NestJS). Warning `NK5104`.
-- `planned`: Stackestra will provide it, in the roadmap phase shown by `inspect --format human`.
+- `planned`: StackFoundry will provide it, in the roadmap phase shown by `inspect --format human`.
 - `supported`: only once a generator for it exists and is tested. Nothing is `supported` in Phase 1, so
   `generationReady` is always `false` for now.
 
@@ -84,7 +103,7 @@ each capability with its status and phase.
 ## convert
 
 Writes the schema in the other (or the same) dialect, to stdout or `--out`. Constructs the target cannot express,
-even with Stackestra extensions, are errors `NK6001` and nothing is written; `--allow-loss` turns them into warnings
-and leaves them out. Constructs written with a Stackestra extension (for example `@Audited` in JDL) produce one
+even with StackFoundry extensions, are errors `NK6001` and nothing is written; `--allow-loss` turns them into warnings
+and leaves them out. Constructs written with a StackFoundry extension (for example `@Audited` in JDL) produce one
 `NK6002` warning each, because JHipster or go-duck will not read them. `--out` refuses to overwrite an input file.
 Converting the equivalence fixtures in either direction gives back the same canonical IR (tested).

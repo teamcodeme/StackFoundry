@@ -1,4 +1,4 @@
-# Stackestra frontend targets
+# StackFoundry frontend targets
 
 Status: accepted direction; typed selection and entity path contracts implemented. No frontend is generated or installed in Phase 0.
 
@@ -11,10 +11,10 @@ Specific dependency versions, accessibility, template licensing and build matric
 
 ## Proposed CLI and config (not executable yet)
 ```sh
-stackestra init bloom --preset api
-stackestra init bloom --preset fullstack --frontend angular
-stackestra init bloom --preset fullstack --frontend react
-stackestra init bloom --preset fullstack --frontend nextjs
+stackfoundry init bloom --preset api
+stackfoundry init bloom --preset fullstack --frontend angular
+stackfoundry init bloom --preset fullstack --frontend react
+stackfoundry init bloom --preset fullstack --frontend nextjs
 ```
 ```yaml
 project:

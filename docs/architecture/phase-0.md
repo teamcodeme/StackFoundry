@@ -1,10 +1,10 @@
-# Stackestra Phase 0
+# StackFoundry Phase 0
 
-Approved product decisions: Stackestra, proposed @teamcodeme/stackestra scope, Apache-2.0 preferred subject to audit, API-only and full-stack output modes. NestJS backend and selectable Angular, React/Vite or Next.js web target. npm publication requires explicit owner approval.
+Approved product decisions: StackFoundry, proposed @teamcodeme/stackfoundry scope, Apache-2.0 preferred subject to audit, API-only and full-stack output modes. NestJS backend and selectable Angular, React/Vite or Next.js web target. npm publication requires explicit owner approval.
 
 This PR restructures the root, retains the prior app byte-for-byte as legacy/nhipster (original commit 990eb23c46f2eb84ef3f7d6b8d260663b544f740, original tree 640f551cb9dc4f1b3735befa7fbb2b0804cc11f1), and creates the first CLI/compiler workspace packages. The legacy package lock and app are deliberately excluded from new installs. Legacy build/test has not been established in Phase 0; run it separately from legacy/nhipster after reviewing its dependencies and environment.
 
-The previous architecture proposal is historical; Stackestra supersedes its working name. Phase 0 IR is provisional. Other package directories are placeholders, not runnable packages. Use TypeScript 5.8.3 as pinned bootstrap toolchain, with Node 22/24 CI; revisit dependencies before alpha.
+The previous architecture proposal is historical; StackFoundry supersedes its working name. Phase 0 IR is provisional. Other package directories are placeholders, not runnable packages. Use TypeScript 5.8.3 as pinned bootstrap toolchain, with Node 22/24 CI; revisit dependencies before alpha.
 
 Acceptance: legacy tree equality, npm ci, strict typecheck, build, unit tests, isolated tarball install and CLI smoke, no publishing, owner review. Phase 1 adds actual grammar parsers, canonical IR, linking, validation and equivalence fixtures. Phase 2 adds NestJS/PostgreSQL REST generation. Do not claim feature parity until tested.
 

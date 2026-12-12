@@ -1,4 +1,4 @@
-# Contributing to Stackestra
+# Contributing to StackFoundry
 
 Use feature/<topic>, fix/<topic> or docs/<topic> branches from development. PRs target development, not main. Release PRs from development to main require owner approval. Never publish from CI or PRs until a separate owner-approved release workflow exists.
 

@@ -1,4 +1,4 @@
-name: Stackestra CI
+name: StackFoundry CI
 on:
   pull_request:
     branches: [development, main]
@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: stackestra-ci-${{ github.workflow }}-${{ github.ref }}
+  group: stackfoundry-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   foundation:

@@ -66,7 +66,7 @@ export const SETTINGS: Readonly<Record<string, Setting>> = {
   clientrootfolder: { kind: 'ignored', takesValue: true, reason: 'JHipster client folder option' },
   changelogdate: { kind: 'ignored', takesValue: true, reason: 'JHipster Liquibase changelog option' },
   microservice: { kind: 'unsupported', reason: 'microservice assignment arrives with Phase 5 (microservices and infrastructure)' },
-  // Stackestra extension (both dialects)
+  // StackFoundry extension (both dialects)
   tenancy: { kind: 'value', values: ['tenant', 'global', 'system'], apply: (e, v) => { e.tenancy = v as 'tenant'; } },
 };
 

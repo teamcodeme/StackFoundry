@@ -25,4 +25,4 @@ Baseline Git tree SHA 640f551cb9dc4f1b3735befa7fbb2b0804cc11f1 equals legacy/nhi
 ## Phase 1 entry
 See phase-1-implementation.md. Freeze Phase 0 scope. Phase 1 starts only after owner approval and baseline merge; no parser/generator scope creep here.
 
-Branding note: the audited foundation was subsequently renamed Stackestra; this report preserves the historical audit and original commit identifiers.
+Branding note: the audited foundation was subsequently renamed Stackestra and later StackFoundry (ADR 0012); this report preserves the historical audit and original commit identifiers.

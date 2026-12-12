@@ -66,3 +66,17 @@ test('rule lookup prefers the most specific key', () => {
   assert.equal(ruleFor(version, 'a.b.d').status, 'unsupported');
   assert.equal(ruleFor(version, 'z').status, 'planned');
 });
+
+test('every project requires the security baseline and a disaster recovery plan', () => {
+  const caps = requiredCapabilities(blog, config('tenancy: { mode: shared }\n')).map(r => r.capability);
+  for (const c of ['security.level.high', 'security.encryptionAtRest', 'security.auditLog', 'security.rateLimiting', 'security.secrets.env',
+    'dr.backup.postgresql', 'dr.pointInTimeRecovery', 'dr.offsite', 'dr.immutable', 'dr.restore', 'dr.restoreDrill', 'dr.runbooks', 'dr.tenantRestore']) {
+    assert.ok(caps.includes(c), c);
+  }
+  const r = checkCapabilities(blog, config('tenancy: { mode: shared }\nintegrations: { search: elasticsearch }\n'));
+  assert.equal(r.findings.find(f => f.capability === 'dr.backup.postgresql').phase, 'P2');
+  assert.equal(r.findings.find(f => f.capability === 'security.auditLog').phase, 'P2');
+  const goDuck = checkCapabilities(showcase, config('backend: { language: golang, framework: gin-kratos, provider: go-duck }\nauth: { mode: keycloak }\ntenancy: { mode: database, federation: true }\npersistence: { document: mongodb }\nintegrations: { search: elasticsearch }\ndisasterRecovery: { tier: critical, standby: hot }\n'));
+  assert.deepEqual(goDuck.diagnostics, []);
+  assert.match(goDuck.findings.find(f => f.capability === 'dr.standby.hot').note, /StackFoundry backup\/restore layer/);
+});

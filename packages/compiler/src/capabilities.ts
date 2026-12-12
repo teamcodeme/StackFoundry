@@ -20,9 +20,9 @@ export interface CapabilityRule {
 }
 
 export interface ProviderVersion {
-  /** `stackestra` for native providers (versioned with Stackestra itself); otherwise the external tool's version line. */
+  /** `stackfoundry` for native providers (versioned with StackFoundry itself); otherwise the external tool's version line. */
   readonly version: string;
-  /** True only once Stackestra has run this exact version in CI. */
+  /** True only once StackFoundry has run this exact version in CI. */
   readonly verified: boolean;
   readonly source: string;
   /** Keys are capability ids, `prefix.*` wildcards, or `*`. The most specific key wins. */
@@ -55,18 +55,28 @@ const nestRules: Record<string, CapabilityRule> = {
   'feature.trackViews': planned('P4'), 'feature.archiveStatus': planned('P4'), 'feature.activeStatus': planned('P4'),
   'feature.markedForDeletion': planned('P3', 'reviewed removal plan'), 'entity.tenancy': planned('P2'),
   'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
+  // Security baseline and PostgreSQL backup/restore ship with the first backend (P2); see docs/roadmap.md.
+  'security.*': planned('P2'), 'security.secrets.*': planned('P5', 'external secret stores'), 'security.secrets.env': planned('P2'),
+  'security.secrets.kubernetes': planned('P5'),
+  'dr.*': planned('P2'), 'dr.backup.mongodb': planned('P5'), 'dr.standby.*': planned('P5'), 'dr.tenantRestore': planned('P4'),
+};
+
+/** For external providers StackFoundry wraps the generated service with its own security and DR layer. */
+const WRAPPED: Record<string, CapabilityRule> = {
+  'security.*': planned('P5', 'StackFoundry hardening layer around the provider output'),
+  'dr.*': planned('P5', 'StackFoundry backup/restore layer around the provider output'),
 };
 
 export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
   {
-    id: 'native-nestjs', kind: 'backend', title: 'Stackestra NestJS (reference backend)',
+    id: 'native-nestjs', kind: 'backend', title: 'StackFoundry NestJS (reference backend)',
     match: { language: 'nodejs', framework: 'nestjs', provider: 'native' },
-    versions: [{ version: 'stackestra', verified: false, source: 'docs/roadmap.md', rules: nestRules }],
+    versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md', rules: nestRules }],
   },
   ...([['golang', 'gin', 'Go Gin'], ['java', 'spring-boot', 'Spring Boot'], ['python', 'fastapi', 'FastAPI'], ['php', 'laravel', 'Laravel']] as const).map(([language, framework, title]) => ({
-    id: `native-${framework}`, kind: 'backend' as const, title: `Stackestra ${title}`,
+    id: `native-${framework}`, kind: 'backend' as const, title: `StackFoundry ${title}`,
     match: { language, framework, provider: 'native' },
-    versions: [{ version: 'stackestra', verified: false, source: 'docs/roadmap.md (ADR 0007)', rules: { '*': planned('P5'), 'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY } }],
+    versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md (ADR 0007)', rules: { '*': planned('P5'), 'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY } }],
   })),
   {
     id: 'go-duck', kind: 'backend', title: 'GO-DUCK (Go, Gin + Kratos)',
@@ -76,6 +86,7 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
       source: 'go-duck-cli 2.23.1 README and parser/generators at commit bed41b1',
       rules: {
         '*': planned('P5', 'go-duck adapter'),
+        ...WRAPPED,
         'tenancy.shared': unsupported('go-duck isolates tenants by database only'),
         'tenancy.schema': unsupported('go-duck isolates tenants by database only'),
         'tenancy.hybrid': unsupported('go-duck isolates tenants by database only'),
@@ -97,6 +108,7 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
       version: '8.x', verified: false, source: 'JHipster 8 JDL documentation',
       rules: {
         '*': planned('P5', 'JHipster adapter'),
+        ...WRAPPED,
         'type.json': unsupported('JDL has no JSON field type'),
         'type.list': unsupported('JDL has no list fields'),
         'type.object': unsupported('JDL has no nested document fields'),
@@ -122,9 +134,9 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
     }],
   },
   ...(['angular', 'react', 'nextjs'] as const).map(framework => ({
-    id: `native-${framework}`, kind: 'frontend' as const, title: `Stackestra ${framework}`,
+    id: `native-${framework}`, kind: 'frontend' as const, title: `StackFoundry ${framework}`,
     match: { framework, provider: 'native' },
-    versions: [{ version: 'stackestra', verified: false, source: 'docs/roadmap.md (ADR 0004)', rules: { '*': planned('P4') } }],
+    versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md (ADR 0004)', rules: { '*': planned('P4') } }],
   })),
   {
     id: 'crudforge', kind: 'frontend', title: 'CRUDForge (Angular)',
@@ -207,6 +219,23 @@ export function requiredCapabilities(ir: SchemaIR, config: ProjectConfig): Requi
   if (config.deployment.docker) need('deployment.docker', 'config deployment.docker');
   if (config.deployment.kubernetes) need('deployment.kubernetes', 'config deployment.kubernetes');
   if (config.mode === 'fullstack') need('mode.fullstack', 'config mode');
+  // Security baseline and disaster recovery apply to every generated application (ADR 0013).
+  need(`security.level.${config.security.level}`, 'config security.level');
+  if (config.security.encryptionAtRest) need('security.encryptionAtRest', 'config security.encryptionAtRest');
+  if (config.security.auditLog) need('security.auditLog', 'config security.auditLog');
+  if (config.security.rateLimiting) need('security.rateLimiting', 'config security.rateLimiting');
+  need(`security.secrets.${config.security.secrets.provider}`, 'config security.secrets.provider');
+  const dr = config.disasterRecovery;
+  need(`dr.backup.${config.persistence.relational}`, 'disaster recovery (relational store)');
+  if (config.persistence.document) need(`dr.backup.${config.persistence.document}`, 'disaster recovery (document store)');
+  if (dr.backups.pointInTimeRecovery) need('dr.pointInTimeRecovery', 'config disasterRecovery.backups.pointInTimeRecovery');
+  if (dr.backups.offsite) need('dr.offsite', 'config disasterRecovery.backups.offsite');
+  if (dr.backups.immutable) need('dr.immutable', 'config disasterRecovery.backups.immutable');
+  need('dr.restore', 'disaster recovery (restore tooling)');
+  need('dr.restoreDrill', 'config disasterRecovery.restoreDrill');
+  need('dr.runbooks', 'disaster recovery (runbooks)');
+  if (dr.standby !== 'none') need(`dr.standby.${dr.standby}`, 'config disasterRecovery.standby');
+  if (ir.entities.some(e => e.tenancy === 'tenant') || config.tenancy.mode !== 'single') need('dr.tenantRestore', 'multi-tenancy (per-tenant restore)');
   return [...out.values()].sort((a, b) => (a.capability < b.capability ? -1 : a.capability > b.capability ? 1 : 0));
 }
 

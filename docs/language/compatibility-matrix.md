@@ -1,8 +1,8 @@
 # JDL / GDL compatibility matrix
 
-Legend: **✔** native in that dialect · **ext** Stackestra extension accepted in that dialect · **✖** rejected with a
+Legend: **✔** native in that dialect · **ext** StackFoundry extension accepted in that dialect · **✖** rejected with a
 diagnostic · **warn** accepted, ignored, warning `NK4101` · go-duck column: behaviour of go-duck-cli 2.23.1
-(parser at commit bed41b1). Every Stackestra row is covered by tests in `tests/compiler-*.test.mjs`.
+(parser at commit bed41b1). Every StackFoundry row is covered by tests in `tests/compiler-*.test.mjs`.
 
 ## Declarations
 

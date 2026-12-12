@@ -1,4 +1,4 @@
-# Stackestra multi-tenancy architecture
+# StackFoundry multi-tenancy architecture
 
 Status: proposed implementation contract, not runtime code. Multi-tenancy is first-class in compiler and backend design; it is configurable per project and not forced for single-tenant applications.
 
@@ -28,7 +28,7 @@ Tenant registry, membership, roles, placement reference, lifecycle status, plan,
 ## Federation
 Explicit entity opt-in and request selection; policy authorizes each source and destination. Bound fan-out concurrency and query cost; deterministic merge/order/pagination, stable global identity and deduplication, report partial failures or fail per declared contract. Local writes + transactional outbox, idempotent consumers/inbox, retry/backoff, DLQ and reconciliation; no claims of atomic cross-database commits. Define conflict handling, tombstones and data residency rules. Do not share tenant-local or sensitive records by default. Cross-tenant data exchange requires explicit policy and entity classification.
 
-## Illustrative Stackestra configuration (future syntax)
+## Illustrative StackFoundry configuration (future syntax)
 ```yaml
 project:
   name: example
@@ -50,7 +50,7 @@ security:
   provider: keycloak
   defaultPolicy: deny
 ```
-No insecure disable switches for membership validation/physical identity exposure in production; fields express invariants and invalid config rejected. DSL tenancy metadata normalized into canonical IR from versioned dialect options or Stackestra config extensions. Do not assert proposed annotations are valid upstream JDL/GDL.
+No insecure disable switches for membership validation/physical identity exposure in production; fields express invariants and invalid config rejected. DSL tenancy metadata normalized into canonical IR from versioned dialect options or StackFoundry config extensions. Do not assert proposed annotations are valid upstream JDL/GDL.
 
 ## Proposed workspace packages (reserved, not implemented)
 packages/runtime-tenancy, packages/runtime-security, packages/runtime-events, packages/runtime-audit, packages/generator-gateway and packages/generator-workflow. Keep runtime modules opt-in, with clear contracts. Generate feature-local entities as before; shared runtime under apps/api/src/platform (identity, tenancy, policy, audit, events, workflow, storage, observability). No frontend authorization as sole security enforcement.

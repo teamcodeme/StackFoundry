@@ -12,6 +12,6 @@ await build({
   legalComments: 'eof',
   sourcemap: false,
   // Bundled CommonJS dependencies (yaml) call require() for Node built-ins.
-  banner: { js: "import { createRequire as __stackestraCreateRequire } from 'node:module'; const require = __stackestraCreateRequire(import.meta.url);" },
+  banner: { js: "import { createRequire as __stackfoundryCreateRequire } from 'node:module'; const require = __stackfoundryCreateRequire(import.meta.url);" },
   logLevel: 'warning',
 });
