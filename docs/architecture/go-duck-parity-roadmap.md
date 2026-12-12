@@ -3,6 +3,8 @@
 Status: roadmap requirements, not implementation. Reference snapshot: public GO-DUCK V3 documentation reviewed 2026-11-28. Coverage is of public documentation, not private source, deployed functionality or exhaustive CLI-version behavior. Verify exact versions, contradictory docs and licensing before implementing compatibility. Feature claims require tests, not merely scaffolding. Preserve JDL/GDL dialect source positions and strict unsupported diagnostics.
 
 ## Parity inventory
+
+Phase numbers in this document use the earlier 0–8 stage list. The current numbering is P0–P6 in [docs/roadmap.md](../roadmap.md), which maps stages 4–5 to P4, 6–7 to P5 and 8 to P6.
 Each item is planned unless otherwise noted. Phase numbers below supersede earlier sequencing; no runtime parity is established by Phase 0.
 
 | ID | Capability | Planned phase | Verification |

@@ -1,0 +1,209 @@
+{
+  "irVersion": 1,
+  "enums": [
+    {
+      "name": "PostStatus",
+      "values": [
+        {
+          "name": "DRAFT"
+        },
+        {
+          "name": "PUBLISHED"
+        },
+        {
+          "name": "ARCHIVED"
+        }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "name": "Blog",
+      "storage": "relational",
+      "embedded": false,
+      "tenancy": "tenant",
+      "publicActions": [],
+      "features": {
+        "audited": true
+      },
+      "fields": [
+        {
+          "name": "name",
+          "type": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "unique": false,
+          "version": false,
+          "constraints": {
+            "minLength": 3,
+            "maxLength": 120
+          }
+        },
+        {
+          "name": "handle",
+          "type": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "unique": true,
+          "version": false,
+          "constraints": {
+            "maxLength": 64
+          }
+        }
+      ],
+      "doc": "Blog owned by a tenant."
+    },
+    {
+      "name": "Post",
+      "storage": "relational",
+      "embedded": false,
+      "tenancy": "inherit",
+      "publicActions": [],
+      "features": {
+        "searchable": true,
+        "softDelete": true
+      },
+      "fields": [
+        {
+          "name": "title",
+          "type": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "unique": false,
+          "version": false,
+          "constraints": {
+            "maxLength": 200
+          }
+        },
+        {
+          "name": "content",
+          "type": {
+            "kind": "scalar",
+            "scalar": "text"
+          },
+          "required": true,
+          "unique": false,
+          "version": false,
+          "constraints": {}
+        },
+        {
+          "name": "publishedAt",
+          "type": {
+            "kind": "scalar",
+            "scalar": "instant"
+          },
+          "required": false,
+          "unique": false,
+          "version": false,
+          "constraints": {}
+        },
+        {
+          "name": "status",
+          "type": {
+            "kind": "enum",
+            "enum": "PostStatus"
+          },
+          "required": false,
+          "unique": false,
+          "version": false,
+          "constraints": {}
+        },
+        {
+          "name": "views",
+          "type": {
+            "kind": "scalar",
+            "scalar": "long"
+          },
+          "required": false,
+          "unique": false,
+          "version": false,
+          "constraints": {
+            "min": "0"
+          }
+        },
+        {
+          "name": "rating",
+          "type": {
+            "kind": "scalar",
+            "scalar": "decimal"
+          },
+          "required": false,
+          "unique": false,
+          "version": false,
+          "constraints": {}
+        },
+        {
+          "name": "featured",
+          "type": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "unique": false,
+          "version": false,
+          "constraints": {}
+        }
+      ],
+      "doc": "A blog post."
+    },
+    {
+      "name": "Tag",
+      "storage": "relational",
+      "embedded": false,
+      "tenancy": "inherit",
+      "publicActions": [],
+      "features": {},
+      "fields": [
+        {
+          "name": "name",
+          "type": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "unique": true,
+          "version": false,
+          "constraints": {
+            "maxLength": 50
+          }
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "kind": "ManyToOne",
+      "from": {
+        "entity": "Post",
+        "field": "blog",
+        "displayField": "name",
+        "required": true
+      },
+      "to": {
+        "entity": "Blog",
+        "field": "posts",
+        "required": false
+      }
+    },
+    {
+      "kind": "ManyToMany",
+      "from": {
+        "entity": "Post",
+        "field": "tags",
+        "displayField": "name",
+        "required": false
+      },
+      "to": {
+        "entity": "Tag",
+        "field": "posts",
+        "required": false
+      }
+    }
+  ]
+}

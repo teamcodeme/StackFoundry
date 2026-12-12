@@ -1,0 +1,41 @@
+// Equivalent to blog.gdl: both must compile to the same canonical IR (fixtures/golden/blog.ir.json).
+
+/** Blog owned by a tenant. */
+@Audited
+@tenancy(tenant)
+entity Blog {
+  name String required minlength(3) maxlength(120),
+  handle String required unique maxlength(64)
+}
+
+/** A blog post. */
+@SoftDelete
+entity Post {
+  title String required maxlength(200)
+  content TextBlob required
+  publishedAt Instant
+  status PostStatus
+  views Long min(0)
+  rating BigDecimal
+  featured Boolean
+}
+
+entity Tag {
+  name String required unique maxlength(50)
+}
+
+enum PostStatus {
+  DRAFT,
+  PUBLISHED,
+  ARCHIVED
+}
+
+relationship ManyToOne {
+  Post{blog(name) required} to Blog{posts}
+}
+
+relationship ManyToMany {
+  Post{tags(name)} to Tag{posts}
+}
+
+search Post with elasticsearch

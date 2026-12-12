@@ -1,0 +1,34 @@
+// Equivalent to blog.jdl: both must compile to the same canonical IR (fixtures/golden/blog.ir.json).
+
+enum PostStatus { DRAFT, PUBLISHED, ARCHIVED }
+
+entity Tag {
+  string(50) name required unique
+}
+
+/** A blog post. */
+@SoftDelete @Searchable
+entity Post {
+  string(200) title required
+  text content required
+  datetime publishedAt
+  PostStatus status
+  long views min(0)
+  bigdecimal rating
+  bool featured
+}
+
+/** Blog owned by a tenant. */
+@Audited @tenancy(tenant)
+entity Blog {
+  string(120) name required minlength(3)
+  string(64) handle required unique
+}
+
+relationship ManyToMany {
+  Post{tags(name)} to Tag{posts}
+}
+
+relationship ManyToOne {
+  Post{blog(name)} to Blog{posts} required
+}

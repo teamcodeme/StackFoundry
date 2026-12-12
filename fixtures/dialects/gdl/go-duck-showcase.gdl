@@ -1,0 +1,55 @@
+// Adapted from the go-duck README worked example (GDL 101). Exercises annotations, nested
+// document fields, name-first list fields, enums, defaults, @Version and top-level directives.
+
+/**
+ * Car: relational entity.
+ */
+@Searchable @Federated @Audited
+entity Car {
+    string(100) make     required
+    string(100) model    required
+    int(32)     year     required default=2026
+    bigdecimal  price
+    string(50)  vin      unique
+    jsonb       metadata
+    ArticleStatus status default=DRAFT
+    boolean     isOnLeave default=FALSE
+    @Version int revision
+    tags        List(String)
+}
+
+/**
+ * Patient: MongoDB document entity.
+ */
+@Document
+entity Patient {
+    string name required
+    clinicalData {
+        vitals {
+            int bpm
+            float temp
+        }
+        history [String]
+    }
+}
+
+entity Customer @Draftable {
+    string name required
+}
+
+/** Native enum support. */
+enum ArticleStatus {
+    DRAFT, PUBLISHED, ARCHIVED
+}
+
+relationship OneToMany {
+    Customer{car} to Car{owner}
+}
+
+relationship ManyToOne {
+    Car to Customer
+}
+
+open Car(read), Customer(read, create)
+softDelete *
+archived Patient

@@ -1,3 +1,3 @@
 # Golden fixtures
 
-Reserved for future milestones. No implementation or npm package exists here yet.
+`blog.ir.json` is the canonical IR (spans and sources removed) of `fixtures/dialects/equivalent/blog.{jdl,gdl}`. Regenerate after an intended IR change with `UPDATE_GOLDEN=1 npm test` and review the diff.

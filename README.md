@@ -6,7 +6,7 @@
 
 Stackestra is a model-driven, polyglot application engineering platform under development. Its goal is to turn JDL and GO-DUCK GDL domain specifications into secure, maintainable API-only and full-stack applications through a unified CLI, native generators and pluggable external providers.
 
-> **Development preview — Phase 0.** The current foundation includes a minimal CLI, compiler primitives, validated technology selections, entity path planning and CI. It does not yet parse domain language contents, generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
+> **Development preview — Phase 1 (compiler) in progress.** The foundation includes a minimal CLI, validated technology selections, entity path planning and CI. The compiler now parses JDL and GDL into a validated canonical IR (library API only; CLI commands come next). It does not yet generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
 
 ## Contents
 
@@ -118,7 +118,7 @@ The diagram represents the target architecture. The current implementation only 
 
 ## Quick start
 
-Use Node.js 22.14+ (22.x) or Node.js 24.x, npm and Git. Clone the integrated development baseline.
+Use Node.js 22.14+ (22.x) or Node.js 24.x, npm and Git. Work from `development` (the integration branch).
 
 ```bash
 git clone --branch development https://github.com/MS-Official/Stackestra.git Stackestra
@@ -134,7 +134,7 @@ No database, Docker or Kubernetes installation is required for the Phase 0 check
 ### Available now
 
 - CLI help and version.
-- JDL/GDL filename dialect detection.
+- JDL and GDL compiler (library API): Chevrotain grammars, canonical IR v1 validated with Zod, source-located diagnostics, multi-file schemas. See [schema languages](docs/language/README.md) and the [compatibility matrix](docs/language/compatibility-matrix.md).
 - Validated backend/frontend/provider/authentication selection.
 - Pure, CRUDForge-inspired entity layout planning.
 - Strict TypeScript build, regression tests, workspace privacy and legacy tree guards, dependency audit in CI and offline CLI package smoke test.
@@ -169,10 +169,10 @@ Stackestra/
 ├── apps/                     # Reserved Studio and documentation apps
 ├── packages/
 │   ├── cli/                  # Implemented foundation CLI
-│   ├── compiler/             # Initial compiler contracts
+│   ├── compiler/             # JDL/GDL parsers, IR v1 (Zod), validation
 │   ├── generator-core/       # Selection and layout planning
-│   ├── parser-jdl/           # Reserved
-│   ├── parser-gdl/           # Reserved
+│   ├── parser-jdl/           # Reserved (parsers live in compiler, ADR 0011)
+│   ├── parser-gdl/           # Reserved (parsers live in compiler, ADR 0011)
 │   ├── generator-*/          # Reserved language/UI/infra renderers
 │   ├── integration-*/        # Reserved external adapters
 │   ├── runtime*/             # Reserved enterprise runtime modules
@@ -181,7 +181,7 @@ Stackestra/
 │   └── templates/            # Reserved templates
 ├── docs/                     # Architecture, ADRs and licensing
 ├── examples/                 # Illustrative examples
-├── fixtures/                 # Reserved compiler and golden fixtures
+├── fixtures/                 # Dialect fixtures and golden IR
 ├── tests/                    # Foundation and regression tests
 ├── scripts/                  # Build and integrity checks
 ├── legacy/nhipster/          # Exact original application tree
@@ -194,15 +194,15 @@ Generated projects will use a separate, consistent root containing `apps/api`, o
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Monorepo, CLI, selection and layout contracts, CI, legacy preservation | Implemented foundation; integration gates pending |
-| 1 | JDL/GDL specifications, grammar, canonical IR, semantic/capability validation and compiler CLI | Next |
-| 2 | Secure NestJS/PostgreSQL reference backend, REST, authentication, initial tenant isolation | Planned |
-| 3 | Safe regeneration, migrations, ownership and contract compatibility | Planned |
-| 4 | Advanced tenancy, authorization, audit and management | Planned |
-| 5 | Angular/CRUDForge, React, Next.js, GO-DUCK/JHipster adapters and business packs | Planned |
-| 6 | Additional native backends, distributed systems and hybrid persistence | Planned |
-| 7 | Gateway, Kubernetes, storage, operations and deployment | Planned |
-| 8 | Studio, plugins, offline clients and polyglot service evolution | Planned |
+| P0 | Monorepo, CLI, selection and layout contracts, CI, legacy preservation | Done; release to `main` awaiting owner review |
+| P1 | JDL/GDL specifications, Chevrotain grammar, canonical IR, compatibility matrix, validation and compiler CLI | In progress |
+| P2 | Secure NestJS/PostgreSQL reference backend, REST, authentication, initial tenant isolation | Planned |
+| P3 | Smart regeneration: ownership, 3-way merge, reviewed migrations, contract compatibility | Planned |
+| P4 | Full stack (Angular/CRUDForge, React, Next.js), advanced security and tenancy | Planned |
+| P5 | Polyglot backends via adapters, distributed systems, gateway, Kubernetes and infrastructure | Planned |
+| P6 | Studio, plugins and the 1.0 release gates | Planned |
+
+Scope and exit criteria for each phase: [roadmap](docs/roadmap.md).
 
 See [Phase 1 implementation plan](docs/architecture/phase-1-implementation.md), [Phase 0 audit](docs/architecture/phase-0-audit.md) and [architecture decisions](docs/adr/).
 

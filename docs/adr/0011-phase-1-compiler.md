@@ -1,0 +1,36 @@
+# ADR 0011 — Phase 1 compiler design
+
+Status: accepted for Phase 1 (proposed by the Phase 1 compiler PR; owner review on merge).
+
+## Context
+Phase 1 must turn JDL and GDL into one validated, target-neutral IR. go-duck's parser (regex plus brace counting,
+~700 lines, few tests) silently ignores input it does not recognise, and is the main cause of hard-to-trace
+generation bugs. Phase 0 reserved `parser-jdl` and `parser-gdl` package folders and an empty IR contract.
+
+## Decision
+1. **Chevrotain** (13.x, pinned) for lexing and parsing, using `EmbeddedActionsParser` so rules return a typed,
+   dialect-neutral syntax tree directly. One token vocabulary, one shared base grammar (annotations, literals, enums,
+   relationships, option targets), one grammar class per dialect.
+2. **Zod** (4.x, pinned) defines IR v1. Types are inferred from the schema; the compiler validates its own output;
+   `validateIR` checks untrusted IR; `irJsonSchema()` exports JSON Schema for non-TypeScript consumers.
+3. **Strict by default.** Unknown or unsupported constructs are diagnostics with stable `NK` codes. The only
+   accepted-but-ignored inputs are a short, documented list of JHipster Java/UI options, and each emits warning
+   `NK4101`.
+4. **One settings table** serves JDL annotations, JDL option statements and GDL annotations/directives, so every
+   go-duck entity feature can be written in JDL and every JDL option in GDL (marked "ext" in the compatibility matrix).
+5. **Parsers live in `packages/compiler`** for now (`src/jdl`, `src/gdl`). Splitting them into `parser-jdl` /
+   `parser-gdl` packages would create a build-order dependency on the compiler's shared types with no consumer yet;
+   revisit when the plugin SDK needs third-party dialects.
+6. **No error recovery yet.** Parsing stops at the first syntax error in a file (lexing errors are all reported).
+   Semantic validation reports all problems. Recovery can be added without changing the IR.
+7. **go-duck compatibility where it is deterministic.** Name-first GDL fields are accepted with a documented,
+   deterministic rule; go-duck behaviour that silently drops input is rejected instead.
+8. **Phase numbering.** [docs/roadmap.md](../roadmap.md) (P0–P6) replaces the earlier 0–8 stage list as the
+   single numbering; the parity backlog keeps its stage column with a mapping note.
+
+## Consequences
+- Two runtime dependencies enter the compiler package (`chevrotain`, `zod`), both MIT/Apache-compatible, pinned and
+  covered by `npm audit` in CI. The CLI package does not depend on the compiler yet, so the offline package smoke
+  test is unchanged; wiring `validate`/`inspect` must keep that test passing (bundle or publish order).
+- Some go-duck sample schemas fail to compile (e.g. `open X(read, list)`, the `->` relationship form). That is
+  intended: the diagnostics name the construct go-duck ignores.

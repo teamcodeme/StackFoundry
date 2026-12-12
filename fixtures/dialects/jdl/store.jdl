@@ -1,0 +1,58 @@
+/**
+ * Store sample written for Stackestra (JHipster-style JDL, entities only).
+ */
+@paginate(infinite-scroll)
+entity Product (store_product) {
+  /** Display name */
+  name String required minlength(2) maxlength(100)
+  description TextBlob
+  price BigDecimal required min(0)
+  size Size required
+  image ImageBlob maxbytes(5000000)
+  sku String pattern(/^[A-Z0-9-]+$/) unique
+}
+
+enum Size {
+  S, M, L, XL (extraLarge)
+}
+
+entity ProductCategory {
+  name String required
+  description String
+}
+
+entity Customer {
+  firstName String required
+  lastName String required
+  email String required pattern(/^[^@\s]+@[^@\s]+$/)
+  phone String required
+  registeredAt ZonedDateTime
+  externalId UUID
+}
+
+entity ProductOrder {
+  placedDate Instant required
+  status OrderStatus required
+  code String required
+  quantity Integer required min(1) max(1000)
+}
+
+enum OrderStatus {
+  COMPLETED, PENDING, CANCELLED
+}
+
+relationship OneToMany {
+  Customer{orders} to ProductOrder{customer(email) required}
+  ProductCategory{product} to Product{productCategory(name)}
+}
+
+relationship ManyToOne {
+  ProductOrder{product(name) required} to Product
+}
+
+paginate Customer, ProductOrder with pagination
+dto * with mapstruct
+service all with serviceImpl except ProductCategory
+filter Product
+readOnly ProductCategory
+noFluentMethod Customer
