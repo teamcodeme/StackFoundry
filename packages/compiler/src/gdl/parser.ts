@@ -84,7 +84,7 @@ export class GdlParser extends BaseSchemaParser {
         },
       },
       {
-        // Stackestra extension: JDL-style validations, e.g. `minlength(3)`, `min(0)`, `pattern(/^[A-Z]/)`.
+        // StackFoundry extension: JDL-style validations, e.g. `minlength(3)`, `min(0)`, `pattern(/^[A-Z]/)`.
         ALT: () => {
           const t = this.CONSUME(T.Identifier);
           this.CONSUME(T.LParen);

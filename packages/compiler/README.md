@@ -1,6 +1,6 @@
-# @teamcodeme/stackestra-compiler
+# @teamcodeme/stackfoundry-compiler
 
-Compiles JDL and GDL schemas into Stackestra's canonical IR v1 (Phase 1).
+Compiles JDL and GDL schemas into StackFoundry's canonical IR v1 (Phase 1).
 
 - `compile(source | sources[])` → `{ ok, ir?, diagnostics }`; never throws on user input.
 - `validateIR(value)`, `irJsonSchema()`, `canonicalize(ir)`, `formatDiagnostic(d)`, `detectDialect(file, explicit?)`.

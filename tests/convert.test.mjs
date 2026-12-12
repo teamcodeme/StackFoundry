@@ -41,7 +41,7 @@ test('lossy conversions fail with NK6001 unless loss is allowed', () => {
     'GDL cannot express the table name \'store', 'GDL cannot express the unidirectional re']);
 });
 
-test('Stackestra extensions are reported once each', () => {
+test('StackFoundry extensions are reported once each', () => {
   const ir = ok('a.gdl', '@Audited @SoftDelete entity A { json data  @Version int rev }');
   const r = emitSchema(ir, 'jdl');
   assert.equal(r.ok, true);

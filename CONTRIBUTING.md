@@ -1,4 +1,4 @@
-# Contributing to Stackestra
+# Contributing to StackFoundry
 
 Use version-first work branches from development: `v<major>.<minor>/feature/<topic>`, `v<major>.<minor>/fix/<topic>`, `v<major>.<minor>/docs/<topic>`, or `v<major>.<minor>/refactor/<topic>`. The initial target is v1.0 (not yet a published release). See [versioned branch strategy](docs/architecture/versioned-branch-strategy.md). PRs target development, not main. Release PRs from development to main require owner approval. Never publish from CI or PRs until a separate owner-approved release workflow exists.
 

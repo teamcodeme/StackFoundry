@@ -1,4 +1,4 @@
-/** @teamcodeme/stackestra-compiler — JDL/GDL -> canonical IR v1 (Phase 1). */
+/** @teamcodeme/stackfoundry-compiler — JDL/GDL -> canonical IR v1 (Phase 1). */
 export type { Dialect, SchemaDocument } from './ast.js';
 export { DIAGNOSTIC_CODES, compareDiagnostics, formatDiagnostic } from './diagnostics.js';
 export type { Diagnostic, DiagnosticCode, Severity, SourcePosition, SourceSpan } from './diagnostics.js';
@@ -15,7 +15,7 @@ export type {
   SchemaIR, Entity, EntityFeatures, Field, FieldType, ScalarKind, EnumDef, Relationship, RelationshipKind, Constraints, DefaultValue, CrudAction,
   IRValidation,
 } from './ir.js';
-export { parseConfig, ProjectConfigSchema, CONFIG_FILE_NAMES } from './config.js';
+export { parseConfig, ProjectConfigSchema, SecurityConfigSchema, DisasterRecoveryConfigSchema, CONFIG_FILE_NAMES, DR_TIERS, recoveryTargets, durationMinutes } from './config.js';
 export type { ProjectConfig, ConfigResult } from './config.js';
 export { PROVIDERS, checkCapabilities, requiredCapabilities, ruleFor } from './capabilities.js';
 export type { CapabilityStatus, CapabilityRule, CapabilityFinding, CapabilityReport, ProviderEntry, ProviderVersion, Requirement } from './capabilities.js';

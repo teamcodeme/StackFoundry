@@ -1,18 +1,21 @@
-# Stackestra roadmap (P0–P6)
+# StackFoundry roadmap (P0–P6)
 
 **One blueprint. Every stack.**
 
-Stackestra is a universal, model-driven application engineering and orchestration platform designed to transform
+StackFoundry is a universal, model-driven application engineering and orchestration platform designed to transform
 JDL and GDL domain specifications into scalable, secure and maintainable applications across multiple programming
 languages, frameworks and infrastructure environments. By unifying native generators and external tools such as
-GO-DUCK, JHipster and CRUDForge, Stackestra aims to simplify full-stack application development, multi-tenancy,
+GO-DUCK, JHipster and CRUDForge, StackFoundry aims to simplify full-stack application development, multi-tenancy,
 security, infrastructure provisioning and continuous software evolution.
+
+Every application StackFoundry generates is secure by default at a high level and ships with a disaster recovery
+plan (ADR 0013). That requirement runs through every phase below.
 
 Each phase below delivers one part of that vision: P1 the shared blueprint (one compiler for JDL and GDL), P2–P4
 the first complete stack with its security and multi-tenancy, P5 every other stack and the infrastructure around
 it, P3 and P6 the continuous evolution and the tooling around the blueprint.
 
-Status: accepted planning baseline, 2026-12-12. This is the single phase numbering for Stackestra. It folds the
+Status: accepted planning baseline, 2026-12-12. This is the single phase numbering for StackFoundry. It folds the
 earlier nine-stage dependency order (0–8, still used in the [GO-DUCK parity backlog](architecture/go-duck-parity-roadmap.md))
 into seven phases; the mapping is in the last section. Phases describe the order of work, not dates. Nothing here
 authorises a merge to `main`, a release or an npm publication: those always need the owner's approval
@@ -32,6 +35,20 @@ All baseline phases target the **v1.0** release family (branches `v1.0/<kind>/<t
 | P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | Planned |
 | P5 | Microservices and infrastructure | Polyglot backends via adapters, distributed features, gateway, K8s/Helm | Planned |
 | P6 | Studio and plugins (1.0) | Studio, plugin SDK and hub, conversion tooling; 1.0 release gates | Planned |
+
+## Security and disaster recovery in every phase
+
+Not a phase of its own: each phase ships the security and DR pieces for what it generates, and cannot exit without
+them ([requirements](architecture/security-and-disaster-recovery.md)).
+
+| Phase | Security | Disaster recovery |
+|---|---|---|
+| P1 | `security` and `disasterRecovery` config with high/always-on defaults; `security.*`/`dr.*` capabilities required for every project | Tier RPO/RTO model; contradictions rejected |
+| P2 | Full baseline in the NestJS backend: auth checks, deny-by-default policies, validation, TLS/headers, rate limits, encryption at rest, secret providers, audit log, hardened containers, generated security tests | PostgreSQL encrypted backups with PITR, offsite and immutable copies, restore scripts, automated restore drill, runbooks, backup metrics and alerts |
+| P3 | Regeneration never weakens security settings silently; security diff in every plan | Pre-migration backup and tested rollback for every migration plan |
+| P4 | Policies/ABAC, admin boundary, tenant-escape suites, frontend CSP and token handling | Per-tenant backup and restore, tenant export, restore drills per placement mode |
+| P5 | Hardening layer around GO-DUCK/JHipster output, secret stores (Vault, cloud managers), K8s NetworkPolicies and Pod Security | MongoDB/other store backups, warm/hot standby, multi-region and cluster-loss recovery, Velero-style K8s backups |
+| P6 | Security review of generator and output; SBOM and provenance for releases | DR drill evidence as a 1.0 release gate; Studio shows RPO/RTO and drill status |
 
 ## P0 — Foundation
 
@@ -58,7 +75,7 @@ preserved byte-for-byte under `legacy/nhipster`; ADRs 0001–0009.
   directives, tenancy classification, limits. Anything not modelled is an error or an explicit warning, never dropped.
 - Multi-file schemas (mixing dialects), deterministic order, source spans on every node.
 - Then: versioned project config schema (strict unknown keys) feeding the existing selection contracts; capability
-  registry per provider/version; `stackestra validate` and `stackestra inspect` with human and JSON output and exit
+  registry per provider/version; `stackfoundry validate` and `stackfoundry inspect` with human and JSON output and exit
   codes; loss-aware `convert` between dialects for the equivalent subset.
 
 **Exit criteria.**
@@ -69,6 +86,7 @@ preserved byte-for-byte under `legacy/nhipster`; ADRs 0001–0009.
 - Every unsupported construct (e.g. JDL `application {}`) is reported, none silently ignored.
 - `validate`/`inspect` shipped in the CLI with the package smoke test still passing offline.
 - Phase 0 checks still green.
+- Config enforces high security and an always-on DR plan by default; weakening needs explicit acceptance.
 
 ## P2 — NestJS reference backend
 
@@ -84,10 +102,13 @@ with fail-closed tenant context; generated `apps/api` layout (ADR 0003). API-onl
   tenant-enabled preview ships before this gate.
 - Golden-file tests for generated output; deterministic regeneration of an unchanged schema is a no-op.
 - Generated dependency manifests derived from what templates import (no hard-coded duplicates).
+- Security baseline of ADR 0013 generated and covered by generated security tests; no secrets in output.
+- Backup, point-in-time restore and the restore drill run green in CI against PostgreSQL, measuring RPO/RTO
+  against the configured tier; runbooks generated.
 
 ## P3 — Smart regeneration
 
-**Scope.** `.stackestra/` snapshots of IR and file hashes; plan/apply with dry run; `generated/` vs `custom/` ownership
+**Scope.** `.stackfoundry/` snapshots of IR and file hashes; plan/apply with dry run; `generated/` vs `custom/` ownership
 split; 3-way merge for shared files instead of go-duck's whole-file skip; rename identity so renames are not
 drop+add; migration planning from IR diffs, with destructive changes (drop column/table, type narrowing,
 `@Delete`) requiring explicit approval; contract compatibility checks between versions.
@@ -96,6 +117,8 @@ drop+add; migration planning from IR diffs, with destructive changes (drop colum
 - Property tests: regenerate(old → new) preserves every custom edit outside generated regions, or reports a conflict.
 - Every destructive migration is listed in the plan and blocked until approved; data-preservation tests on PostgreSQL.
 - One shared create/update pipeline (no copy-pasted code paths).
+- Every migration plan takes a verified backup first and has a tested rollback; regeneration cannot lower security
+  settings without the explicit config acceptance.
 - Beta label allowed only after these gates.
 
 ## P4 — Full stack, security and tenancy
@@ -113,6 +136,7 @@ drop+add; migration planning from IR diffs, with destructive changes (drop colum
 - Each frontend target builds and passes E2E tests against the generated backend; one frontend per project.
 - Policy and tenant-escape adversarial suites pass for every placement mode; secrets never in config maps or logs.
 - Every go-duck entity annotation in the compatibility matrix has a generated, tested behaviour on the NestJS target.
+- Single-tenant restore works for every placement mode without affecting other tenants (drill in CI).
 
 ## P5 — Microservices and infrastructure
 
@@ -127,6 +151,8 @@ Kubernetes/Helm, storage adapters, observability, serverless.
 - External providers run pinned versions with recorded provenance; their output is verified, not trusted.
 - Microservice sample (gateway + 2 services) deploys to a kind/K8s cluster in CI with smoke tests and NetworkPolicies.
 - Federation and cross-store features have explicit consistency and partial-failure tests.
+- External provider output passes the same security baseline and DR drills as native output; standby and
+  cluster-loss recovery meet the critical tier targets in a test cluster.
 
 ## P6 — Studio, plugins and 1.0
 
@@ -139,6 +165,7 @@ workflow, entitlement and reporting packs; offline clients; benchmarks. Then the
 - Licence and provenance audit complete; packages switched from `UNLICENSED` to the approved licence (Apache-2.0 proposed).
 - npm scope ownership confirmed, trusted publishing configured, SBOM and provenance attached.
 - Security review of generated code and of the generator; docs site published.
+- DR drill evidence (achieved RPO/RTO per tier) recorded for every supported profile.
 - Owner approval of the release PR to `main` and of the publication.
 
 ## Mapping from the earlier 0–8 stages

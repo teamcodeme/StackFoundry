@@ -1,6 +1,6 @@
-# Stackestra schema languages
+# StackFoundry schema languages
 
-Stackestra compiles two schema dialects into one canonical IR (`@teamcodeme/stackestra-compiler`, Phase 1):
+StackFoundry compiles two schema dialects into one canonical IR (`@teamcodeme/stackfoundry-compiler`, Phase 1):
 
 | Document | What it covers |
 |---|---|
@@ -25,7 +25,7 @@ Stackestra compiles two schema dialects into one canonical IR (`@teamcodeme/stac
 ## Using the compiler
 
 ```ts
-import { compile, formatDiagnostic, canonicalize } from '@teamcodeme/stackestra-compiler';
+import { compile, formatDiagnostic, canonicalize } from '@teamcodeme/stackfoundry-compiler';
 
 const result = compile([
   { file: 'domain/types.gdl', source: typesText },
@@ -37,4 +37,4 @@ if (result.ok) console.log(JSON.stringify(canonicalize(result.ir), null, 2));
 
 The dialect comes from the extension (`.jdl`, `.gdl`, case-insensitive) unless `dialect` is given. `compile` never
 throws on user input; `ok` is `false` whenever an error was reported. The same checks are available from the
-[CLI](../cli/README.md) (`stackestra validate`, `inspect`, `convert`).
+[CLI](../cli/README.md) (`stackfoundry validate`, `inspect`, `convert`).

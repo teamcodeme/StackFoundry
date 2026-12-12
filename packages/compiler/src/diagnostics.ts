@@ -66,7 +66,7 @@ export const DIAGNOSTIC_CODES = {
   NK5103: 'Schema needs a capability the config does not enable',
   NK5104: 'Setting has no effect on the selected provider',
   NK6001: 'Conversion would lose information',
-  NK6002: 'Conversion uses a Stackestra extension',
+  NK6002: 'Conversion uses a StackFoundry extension',
 } as const;
 
 export type DiagnosticCode = keyof typeof DIAGNOSTIC_CODES;

@@ -5,7 +5,7 @@ export const JDL_TYPES: Readonly<Record<string, ScalarKind>> = {
   String: 'string', Integer: 'integer', Long: 'long', BigDecimal: 'decimal', Float: 'float', Double: 'double', Boolean: 'boolean',
   LocalDate: 'date', ZonedDateTime: 'zonedDateTime', Instant: 'instant', Duration: 'duration', UUID: 'uuid',
   Blob: 'blob', AnyBlob: 'blob', ImageBlob: 'imageBlob', TextBlob: 'text',
-  // Stackestra extensions to JDL (documented in the compatibility matrix)
+  // StackFoundry extensions to JDL (documented in the compatibility matrix)
   Json: 'json', JSON: 'json', LocalTime: 'time',
 };
 

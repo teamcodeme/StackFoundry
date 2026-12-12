@@ -1,7 +1,7 @@
 /**
- * IR -> JDL / GDL text (`stackestra convert`). Loss-aware: whatever the target dialect cannot express, even with
- * Stackestra extensions, is reported as NK6001 and the conversion fails unless `allowLoss` is set. Constructs that
- * need a Stackestra extension are reported once each as NK6002 warnings, because JHipster or go-duck will not
+ * IR -> JDL / GDL text (`stackfoundry convert`). Loss-aware: whatever the target dialect cannot express, even with
+ * StackFoundry extensions, is reported as NK6001 and the conversion fails unless `allowLoss` is set. Constructs that
+ * need a StackFoundry extension are reported once each as NK6002 warnings, because JHipster or go-duck will not
  * read them.
  */
 import type { Dialect } from './ast.js';
@@ -56,7 +56,7 @@ export function emitSchema(ir: SchemaIR, target: Dialect, options: EmitOptions =
     const what = spelling.split('(')[0]!;
     if (extensions.has(what)) return;
     extensions.add(what);
-    diagnostics.push({ code: 'NK6002', severity: 'warning', message: `Output uses the Stackestra extension ${what}; ${target === 'jdl' ? 'JHipster' : 'go-duck'} will not accept it.` });
+    diagnostics.push({ code: 'NK6002', severity: 'warning', message: `Output uses the StackFoundry extension ${what}; ${target === 'jdl' ? 'JHipster' : 'go-duck'} will not accept it.` });
   };
   const nativeOrExt = (native: Dialect, spelling: string) => { if (native !== target) ext(spelling); return spelling; };
 

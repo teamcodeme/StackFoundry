@@ -1,4 +1,4 @@
-# GO-DUCK V3 documented parity and Stackestra enterprise roadmap
+# GO-DUCK V3 documented parity and StackFoundry enterprise roadmap
 
 Status: roadmap requirements, not implementation. Reference snapshot: public GO-DUCK V3 documentation reviewed 2026-11-28. Coverage is of public documentation, not private source, deployed functionality or exhaustive CLI-version behavior. Verify exact versions, contradictory docs and licensing before implementing compatibility. Feature claims require tests, not merely scaffolding. Preserve JDL/GDL dialect source positions and strict unsupported diagnostics.
 
@@ -30,7 +30,7 @@ Each item is planned unless otherwise noted. Phase numbers below supersede earli
 | P19 | GDL behavioral annotations: Federated, Searchable, Audited, field-level Version, Delete, ArchiveStatus, TrackViews, Document/isDocument, SoftDelete, Draftable, ActiveStatus/IsActive, open action directives; corresponding global directives | 1, 2–6 | Parse known semantics; reject unsupported runtime target; deletion needs explicit approved plan; public endpoints opt-in and bounded |
 | P20 | Multiple configuration profiles, typed runtime overrides, service identity and API prefix | 2–7 | Invalid config fails startup; no secrets in repository or logs |
 
-GO-DUCK public docs include inconsistent statements about federation default in older REST docs versus newer multi-tenancy/federation docs. Stackestra uses explicit opt-in, single tenant by default; verify real compatibility by pinned version, do not reproduce unsafe defaults.
+GO-DUCK public docs include inconsistent statements about federation default in older REST docs versus newer multi-tenancy/federation docs. StackFoundry uses explicit opt-in, single tenant by default; verify real compatibility by pinned version, do not reproduce unsafe defaults.
 
 ## Advanced recommendations (not identified as first-class features in reviewed public docs; not proof of absence)
 | ID | Capability | Priority | Phase |

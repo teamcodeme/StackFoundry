@@ -151,4 +151,4 @@ Benchmark against equivalent GO-DUCK workloads with same infrastructure, dataset
 - npm scoped packages: https://docs.npmjs.com/creating-and-publishing-scoped-public-packages/
 
 
-Historical note: the product subsequently adopted the name Stackestra; refer to the current README and ADRs for the active direction.
+Historical note: the product subsequently adopted the name Stackestra and then StackFoundry (ADR 0012); refer to the current README and ADRs for the active direction.

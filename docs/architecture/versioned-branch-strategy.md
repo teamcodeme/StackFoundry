@@ -1,4 +1,4 @@
-# Stackestra versioned branch strategy
+# StackFoundry versioned branch strategy
 
 The version prefix groups work by its intended release family, not its current npm version. Phase 0 is a private foundation. The first planned public stable release is v1.0.0 only after all release gates; no tag or package release is created by adopting this policy.
 

@@ -1,12 +1,16 @@
-# Stackestra
+# StackFoundry
 
 **One blueprint. Every stack.**
 
-*Stackestra = Stack + Orchestra.*
+*StackFoundry = Stack + Foundry: every stack is cast from one blueprint.*
 
-Stackestra is a universal, model-driven application engineering and orchestration platform designed to transform JDL and GDL domain specifications into scalable, secure and maintainable applications across multiple programming languages, frameworks and infrastructure environments.
+StackFoundry is a universal, model-driven application engineering and orchestration platform designed to transform JDL and GDL domain specifications into scalable, secure and maintainable applications across multiple programming languages, frameworks and infrastructure environments.
 
-> **Development preview — Phase 1 (compiler) in progress.** The foundation includes a minimal CLI, validated technology selections, entity path planning and CI. The compiler now parses JDL and GDL into a validated canonical IR (library API only; CLI commands come next). It does not yet generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
+By unifying native generators and external tools such as GO-DUCK, JHipster and CRUDForge, StackFoundry aims to simplify full-stack application development, multi-tenancy, security, infrastructure provisioning and continuous software evolution.
+
+Every application StackFoundry generates is **secure by default at a high level** and comes with a **disaster recovery plan**: backups, restore, RPO/RTO targets, restore drills and runbooks.
+
+> **Development preview — Phase 1 (compiler) feature-complete, pending review.** The CLI validates, inspects and converts JDL and GDL schemas against a versioned project config and a provider capability registry. StackFoundry does not yet generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
 
 ## Contents
 
@@ -23,7 +27,7 @@ Stackestra is a universal, model-driven application engineering and orchestratio
 
 ## Product vision
 
-Define the business domain once, choose a compatible technology stack, and generate or evolve an application without coupling the domain specification to a single programming language. Stackestra's TypeScript-based orchestration is independent of the generated backend runtime.
+Define the business domain once, choose a compatible technology stack, and generate or evolve an application without coupling the domain specification to a single programming language. StackFoundry's TypeScript-based orchestration is independent of the generated backend runtime.
 
 Design principles:
 
@@ -31,7 +35,8 @@ Design principles:
 - **Independent technology choices:** backend language, framework, generation provider, frontend, authentication and tenant isolation.
 - **Plug-and-play providers:** integrate GO-DUCK, JHipster and CRUDForge through verified, version-pinned adapters rather than duplicating their implementations.
 - **Safe evolution:** deterministic generation plans, generated/custom file ownership, reviewed migrations and no silent semantic loss.
-- **Secure by design:** authenticated tenant membership, deny-by-default authorization, explicit federation and provider-specific security tests.
+- **Secure by default, at a high level:** every generated application gets authenticated tenant membership, deny-by-default authorization, encrypted data, managed secrets, audit logging, rate limiting and generated security tests. Weakening any of it is an explicit, reviewed config decision.
+- **Disaster recovery built in:** every generated application ships with encrypted offsite and immutable backups, restore tooling (down to a single tenant), RPO/RTO targets, scheduled restore drills and runbooks. See [security and disaster recovery](docs/architecture/security-and-disaster-recovery.md).
 - **Native conventions:** preserve framework-specific source structures and use shared API contracts to connect the frontend and backend.
 
 ## Technology targets
@@ -42,13 +47,13 @@ The following seven design profiles are recognized by the Phase 0 selection cont
 
 | Language | Framework | Generation provider |
 |---|---|---|
-| Node.js / TypeScript | NestJS | Stackestra Native (initial reference) |
+| Node.js / TypeScript | NestJS | StackFoundry Native (initial reference) |
 | Go | Gin + Kratos | GO-DUCK |
-| Go | Gin | Stackestra Native |
+| Go | Gin | StackFoundry Native |
 | Java | Spring Boot | JHipster |
-| Java | Spring Boot | Stackestra Native |
-| Python | FastAPI | Stackestra Native |
-| PHP | Laravel | Stackestra Native |
+| Java | Spring Boot | StackFoundry Native |
+| Python | FastAPI | StackFoundry Native |
+| PHP | Laravel | StackFoundry Native |
 
 Additional frameworks can be evaluated after the initial profiles are verified. See [backend targets](docs/architecture/backend-targets.md).
 
@@ -56,9 +61,9 @@ Additional frameworks can be evaluated after the initial profiles are verified. 
 
 | Target | Generation provider |
 |---|---|
-| Angular | Stackestra Native or CRUDForge CLI |
-| React + Vite | Stackestra Native |
-| Next.js | Stackestra Native |
+| Angular | StackFoundry Native or CRUDForge CLI |
+| React + Vite | StackFoundry Native |
+| Next.js | StackFoundry Native |
 | API-only | No frontend |
 
 Initially, a project selects one backend and at most one frontend. The proposed shared API profile enables independent UI selection; real compatibility must be tested. See [frontend targets](docs/architecture/frontend-targets.md) and [CRUDForge integration](docs/architecture/crudforge-integration.md).
@@ -80,7 +85,7 @@ Planned profiles: single-tenant, shared PostgreSQL database with row-level secur
 
 ## Enterprise capabilities
 
-The roadmap includes documented GO-DUCK V3 parity requirements and additional Stackestra capabilities. These are targets, not claims of implemented support.
+The roadmap includes documented GO-DUCK V3 parity requirements and additional StackFoundry capabilities. These are targets, not claims of implemented support.
 
 | Area | Planned capabilities |
 |---|---|
@@ -121,13 +126,13 @@ The diagram represents the target architecture. Implemented so far: the JDL/GDL 
 Use Node.js 22.14+ (22.x) or Node.js 24.x, npm and Git. Work from `development` (the integration branch).
 
 ```bash
-git clone --branch development https://github.com/teamcodeme/Stackestra.git Stackestra
-cd Stackestra
+git clone --branch development https://github.com/teamcodeme/StackFoundry.git StackFoundry
+cd StackFoundry
 npm ci --ignore-scripts
 npm run check
-node packages/cli/bin/stackestra.mjs --help
-node packages/cli/bin/stackestra.mjs validate fixtures/dialects/jdl/store.jdl
-node packages/cli/bin/stackestra.mjs convert fixtures/dialects/equivalent/blog.jdl --to gdl
+node packages/cli/bin/stackfoundry.mjs --help
+node packages/cli/bin/stackfoundry.mjs validate fixtures/dialects/jdl/store.jdl
+node packages/cli/bin/stackfoundry.mjs convert fixtures/dialects/equivalent/blog.jdl --to gdl
 ```
 
 No database, Docker or Kubernetes installation is required for the checks. Run the checks inside a Git checkout so legacy integrity can be verified.
@@ -136,7 +141,7 @@ No database, Docker or Kubernetes installation is required for the checks. Run t
 
 - CLI `validate`, `inspect` and `convert` with human and JSON output and stable exit codes ([CLI reference](docs/cli/README.md)).
 - JDL and GDL compiler: Chevrotain grammars, canonical IR v1 validated with Zod, source-located diagnostics, multi-file schemas. See [schema languages](docs/language/README.md) and the [compatibility matrix](docs/language/compatibility-matrix.md).
-- Versioned project config (`stackestra.config.yaml`) with strict keys, and a capability registry that checks a schema against the selected providers and versions.
+- Versioned project config (`stackfoundry.config.yaml`) with strict keys, and a capability registry that checks a schema against the selected providers and versions.
 - Validated backend/frontend/provider/authentication selection.
 - Pure, CRUDForge-inspired entity layout planning.
 - Strict TypeScript build, regression tests, workspace privacy and legacy tree guards, dependency audit in CI and offline CLI package smoke test.
@@ -146,16 +151,16 @@ No database, Docker or Kubernetes installation is required for the checks. Run t
 Implemented (Phase 1), see the [CLI reference](docs/cli/README.md):
 
 ```bash
-stackestra validate                      # schema files from stackestra.config.yaml
-stackestra validate ./domain.jdl --format json
-stackestra inspect ./domain.gdl --format human
-stackestra convert ./domain.jdl --to gdl --out ./domain.gdl
+stackfoundry validate                      # schema files from stackfoundry.config.yaml
+stackfoundry validate ./domain.jdl --format json
+stackfoundry inspect ./domain.gdl --format human
+stackfoundry convert ./domain.jdl --to gdl --out ./domain.gdl
 ```
 
 Planned, **not executable yet**:
 
 ```bash
-stackestra create example \
+stackfoundry create example \
   --preset fullstack \
   --backend golang \
   --backend-framework gin-kratos \
@@ -167,12 +172,12 @@ stackestra create example \
   --tenancy database
 ```
 
-The proposed package is `@teamcodeme/stackestra`. Scope ownership, package availability, licensing and release approval remain prerequisites; do not attempt public npm installation or publishing yet.
+The proposed package is `@teamcodeme/stackfoundry`. Scope ownership, package availability, licensing and release approval remain prerequisites; do not attempt public npm installation or publishing yet.
 
 ## Repository structure
 
 ```text
-Stackestra/
+StackFoundry/
 ├── apps/                     # Reserved Studio and documentation apps
 ├── packages/
 │   ├── cli/                  # CLI: validate, inspect, convert (bundled)
@@ -229,4 +234,4 @@ See [license and provenance gate](docs/legal/license-audit.md).
 
 ---
 
-**Stackestra — One blueprint. Every stack.**
+**StackFoundry — One blueprint. Every stack.**

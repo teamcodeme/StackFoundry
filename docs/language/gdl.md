@@ -1,8 +1,8 @@
 # GDL — supported subset (compiler IR v1)
 
 Reference dialect: go-duck Language as documented in the go-duck-cli README (v2.23.1, "GDL 101") and as accepted
-by go-duck's own sample schemas (`GDL/*.gdl` at commit bed41b1). Stackestra implements its own grammar; no go-duck
-code is used. Where go-duck's regex parser is lenient or silently ignores input, Stackestra is strict and says so
+by go-duck's own sample schemas (`GDL/*.gdl` at commit bed41b1). StackFoundry implements its own grammar; no go-duck
+code is used. Where go-duck's regex parser is lenient or silently ignores input, StackFoundry is strict and says so
 (see the last section).
 
 ## Lexical rules
@@ -21,7 +21,7 @@ object        = Name block ;                          (* nested document field *
 field         = { annotation } term term { modifier } ;  (* "string(50) name" or "name string(50)" *)
 term          = "[" term "]" | Name [ "(" ( Integer | term ) ")" | "<" term ">" ] ;
 modifier      = "required" | "unique" | "default" [ "=" ] literal
-              | ValidationName "(" literal ")" ;      (* Stackestra extension *)
+              | ValidationName "(" literal ")" ;      (* StackFoundry extension *)
 annotation    = "@" Name [ "(" literal { "," literal } ")" ] ;
 enum          = "enum" Name "{" { ( Name | String ) [ "," ] } "}" ;
 relationships = "relationship" Kind "{" { side "to" side [ "required" ] [ "," ] } "}" ;
@@ -33,7 +33,7 @@ target        = "*" | Entity [ "(" Name { "," Name } ")" ] ;
 ### Field order
 
 GDL is type-first (`string(120) name`), but go-duck also accepts name-first (`name String`, `tags List(String)`) and
-its own samples use both. Stackestra decides deterministically from the two words of a field:
+its own samples use both. StackFoundry decides deterministically from the two words of a field:
 
 1. If one word has type syntax (`(...)`, `<...>`, `[...]`) or is a type keyword and the other is a plain word, the
    former is the type.
@@ -71,7 +71,7 @@ Avoid field names that are type keywords (`date`, `time`, `text`): `Status date`
 | `required` | `required: true` | |
 | `unique` | `unique: true` | not on lists, objects, json or blobs |
 | `default=value` (`=` optional) | `default` | strings must be quoted; booleans `true`/`false` (any case); whole numbers for int/long; enum values must exist; no defaults for dates, uuid, json, blobs yet (`NK3008`) |
-| `minlength(n)` `maxlength(n)` `min(n)` `max(n)` `minbytes(n)` `maxbytes(n)` `pattern("re")` | `constraints` | Stackestra extension, same rules as JDL; `maxlength` must agree with `string(N)` |
+| `minlength(n)` `maxlength(n)` `min(n)` `max(n)` `minbytes(n)` `maxbytes(n)` `pattern("re")` | `constraints` | StackFoundry extension, same rules as JDL; `maxlength` must agree with `string(N)` |
 
 ## Annotations
 
@@ -84,8 +84,8 @@ Entity annotations go before or after the entity name and are case-insensitive.
 | `@Searchable` `@Federated` `@Audited` `@Draftable` `@SoftDelete` `@TrackViews` `@ArchiveStatus` | matching `features` flag |
 | `@ActiveStatus`, `@IsActive` | `features.activeStatus` |
 | `@Delete` | `features.markedForDeletion` (P3 turns it into a reviewed removal plan, never an automatic purge) |
-| `@tenancy(tenant \| global \| system)` | `tenancy` (Stackestra extension, ADR 0006; default `inherit`) |
-| JDL settings (`@dto(mapstruct)`, `@paginate(...)`, ...) | as in [jdl.md](jdl.md) (Stackestra extension) |
+| `@tenancy(tenant \| global \| system)` | `tenancy` (StackFoundry extension, ADR 0006; default `inherit`) |
+| JDL settings (`@dto(mapstruct)`, `@paginate(...)`, ...) | as in [jdl.md](jdl.md) (StackFoundry extension) |
 | field `@Version` | `version: true`; integer or long fields only |
 
 ## Directives
@@ -97,7 +97,7 @@ Entity annotations go before or after the entity name and are case-insensitive.
 | `open Car(none)` | no public actions |
 | `softDelete *` / `softDelete A, B` | `features.softDelete` |
 | `archived *` / `archived A` | `features.archiveStatus` |
-| JDL option statements (`dto * with mapstruct`) | accepted (Stackestra extension) |
+| JDL option statements (`dto * with mapstruct`) | accepted (StackFoundry extension) |
 
 Actions are `read`, `create`, `update`, `delete`, `none`; anything else is `NK3013`.
 
@@ -108,11 +108,11 @@ owner side `lowerFirst(target)`, pluralised (`y` → `ies`, else `+s`) for `OneT
 `lowerFirst(source)`, pluralised for `ManyToOne`/`ManyToMany`. GDL relationships are therefore always
 bidirectional.
 
-## Where Stackestra is stricter than go-duck
+## Where StackFoundry is stricter than go-duck
 
 Behaviour of go-duck below was read from its parser (`GO-DUCK-CLI/parser/gdl.js`) and generators at commit bed41b1.
 
-| Input | go-duck 2.23 | Stackestra |
+| Input | go-duck 2.23 | StackFoundry |
 |---|---|---|
 | `relationship A(b) -> B(a)` (in go-duck's `test-mongo.gdl`) | silently ignored | `NK2001`/`NK2002` |
 | `open Company(read, list)` (in `master_schema.gdl`) | `list` silently ignored | `NK3013` with hint |
@@ -120,5 +120,5 @@ Behaviour of go-duck below was read from its parser (`GO-DUCK-CLI/parser/gdl.js`
 | `string a default=DRAFT` (unquoted string) | accepted | `NK3008` with hint |
 | `int(16)` | size ignored | `NK3007` |
 
-Stackestra additionally rejects duplicate names (`NK3001`/`NK3004`), a declared `id` field (`NK3011`) and nested
+StackFoundry additionally rejects duplicate names (`NK3001`/`NK3004`), a declared `id` field (`NK3011`) and nested
 objects in relational entities (`NK3012`); go-duck's behaviour for these was not verified.

@@ -22,7 +22,7 @@ test('help and version are truthful', () => {
   assert.equal(run(['generate', 'project.jdl'], '0.0.0').exitCode, 2);
 });
 test('real executable returns nonzero for unimplemented commands', () => {
-  const r = spawnSync(process.execPath, ['packages/cli/bin/stackestra.mjs', 'generate'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['packages/cli/bin/stackfoundry.mjs', 'generate'], { encoding: 'utf8' });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /Unsupported command/);
 });

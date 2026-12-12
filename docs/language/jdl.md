@@ -1,8 +1,8 @@
 # JDL — supported subset (compiler IR v1)
 
 Reference dialect: JHipster Domain Language as documented for JHipster 8 (entities, enums, relationships, options).
-Stackestra implements its own grammar from the public language description; no JHipster code is used. This page is
-normative for Stackestra: anything not listed here is rejected with a diagnostic.
+StackFoundry implements its own grammar from the public language description; no JHipster code is used. This page is
+normative for StackFoundry: anything not listed here is rejected with a diagnostic.
 
 ## Lexical rules
 
@@ -43,8 +43,8 @@ deployment    = "deployment" block ;    (* parsed, then rejected: NK4001 *)
 | `LocalDate`, `ZonedDateTime`, `Instant`, `Duration` | `date`, `zonedDateTime`, `instant`, `duration` | |
 | `UUID` | `uuid` | |
 | `Blob`, `AnyBlob`, `ImageBlob`, `TextBlob` | `blob`, `blob`, `imageBlob`, `text` | |
-| `LocalTime` | `time` | Stackestra extension |
-| `Json` / `JSON` | `json` | Stackestra extension (go-duck `jsonb` parity) |
+| `LocalTime` | `time` | StackFoundry extension |
+| `Json` / `JSON` | `json` | StackFoundry extension (go-duck `jsonb` parity) |
 | an enum name | enum reference | |
 
 An entity name used as a field type is rejected (`NK3014`); declare a relationship.
@@ -75,7 +75,7 @@ Annotations (`@dto(mapstruct)`) and option statements (`dto * with mapstruct`) a
 | `readOnly`, `filter`, `skipClient`, `skipServer`, `embedded` | none | `features.readOnly`, `features.filterable`, `features.skipClient`, `features.skipServer`, `embedded` |
 | `noFluentMethod`, `angularSuffix`, `clientRootFolder`, `changelogDate` | as JHipster | ignored with warning `NK4101` (Java/JHipster-UI specific) |
 | `microservice` | | `NK4001` until P5 |
-| go-duck annotations (`@Audited`, `@SoftDelete`, ...) and `@tenancy(...)` | see [gdl.md](gdl.md) | accepted in JDL too (Stackestra extension) |
+| go-duck annotations (`@Audited`, `@SoftDelete`, ...) and `@tenancy(...)` | see [gdl.md](gdl.md) | accepted in JDL too (StackFoundry extension) |
 
 Targets: `*` or `all` (every entity), or a comma list; `except` removes entities. Unknown option names are `NK4002`;
 unknown targets `NK3009`; wrong values `NK3013`.
