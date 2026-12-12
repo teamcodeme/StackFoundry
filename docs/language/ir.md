@@ -1,6 +1,6 @@
 # Canonical IR v1 and diagnostics
 
-The IR is defined once, as a Zod schema in `packages/compiler/src/ir.ts`. TypeScript types are inferred from it,
+The IR is defined once, as a Zod schema in `packages/core/compiler/src/ir/schema.ts`. TypeScript types are inferred from it,
 every successful compile is checked against it (a mismatch is an internal compiler error, not a user diagnostic),
 `validateIR(value)` checks untrusted IR such as snapshot files, and `irJsonSchema()` exports JSON Schema
 (draft 2020-12) for Studio, editors and generators written in other languages. All objects are strict: unknown keys

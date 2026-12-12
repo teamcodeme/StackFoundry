@@ -1,0 +1,82 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { checkCapabilities, parseConfig, PROVIDERS, ruleFor, requiredCapabilities } from '../../packages/core/compiler/dist/index.js';
+import { fixture, ok } from '../helpers/compiler.mjs';
+
+const config = extra => {
+  const r = parseConfig(`configVersion: 1\nproject: { name: a }\n${extra}`, 'c.yaml');
+  if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
+  return r.config;
+};
+const blog = ok('blog.jdl', fixture('dialects/equivalent/blog.jdl'));
+const showcase = ok('s.gdl', fixture('dialects/gdl/go-duck-showcase.gdl'));
+const codes = report => report.diagnostics.map(d => d.code);
+
+test('no capability is claimed as supported in Phase 1', () => {
+  for (const p of PROVIDERS) for (const v of p.versions) {
+    assert.equal(v.verified, false, p.id);
+    for (const [key, rule] of Object.entries(v.rules)) assert.notEqual(rule.status, 'supported', `${p.id} ${key}`);
+  }
+  const r = checkCapabilities(blog, config('tenancy: { mode: shared }\nintegrations: { search: elasticsearch }\n'));
+  assert.deepEqual(codes(r), []);
+  assert.equal(r.generationReady, false);
+  assert.ok(r.findings.every(f => f.status === 'planned'));
+  assert.equal(r.findings.find(f => f.capability === 'feature.searchable').phase, 'P5');
+});
+
+test('requirements come from the schema and the config', () => {
+  const caps = requiredCapabilities(showcase, config('persistence: { document: mongodb }\napi: { graphql: true }\n')).map(r => r.capability);
+  for (const c of ['type.list', 'type.object', 'storage.document', 'field.default', 'field.version', 'access.public', 'feature.draftable', 'relationship.OneToMany', 'auth.jwt', 'tenancy.single', 'persistence.mongodb', 'api.graphql', 'deployment.docker']) {
+    assert.ok(caps.includes(c), c);
+  }
+  assert.deepEqual(caps, [...caps].sort());
+});
+
+test('schema features need the matching config', () => {
+  const r = checkCapabilities(blog, config(''));
+  assert.deepEqual(codes(r), ['NK5103', 'NK5103']); // @Searchable without search, @tenancy with single tenancy
+  assert.equal(r.diagnostics[0].span.file, 'blog.jdl');
+});
+
+test('provider limits are errors; not-applicable settings are warnings', () => {
+  const goDuck = 'backend: { language: golang, framework: gin-kratos, provider: go-duck }\n';
+  const r1 = checkCapabilities(showcase, config(goDuck + 'auth: { mode: keycloak }\ntenancy: { mode: database, federation: true }\npersistence: { document: mongodb }\nintegrations: { search: elasticsearch }\n'));
+  assert.deepEqual(codes(r1), []);
+  const r2 = checkCapabilities(showcase, config(goDuck + 'tenancy: { mode: shared, federation: true }\npersistence: { document: mongodb }\nintegrations: { search: elasticsearch, messaging: kafka }\n'));
+  assert.deepEqual(r2.diagnostics.map(d => d.message.match(/'([^']+)'/)[1]).sort(), ['auth.jwt', 'integration.messaging.kafka', 'tenancy.shared']);
+  const jh = 'backend: { language: java, framework: spring-boot, provider: jhipster }\npersistence: { document: mongodb }\ntenancy: { mode: database, federation: true }\nintegrations: { search: elasticsearch }\n';
+  const r3 = checkCapabilities(showcase, config(jh));
+  for (const c of ['type.json', 'type.list', 'type.object', 'feature.audited', 'access.public', 'tenancy.database']) {
+    assert.ok(r3.diagnostics.some(d => d.code === 'NK5101' && d.message.includes(`'${c}'`)), c);
+  }
+  const dto = ok('d.jdl', 'entity A\ndto A with mapstruct');
+  assert.deepEqual(codes(checkCapabilities(dto, config(''))), ['NK5104']);
+});
+
+test('provider versions are matched against the registry', () => {
+  const v = ver => checkCapabilities(blog, config(`backend: { language: golang, framework: gin-kratos, provider: go-duck, version: "${ver}" }\nauth: { mode: keycloak }\ntenancy: { mode: database }\nintegrations: { search: elasticsearch }\n`));
+  assert.deepEqual(codes(v('2.23.1')), []);
+  assert.deepEqual(codes(v('2.23.x')), []);
+  assert.deepEqual(codes(v('3.0.0')), ['NK5102']);
+});
+
+test('rule lookup prefers the most specific key', () => {
+  const version = { version: 'x', verified: false, source: 't', rules: { '*': { status: 'planned' }, 'a.*': { status: 'unsupported' }, 'a.b.c': { status: 'not-applicable' } } };
+  assert.equal(ruleFor(version, 'a.b.c').status, 'not-applicable');
+  assert.equal(ruleFor(version, 'a.b.d').status, 'unsupported');
+  assert.equal(ruleFor(version, 'z').status, 'planned');
+});
+
+test('every project requires the security baseline and a disaster recovery plan', () => {
+  const caps = requiredCapabilities(blog, config('tenancy: { mode: shared }\n')).map(r => r.capability);
+  for (const c of ['security.level.high', 'security.encryptionAtRest', 'security.auditLog', 'security.rateLimiting', 'security.secrets.env',
+    'dr.backup.postgresql', 'dr.pointInTimeRecovery', 'dr.offsite', 'dr.immutable', 'dr.restore', 'dr.restoreDrill', 'dr.runbooks', 'dr.tenantRestore']) {
+    assert.ok(caps.includes(c), c);
+  }
+  const r = checkCapabilities(blog, config('tenancy: { mode: shared }\nintegrations: { search: elasticsearch }\n'));
+  assert.equal(r.findings.find(f => f.capability === 'dr.backup.postgresql').phase, 'P2');
+  assert.equal(r.findings.find(f => f.capability === 'security.auditLog').phase, 'P2');
+  const goDuck = checkCapabilities(showcase, config('backend: { language: golang, framework: gin-kratos, provider: go-duck }\nauth: { mode: keycloak }\ntenancy: { mode: database, federation: true }\npersistence: { document: mongodb }\nintegrations: { search: elasticsearch }\ndisasterRecovery: { tier: critical, standby: hot }\n'));
+  assert.deepEqual(goDuck.diagnostics, []);
+  assert.match(goDuck.findings.find(f => f.capability === 'dr.standby.hot').note, /StackFoundry backup\/restore layer/);
+});

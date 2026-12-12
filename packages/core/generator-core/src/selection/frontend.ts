@@ -1,0 +1,61 @@
+import { readSelection } from './read-selection.js';
+import { planAuthentication } from './auth.js';
+import type { AuthMode } from './auth.js';
+import { planBackend } from './backend.js';
+import type { BackendSelection } from './backend.js';
+
+export type GenerationMode = 'api' | 'fullstack';
+export const FRONTEND_TARGETS = Object.freeze(['angular', 'react', 'nextjs'] as const);
+export type FrontendTarget = typeof FRONTEND_TARGETS[number];
+export type AngularProvider = 'native' | 'crudforge';
+export type GenerationSelection = (
+  | { readonly mode: 'api'; readonly frontend?: never; readonly frontendGenerator?: never }
+  | { readonly mode: 'fullstack'; readonly frontend: 'angular'; readonly frontendGenerator?: AngularProvider }
+  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection; readonly auth?: AuthMode };
+
+export interface FrontendDelegation {
+  readonly provider: 'crudforge';
+  readonly packageName: '@crudforge/cli';
+  readonly executable: 'crudforge';
+  readonly outputRoot: 'apps/web';
+  readonly configPath: 'config/crudforge.config.yml';
+  readonly ownership: 'external-provider';
+  readonly requiresVerifiedVersion: true;
+}
+
+/** Selection validation and provider boundary only; never executes or installs a CLI. */
+export function validateSelection(value: unknown): GenerationSelection {
+  const selection = readSelection(value, ['mode', 'frontend', 'frontendGenerator', 'backend', 'auth'], 'generation selection');
+  planBackend(selection.backend);
+  planAuthentication(selection.auth);
+  const { mode, frontend, frontendGenerator } = selection;
+  if (mode === 'api') {
+    if (frontend !== undefined || frontendGenerator !== undefined) throw new Error('API-only mode does not accept a frontend or provider');
+    return selection as GenerationSelection;
+  }
+  if (mode !== 'fullstack' || !FRONTEND_TARGETS.some(target => target === frontend)) {
+    throw new Error('Fullstack requires angular, react or nextjs');
+  }
+  if (frontendGenerator !== undefined && frontendGenerator !== 'native' && frontendGenerator !== 'crudforge') {
+    throw new Error('Unsupported frontend generator');
+  }
+  if (frontendGenerator === 'crudforge' && frontend !== 'angular') throw new Error('CRUDForge is an Angular-only provider');
+  return selection as GenerationSelection;
+}
+
+export function planFrontendDelegation(value: unknown): FrontendDelegation | null {
+  return delegateFrontend(validateSelection(value));
+}
+
+export function delegateFrontend(selection: GenerationSelection): FrontendDelegation | null {
+  if (selection.frontendGenerator !== 'crudforge') return null;
+  return {
+    provider: 'crudforge',
+    packageName: '@crudforge/cli',
+    executable: 'crudforge',
+    outputRoot: 'apps/web',
+    configPath: 'config/crudforge.config.yml',
+    ownership: 'external-provider',
+    requiresVerifiedVersion: true,
+  };
+}

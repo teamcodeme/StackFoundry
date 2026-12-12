@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Reorganise the repository like CRUDForge CLI (ADR 0014): packages grouped into `packages/{core,generators,integrations,runtime,adapters}/`, compiler source split into `parser/`, `ir/`, `validator/`, `config/`, `converter/`, one CLI command per file, generator-core split into `selection/` and `layout/`, tests grouped by package with fixtures in `tests/fixtures/`. Package names are unchanged.
+- Add the generated project layout `stackfoundry-project-v1` and the pure `planProjectLayout` planner: per-stack backend/frontend roots, generated/custom/shared/external-provider/state ownership, `stackfoundry-custom-*` and `stackfoundry-routes-*` merge zones, and `security/` plus `disaster-recovery/` artifacts in every project.
 - Rename the product to StackFoundry (ADR 0012): packages `@teamcodeme/stackfoundry*`, CLI `stackfoundry`, config `stackfoundry.config.yaml`, state `.stackfoundry/`. Older entries below keep the name used at the time.
 - High security by default and a mandatory disaster recovery plan for every generated application (ADR 0013): `security` and `disasterRecovery` config sections, `security.*`/`dr.*` capabilities, roadmap exit criteria and `docs/architecture/security-and-disaster-recovery.md`.
 - Adopt the official product vision text and tagline in the README and roadmap.

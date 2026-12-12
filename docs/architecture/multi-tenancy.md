@@ -53,7 +53,7 @@ security:
 No insecure disable switches for membership validation/physical identity exposure in production; fields express invariants and invalid config rejected. DSL tenancy metadata normalized into canonical IR from versioned dialect options or StackFoundry config extensions. Do not assert proposed annotations are valid upstream JDL/GDL.
 
 ## Proposed workspace packages (reserved, not implemented)
-packages/runtime-tenancy, packages/runtime-security, packages/runtime-events, packages/runtime-audit, packages/generator-gateway and packages/generator-workflow. Keep runtime modules opt-in, with clear contracts. Generate feature-local entities as before; shared runtime under apps/api/src/platform (identity, tenancy, policy, audit, events, workflow, storage, observability). No frontend authorization as sole security enforcement.
+packages/runtime/{tenancy,security,events,audit}, packages/generators/gateway and packages/generators/workflow. Keep runtime modules opt-in, with clear contracts. Generate feature-local entities as before; shared runtime under apps/api/src/platform (identity, tenancy, policy, audit, events, workflow, storage, observability). No frontend authorization as sole security enforcement.
 
 ## Mandatory release gates
 Test two tenants with overlapping business identifiers, forged header, missing context, suspended tenants, unauthorized role/membership, relation writes, raw queries, count/aggregate, pagination/search, exports, cache, uploads, background jobs, gRPC/GraphQL/realtime when enabled, pool reuse, admin paths, tenant migrations and restore. Include concurrent and negative assertions. No runtime profile advertised production-ready until tests pass against actual backing services. No npm publication without approval.

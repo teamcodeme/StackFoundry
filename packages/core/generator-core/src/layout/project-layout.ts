@@ -1,0 +1,153 @@
+import { planBackend } from '../selection/backend.js';
+import { delegateFrontend, validateSelection } from '../selection/frontend.js';
+import type { LayoutEntry, Ownership } from './entity-layout.js';
+
+/**
+ * Project-level layout of a generated application (docs/architecture/generated-source-layout.md).
+ * Pure path contract, like planEntityLayout: it never writes files. Entity paths come from planEntityLayout.
+ *
+ * Conventions (CRUDForge-style):
+ * - Generated files carry `.generated` in their name or live in a generator-owned tree (`tests/generated/`).
+ * - Custom files are scaffolded once and never overwritten.
+ * - Shared files are generated with `stackfoundry-custom-start` / `-end` merge zones that regeneration keeps.
+ * - A path ending in `/` stands for a whole tree with one owner.
+ * - Security and disaster recovery artifacts are planned for every selection; they cannot be switched off.
+ */
+export const PROJECT_LAYOUT_VERSION = 'stackfoundry-project-v1' as const;
+
+export const MERGE_ZONE_MARKERS = Object.freeze({
+  custom: Object.freeze(['stackfoundry-custom-start', 'stackfoundry-custom-end'] as const),
+  routes: Object.freeze(['stackfoundry-routes-start', 'stackfoundry-routes-end'] as const),
+});
+
+const entry = (ownership: Ownership) => (path: string): LayoutEntry => ({ path, ownership });
+const g = entry('generated');
+const c = entry('custom');
+const s = entry('shared');
+const st = entry('state');
+const ext = entry('external-provider');
+
+/** Root files every project gets, whatever the stack. */
+const ROOT: readonly LayoutEntry[] = [
+  c('config/stackfoundry.config.yaml'),
+  s('README.md'),
+  s('.gitignore'),
+  s('.env.example'),
+  g('packages/contracts/openapi/openapi.generated.yaml'),
+  g('packages/contracts/src/index.generated.ts'),
+  g('infrastructure/docker/compose.generated.yaml'),
+  c('infrastructure/docker/compose.override.yaml'),
+  s('docs/README.md'),
+  g('docs/architecture.generated.md'),
+];
+
+/** High security by default (ADR 0013): resolved baseline, IR policies, threat model and security runbooks. */
+const SECURITY: readonly LayoutEntry[] = [
+  s('security/SECURITY.md'),
+  g('security/baseline.generated.yaml'),
+  g('security/policies/access-policies.generated.yaml'),
+  c('security/policies/custom/.gitkeep'),
+  c('security/threat-model.md'),
+  s('security/runbooks/key-rotation.md'),
+  s('security/runbooks/incident-response.md'),
+];
+
+/** Disaster recovery plan, always (ADR 0013): targets, backup, restore, drills and runbooks. */
+const DISASTER_RECOVERY: readonly LayoutEntry[] = [
+  s('disaster-recovery/dr-plan.md'),
+  g('disaster-recovery/backup/backup-policy.generated.yaml'),
+  g('disaster-recovery/backup/backup.generated.sh'),
+  g('disaster-recovery/restore/restore-full.generated.sh'),
+  g('disaster-recovery/restore/restore-database.generated.sh'),
+  g('disaster-recovery/drills/restore-drill.generated.sh'),
+  s('disaster-recovery/runbooks/backup-verification.md'),
+  s('disaster-recovery/runbooks/full-restore.md'),
+  s('disaster-recovery/runbooks/region-loss.md'),
+  s('disaster-recovery/runbooks/ransomware-response.md'),
+  s('disaster-recovery/runbooks/incident-communication.md'),
+];
+
+/** Generated tests are rewritten on every run; tests/custom is never touched (CRUDForge tests/generated vs tests/custom). */
+const TESTS: readonly LayoutEntry[] = [
+  g('tests/generated/contract/'),
+  g('tests/generated/security/'),
+  g('tests/generated/disaster-recovery/'),
+  c('tests/custom/.gitkeep'),
+];
+
+/** Generator state (CRUDForge `.crudforge/` equivalent). logs/ is git-ignored. */
+const STATE: readonly LayoutEntry[] = [
+  st('.stackfoundry/manifest.json'),
+  st('.stackfoundry/snapshots/'),
+  st('.stackfoundry/baselines/'),
+  st('.stackfoundry/changelog/'),
+  st('.stackfoundry/logs/'),
+];
+
+const CI: readonly LayoutEntry[] = [
+  g('.github/workflows/ci.generated.yml'),
+  g('.github/workflows/security.generated.yml'),
+  g('.github/workflows/dr-drill.generated.yml'),
+];
+
+/** NestJS reference backend: project-level wiring around apps/api/src/modules (entity paths come from planEntityLayout). */
+const NEST_API: readonly LayoutEntry[] = [
+  s('apps/api/package.json'),
+  g('apps/api/Dockerfile.generated'),
+  c('apps/api/src/main.ts'),
+  g('apps/api/src/app.module.generated.ts'),
+  c('apps/api/src/app.module.ts'),
+  g('apps/api/src/config/configuration.generated.ts'),
+  g('apps/api/src/security/security.module.generated.ts'),
+  g('apps/api/src/security/policies/policies.generated.ts'),
+  c('apps/api/src/security/policies/policy-extensions.ts'),
+  g('apps/api/src/audit/audit.module.generated.ts'),
+  g('apps/api/src/database/data-source.generated.ts'),
+  g('apps/api/src/database/migrations/'),
+  g('apps/api/src/health/health.controller.generated.ts'),
+  c('apps/api/src/common/.gitkeep'),
+];
+
+const WEB_COMMON: readonly LayoutEntry[] = [
+  s('apps/web/package.json'),
+  g('apps/web/Dockerfile.generated'),
+];
+
+const WEB: Readonly<Record<'angular' | 'react' | 'nextjs', readonly LayoutEntry[]>> = {
+  angular: [
+    s('apps/web/src/app/app.routes.ts'),
+    g('apps/web/src/app/core/auth/auth.interceptor.generated.ts'),
+    g('apps/web/src/app/core/security/csp.generated.ts'),
+    c('apps/web/src/app/shared/.gitkeep'),
+  ],
+  react: [
+    s('apps/web/src/app/routes.tsx'),
+    g('apps/web/src/core/auth/auth-client.generated.ts'),
+    g('apps/web/src/core/security/csp.generated.ts'),
+    c('apps/web/src/shared/.gitkeep'),
+  ],
+  nextjs: [
+    c('apps/web/src/app/layout.tsx'),
+    g('apps/web/src/middleware.generated.ts'),
+    g('apps/web/src/core/auth/auth-client.generated.ts'),
+    c('apps/web/src/shared/.gitkeep'),
+  ],
+};
+
+export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
+  const selection = validateSelection(value);
+  const backend = planBackend(selection.backend);
+  const delegation = delegateFrontend(selection);
+  const paths: LayoutEntry[] = [...ROOT];
+  // Native NestJS is the only backend with a designed renderer layout. External providers own apps/api; other
+  // native targets keep their documented framework idioms and get paths once their renderer is designed.
+  if (backend.ownership === 'native-layout') paths.push(...NEST_API);
+  else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));
+  if (selection.mode === 'fullstack') {
+    if (delegation !== null) paths.push(s(delegation.configPath), ext(delegation.outputRoot + '/'));
+    else paths.push(...WEB_COMMON, ...WEB[selection.frontend]);
+  }
+  // StackFoundry's own hardening and DR layer applies to every stack, including external providers.
+  paths.push(...SECURITY, ...DISASTER_RECOVERY, ...TESTS, ...STATE, ...CI);
+  return paths.map(p => ({ ...p }));
+}

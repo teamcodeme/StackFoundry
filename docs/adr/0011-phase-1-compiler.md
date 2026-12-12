@@ -46,3 +46,5 @@ generation bugs. Phase 0 reserved `parser-jdl` and `parser-gdl` package folders 
 11. **CLI bundling.** The CLI is bundled with esbuild (dev dependency) into one ESM file, so the published package keeps
     zero runtime dependencies and the offline tarball smoke test can run `validate`. Licence comments of bundled
     code are kept. The build order is explicit: generator-core, compiler, cli.
+
+Amended by ADR 0014: the compiler now lives in `packages/core/compiler`, with the parsers in `src/parser/jdl-parser.ts` and `src/parser/gdl-parser.ts`; the reserved `parser-jdl`/`parser-gdl` folders were removed.

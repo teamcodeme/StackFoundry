@@ -2,7 +2,7 @@
 
 Legend: **✔** native in that dialect · **ext** StackFoundry extension accepted in that dialect · **✖** rejected with a
 diagnostic · **warn** accepted, ignored, warning `NK4101` · go-duck column: behaviour of go-duck-cli 2.23.1
-(parser at commit bed41b1). Every StackFoundry row is covered by tests in `tests/compiler-*.test.mjs`.
+(parser at commit bed41b1). Every StackFoundry row is covered by tests in `tests/compiler/*.test.mjs`.
 
 ## Declarations
 
@@ -94,4 +94,4 @@ diagnostic · **warn** accepted, ignored, warning `NK4101` · go-duck column: be
 | Arrow form `A(b) -> B(a)` | n/a | ✖ | silently ignored | — |
 
 Because default relationship names differ by dialect, JDL and GDL schemas are only IR-equivalent when navigation
-names are written explicitly (as in `fixtures/dialects/equivalent`).
+names are written explicitly (as in `tests/fixtures/dialects/equivalent`).

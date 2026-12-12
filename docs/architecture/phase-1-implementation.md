@@ -13,9 +13,9 @@ Acceptance: documented supported subset, deterministic equivalent canonical IR f
 | Step | State | Where |
 |---|---|---|
 | 1 Dialect specs, provenance, capability table | Done | [docs/language](../language/README.md) |
-| 2 Versioned IR with spans, precision-safe numbers, tenancy, ownership | Done (IR v1) | `packages/compiler/src/ir.ts`, [ir.md](../language/ir.md) |
-| 3 Lexer/parser per dialect, structured diagnostics | Done (no syntax-error recovery yet, ADR 0011) | `packages/compiler/src/{tokens,parser-base}.ts`, `src/jdl`, `src/gdl` |
-| 4 Linking, normalisation, semantic validation; versioned config schema | Done | `packages/compiler/src/lower.ts`, `src/config.ts` |
-| 5 Capability registry per provider/version | Done (nothing claims `supported` until a generator exists) | `packages/compiler/src/capabilities.ts` |
-| 6 CLI validate/inspect/convert | Done | `packages/cli`, [CLI reference](../cli/README.md) |
-| 7 Fixtures, equivalence, positions, fuzz | Done for the compiler | `fixtures/dialects`, `fixtures/golden`, `tests/compiler-*.test.mjs` |
+| 2 Versioned IR with spans, precision-safe numbers, tenancy, ownership | Done (IR v1) | `packages/core/compiler/src/ir/schema.ts`, [ir.md](../language/ir.md) |
+| 3 Lexer/parser per dialect, structured diagnostics | Done (no syntax-error recovery yet, ADR 0011) | `packages/core/compiler/src/parser/` (`tokens.ts`, `parser-base.ts`, `jdl-parser.ts`, `gdl-parser.ts`) |
+| 4 Linking, normalisation, semantic validation; versioned config schema | Done | `packages/core/compiler/src/ir/lower.ts`, `src/config/project-config.ts` |
+| 5 Capability registry per provider/version | Done (nothing claims `supported` until a generator exists) | `packages/core/compiler/src/validator/capabilities.ts` |
+| 6 CLI validate/inspect/convert | Done | `packages/core/cli`, [CLI reference](../cli/README.md) |
+| 7 Fixtures, equivalence, positions, fuzz | Done for the compiler | `tests/fixtures/dialects`, `tests/fixtures/golden`, `tests/compiler/*.test.mjs` |
