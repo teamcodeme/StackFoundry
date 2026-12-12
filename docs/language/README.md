@@ -36,5 +36,5 @@ if (result.ok) console.log(JSON.stringify(canonicalize(result.ir), null, 2));
 ```
 
 The dialect comes from the extension (`.jdl`, `.gdl`, case-insensitive) unless `dialect` is given. `compile` never
-throws on user input; `ok` is `false` whenever an error was reported. CLI commands (`stackestra validate`,
-`stackestra inspect`) are the next Phase 1 step.
+throws on user input; `ok` is `false` whenever an error was reported. The same checks are available from the
+[CLI](../cli/README.md) (`stackestra validate`, `inspect`, `convert`).

@@ -4,9 +4,11 @@
 
 *Stackestra = Stack + Orchestra.*
 
-Stackestra is a model-driven, polyglot application engineering platform under development. Its goal is to turn JDL and GO-DUCK GDL domain specifications into secure, maintainable API-only and full-stack applications through a unified CLI, native generators and pluggable external providers.
+Stackestra is a universal, model-driven application engineering and orchestration platform designed to transform JDL and GDL domain specifications into scalable, secure and maintainable applications across multiple programming languages, frameworks and infrastructure environments.
 
-> **Development preview — Phase 1 (compiler) in progress.** The foundation includes a minimal CLI, validated technology selections, entity path planning and CI. The compiler now parses JDL and GDL into a validated canonical IR (library API only; CLI commands come next). It does not yet generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
+By unifying native generators and external tools such as GO-DUCK, JHipster and CRUDForge, Stackestra aims to simplify full-stack application development, multi-tenancy, security, infrastructure provisioning and continuous software evolution.
+
+> **Development preview — Phase 1 (compiler) feature-complete, pending review.** The CLI validates, inspects and converts JDL and GDL schemas against a versioned project config and a provider capability registry. Stackestra does not yet generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
 
 ## Contents
 
@@ -15,7 +17,7 @@ Stackestra is a model-driven, polyglot application engineering platform under de
 - [Enterprise capabilities](#enterprise-capabilities)
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
-- [Planned CLI](#planned-cli)
+- [CLI](#cli)
 - [Repository structure](#repository-structure)
 - [Roadmap](#roadmap)
 - [Development and security](#development-and-security)
@@ -114,40 +116,47 @@ flowchart TD
     T --> W[Reviewed file and migration plan]
 ```
 
-The diagram represents the target architecture. The current implementation only covers initial compiler types and pure selection/path planning.
+The diagram represents the target architecture. Implemented so far: the JDL/GDL compiler, project configuration and capability validation, and pure selection/path planning.
 
 ## Quick start
 
 Use Node.js 22.14+ (22.x) or Node.js 24.x, npm and Git. Work from `development` (the integration branch).
 
 ```bash
-git clone --branch development https://github.com/MS-Official/Stackestra.git Stackestra
+git clone --branch development https://github.com/teamcodeme/Stackestra.git Stackestra
 cd Stackestra
 npm ci --ignore-scripts
 npm run check
 node packages/cli/bin/stackestra.mjs --help
-node packages/cli/bin/stackestra.mjs --version
+node packages/cli/bin/stackestra.mjs validate fixtures/dialects/jdl/store.jdl
+node packages/cli/bin/stackestra.mjs convert fixtures/dialects/equivalent/blog.jdl --to gdl
 ```
 
-No database, Docker or Kubernetes installation is required for the Phase 0 checks. Run the checks inside a Git checkout so legacy integrity can be verified.
+No database, Docker or Kubernetes installation is required for the checks. Run the checks inside a Git checkout so legacy integrity can be verified.
 
 ### Available now
 
-- CLI help and version.
-- JDL and GDL compiler (library API): Chevrotain grammars, canonical IR v1 validated with Zod, source-located diagnostics, multi-file schemas. See [schema languages](docs/language/README.md) and the [compatibility matrix](docs/language/compatibility-matrix.md).
+- CLI `validate`, `inspect` and `convert` with human and JSON output and stable exit codes ([CLI reference](docs/cli/README.md)).
+- JDL and GDL compiler: Chevrotain grammars, canonical IR v1 validated with Zod, source-located diagnostics, multi-file schemas. See [schema languages](docs/language/README.md) and the [compatibility matrix](docs/language/compatibility-matrix.md).
+- Versioned project config (`stackestra.config.yaml`) with strict keys, and a capability registry that checks a schema against the selected providers and versions.
 - Validated backend/frontend/provider/authentication selection.
 - Pure, CRUDForge-inspired entity layout planning.
 - Strict TypeScript build, regression tests, workspace privacy and legacy tree guards, dependency audit in CI and offline CLI package smoke test.
 
-## Planned CLI
+## CLI
 
-The following commands describe future interfaces. They are **not executable in Phase 0**.
+Implemented (Phase 1), see the [CLI reference](docs/cli/README.md):
 
 ```bash
-stackestra validate ./domain.jdl
-stackestra inspect ./domain.gdl
-stackestra convert ./domain.jdl --to gdl
+stackestra validate                      # schema files from stackestra.config.yaml
+stackestra validate ./domain.jdl --format json
+stackestra inspect ./domain.gdl --format human
+stackestra convert ./domain.jdl --to gdl --out ./domain.gdl
+```
 
+Planned, **not executable yet**:
+
+```bash
 stackestra create example \
   --preset fullstack \
   --backend golang \
@@ -168,8 +177,8 @@ The proposed package is `@teamcodeme/stackestra`. Scope ownership, package avail
 Stackestra/
 ├── apps/                     # Reserved Studio and documentation apps
 ├── packages/
-│   ├── cli/                  # Implemented foundation CLI
-│   ├── compiler/             # JDL/GDL parsers, IR v1 (Zod), validation
+│   ├── cli/                  # CLI: validate, inspect, convert (bundled)
+│   ├── compiler/             # JDL/GDL parsers, IR v1, config, capabilities, converter
 │   ├── generator-core/       # Selection and layout planning
 │   ├── parser-jdl/           # Reserved (parsers live in compiler, ADR 0011)
 │   ├── parser-gdl/           # Reserved (parsers live in compiler, ADR 0011)
@@ -195,7 +204,7 @@ Generated projects will use a separate, consistent root containing `apps/api`, o
 | Phase | Scope | Status |
 |---|---|---|
 | P0 | Monorepo, CLI, selection and layout contracts, CI, legacy preservation | Done; release to `main` awaiting owner review |
-| P1 | JDL/GDL specifications, Chevrotain grammar, canonical IR, compatibility matrix, validation and compiler CLI | In progress |
+| P1 | JDL/GDL specifications, Chevrotain grammar, canonical IR, compatibility matrix, config, capabilities and compiler CLI | Implemented, in review |
 | P2 | Secure NestJS/PostgreSQL reference backend, REST, authentication, initial tenant isolation | Planned |
 | P3 | Smart regeneration: ownership, 3-way merge, reviewed migrations, contract compatibility | Planned |
 | P4 | Full stack (Angular/CRUDForge, React, Next.js), advanced security and tenancy | Planned |

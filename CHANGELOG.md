@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Adopt the official product vision text and tagline in the README and roadmap.
+- Versioned project config (`stackestra.config.yaml`/`.yml`/`.json`) validated with Zod, strict keys and source positions.
+- Capability registry per provider and version (native targets, GO-DUCK 2.23.x, JHipster 8.x, CRUDForge) with schema/config consistency checks; nothing claims `supported` before a generator exists.
+- CLI `validate`, `inspect` and `convert` (loss-aware JDL/GDL emitter), human and JSON output, exit codes 0/1/2; the CLI is bundled with esbuild so the package has no runtime dependencies.
 - Add the P0–P6 roadmap with scope and exit criteria (docs/roadmap.md).
 - Phase 1 compiler: Chevrotain JDL and GDL grammars, dialect-neutral syntax tree, canonical IR v1 defined in Zod (JSON Schema export, validateIR, canonicalize), semantic validation with stable NK diagnostics, multi-file schemas and input limits (ADR 0011).
 - Document the supported JDL and GDL subsets, IR v1, diagnostic catalogue and JDL/GDL/go-duck compatibility matrix.

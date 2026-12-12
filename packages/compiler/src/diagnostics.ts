@@ -28,7 +28,8 @@ export interface Diagnostic {
 
 /**
  * Stable diagnostic codes. Ranges:
- * NK1xxx input, NK2xxx lexing/parsing, NK3xxx semantic validation, NK4xxx unsupported or ignored constructs.
+ * NK1xxx input, NK2xxx lexing/parsing, NK3xxx semantic validation, NK4xxx unsupported or ignored constructs,
+ * NK5xxx config and provider capabilities, NK6xxx dialect conversion.
  * Codes are part of the public contract: never reuse a retired code for a different meaning.
  */
 export const DIAGNOSTIC_CODES = {
@@ -57,6 +58,15 @@ export const DIAGNOSTIC_CODES = {
   NK4001: 'Construct not supported in this compiler version',
   NK4002: 'Unknown annotation, option or directive',
   NK4101: 'Construct accepted but ignored',
+  NK5001: 'Config syntax error',
+  NK5002: 'Invalid config value or unknown config key',
+  NK5003: 'Schema path not found',
+  NK5101: 'Capability not supported by the selected provider',
+  NK5102: 'Unknown provider version',
+  NK5103: 'Schema needs a capability the config does not enable',
+  NK5104: 'Setting has no effect on the selected provider',
+  NK6001: 'Conversion would lose information',
+  NK6002: 'Conversion uses a Stackestra extension',
 } as const;
 
 export type DiagnosticCode = keyof typeof DIAGNOSTIC_CODES;

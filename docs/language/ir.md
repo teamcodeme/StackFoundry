@@ -84,3 +84,12 @@ Field
 | NK4001 | Recognised but not supported in this compiler version |
 | NK4002 | Unknown annotation, option, directive or validation |
 | NK4101 | Accepted but ignored (warning) |
+| NK5001 | Config syntax error (YAML/JSON, duplicate keys, aliases) |
+| NK5002 | Invalid config value or unknown config key |
+| NK5003 | Schema or config path not found |
+| NK5101 | Capability not supported by the selected provider |
+| NK5102 | Provider version not in the capability registry |
+| NK5103 | The schema uses something the config does not enable (e.g. `@Searchable` without a search integration) |
+| NK5104 | Setting has no effect on the selected provider (warning) |
+| NK6001 | Conversion would lose information (error; warning with `--allow-loss`) |
+| NK6002 | Conversion output uses a Stackestra extension (warning) |
