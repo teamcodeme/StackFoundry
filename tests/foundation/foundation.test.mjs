@@ -17,12 +17,14 @@ test('rejects ambiguous or unsupported dialect', () => {
   assert.equal(detectDialect('a.jdl', '').ok, false);
 });
 test('help and version are truthful', () => {
-  assert.match(run([], '0.0.0').output, /not implemented/);
+  const help = run([], '0.0.0').output;
+  for (const c of ['validate', 'inspect', 'convert', 'generate']) assert.match(help, new RegExp(`stackfoundry ${c} `));
+  assert.match(help, /disaster recovery/);
   assert.equal(run(['--version'], '0.0.0').output, '0.0.0');
-  assert.equal(run(['generate', 'project.jdl'], '0.0.0').exitCode, 2);
+  assert.equal(run(['deploy'], '0.0.0').exitCode, 2);
 });
-test('real executable returns nonzero for unimplemented commands', () => {
-  const r = spawnSync(process.execPath, ['packages/core/cli/bin/stackfoundry.mjs', 'generate'], { encoding: 'utf8' });
+test('real executable returns nonzero for unknown commands', () => {
+  const r = spawnSync(process.execPath, ['packages/core/cli/bin/stackfoundry.mjs', 'deploy'], { encoding: 'utf8' });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /Unsupported command/);
 });

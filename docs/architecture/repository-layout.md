@@ -35,24 +35,25 @@ StackFoundry/
 ├── packages/
 │   ├── core/                      # the toolchain every project uses
 │   │   ├── cli/                   # @teamcodeme/stackfoundry
-│   │   │   └── src/{commands,utils}/          (validate.ts, inspect.ts, convert.ts; load/result helpers)
+│   │   │   └── src/{commands,utils}/          (validate.ts, inspect.ts, convert.ts, generate.ts; load/result/write-files)
 │   │   ├── compiler/              # @teamcodeme/stackfoundry-compiler
 │   │   │   └── src/{parser,ir,validator,config,converter}/
 │   │   ├── generator-core/        # @teamcodeme/stackfoundry-generator-core
-│   │   │   └── src/{selection,layout}/        (selection contracts; entity + project layout planners)
+│   │   │   └── src/{selection,layout,output}/ (selection contracts; layout planners; merge zones, write plan)
 │   │   ├── plugin-sdk/            # reserved: provider/plugin interface
-│   │   └── templates/             # reserved: versioned template packs, templates/<stack>/<unit>/
+│   │   └── templates/             # @teamcodeme/stackfoundry-templates: src/<stack>/<unit>/ (nest/ since P2)
 │   ├── generators/                # native renderers, one per target (reserved until each phase)
-│   │   ├── nest/ go/ java/ python/ laravel/          backends
+│   │   ├── nest/                                     NestJS (P2): src/{model,render,dependencies}/
+│   │   ├── go/ java/ python/ laravel/                backends (reserved)
 │   │   ├── angular/ react/ next/                     frontends
 │   │   └── contracts/ gateway/ infra/ workflow/      cross-cutting outputs
 │   ├── integrations/              # external, version-pinned providers: crudforge/ go-duck/ jhipster/
 │   ├── runtime/                   # optional runtime modules: core/ audit/ events/ security/ tenancy/
 │   └── adapters/                  # persistence adapters: typeorm/
 ├── tests/
-│   ├── compiler/ cli/ core/ foundation/       # node:test suites, grouped by package
+│   ├── compiler/ cli/ core/ generator/ foundation/   # node:test suites, grouped by package
 │   ├── helpers/                               # shared test helpers
-│   ├── fixtures/{dialects,golden}/            # JDL/GDL fixtures and golden IR
+│   ├── fixtures/{dialects,generator,golden}/  # JDL/GDL fixtures, generator projects, golden IR and file hashes
 │   └── compatibility/ e2e/ integration/ security/   # reserved suites
 ├── docs/{adr,architecture,cli,deployment,language,legal}/   roadmap.md
 ├── examples/{jdl,gdl,generated}/
@@ -82,7 +83,9 @@ StackFoundry/
 - **One responsibility per folder** inside a package's `src/`; public API only through `src/index.ts`. Tests import
   built `dist/index.js`, never internal files.
 - **One CLI command per file** in `packages/core/cli/src/commands/`.
-- **Templates (when added)** follow CRUDForge: `packages/core/templates/<stack>/<unit>/…`, e.g. `nest/entity/`,
-  `angular/entity/components/presentation/list/`, `shared/security/`, `shared/disaster-recovery/`.
+- **Templates** follow CRUDForge: `packages/core/templates/src/<stack>/<unit>/…`. NestJS (P2) has `nest/api/`,
+  `nest/entity/`, `nest/security/`, `nest/audit/`, `nest/disaster-recovery/`, `nest/contracts/`, `nest/project/`,
+  `nest/ci/`, `nest/tests/` and `nest/shared/`; later stacks add e.g. `angular/entity/components/presentation/list/`.
+- **One writer.** Generators return files; only `packages/core/cli/src/utils/write-files.ts` writes to disk.
 - **Fixtures live with the tests** (`tests/fixtures/`), as in CRUDForge's `test/fixtures/`.
 - The reserved `parser-jdl`/`parser-gdl` placeholders were removed: the parsers live in the compiler (ADR 0011).

@@ -10,6 +10,8 @@ export interface Loaded {
   readonly diagnostics: Diagnostic[];
   readonly ir?: SchemaIR;
   readonly config?: ProjectConfig;
+  /** Absolute path of the config file that was used. */
+  readonly configPath?: string;
   readonly capabilities?: CapabilityReport;
   readonly files: string[];
 }
@@ -24,10 +26,12 @@ export function load(positionals: readonly string[], values: { config?: string |
   const diagnostics: Diagnostic[] = [];
   const display = (p: string) => relative(host.cwd, p) || '.';
   let config: ProjectConfig | undefined;
+  let configPath: string | undefined;
   let configDir = host.cwd;
   if (values.config !== undefined && values['no-config']) throw new UsageError('Use either --config or --no-config.');
   if (!values['no-config']) {
-    const path = values.config !== undefined ? resolve(host.cwd, values.config) : CONFIG_FILE_NAMES.map(n => join(host.cwd, n)).find(p => existsSync(p));
+    // The project layout keeps the config in config/; a config next to the schemas also works.
+    const path = values.config !== undefined ? resolve(host.cwd, values.config) : [host.cwd, join(host.cwd, 'config')].flatMap(d => CONFIG_FILE_NAMES.map(n => join(d, n))).find(p => existsSync(p));
     if (path !== undefined) {
       if (!existsSync(path)) {
         diagnostics.push({ code: 'NK5003', severity: 'error', message: `Config file '${display(path)}' does not exist.` });
@@ -37,6 +41,7 @@ export function load(positionals: readonly string[], values: { config?: string |
       diagnostics.push(...parsed.diagnostics);
       if (!parsed.ok) return { diagnostics, files: [] };
       config = parsed.config;
+      configPath = path;
       configDir = dirname(path);
     }
   }
@@ -61,13 +66,14 @@ export function load(positionals: readonly string[], values: { config?: string |
   const sources: SourceInput[] = unique.map(f => ({ file: display(f), source: readFileSync(f, 'utf8') }));
   const compiled = compile(sources);
   diagnostics.push(...compiled.diagnostics);
-  if (!compiled.ok) return { diagnostics, files: unique, ...(config ? { config } : {}) };
+  const withConfig = config && configPath ? { config, configPath } : {};
+  if (!compiled.ok) return { diagnostics, files: unique, ...withConfig };
   let capabilities: CapabilityReport | undefined;
   if (config) {
     capabilities = checkCapabilities(compiled.ir, config);
     diagnostics.push(...capabilities.diagnostics);
   }
-  return { diagnostics, files: unique, ir: compiled.ir, ...(config ? { config } : {}), ...(capabilities ? { capabilities } : {}) };
+  return { diagnostics, files: unique, ir: compiled.ir, ...withConfig, ...(capabilities ? { capabilities } : {}) };
 }
 
 function schemaFilesIn(dir: string, depth = 0): string[] {

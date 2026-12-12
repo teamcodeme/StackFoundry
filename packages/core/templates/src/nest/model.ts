@@ -1,0 +1,156 @@
+/**
+ * View model consumed by the NestJS templates. `@teamcodeme/stackfoundry-generator-nest` builds it from the IR and
+ * the project config; templates only format it. Every name here is already normalised and safe to print into code.
+ */
+
+export type AuthMode = 'jwt' | 'keycloak' | 'oidc';
+export type CrudAction = 'read' | 'create' | 'update' | 'delete';
+
+export interface ProjectModel {
+  readonly name: string;
+  /** PascalCase project name, for titles and class prefixes. */
+  readonly title: string;
+  readonly description: string;
+  readonly generator: { readonly name: string; readonly version: string; readonly layoutVersion: string; readonly entityLayoutVersion: string };
+  readonly domain: string;
+  readonly auth: { readonly mode: AuthMode };
+  readonly security: SecurityModel;
+  readonly dr: DisasterRecoveryModel;
+  readonly enums: readonly EnumModel[];
+  readonly entities: readonly EntityModel[];
+  /** Fastify body limit in bytes: 1 MiB, raised to fit the largest declared blob (base64). */
+  readonly bodyLimitBytes: number;
+  readonly docker: boolean;
+}
+
+export interface SecurityModel {
+  readonly level: 'high' | 'standard';
+  readonly encryptionAtRest: boolean;
+  readonly auditLog: boolean;
+  readonly rateLimiting: boolean;
+  readonly secretsProvider: string;
+  readonly corsOrigins: readonly string[];
+  /** Requests per minute per client before 429 (when rate limiting is on). */
+  readonly rateLimitPerMinute: number;
+  readonly maxPageSize: number;
+}
+
+export interface DisasterRecoveryModel {
+  readonly tier: string;
+  readonly rpo: string;
+  readonly rto: string;
+  readonly rpoMinutes: number;
+  readonly rtoMinutes: number;
+  readonly retentionDays: number;
+  readonly pointInTimeRecovery: boolean;
+  readonly offsite: boolean;
+  readonly immutable: boolean;
+  readonly restoreDrill: 'weekly' | 'monthly' | 'quarterly';
+  readonly standby: string;
+  /** Minutes between logical backups; with point-in-time recovery the archived WAL meets the RPO in between. */
+  readonly backupIntervalMinutes: number;
+  /** Cron expression for the scheduled backup (derived from the RPO). */
+  readonly backupCron: string;
+  /** Cron expression for the scheduled restore drill. */
+  readonly drillCron: string;
+}
+
+export interface EnumModel {
+  readonly name: string;
+  readonly kebab: string;
+  /** PostgreSQL type name. */
+  readonly dbName: string;
+  readonly values: readonly { readonly name: string; readonly value: string; readonly doc?: string | undefined }[];
+  readonly doc?: string | undefined;
+}
+
+/** How a field is stored and validated. */
+export type FieldKind =
+  | 'string' | 'text' | 'integer' | 'long' | 'float' | 'double' | 'decimal' | 'boolean'
+  | 'date' | 'time' | 'instant' | 'zonedDateTime' | 'duration' | 'uuid' | 'json' | 'blob' | 'imageBlob' | 'enum' | 'list';
+
+export interface FieldModel {
+  readonly name: string;
+  /** snake_case column name. */
+  readonly column: string;
+  readonly kind: FieldKind;
+  /** TypeScript type in entity and DTO classes. */
+  readonly tsType: string;
+  /** PostgreSQL column type for the migration. */
+  readonly dbType: string;
+  readonly enumName?: string | undefined;
+  readonly required: boolean;
+  readonly unique: boolean;
+  readonly version: boolean;
+  readonly minLength?: number | undefined;
+  readonly maxLength?: number | undefined;
+  readonly min?: string | undefined;
+  readonly max?: string | undefined;
+  readonly maxBytes?: number | undefined;
+  readonly minBytes?: number | undefined;
+  readonly pattern?: string | undefined;
+  /** SQL literal for the column default, or undefined. */
+  readonly sqlDefault?: string | undefined;
+  /** TypeScript literal for the DTO default, or undefined. */
+  readonly tsDefault?: string | undefined;
+  readonly doc?: string | undefined;
+  /** Filter operators accepted on the list endpoint (`field.op=value`). Empty = not filterable. */
+  readonly filters: readonly FilterOp[];
+  readonly sortable: boolean;
+  /** Example value as a TypeScript/JSON literal that satisfies every constraint, or undefined if none was found. */
+  readonly example?: string | undefined;
+  /** A second, different valid example (for updates and uniqueness), or undefined. */
+  readonly example2?: string | undefined;
+  /** Up to 50 distinct valid examples (TypeScript literals), used for unique fixtures. */
+  readonly examples: readonly string[];
+  /** OpenAPI schema (JSON-compatible). */
+  readonly openapi: Readonly<Record<string, unknown>>;
+}
+
+export type FilterOp = 'equals' | 'notEquals' | 'in' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'specified';
+
+export type RelationSide =
+  | 'many-to-one' | 'one-to-many' | 'one-to-one-owner' | 'one-to-one-inverse' | 'many-to-many-owner' | 'many-to-many-inverse';
+
+export interface RelationModel {
+  /** Navigation property name on this entity. */
+  readonly name: string;
+  readonly side: RelationSide;
+  readonly target: string;
+  readonly targetKebab: string;
+  /** Navigation property on the target, if the relationship is bidirectional (or synthesised for TypeORM). */
+  readonly inverse?: string | undefined;
+  readonly required: boolean;
+  /** Field of the target shown in responses next to its id (JDL `(name)` display field). */
+  readonly displayField?: string | undefined;
+  /** FK column for owner sides (`blog_id`). */
+  readonly joinColumn?: string | undefined;
+  /** Join table for many-to-many owner sides. */
+  readonly joinTable?: { readonly name: string; readonly ownerColumn: string; readonly targetColumn: string } | undefined;
+  /** DTO property that carries the reference: `blogId` or `tagIds`. Undefined on inverse sides (not writable). */
+  readonly dtoProperty?: string | undefined;
+  /** true when the generated code exposes this relation (owner sides). Inverse sides exist only for TypeORM. */
+  readonly writable: boolean;
+}
+
+export interface EntityModel {
+  readonly name: string;
+  readonly kebab: string;
+  readonly camel: string;
+  /** REST resource path segment (kebab plural). */
+  readonly resource: string;
+  readonly table: string;
+  readonly doc?: string | undefined;
+  readonly readOnly: boolean;
+  readonly publicActions: readonly CrudAction[];
+  /** Actions the API exposes (readOnly entities expose read only). */
+  readonly actions: readonly CrudAction[];
+  readonly fields: readonly FieldModel[];
+  readonly relations: readonly RelationModel[];
+  readonly versionField?: string | undefined;
+  readonly pagination: 'pagination' | 'infinite-scroll';
+  /** Base path of the entity folder inside apps/api/src. */
+  readonly dir: string;
+  /** Contract tests are generated as skipped when no valid example could be derived; this says why. */
+  readonly exampleBlocker?: string | undefined;
+}

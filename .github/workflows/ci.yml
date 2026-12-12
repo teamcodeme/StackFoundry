@@ -30,3 +30,66 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm audit --audit-level=high
       - run: npm run check
+
+  generated-app:
+    # Proves the NestJS generator (P2): generate the demo-store fixture, then install, lint, build, migrate and run the
+    # generated project's own tests (contract, access control, hardening, audit) and its restore drill on PostgreSQL 17.
+    # The capability registry marks native-nestjs as verified because of this job.
+    name: Generated NestJS app (PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: demo_store_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      APP_DIR: /tmp/demo-store
+      NODE_ENV: test
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/demo_store_test
+      DATABASE_SSL: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified v4 ref
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # verified v4 ref
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Generate demo-store
+        run: |
+          cp -R tests/fixtures/generator/demo-store "$APP_DIR"
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml"
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
+      - name: PostgreSQL 17 client and age
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17 age shellcheck
+          echo "PG_DUMP=/usr/lib/postgresql/17/bin/pg_dump" >> "$GITHUB_ENV"
+          echo "PG_RESTORE=/usr/lib/postgresql/17/bin/pg_restore" >> "$GITHUB_ENV"
+          echo "PSQL=/usr/lib/postgresql/17/bin/psql" >> "$GITHUB_ENV"
+      - name: Install, lint and build the generated project
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npm audit --omit=dev --audit-level=high
+          shellcheck -S warning disaster-recovery/*/*.sh infrastructure/docker/*.sh
+          npm run lint
+          npm run build
+      - name: Migrate and test
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm run migration:run
+          npm test
+          npm run test:dr

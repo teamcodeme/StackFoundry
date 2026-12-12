@@ -1,0 +1,221 @@
+import type { EnumModel, ProjectModel } from '../model.js';
+import { GENERATED_TS, SCAFFOLD_TS, file, jsdoc, lines, q } from '../shared/code.js';
+
+const entityImport = (m: ProjectModel, name: string, kebab: string, what: string, from = './') =>
+  `import { ${what} } from '${from}modules/${m.domain}/entities/${kebab}/${name === what ? `models/${kebab}.entity.generated.js` : `${kebab}.module.js`}';`;
+
+/** modules/<domain>/enums/<enum>.enum.generated.ts */
+export function enumFile(en: EnumModel): string {
+  return file(lines(
+    GENERATED_TS,
+    jsdoc(en.doc),
+    `export enum ${en.name} {`,
+    ...en.values.map(v => lines(jsdoc([v.doc, v.value !== v.name ? `Display value: ${v.value}` : undefined].filter(Boolean).join('\n') || undefined, '  '), `  ${v.name} = ${q(v.name)},`)),
+    '}',
+  ));
+}
+
+/** app.module.generated.ts — wires config, database, security, audit, health and every entity module. */
+export function appModuleGenerated(m: ProjectModel): string {
+  return file(lines(
+    GENERATED_TS,
+    "import { Module } from '@nestjs/common';",
+    "import { TypeOrmModule } from '@nestjs/typeorm';",
+    "import { loadConfig } from './config/configuration.generated.js';",
+    "import { dataSourceOptions } from './database/data-source.generated.js';",
+    "import { SecurityModule } from './security/security.module.generated.js';",
+    "import { AuditModule } from './audit/audit.module.generated.js';",
+    "import { HealthModule } from './health/health.module.generated.js';",
+    ...m.entities.map(e => entityImport(m, e.name, e.kebab, `${e.name}Module`)),
+    '',
+    '@Module({',
+    '  imports: [',
+    '    TypeOrmModule.forRootAsync({ useFactory: () => dataSourceOptions(loadConfig().database) }),',
+    '    AuditModule,',
+    '    SecurityModule,',
+    '    HealthModule,',
+    ...m.entities.map(e => `    ${e.name}Module,`),
+    '  ],',
+    '})',
+    'export class GeneratedAppModule {}',
+  ));
+}
+
+export function appModuleCustom(): string {
+  return file(`${SCAFFOLD_TS}
+// Your root module. Add your own modules next to the generated ones.
+import { Module } from '@nestjs/common';
+import { GeneratedAppModule } from './app.module.generated.js';
+
+@Module({ imports: [GeneratedAppModule] })
+export class AppModule {}
+`);
+}
+
+export function mainFile(): string {
+  return file(`${SCAFFOLD_TS}
+import 'reflect-metadata';
+import { AppModule } from './app.module.js';
+import { bootstrap } from './bootstrap/bootstrap.generated.js';
+
+await bootstrap(AppModule);
+`);
+}
+
+/** bootstrap/bootstrap.generated.ts — HTTP hardening lives here so it is upgraded by regeneration. */
+export function bootstrapFile(m: ProjectModel): string {
+  return file(`${GENERATED_TS}
+// Fastify + NestJS with the security baseline (ADR 0013): security headers, strict CORS, body limits, strict input
+// validation, problem+json errors, request ids, no-store caching and API docs only outside production.
+import { Logger, ValidationPipe, type Type } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import helmet from '@fastify/helmet';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { loadConfig } from '../config/configuration.generated.js';
+import { ProblemFilter } from '../common/errors/problem.filter.generated.js';
+import { requestIdFrom, runWithContext } from '../common/request-context/request-context.generated.js';
+
+export async function createApp(module: Type<unknown>): Promise<NestFastifyApplication> {
+  const config = loadConfig();
+  const adapter = new FastifyAdapter({
+    bodyLimit: config.bodyLimitBytes,
+    trustProxy: config.trustProxy,
+    maxParamLength: 200,
+    logger: false,
+    return503OnClosing: true,
+  });
+  const fastify = adapter.getInstance();
+  fastify.addHook('onRequest', (request, reply, done) => {
+    const requestId = requestIdFrom(request.headers['x-request-id']);
+    void reply.header('x-request-id', requestId);
+    void reply.header('cache-control', 'no-store');
+    runWithContext({ requestId, ip: request.ip }, done);
+  });
+  const app = await NestFactory.create<NestFastifyApplication>(module, adapter, {
+    logger: config.env === 'test' ? ['error'] : ['error', 'warn', 'log'],
+  });
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: config.apiDocs
+        ? { defaultSrc: ["'self'"], scriptSrc: ["'self'", "'unsafe-inline'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:'], frameAncestors: ["'none'"], baseUri: ["'none'"], formAction: ["'none'"] }
+        : { defaultSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'none'"], formAction: ["'none'"] },
+    },
+    hsts: { maxAge: 31_536_000, includeSubDomains: true },
+    referrerPolicy: { policy: 'no-referrer' },
+    crossOriginResourcePolicy: { policy: 'same-origin' },
+    crossOriginOpenerPolicy: { policy: 'same-origin' },
+  });
+  app.enableCors(config.corsOrigins.length
+    ? { origin: [...config.corsOrigins], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ['authorization', 'content-type', 'x-request-id'], exposedHeaders: ['x-request-id'], credentials: false, maxAge: 600 }
+    : { origin: false });
+  app.setGlobalPrefix('api');
+  app.useGlobalPipes(new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    forbidUnknownValues: true,
+    transform: true,
+    transformOptions: { enableImplicitConversion: false },
+    validationError: { target: false, value: false },
+  }));
+  app.useGlobalFilters(new ProblemFilter());
+  app.enableShutdownHooks();
+  if (config.apiDocs) {
+    const document = SwaggerModule.createDocument(app, new DocumentBuilder()
+      .setTitle(${q(m.title + ' API')})
+      .setVersion('1.0.0')
+      .addBearerAuth()
+      .build());
+    SwaggerModule.setup('api/docs', app, document);
+  }
+  return app;
+}
+
+export async function bootstrap(module: Type<unknown>): Promise<NestFastifyApplication> {
+  const config = loadConfig();
+  const app = await createApp(module);
+  await app.listen({ port: config.port, host: config.host });
+  new Logger('Bootstrap').log(\`Listening on \${config.host}:\${config.port} (\${config.env})\`);
+  return app;
+}
+`);
+}
+
+/** database/data-source.generated.ts — one place for TypeORM options (app and migration CLI). */
+export function dataSource(m: ProjectModel): string {
+  return file(lines(
+    GENERATED_TS,
+    '// schema synchronisation is always off: the schema changes only through reviewed migrations.',
+    "import { DataSource, type DataSourceOptions } from 'typeorm';",
+    "import { loadDatabaseConfig, type AppConfig } from '../config/configuration.generated.js';",
+    "import { AuditLogEntry } from '../audit/audit-log.entity.generated.js';",
+    "import { MIGRATIONS } from './migrations/index.generated.js';",
+    ...m.entities.map(e => entityImport(m, e.name, e.kebab, e.name, '../')),
+    '',
+    `export const ENTITIES = [AuditLogEntry, ${m.entities.map(e => e.name).join(', ')}];`,
+    '',
+    "export function dataSourceOptions(database: AppConfig['database']): DataSourceOptions {",
+    '  return {',
+    "    type: 'postgres',",
+    '    url: database.url,',
+    '    ssl: database.ssl ? { rejectUnauthorized: database.sslRejectUnauthorized } : false,',
+    '    entities: ENTITIES,',
+    '    migrations: MIGRATIONS,',
+    '    migrationsRun: database.migrationsRun,',
+    "    migrationsTransactionMode: 'each',",
+    '    synchronize: false,',
+    '    logging: false,',
+    "    extra: { max: database.poolSize, statement_timeout: database.statementTimeoutMs, application_name: " + q(m.name + '-api') + ' },',
+    '  };',
+    '}',
+    '',
+    '/** Used by `npm run migration:run`: needs only the database settings. */',
+    'export default new DataSource(dataSourceOptions(loadDatabaseConfig()));',
+  ));
+}
+
+/** health/health.controller.generated.ts + health.module.generated.ts */
+export function healthController(): string {
+  return file(`${GENERATED_TS}
+// Liveness and readiness probes. Public, and they reveal nothing beyond up/down.
+import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { ApiTags } from '@nestjs/swagger';
+import type { DataSource } from 'typeorm';
+import { Public } from '../security/decorators.generated.js';
+
+@ApiTags('Health')
+@Controller('health')
+export class HealthController {
+  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+
+  @Get('live')
+  @Public()
+  live(): { status: 'up' } {
+    return { status: 'up' };
+  }
+
+  @Get('ready')
+  @Public()
+  async ready(): Promise<{ status: 'up' }> {
+    try {
+      await this.dataSource.query('SELECT 1');
+      return { status: 'up' };
+    } catch {
+      throw new ServiceUnavailableException('Not ready.');
+    }
+  }
+}
+`);
+}
+
+export function healthModule(): string {
+  return file(`${GENERATED_TS}
+import { Module } from '@nestjs/common';
+import { HealthController } from './health.controller.generated.js';
+
+@Module({ controllers: [HealthController] })
+export class HealthModule {}
+`);
+}

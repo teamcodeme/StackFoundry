@@ -184,6 +184,14 @@ apps/web/src/
 ```
 Next.js App Router pages are thin route entrypoints, not the business logic location. Feature-level routing metadata is not a substitute for App Router. Keep custom route wrappers developer-owned or scaffold-once; generator integrates generated components through explicit imports. Route slugs require deterministic pluralization and collision validation. The Phase 0 entity path planner intentionally does not assign route wrappers, shared files, migrations or project-level config; those require later project planning. Use typed OpenAPI/client contracts, server-side authorization, and feature-scoped code. Shared infrastructure at root by default; optional per-entity shared placement and alternate layouts require future tests and explicit configuration.
 
+## Rendered NestJS project (Phase 2)
+
+Phase 2 renders this layout for real; see [NestJS generator](nest-generator.md) for the full tree. Differences from the
+example above: migrations live in `apps/api/src/database/migrations/`, enums in
+`apps/api/src/modules/<domain>/enums/` (planned by `planEnumLayout`), and the Docker ignore file is
+`apps/api/Dockerfile.generated.dockerignore` (BuildKit's per-Dockerfile ignore file). The renderer fails if it would
+write a path the planners do not plan, or skip one they do.
+
 ## Ownership and compatibility
 Generated artifacts use *.generated.ts/tsx and manifest ownership. Never overwrite developer-owned files, and never assume suffix alone proves ownership. Regeneration will compare hashes and prior bases, require reviewed merges for edits, and never apply destructive DB migrations implicitly. Generated layout version pinned in project config/manifest; layout change requires reviewed move/import plan. Support API-only and fullstack with exactly the same backend structure. The pure planEntityLayout(domain, entity, selection) contract validates safe portable normalized segments and produces deterministic path/ownership entries. The writer must additionally enforce root containment, symlink protections, cross-entity collision checks and atomic/recoverable writes. Future options: simple-entity, layer-based, domain-module, custom template packs; not implemented in Phase 0.
 

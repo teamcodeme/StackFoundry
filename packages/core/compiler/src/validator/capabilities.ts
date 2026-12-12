@@ -1,10 +1,10 @@
 /**
  * Capability registry: what each generation provider (per version) can do with an IR + config.
  *
- * Rule: nothing is `supported` until a generator for it exists and is tested. In Phase 1 every native
- * capability is therefore `planned` (with the roadmap phase that delivers it). External providers are recorded from
- * their public documentation as `planned` (the adapter is not built yet) or `unsupported` (the tool cannot do it).
- * `unsupported` is an error now; `planned` only blocks generation, which does not exist yet.
+ * Rule: nothing is `supported` until a generator for it exists and is tested. Since P2 the native NestJS generator
+ * supports the reference backend (see nestRules); everything else is `planned` with the roadmap phase that delivers
+ * it. External providers are recorded from their public documentation as `planned` (the adapter is not built yet)
+ * or `unsupported` (the tool cannot do it). `unsupported` is an error; `planned` blocks `stackfoundry generate`.
  */
 import type { ProjectConfig } from '../config/project-config.js';
 import type { Diagnostic, SourceSpan } from './diagnostics.js';
@@ -42,10 +42,21 @@ const unsupported = (note: string): CapabilityRule => ({ status: 'unsupported', 
 const notApplicable = (note: string): CapabilityRule => ({ status: 'not-applicable', note });
 
 const JAVA_ONLY = notApplicable('JHipster/Java-specific option');
+const SUPPORTED: CapabilityRule = { status: 'supported' };
+/** What the NestJS generator (P2, generator-nest) produces and tests today; the rest stays `planned` with its phase. */
 const nestRules: Record<string, CapabilityRule> = {
   '*': planned('P2'),
+  'entity.crud': SUPPORTED, 'access.public': SUPPORTED, 'field.default': SUPPORTED, 'field.version': SUPPORTED,
+  'type.*': SUPPORTED, 'type.list': SUPPORTED, 'type.enum': SUPPORTED,
+  'relationship.*': SUPPORTED,
+  'feature.readOnly': SUPPORTED, 'feature.filterable': SUPPORTED, 'feature.pagination': SUPPORTED,
+  'feature.skipClient': notApplicable('API-only generation has no client'), 'feature.skipServer': planned('P4', 'client-only entities'),
+  'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P4', 'server sessions'),
+  'tenancy.single': SUPPORTED, 'tenancy.shared': planned('P2', 'shared database with row-level security (next P2 increment)'),
+  'deployment.docker': SUPPORTED,
   'mode.fullstack': planned('P4'),
   'storage.document': planned('P5', 'MongoDB and hybrid persistence'),
+  'entity.embedded': planned('P5', 'embedded entities need document storage'),
   'type.object': planned('P5', 'nested documents need MongoDB'),
   'tenancy.schema': planned('P4'), 'tenancy.database': planned('P4'), 'tenancy.hybrid': planned('P4'),
   'tenancy.federation': planned('P5'), 'feature.federated': planned('P5'),
@@ -53,12 +64,15 @@ const nestRules: Record<string, CapabilityRule> = {
   'api.graphql': planned('P5'), 'api.grpc': planned('P5'), 'deployment.kubernetes': planned('P5'),
   'feature.audited': planned('P4'), 'feature.softDelete': planned('P4'), 'feature.draftable': planned('P4'),
   'feature.trackViews': planned('P4'), 'feature.archiveStatus': planned('P4'), 'feature.activeStatus': planned('P4'),
-  'feature.markedForDeletion': planned('P3', 'reviewed removal plan'), 'entity.tenancy': planned('P2'),
+  'feature.markedForDeletion': planned('P3', 'reviewed removal plan'), 'entity.tenancy': planned('P2', 'with tenancy.shared'),
   'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
   // Security baseline and PostgreSQL backup/restore ship with the first backend (P2); see docs/roadmap.md.
-  'security.*': planned('P2'), 'security.secrets.*': planned('P5', 'external secret stores'), 'security.secrets.env': planned('P2'),
-  'security.secrets.kubernetes': planned('P5'),
-  'dr.*': planned('P2'), 'dr.backup.mongodb': planned('P5'), 'dr.standby.*': planned('P5'), 'dr.tenantRestore': planned('P4'),
+  'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
+  'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,
+  'security.secrets.*': planned('P5', 'external secret stores'), 'security.secrets.kubernetes': planned('P5'),
+  'dr.backup.postgresql': SUPPORTED, 'dr.pointInTimeRecovery': SUPPORTED, 'dr.offsite': SUPPORTED, 'dr.immutable': SUPPORTED,
+  'dr.restore': SUPPORTED, 'dr.restoreDrill': SUPPORTED, 'dr.runbooks': SUPPORTED,
+  'dr.backup.mongodb': planned('P5'), 'dr.standby.*': planned('P5'), 'dr.tenantRestore': planned('P4'),
 };
 
 /** For external providers StackFoundry wraps the generated service with its own security and DR layer. */
@@ -71,7 +85,8 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
   {
     id: 'native-nestjs', kind: 'backend', title: 'StackFoundry NestJS (reference backend)',
     match: { language: 'nodejs', framework: 'nestjs', provider: 'native' },
-    versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md', rules: nestRules }],
+    // verified: the generated-app CI job builds, lints and tests a generated project against real PostgreSQL.
+    versions: [{ version: 'stackfoundry', verified: true, source: 'packages/generators/nest (P2), CI job generated-app', rules: nestRules }],
   },
   ...([['golang', 'gin', 'Go Gin'], ['java', 'spring-boot', 'Spring Boot'], ['python', 'fastapi', 'FastAPI'], ['php', 'laravel', 'Laravel']] as const).map(([language, framework, title]) => ({
     id: `native-${framework}`, kind: 'backend' as const, title: `StackFoundry ${title}`,
@@ -166,7 +181,7 @@ export interface CapabilityReport {
   readonly providers: readonly { readonly id: string; readonly kind: string; readonly version: string; readonly verified: boolean }[];
   readonly findings: readonly CapabilityFinding[];
   readonly diagnostics: readonly Diagnostic[];
-  /** True when every requirement is `supported`, i.e. generation could run. Always false in Phase 1. */
+  /** True when every requirement is `supported` by a verified provider, i.e. `stackfoundry generate` can run. */
   readonly generationReady: boolean;
 }
 

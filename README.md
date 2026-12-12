@@ -10,7 +10,7 @@ By unifying native generators and external tools such as GO-DUCK, JHipster and C
 
 Every application StackFoundry generates is **secure by default at a high level** and comes with a **disaster recovery plan**: backups, restore, RPO/RTO targets, restore drills and runbooks.
 
-> **Development preview — Phase 1 (compiler) feature-complete, pending review.** The CLI validates, inspects and converts JDL and GDL schemas against a versioned project config and a provider capability registry. StackFoundry does not yet generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
+> **Development preview — Phase 2 in progress.** The CLI validates, inspects and converts JDL and GDL schemas, and `stackfoundry generate` writes a secure, API-only, single-tenant NestJS + PostgreSQL backend with its disaster recovery plan ([NestJS generator](docs/architecture/nest-generator.md)). Multi-tenancy, frontends and external generators are not generated yet. No public npm release is available.
 
 ## Contents
 
@@ -148,13 +148,14 @@ No database, Docker or Kubernetes installation is required for the checks. Run t
 
 ## CLI
 
-Implemented (Phase 1), see the [CLI reference](docs/cli/README.md):
+Implemented (Phases 1–2), see the [CLI reference](docs/cli/README.md):
 
 ```bash
 stackfoundry validate                      # schema files from stackfoundry.config.yaml
 stackfoundry validate ./domain.jdl --format json
 stackfoundry inspect ./domain.gdl --format human
 stackfoundry convert ./domain.jdl --to gdl --out ./domain.gdl
+stackfoundry generate --dry-run              # NestJS API project next to config/; --force to overwrite edited generated files
 ```
 
 Planned, **not executable yet**:
@@ -211,8 +212,8 @@ Every generated application follows one layout too: `config/`, `jdl/`/`gdl/`, `a
 | Phase | Scope | Status |
 |---|---|---|
 | P0 | Monorepo, CLI, selection and layout contracts, CI, legacy preservation | Done; release to `main` awaiting owner review |
-| P1 | JDL/GDL specifications, Chevrotain grammar, canonical IR, compatibility matrix, config, capabilities and compiler CLI | Implemented, in review |
-| P2 | Secure NestJS/PostgreSQL reference backend, REST, authentication, initial tenant isolation | Planned |
+| P1 | JDL/GDL specifications, Chevrotain grammar, canonical IR, compatibility matrix, config, capabilities and compiler CLI | Done (merged to `development`) |
+| P2 | Secure NestJS/PostgreSQL reference backend, REST, authentication, initial tenant isolation | In progress: single-tenant generator with security baseline and DR in review; RLS tenancy next |
 | P3 | Smart regeneration: ownership, 3-way merge, reviewed migrations, contract compatibility | Planned |
 | P4 | Full stack (Angular/CRUDForge, React, Next.js), advanced security and tenancy | Planned |
 | P5 | Polyglot backends via adapters, distributed systems, gateway, Kubernetes and infrastructure | Planned |

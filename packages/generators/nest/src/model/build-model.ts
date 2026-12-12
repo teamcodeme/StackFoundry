@@ -1,0 +1,226 @@
+import { recoveryTargets, durationMinutes, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
+import { LAYOUT_VERSION, PROJECT_LAYOUT_VERSION } from '@teamcodeme/stackfoundry-generator-core';
+import type { nest } from '@teamcodeme/stackfoundry-templates';
+import { FieldError, mapField } from './fields.js';
+import { ENTITY_CLASS_SUFFIXES, RESERVED_FIELD_NAMES, RESERVED_TYPE_NAMES, camel, kebab, plural, singular, snake } from './naming.js';
+
+type ProjectModel = nest.ProjectModel;
+type EntityModel = nest.EntityModel;
+type RelationModel = nest.RelationModel;
+type CrudAction = nest.CrudAction;
+
+export const DOMAIN = 'core';
+const MAX_PAGE_SIZE = 100;
+
+export interface ModelResult {
+  readonly model?: ProjectModel;
+  readonly errors: readonly string[];
+}
+
+export interface ModelOptions {
+  readonly generatorVersion: string;
+}
+
+/** Build the NestJS view model from validated IR and config. Never throws on user input; returns errors instead. */
+export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOptions): ModelResult {
+  const errors: string[] = [];
+  if (config.backend.language !== 'nodejs' || config.backend.framework !== 'nestjs' || config.backend.provider !== 'native') errors.push('the NestJS generator needs backend nodejs/nestjs/native');
+  if (config.mode !== 'api') errors.push('fullstack mode is planned for P4; set mode: api');
+  if (config.auth.mode === 'local') errors.push('auth.mode local (server sessions) is planned for P4; use jwt, keycloak or oidc');
+  if (config.tenancy.mode !== 'single') errors.push(`tenancy.mode ${config.tenancy.mode} is not generated yet; the NestJS generator supports single in this release (shared/RLS follows in P2)`);
+
+  const names = new Set<string>();
+  for (const x of [...ir.entities.map(e => e.name), ...ir.enums.map(e => e.name)]) {
+    if (RESERVED_TYPE_NAMES.has(x)) errors.push(`'${x}' is reserved in generated NestJS code; rename it`);
+    if (!/^[A-Z]/.test(x)) errors.push(`'${x}' must start with an upper-case letter to be a class name`);
+    if (names.has(kebab(x))) errors.push(`'${x}' collides with another entity or enum after normalisation (${kebab(x)})`);
+    names.add(kebab(x));
+  }
+  for (const e of ir.entities) {
+    for (const s of ENTITY_CLASS_SUFFIXES) if (ir.entities.some(o => o.name === e.name + s)) errors.push(`entity '${e.name + s}' collides with the generated class of '${e.name}'`);
+    if (e.storage === 'document') errors.push(`${e.name}: document storage is planned for P5`);
+    if (e.embedded) errors.push(`${e.name}: embedded entities are planned for P5`);
+    if (e.tenancy !== 'inherit') errors.push(`${e.name}: per-entity tenancy needs a multi-tenant mode (follows in P2)`);
+  }
+
+  const entityTables = new Map<string, string>();
+  const enums = ir.enums.map(en => ({ name: en.name, kebab: kebab(en.name), dbName: snake(en.name), values: en.values.map(v => ({ name: v.name, value: v.value ?? v.name, doc: v.doc })), doc: en.doc }));
+  const rels = new Map<string, RelationModel[]>(ir.entities.map(e => [e.name, []]));
+  const add = (entity: string, r: RelationModel) => rels.get(entity)?.push(r);
+  const tableOf = (name: string) => ir.entities.find(e => e.name === name)?.tableName ?? snake(name);
+
+  for (const r of ir.relationships) {
+    const from = r.from;
+    const to = r.to;
+    const fk = (name: string) => snake(name) + '_id';
+    const display = (target: string, field?: string) => {
+      const t = ir.entities.find(e => e.name === target);
+      return field && t?.fields.some(f => f.name === field && f.type.kind === 'scalar' && !['blob', 'imageBlob', 'json'].includes(f.type.scalar)) ? field : undefined;
+    };
+    switch (r.kind) {
+      case 'ManyToOne': case 'OneToOne': {
+        const name = from.field ?? camel(to.entity);
+        const owner: RelationModel = {
+          name, side: r.kind === 'ManyToOne' ? 'many-to-one' : 'one-to-one-owner', target: to.entity, targetKebab: kebab(to.entity), inverse: to.field,
+          required: from.required, displayField: display(to.entity, from.displayField), joinColumn: fk(name), dtoProperty: name + 'Id', writable: true,
+        };
+        add(from.entity, owner);
+        if (to.field) add(to.entity, { name: to.field, side: r.kind === 'ManyToOne' ? 'one-to-many' : 'one-to-one-inverse', target: from.entity, targetKebab: kebab(from.entity), inverse: name, required: false, writable: false });
+        break;
+      }
+      case 'OneToMany': {
+        // The "many" side (to) owns the foreign key. TypeORM needs both sides of a one-to-many.
+        const name = to.field ?? camel(from.entity);
+        add(to.entity, {
+          name, side: 'many-to-one', target: from.entity, targetKebab: kebab(from.entity), inverse: from.field, required: to.required,
+          displayField: display(from.entity, to.displayField), joinColumn: fk(name), dtoProperty: name + 'Id', writable: true,
+        });
+        if (from.field) add(from.entity, { name: from.field, side: 'one-to-many', target: to.entity, targetKebab: kebab(to.entity), inverse: name, required: false, writable: false });
+        break;
+      }
+      case 'ManyToMany': {
+        const name = from.field ?? camel(plural(to.entity));
+        const ownerCol = snake(from.entity) + '_id';
+        let targetCol = snake(singular(name)) + '_id';
+        if (targetCol === ownerCol) targetCol = 'related_' + targetCol;
+        add(from.entity, {
+          name, side: 'many-to-many-owner', target: to.entity, targetKebab: kebab(to.entity), inverse: to.field, required: false,
+          displayField: display(to.entity, from.displayField), joinTable: { name: `${tableOf(from.entity)}_${snake(name)}`, ownerColumn: ownerCol, targetColumn: targetCol },
+          dtoProperty: singular(name) + 'Ids', writable: true,
+        });
+        if (to.field) add(to.entity, { name: to.field, side: 'many-to-many-inverse', target: from.entity, targetKebab: kebab(from.entity), inverse: name, required: false, writable: false });
+        break;
+      }
+    }
+  }
+
+  const entities: EntityModel[] = [];
+  for (const e of ir.entities) {
+    const fields: nest.FieldModel[] = [];
+    for (const f of e.fields) {
+      if (RESERVED_FIELD_NAMES.has(f.name)) { errors.push(`${e.name}.${f.name}: '${f.name}' is reserved (every entity gets a UUID id)`); continue; }
+      try { fields.push(mapField(f, ir.enums)); } catch (err) { if (err instanceof FieldError) errors.push(`${e.name}.${err.message}`); else throw err; }
+    }
+    const relations = rels.get(e.name) ?? [];
+    const taken = new Map<string, string>();
+    const claim = (n: string | undefined, what: string) => {
+      if (!n) return;
+      if (taken.has(n)) errors.push(`${e.name}: '${n}' is used by both ${taken.get(n)} and ${what}`);
+      taken.set(n, what);
+    };
+    for (const f of fields) { claim(f.name, `field ${f.name}`); if (f.kind === 'imageBlob') claim(f.name + 'ContentType', `image ${f.name}`); }
+    for (const r of relations) { claim(r.name, `relationship ${r.name}`); claim(r.dtoProperty, `reference ${r.dtoProperty}`); }
+    const columns = new Map<string, string>();
+    for (const c of [...fields.map(f => f.column), ...fields.filter(f => f.kind === 'imageBlob').map(f => f.column + '_content_type'), ...relations.flatMap(r => (r.joinColumn ? [r.joinColumn] : []))]) {
+      if (columns.has(c) || c === 'id') errors.push(`${e.name}: column '${c}' is generated twice`);
+      columns.set(c, c);
+    }
+    const readOnly = e.features.readOnly === true;
+    const actions: CrudAction[] = readOnly ? ['read'] : ['read', 'create', 'update', 'delete'];
+    const versionField = fields.find(f => f.version)?.name;
+    const table = e.tableName ?? snake(e.name);
+    if (entityTables.has(table)) errors.push(`${e.name}: table '${table}' is also used by ${entityTables.get(table)}`);
+    entityTables.set(table, e.name);
+    entities.push({
+      name: e.name,
+      kebab: kebab(e.name),
+      camel: camel(e.name),
+      resource: plural(kebab(e.name)),
+      table,
+      doc: e.doc,
+      readOnly,
+      publicActions: [...e.publicActions].filter(a => actions.includes(a)).sort((a, b) => actions.indexOf(a) - actions.indexOf(b)),
+      actions,
+      fields,
+      relations: relations.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+      versionField,
+      pagination: e.features.pagination ?? 'pagination',
+      dir: `apps/api/src/modules/${DOMAIN}/entities/${kebab(e.name)}`,
+    });
+  }
+
+  // Contract tests need a valid example for every required value, including required references (no cycles).
+  const blocked = new Map<string, string>();
+  const visiting = new Set<string>();
+  const blocker = (name: string): string | undefined => {
+    if (blocked.has(name)) return blocked.get(name) || undefined;
+    if (visiting.has(name)) return 'required references form a cycle';
+    visiting.add(name);
+    const e = entities.find(x => x.name === name)!;
+    let reason = e.fields.find(f => !f.version && (f.required || f.unique) && f.examples.length === 0) ? `no value satisfies the constraints of ${e.fields.find(f => !f.version && (f.required || f.unique) && f.examples.length === 0)!.name}` : undefined;
+    for (const r of e.relations) {
+      if (reason) break;
+      if ((r.side === 'many-to-one' || r.side === 'one-to-one-owner') && r.required) {
+        const inner = blocker(r.target);
+        if (inner) reason = `required reference ${r.name}: ${inner}`;
+      }
+    }
+    visiting.delete(name);
+    blocked.set(name, reason ?? '');
+    return reason;
+  };
+  const finalEntities = entities.map(e => ({ ...e, exampleBlocker: blocker(e.name) }));
+
+  const largest = Math.max(0, ...finalEntities.flatMap(e => e.fields.map(f => (f.kind === 'blob' || f.kind === 'imageBlob' ? Math.ceil((f.maxBytes ?? 1_048_576) / 3) * 4 : f.kind === 'json' ? (f.maxBytes ?? 65_536) : 0))));
+  const sec = config.security;
+  const dr = config.disasterRecovery;
+  const targets = recoveryTargets(config);
+  const rpoMinutes = durationMinutes(targets.rpo);
+  const rtoMinutes = durationMinutes(targets.rto);
+  if (errors.length) return { errors };
+  const model: ProjectModel = {
+    name: config.project.name,
+    title: config.project.name.split('-').map(w => w[0]!.toUpperCase() + w.slice(1)).join(' '),
+    description: config.project.description ?? '',
+    generator: { name: 'stackfoundry', version: options.generatorVersion, layoutVersion: PROJECT_LAYOUT_VERSION, entityLayoutVersion: LAYOUT_VERSION },
+    domain: DOMAIN,
+    auth: { mode: config.auth.mode as nest.AuthMode },
+    security: {
+      level: sec.level,
+      encryptionAtRest: sec.encryptionAtRest,
+      auditLog: sec.auditLog,
+      rateLimiting: sec.rateLimiting,
+      secretsProvider: sec.secrets.provider,
+      corsOrigins: [...sec.cors.origins],
+      rateLimitPerMinute: sec.level === 'high' ? 300 : 600,
+      maxPageSize: MAX_PAGE_SIZE,
+    },
+    dr: {
+      tier: targets.tier,
+      rpo: targets.rpo,
+      rto: targets.rto,
+      rpoMinutes,
+      rtoMinutes,
+      retentionDays: dr.backups.retentionDays,
+      pointInTimeRecovery: dr.backups.pointInTimeRecovery,
+      offsite: dr.backups.offsite,
+      immutable: dr.backups.immutable,
+      restoreDrill: dr.restoreDrill,
+      standby: dr.standby,
+      backupIntervalMinutes: backupInterval(rpoMinutes, dr.backups.pointInTimeRecovery),
+      backupCron: backupCron(rpoMinutes, dr.backups.pointInTimeRecovery),
+      drillCron: ({ weekly: '0 5 * * 1', monthly: '0 5 1 * *', quarterly: '0 5 1 1,4,7,10 *' } as const)[dr.restoreDrill],
+    },
+    enums,
+    entities: finalEntities,
+    bodyLimitBytes: Math.max(1_048_576, largest + 65_536),
+    docker: config.deployment.docker,
+  };
+  return { model, errors: [] };
+}
+
+/**
+ * Logical backup schedule. With point-in-time recovery the archived WAL meets the RPO, so logical backups run at
+ * most hourly; without it the schedule itself must meet the RPO.
+ */
+export function backupInterval(rpoMinutes: number, pitr: boolean): number {
+  const every = pitr ? Math.max(60, rpoMinutes) : Math.max(5, rpoMinutes);
+  return every < 60 ? every : every < 1440 ? Math.max(1, Math.floor(every / 60)) * 60 : 1440;
+}
+
+export function backupCron(rpoMinutes: number, pitr: boolean): string {
+  const every = backupInterval(rpoMinutes, pitr);
+  if (every < 60) return `*/${Math.max(5, every)} * * * *`;
+  if (every < 1440) return `0 */${Math.max(1, Math.floor(every / 60))} * * *`;
+  return '0 2 * * *';
+}

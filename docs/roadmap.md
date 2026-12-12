@@ -30,7 +30,7 @@ All baseline phases target the **v1.0** release family (branches `v1.0/<kind>/<t
 |---|---|---|---|
 | P0 | Foundation | Private monorepo, CLI shell, selection contracts, CI, legacy preserved | Done (merged to `development`; release PR to `main` awaiting owner review) |
 | P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | Done (merged to `development`) |
-| P2 | NestJS backend | Secure reference backend generated from the IR | Planned |
+| P2 | NestJS backend | Secure reference backend generated from the IR | In progress (single-tenant generator, security baseline and DR in review; shared/RLS tenancy next) |
 | P3 | Smart regeneration | Plan/apply, generated vs custom ownership, 3-way merge, reviewed migrations | Planned |
 | P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | Planned |
 | P5 | Microservices and infrastructure | Polyglot backends via adapters, distributed features, gateway, K8s/Helm | Planned |
@@ -59,7 +59,7 @@ planners. Each later phase renders into that layout:
 
 | Phase | Layout work |
 |---|---|
-| P2 | NestJS renderer writes `apps/api`, `packages/contracts`, `security/`, `disaster-recovery/`, `tests/generated/` and `.stackfoundry/manifest.json` as planned; templates in `packages/core/templates/nest/` |
+| P2 | NestJS renderer writes `apps/api`, `packages/contracts`, `security/`, `disaster-recovery/`, `tests/generated/` and `.stackfoundry/manifest.json` as planned; templates in `packages/core/templates/src/nest/<unit>/` |
 | P3 | Enforce the ownership classes: 3-way merge for `shared` files and merge zones, never touch `custom` files or `tests/custom/`, layout-version moves need a reviewed plan |
 | P4 | Frontend renderers fill the `apps/web` shells; CRUDForge owns `apps/web` when selected |
 | P5 | Native Go/Java/Python/Laravel layouts become planned paths; `services/<service>/` for microservices with per-service backup and restore |
@@ -110,6 +110,11 @@ pagination, sorting and go-duck/JHipster-style filters; validation from IR const
 Docker Compose; native JWT and Keycloak/OIDC authentication (ADR 0008); single-tenant and shared-database/RLS tenancy
 with fail-closed tenant context; generated `apps/api` layout (ADR 0003) inside the `stackfoundry-project-v1` project
 layout (ADR 0014), rendering exactly what `planProjectLayout` and `planEntityLayout` plan. API-only mode.
+
+**Status.** First PR ([ADR 0015](adr/0015-phase-2-nest-generator.md), [NestJS generator](architecture/nest-generator.md)):
+`stackfoundry generate` for API-only, single-tenant projects with JWT/Keycloak/OIDC verification, the full security
+baseline and DR plan, golden tests and the `generated-app` CI job. Still open: shared-database/RLS tenancy with
+adversarial tests, PITR restore in CI, Keycloak/OIDC integration tests against a real identity provider.
 
 **Exit criteria.**
 - Generated project for the fixture schemas builds, lints and passes generated unit, API contract and database tests

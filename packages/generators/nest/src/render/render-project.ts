@@ -1,0 +1,166 @@
+import type { GeneratedFile, LayoutEntry } from '@teamcodeme/stackfoundry-generator-core';
+import { planEntityLayout, planEnumLayout, planProjectLayout } from '@teamcodeme/stackfoundry-generator-core';
+import { nest } from '@teamcodeme/stackfoundry-templates';
+import { deriveDependencies } from '../dependencies/derive.js';
+
+type ProjectModel = nest.ProjectModel;
+type Rendered = Omit<GeneratedFile, 'ownership'>;
+
+const SELECTION = { mode: 'api' } as const;
+
+/** Every file of the project except package manifests, keyed by path. Templates decide content, this decides paths. */
+function renderSources(m: ProjectModel): Rendered[] {
+  const t = nest;
+  const out: Rendered[] = [];
+  const put = (path: string, content: string, executable = false) => out.push({ path, content, ...(executable ? { executable } : {}) });
+  const api = 'apps/api/';
+  const src = 'apps/api/src/';
+
+  // Project root, docs and infrastructure
+  put('README.md', t.readme(m));
+  put('.gitignore', t.gitignore());
+  put('.env.example', t.envExample(m));
+  put(api + 'Dockerfile.generated.dockerignore', t.apiDockerignore());
+  put('docs/README.md', t.docsReadme(m));
+  put('docs/architecture.generated.md', t.architectureDoc(m));
+  put('infrastructure/docker/compose.generated.yaml', t.compose(m));
+  put('infrastructure/docker/compose.override.yaml', t.composeOverride());
+  put('infrastructure/docker/postgres-init.generated.sh', t.postgresInit(), true);
+
+  // Contracts
+  put('packages/contracts/openapi/openapi.generated.yaml', t.openapi(m));
+  put('packages/contracts/src/index.generated.ts', t.contractsIndex(m));
+  put('packages/contracts/tsconfig.generated.json', t.contractsTsconfig());
+  for (const en of m.enums) put(`packages/contracts/src/${m.domain}/${en.kebab}.enum.contract.generated.ts`, t.enumContract(en));
+  for (const e of m.entities) put(`packages/contracts/src/${m.domain}/${e.kebab}.contract.generated.ts`, t.entityContract(e, m));
+
+  // API tooling and wiring
+  put(api + 'Dockerfile.generated', t.dockerfile());
+  put(api + 'tsconfig.generated.json', t.apiTsconfigGenerated());
+  put(api + 'tsconfig.json', t.apiTsconfigCustom());
+  put(api + 'tsconfig.test.generated.json', t.apiTsconfigTest());
+  put(api + 'eslint.config.generated.mjs', t.eslintGenerated());
+  put(api + 'eslint.config.mjs', t.eslintCustom());
+  put(src + 'main.ts', t.mainFile());
+  put(src + 'app.module.generated.ts', t.appModuleGenerated(m));
+  put(src + 'app.module.ts', t.appModuleCustom());
+  put(src + 'bootstrap/bootstrap.generated.ts', t.bootstrapFile(m));
+  put(src + 'config/configuration.generated.ts', t.configuration(m));
+  put(src + 'common/errors/problem.filter.generated.ts', t.problemFilter());
+  put(src + 'common/query/list-query.generated.ts', t.listQuery());
+  put(src + 'common/request-context/request-context.generated.ts', t.requestContext());
+  put(src + 'security/security.module.generated.ts', t.securityModule(m));
+  put(src + 'security/decorators.generated.ts', t.decorators());
+  put(src + 'security/auth/token-verifier.generated.ts', t.tokenVerifier(m));
+  put(src + 'security/guards/authentication.guard.generated.ts', t.authenticationGuard());
+  put(src + 'security/guards/authorization.guard.generated.ts', t.authorizationGuard());
+  put(src + 'security/policies/policies.generated.ts', t.policies(m));
+  put(src + 'security/policies/policy-extensions.ts', t.policyExtensions());
+  put(src + 'audit/audit.module.generated.ts', t.auditModule());
+  put(src + 'audit/audit.service.generated.ts', t.auditService(m));
+  put(src + 'audit/audit-log.entity.generated.ts', t.auditEntity());
+  put(src + 'database/data-source.generated.ts', t.dataSource(m));
+  put(src + 'database/migrate.generated.ts', t.migrateScript());
+  put(src + 'database/migrations/index.generated.ts', t.migrationsIndex());
+  put(src + 'database/migrations/0001-initial-schema.generated.ts', t.initialMigration(m));
+  put(src + 'health/health.controller.generated.ts', t.healthController());
+  put(src + 'health/health.module.generated.ts', t.healthModule());
+
+  // Domain enums and entities
+  for (const en of m.enums) put(`${src}modules/${m.domain}/enums/${en.kebab}.enum.generated.ts`, t.enumFile(en));
+  for (const e of m.entities) {
+    const d = e.dir + '/';
+    const k = e.kebab;
+    put(`${d}models/${k}.entity.generated.ts`, t.entityFile(e, m));
+    put(`${d}dto/create-${k}.dto.generated.ts`, t.requestDto(e, m, 'create'));
+    put(`${d}dto/update-${k}.dto.generated.ts`, t.requestDto(e, m, 'update'));
+    put(`${d}dto/${k}-response.dto.generated.ts`, t.responseDto(e, m));
+    put(`${d}dto/${k}-query.dto.generated.ts`, t.queryDto(e));
+    put(`${d}repositories/${k}.repository.generated.ts`, t.repositoryFile(e));
+    put(`${d}services/${k}.service.generated.ts`, t.serviceFile(e));
+    put(`${d}services/${k}.service.ts`, t.customService(e));
+    put(`${d}controllers/${k}.controller.generated.ts`, t.controllerFile(e));
+    put(`${d}mappers/${k}.mapper.generated.ts`, t.mapperFile(e));
+    put(`${d}validators/${k}.validator.generated.ts`, t.validatorFile(e));
+    put(`${d}constants/${k}.constants.generated.ts`, t.constantsFile(e, m));
+    put(`${d}testing/${k}.generated.spec.ts`, t.unitSpec(e, m));
+    put(`${d}${k}.module.generated.ts`, t.generatedModule(e));
+    put(`${d}${k}.module.ts`, t.customModule(e));
+  }
+
+  // Security and disaster recovery: always present (ADR 0013)
+  put('security/SECURITY.md', t.securityMd(m));
+  put('security/baseline.generated.yaml', t.baseline(m));
+  put('security/policies/access-policies.generated.yaml', t.accessPolicies(m));
+  put('security/policies/custom/.gitkeep', '');
+  put('security/threat-model.md', t.threatModel(m));
+  put('security/runbooks/key-rotation.md', t.keyRotationRunbook(m));
+  put('security/runbooks/incident-response.md', t.incidentResponseRunbook(m));
+  put('disaster-recovery/dr-plan.md', t.drPlan(m));
+  put('disaster-recovery/backup/backup-policy.generated.yaml', t.backupPolicy(m));
+  put('disaster-recovery/backup/backup.generated.sh', t.backupScript(m), true);
+  put('disaster-recovery/restore/restore-full.generated.sh', t.restoreFullScript(m), true);
+  put('disaster-recovery/restore/restore-database.generated.sh', t.restoreDatabaseScript(m), true);
+  put('disaster-recovery/drills/restore-drill.generated.sh', t.restoreDrillScript(m), true);
+  put('disaster-recovery/runbooks/backup-verification.md', t.backupVerificationRunbook(m));
+  put('disaster-recovery/runbooks/full-restore.md', t.fullRestoreRunbook(m));
+  put('disaster-recovery/runbooks/region-loss.md', t.regionLossRunbook(m));
+  put('disaster-recovery/runbooks/ransomware-response.md', t.ransomwareRunbook(m));
+  put('disaster-recovery/runbooks/incident-communication.md', t.incidentCommunicationRunbook(m));
+
+  // Tests: tests/generated is rewritten on every run; tests/custom is yours
+  put('tests/generated/support/test-app.ts', t.testApp(m));
+  put('tests/generated/support/fixtures.generated.ts', t.fixtures(m));
+  for (const e of m.entities) put(`tests/generated/contract/${e.kebab}.contract.test.ts`, t.contractTest(e));
+  put('tests/generated/security/access-control.test.ts', t.accessControlTest(m));
+  put('tests/generated/security/http-hardening.test.ts', t.hardeningTest(m));
+  put('tests/generated/security/rate-limit.test.ts', t.rateLimitTest(m));
+  put('tests/generated/security/audit-log.test.ts', t.auditTest(m));
+  put('tests/generated/disaster-recovery/restore-drill.test.ts', t.drTest(m));
+  put('tests/custom/.gitkeep', '');
+
+  // CI
+  put('.github/workflows/ci.generated.yml', t.ciWorkflow(m));
+  put('.github/workflows/security.generated.yml', t.securityWorkflow());
+  put('.github/workflows/dr-drill.generated.yml', t.drDrillWorkflow(m));
+  return out;
+}
+
+/** The layout this project must have: project plan + every entity and enum. */
+export function plannedLayout(m: ProjectModel): LayoutEntry[] {
+  return [
+    ...planProjectLayout(SELECTION),
+    ...m.entities.flatMap(e => planEntityLayout(m.domain, e.kebab, SELECTION)),
+    ...m.enums.flatMap(en => planEnumLayout(m.domain, en.kebab, SELECTION)),
+  ];
+}
+
+/**
+ * Render the whole NestJS project. Every path is checked against the layout planners: the generator writes exactly
+ * what they plan (ADR 0014), with the ownership they plan. A mismatch is a generator bug and throws.
+ */
+export function renderNestProject(m: ProjectModel): GeneratedFile[] {
+  const sources = renderSources(m);
+  const manifests: Rendered[] = [
+    { path: 'package.json', content: nest.rootPackageJson(m) },
+    { path: 'packages/contracts/package.json', content: nest.contractsPackageJson(m) },
+    { path: 'apps/api/package.json', content: nest.apiPackageJson(m, deriveDependencies(sources)) },
+  ];
+  const rendered = [...manifests, ...sources];
+  const plan = plannedLayout(m);
+  const exact = new Map(plan.filter(p => !p.path.endsWith('/')).map(p => [p.path, p.ownership]));
+  const trees = plan.filter(p => p.path.endsWith('/'));
+  const files: GeneratedFile[] = [];
+  const unplanned: string[] = [];
+  for (const r of rendered) {
+    const ownership = exact.get(r.path) ?? trees.find(t => r.path.startsWith(t.path))?.ownership;
+    if (!ownership || ownership === 'external-provider') { unplanned.push(r.path); continue; }
+    files.push({ ...r, ownership });
+  }
+  if (unplanned.length) throw new Error(`renderer produced paths the layout does not plan: ${unplanned.join(', ')}`);
+  const written = new Set(rendered.map(r => r.path));
+  const writerOwned = new Set(['config/stackfoundry.config.yaml', '.stackfoundry/manifest.json']);
+  const missing = [...exact.keys()].filter(p => !written.has(p) && !writerOwned.has(p));
+  if (missing.length) throw new Error(`layout plans files the renderer did not produce: ${missing.join(', ')}`);
+  return files;
+}

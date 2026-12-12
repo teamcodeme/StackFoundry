@@ -1,0 +1,423 @@
+import type { EntityModel, ProjectModel } from '../model.js';
+import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
+import { SRC, isBinary, isDateTime, ownerMany, ownerSingle } from './types.js';
+
+const UP = (e: EntityModel) => e.name.toUpperCase();
+
+/** mappers/<entity>.mapper.generated.ts — entity <-> wire format. Never exposes inverse relations. */
+export function mapperFile(e: EntityModel): string {
+  const toResponse: string[] = ['    id: entity.id,'];
+  const toEntity: string[] = [];
+  for (const f of e.fields) {
+    const v = `entity.${f.name}`;
+    if (isDateTime(f)) toResponse.push(`    ${f.name}: ${f.required ? `${v}.toISOString()` : `${v} ? ${v}.toISOString() : null`},`);
+    else if (isBinary(f)) toResponse.push(`    ${f.name}: ${f.required ? `${v}.toString('base64')` : `${v} ? ${v}.toString('base64') : null`},`);
+    else toResponse.push(`    ${f.name}: ${v},`);
+    if (f.kind === 'imageBlob') toResponse.push(`    ${f.name}ContentType: entity.${f.name}ContentType,`);
+    if (f.version) continue;
+    const d = `dto.${f.name}`;
+    const orNull = (x: string) => (f.required ? x : `${d} === null ? null : ${x}`);
+    const conv = isDateTime(f) ? orNull(`new Date(${d})`) : isBinary(f) ? orNull(`Buffer.from(${d}, 'base64')`) : d;
+    toEntity.push(`  if (${d} !== undefined) target.${f.name} = ${conv}${f.kind === 'json' ? ' as never' : ''};`);
+    if (f.kind === 'imageBlob') toEntity.push(`  if (dto.${f.name}ContentType !== undefined) target.${f.name}ContentType = dto.${f.name}ContentType;`);
+  }
+  for (const r of e.relations) {
+    const display = r.displayField && r.displayField !== 'id' ? r.displayField : undefined;
+    const ref = (x: string) => `{ id: ${x}.id${display ? `, ${display}: ${x}.${display}` : ''} }`;
+    if (ownerSingle(r)) {
+      toResponse.push(`    ${r.name}: entity.${r.name} ? ${ref(`entity.${r.name}`)} : ${r.required ? `{ id: entity.${r.dtoProperty} }` : `entity.${r.dtoProperty} ? { id: entity.${r.dtoProperty} } : null`},`);
+      toEntity.push(`  if (dto.${r.dtoProperty} !== undefined) { target.${r.dtoProperty} = dto.${r.dtoProperty}; target.${r.name} = undefined; }`);
+    } else if (ownerMany(r)) {
+      toResponse.push(`    ${r.name}: (entity.${r.name} ?? []).map(x => (${ref('x')})).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),`);
+    }
+  }
+  return file(lines(
+    GENERATED_TS,
+    `import type { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
+    `import type { ${e.name}ResponseDto } from '../dto/${e.kebab}-response.dto.generated.js';`,
+    `import type { Create${e.name}Dto } from '../dto/create-${e.kebab}.dto.generated.js';`,
+    `import type { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';`,
+    '',
+    `export function to${e.name}Response(entity: ${e.name}): ${e.name}ResponseDto {`,
+    '  return {',
+    ...toResponse,
+    '  };',
+    '}',
+    '',
+    `/** Copies the given request properties onto the entity. Many-to-many references are resolved by the service. */`,
+    `export function apply${e.name}Dto(target: ${e.name}, dto: Create${e.name}Dto | Update${e.name}Dto): ${e.name} {`,
+    ...toEntity,
+    '  return target;',
+    '}',
+  ));
+}
+
+/** repositories/<entity>.repository.generated.ts */
+export function repositoryFile(e: EntityModel): string {
+  const singles = e.relations.filter(ownerSingle);
+  const manys = e.relations.filter(ownerMany);
+  const joins = [...singles, ...manys].map(r => `      .leftJoinAndSelect(${q(`${e.camel}.${r.name}`)}, ${q(`${e.camel}_${r.name}`)})`);
+  const relations = [...singles, ...manys].map(r => `${r.name}: true`);
+  return file(lines(
+    GENERATED_TS,
+    "import { Injectable } from '@nestjs/common';",
+    "import { InjectRepository } from '@nestjs/typeorm';",
+    "import { In, type EntityManager, type EntityTarget, type ObjectLiteral, type Repository } from 'typeorm';",
+    `import { applyListQuery, type ListQuery } from '${SRC}common/query/list-query.generated.js';`,
+    `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
+    ...[...new Set(manys.map(r => r.target))].filter(t => t !== e.name).map(t => {
+      const k = manys.find(r => r.target === t)!.targetKebab;
+      return `import { ${t} } from '../../${k}/models/${k}.entity.generated.js';`;
+    }),
+    '',
+    `/** Data access for ${e.name}. Queries use the list whitelist and bound parameters only. */`,
+    '@Injectable()',
+    `export class ${e.name}Repository {`,
+    `  constructor(@InjectRepository(${e.name}) readonly orm: Repository<${e.name}>) {}`,
+    '',
+    `  async findPage(query: ListQuery): Promise<[${e.name}[], number]> {`,
+    `    const qb = this.orm.createQueryBuilder(${q(e.camel)})`,
+    ...joins,
+    '    ;',
+    `    return applyListQuery(qb, ${q(e.camel)}, query).getManyAndCount();`,
+    '  }',
+    '',
+    `  findById(id: string, manager: EntityManager = this.orm.manager): Promise<${e.name} | null> {`,
+    `    return manager.getRepository(${e.name}).findOne({ where: { id }${relations.length ? `, relations: { ${relations.join(', ')} }` : ''} });`,
+    '  }',
+    '',
+    '  /** True when every id exists in the given entity table. */',
+    '  async allExist(manager: EntityManager, target: EntityTarget<ObjectLiteral>, ids: readonly string[]): Promise<boolean> {',
+    '    if (ids.length === 0) return true;',
+    '    const unique = [...new Set(ids)];',
+    '    const count = await manager.getRepository(target).count({ where: { id: In(unique) } });',
+    '    return count === unique.length;',
+    '  }',
+    manys.length ? lines('', ...manys.map(r => `  findManyFor${r.name[0]!.toUpperCase()}${r.name.slice(1)}(manager: EntityManager, ids: readonly string[]): Promise<${r.target}[]> {\n    return manager.getRepository(${r.target}).findBy({ id: In([...new Set(ids)]) });\n  }`)) : undefined,
+    '}',
+  ).replace(/\n\s+;\n/, ';\n').replace(/(createQueryBuilder\([^)]*\));\n/, '$1;\n'));
+}
+
+/** services/<entity>.service.generated.ts — CRUD use cases with reference checks, optimistic locking and audit. */
+export function serviceFile(e: EntityModel): string {
+  const singles = e.relations.filter(ownerSingle);
+  const manys = e.relations.filter(ownerMany);
+  const ver = e.versionField;
+  const refChecks = [
+    ...singles.map(r => `    if (dto.${r.dtoProperty}) await this.requireAll(manager, ${r.target}, [dto.${r.dtoProperty}], ${q(r.dtoProperty!)});`),
+    ...manys.map(r => `    if (dto.${r.dtoProperty} !== undefined) {\n      const found = await this.repository.findManyFor${r.name[0]!.toUpperCase()}${r.name.slice(1)}(manager, dto.${r.dtoProperty});\n      if (found.length !== new Set(dto.${r.dtoProperty}).size) throw new BadRequestException(${q(`${r.dtoProperty} references unknown records.`)});\n      entity.${r.name} = found;\n    }`),
+  ];
+  const targets = [...new Set(singles.map(r => r.target))].filter(t => t !== e.name);
+  const hasDefaults = e.fields.some(f => f.tsDefault !== undefined && !f.version);
+  const writes = e.actions.includes('create');
+  return file(lines(
+    GENERATED_TS,
+    `import { ${[refChecks.length && writes ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    "import { InjectDataSource } from '@nestjs/typeorm';",
+    `import type { DataSource, EntityManager${singles.length && writes ? ', EntityTarget, ObjectLiteral' : ''} } from 'typeorm';`,
+    `import { AuditService } from '${SRC}audit/audit.service.generated.js';`,
+    `import type { ListQuery, Page } from '${SRC}common/query/list-query.generated.js';`,
+    `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
+    ...(writes ? targets : []).map(t => { const k = singles.find(r => r.target === t)!.targetKebab; return `import { ${t} } from '../../${k}/models/${k}.entity.generated.js';`; }),
+    `import { ${e.name}Repository } from '../repositories/${e.kebab}.repository.generated.js';`,
+    `import { ${writes ? `apply${e.name}Dto, ` : ''}to${e.name}Response } from '../mappers/${e.kebab}.mapper.generated.js';`,
+    writes ? `import { validate${e.name} } from '../validators/${e.kebab}.validator.generated.js';` : undefined,
+    writes ? `import ${hasDefaults ? `{ ${UP(e)}_DEFAULTS, type Create${e.name}Dto }` : `type { Create${e.name}Dto }`} from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
+    writes ? `import type { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
+    `import type { ${e.name}ResponseDto } from '../dto/${e.kebab}-response.dto.generated.js';`,
+    writes ? `import { RESOURCE } from '../constants/${e.kebab}.constants.generated.js';` : undefined,
+    '',
+    `/** Generated ${e.name} use cases. Extend or override them in ${e.kebab}.service.ts, which the controller uses. */`,
+    '@Injectable()',
+    `export class ${e.name}GeneratedService {`,
+    '  constructor(',
+    `    protected readonly repository: ${e.name}Repository,`,
+    '    protected readonly audit: AuditService,',
+    '    @InjectDataSource() protected readonly dataSource: DataSource,',
+    '  ) {}',
+    '',
+    `  async findAll(query: ListQuery): Promise<Page<${e.name}ResponseDto>> {`,
+    '    const [rows, total] = await this.repository.findPage(query);',
+    `    return { items: rows.map(to${e.name}Response), page: query.page, size: query.size, total };`,
+    '  }',
+    '',
+    `  async findOne(id: string): Promise<${e.name}ResponseDto> {`,
+    `    return to${e.name}Response(await this.load(id));`,
+    '  }',
+    e.actions.includes('create') ? lines(
+      '',
+      `  async create(dto: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      `    validate${e.name}(dto, 'create');`,
+      '    const id = await this.dataSource.transaction(async manager => {',
+      `      const entity = apply${e.name}Dto(manager.create(${e.name}${hasDefaults ? `, { ...${UP(e)}_DEFAULTS }` : ''}), dto);`,
+      '      await this.resolveReferences(manager, entity, dto);',
+      `      const saved = await manager.save(${e.name}, entity);`,
+      '      return saved.id;',
+      '    });',
+      "    await this.audit.change('create', RESOURCE, id);",
+      '    return this.findOne(id);',
+      '  }',
+      '',
+      `  /** Full replace (PUT): properties missing from the body are cleared or reset to their defaults. */`,
+      `  async replace(id: string, dto: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      `    validate${e.name}(dto, 'create');`,
+      '    await this.dataSource.transaction(async manager => {',
+      '      const entity = await this.load(id, manager);',
+      `      const cleared = Object.fromEntries(Object.keys(new Create${e.name}DtoShape()).map(k => [k, null]));`,
+      `      apply${e.name}Dto(entity, { ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto } as Create${e.name}Dto);`,
+      '      await this.resolveReferences(manager, entity, dto);',
+      `      await manager.save(${e.name}, entity);`,
+      '    });',
+      "    await this.audit.change('update', RESOURCE, id);",
+      '    return this.findOne(id);',
+      '  }',
+    ) : undefined,
+    e.actions.includes('update') ? lines(
+      '',
+      `  async update(id: string, dto: Update${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      `    validate${e.name}(dto, 'update');`,
+      '    await this.dataSource.transaction(async manager => {',
+      '      const entity = await this.load(id, manager);',
+      ver ? `      if (dto.${ver} !== entity.${ver}) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : undefined,
+      `      apply${e.name}Dto(entity, dto);`,
+      '      await this.resolveReferences(manager, entity, dto);',
+      `      await manager.save(${e.name}, entity);`,
+      '    });',
+      "    await this.audit.change('update', RESOURCE, id);",
+      '    return this.findOne(id);',
+      '  }',
+    ) : undefined,
+    e.actions.includes('delete') ? lines(
+      '',
+      '  async remove(id: string): Promise<void> {',
+      '    await this.dataSource.transaction(async manager => {',
+      '      const entity = await this.load(id, manager);',
+      `      await manager.remove(${e.name}, entity);`,
+      '    });',
+      "    await this.audit.change('delete', RESOURCE, id);",
+      '  }',
+    ) : undefined,
+    '',
+    `  protected async load(id: string, manager?: EntityManager): Promise<${e.name}> {`,
+    '    const entity = await this.repository.findById(id, manager);',
+    `    if (!entity) throw new NotFoundException(${q(`${e.name} not found.`)});`,
+    '    return entity;',
+    '  }',
+    e.actions.includes('create') || e.actions.includes('update') ? lines(
+      '',
+      `  protected async resolveReferences(${refChecks.length ? 'manager' : '_manager'}: EntityManager, ${manys.length ? 'entity' : '_entity'}: ${e.name}, ${refChecks.length ? 'dto' : '_dto'}: Create${e.name}Dto | Update${e.name}Dto): Promise<void> {`,
+      ...refChecks,
+      '  }',
+      singles.length ? lines(
+        '',
+        '  private async requireAll(manager: EntityManager, target: EntityTarget<ObjectLiteral>, ids: string[], property: string): Promise<void> {',
+        '    if (!(await this.repository.allExist(manager, target, ids))) throw new BadRequestException(`${property} references an unknown record.`);',
+        '  }',
+      ) : undefined,
+    ) : undefined,
+    '}',
+    e.actions.includes('create') ? lines(
+      '',
+      `/** Property names of Create${e.name}Dto, used by replace() to clear omitted properties. */`,
+      `class Create${e.name}DtoShape {`,
+      ...e.fields.filter(f => !f.version).map(f => `  ${f.name} = null;`),
+      ...e.fields.filter(f => f.kind === 'imageBlob').map(f => `  ${f.name}ContentType = null;`),
+      ...singles.filter(r => !r.required).map(r => `  ${r.dtoProperty} = null;`),
+      '}',
+    ) : undefined,
+  ));
+}
+
+/** services/<entity>.service.ts — custom, scaffolded once. */
+export function customService(e: EntityModel): string {
+  return file(`${SCAFFOLD_TS}
+// Add business rules here by overriding methods of ${e.name}GeneratedService, for example:
+//   override async create(dto: Create${e.name}Dto) { /* checks */ return super.create(dto); }
+import { Injectable } from '@nestjs/common';
+import { ${e.name}GeneratedService } from './${e.kebab}.service.generated.js';
+
+@Injectable()
+export class ${e.name}Service extends ${e.name}GeneratedService {}
+`);
+}
+
+/** controllers/<entity>.controller.generated.ts — REST endpoints, each with an explicit permission. */
+export function controllerFile(e: EntityModel): string {
+  const P = `${UP(e)}_PERMISSIONS`;
+  const guard = (a: string) => e.publicActions.includes(a as never) ? '  @Public()' : `  @RequirePermission(${P}.${a})`;
+  const writes = e.actions.includes('create');
+  const resp = [
+    "  @api.ApiBadRequestResponse({ description: 'Invalid input' })",
+    ...(e.publicActions.length === e.actions.length ? [] : ["  @api.ApiUnauthorizedResponse({ description: 'Missing or invalid token' })", "  @api.ApiForbiddenResponse({ description: 'Not allowed' })"]),
+  ];
+  const idPipe = "@Param('id', new ParseUUIDPipe()) id: string";
+  const security = [e.publicActions.length ? 'Public' : '', e.publicActions.length < e.actions.length ? 'RequirePermission' : ''].filter(Boolean).join(', ');
+  return file(lines(
+    GENERATED_TS,
+    `import { ${[writes || e.actions.includes('update') ? 'Body' : '', 'Controller', e.actions.includes('delete') ? 'Delete' : '', 'Get', e.actions.includes('delete') ? 'HttpCode' : '', 'Param', 'ParseUUIDPipe', e.actions.includes('update') ? 'Patch' : '', writes ? 'Post' : '', writes ? 'Put' : '', 'Query'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    "import * as api from '@nestjs/swagger';",
+    `import { ${security} } from '${SRC}security/decorators.generated.js';`,
+    `import { parseListQuery } from '${SRC}common/query/list-query.generated.js';`,
+    `import { ${e.name}Service } from '../services/${e.kebab}.service.js';`,
+    `import { ${e.name}PageDto, ${e.name}ResponseDto } from '../dto/${e.kebab}-response.dto.generated.js';`,
+    writes ? `import { Create${e.name}Dto } from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
+    e.actions.includes('update') ? `import { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
+    `import { ${e.name}ListQuery } from '../dto/${e.kebab}-query.dto.generated.js';`,
+    `import { ${UP(e)}_LIST_SPEC${e.publicActions.length < e.actions.length ? `, ${P}` : ''} } from '../constants/${e.kebab}.constants.generated.js';`,
+    '',
+    `@api.ApiTags(${q(e.name)})`,
+    e.publicActions.length === e.actions.length ? undefined : '@api.ApiBearerAuth()',
+    `@Controller(${q(e.resource)})`,
+    `export class ${e.name}Controller {`,
+    `  constructor(private readonly service: ${e.name}Service) {}`,
+    '',
+    '  @Get()',
+    guard('read'),
+    `  @${e.name}ListQuery()`,
+    `  @api.ApiOkResponse({ type: ${e.name}PageDto })`,
+    ...resp,
+    `  findAll(@Query() query: Record<string, unknown>): Promise<${e.name}PageDto> {`,
+    `    return this.service.findAll(parseListQuery(query, ${UP(e)}_LIST_SPEC)) as Promise<${e.name}PageDto>;`,
+    '  }',
+    '',
+    "  @Get(':id')",
+    guard('read'),
+    `  @api.ApiOkResponse({ type: ${e.name}ResponseDto })`,
+    "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+    ...resp,
+    `  findOne(${idPipe}): Promise<${e.name}ResponseDto> {`,
+    '    return this.service.findOne(id);',
+    '  }',
+    writes ? lines(
+      '',
+      '  @Post()',
+      guard('create'),
+      `  @api.ApiCreatedResponse({ type: ${e.name}ResponseDto })`,
+      ...resp,
+      `  create(@Body() dto: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      '    return this.service.create(dto);',
+      '  }',
+      '',
+      "  @Put(':id')",
+      guard('update'),
+      `  @api.ApiOkResponse({ type: ${e.name}ResponseDto })`,
+      "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+      ...resp,
+      `  replace(${idPipe}, @Body() dto: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      '    return this.service.replace(id, dto);',
+      '  }',
+    ) : undefined,
+    e.actions.includes('update') ? lines(
+      '',
+      "  @Patch(':id')",
+      guard('update'),
+      `  @api.ApiOkResponse({ type: ${e.name}ResponseDto })`,
+      "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+      e.versionField ? "  @api.ApiConflictResponse({ description: 'Stale version' })" : undefined,
+      ...resp,
+      `  update(${idPipe}, @Body() dto: Update${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      '    return this.service.update(id, dto);',
+      '  }',
+    ) : undefined,
+    e.actions.includes('delete') ? lines(
+      '',
+      "  @Delete(':id')",
+      '  @HttpCode(204)',
+      guard('delete'),
+      "  @api.ApiNoContentResponse({ description: 'Deleted' })",
+      "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+      "  @api.ApiConflictResponse({ description: 'Still referenced' })",
+      ...resp,
+      `  remove(${idPipe}): Promise<void> {`,
+      '    return this.service.remove(id);',
+      '  }',
+    ) : undefined,
+    '}',
+  ));
+}
+
+/** <entity>.module.generated.ts and the custom <entity>.module.ts */
+export function generatedModule(e: EntityModel): string {
+  return file(`${GENERATED_TS}
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ${e.name} } from './models/${e.kebab}.entity.generated.js';
+import { ${e.name}Repository } from './repositories/${e.kebab}.repository.generated.js';
+import { ${e.name}Service } from './services/${e.kebab}.service.js';
+import { ${e.name}Controller } from './controllers/${e.kebab}.controller.generated.js';
+
+@Module({
+  imports: [TypeOrmModule.forFeature([${e.name}])],
+  controllers: [${e.name}Controller],
+  providers: [${e.name}Repository, ${e.name}Service],
+  exports: [${e.name}Repository, ${e.name}Service],
+})
+export class ${e.name}GeneratedModule {}
+`);
+}
+
+export function customModule(e: EntityModel): string {
+  return file(`${SCAFFOLD_TS}
+// Add your own providers, controllers or imports for ${e.name} here.
+import { Module } from '@nestjs/common';
+import { ${e.name}GeneratedModule } from './${e.kebab}.module.generated.js';
+
+@Module({
+  imports: [${e.name}GeneratedModule],
+  exports: [${e.name}GeneratedModule],
+})
+export class ${e.name}Module {}
+`);
+}
+
+/** testing/<entity>.generated.spec.ts — unit tests (no database) for the mapper, validator and query whitelist. */
+export function unitSpec(e: EntityModel, m: ProjectModel): string {
+  const sortField = e.fields.find(f => f.sortable)?.name;
+  const filter = e.fields.find(f => f.filters.includes('equals') && f.example !== undefined && f.kind !== 'boolean' && f.kind !== 'enum');
+  return file(lines(
+    GENERATED_TS,
+    "import 'reflect-metadata';",
+    "import assert from 'node:assert/strict';",
+    "import { describe, it } from 'node:test';",
+    "import { BadRequestException } from '@nestjs/common';",
+    `import { parseListQuery } from '${SRC}common/query/list-query.generated.js';`,
+    `import { ${UP(e)}_LIST_SPEC } from '../constants/${e.kebab}.constants.generated.js';`,
+    `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
+    `import { apply${e.name}Dto, to${e.name}Response } from '../mappers/${e.kebab}.mapper.generated.js';`,
+    '',
+    `describe(${q(`${e.name} (generated unit)`)}, () => {`,
+    e.exampleBlocker ? "  it.skip('maps an entity to its response (no valid example)', () => {});\n" : lines(
+      "  it('maps a request body to an entity and back, without inverse relations', () => {",
+      '    const body = {',
+      ...e.fields.filter(f => !f.version && f.example !== undefined).map(f => `      ${f.name}: ${f.example},`),
+      ...e.fields.filter(f => f.kind === 'imageBlob' && f.example !== undefined).map(f => `      ${f.name}ContentType: 'image/png',`),
+      ...e.relations.filter(r => r.writable && (r.side === 'many-to-one' || r.side === 'one-to-one-owner')).map(r => `      ${r.dtoProperty}: '00000000-0000-4000-8000-0000000000aa',`),
+      '    };',
+      `    const entity = apply${e.name}Dto(Object.assign(new ${e.name}(), { id: '00000000-0000-4000-8000-000000000001'${e.versionField ? `, ${e.versionField}: 1` : ''} }), body as never);`,
+      `    const response = to${e.name}Response(entity) as unknown as Record<string, unknown>;`,
+      "    assert.equal(response['id'], entity.id);",
+      ...e.fields.filter(f => !f.version && f.example !== undefined && !['instant', 'zonedDateTime'].includes(f.kind)).map(f => `    assert.deepEqual(response[${q(f.name)}], body.${f.name});`),
+      ...e.relations.filter(r => !r.writable).map(r => `    assert.equal(${q(r.name)} in response, false);`),
+      '  });',
+      '',
+    ),
+    "  it('accepts the default list query', () => {",
+    `    const query = parseListQuery({}, ${UP(e)}_LIST_SPEC);`,
+    '    assert.equal(query.page, 0);',
+    `    assert.ok(query.size <= ${m.security.maxPageSize});`,
+    '  });',
+    '',
+    "  it('rejects unknown parameters, fields and operators', () => {",
+    `    for (const bad of [{ unknown: 'x' }, { 'nope.equals': 'x' }, { 'id.like': 'x' }, { size: '${m.security.maxPageSize + 1}' }, { page: '-1' }, { sort: 'password,asc' }, { sort: 'id,sideways' }]) {`,
+    `      assert.throws(() => parseListQuery(bad, ${UP(e)}_LIST_SPEC), BadRequestException);`,
+    '    }',
+    '  });',
+    '',
+    "  it('rejects values of the wrong type', () => {",
+    `    assert.throws(() => parseListQuery({ 'id.equals': "1' OR '1'='1" }, ${UP(e)}_LIST_SPEC), BadRequestException);`,
+    '  });',
+    sortField ? lines('', "  it('sorts by whitelisted fields', () => {", `    const query = parseListQuery({ sort: ${q(sortField + ',desc')} }, ${UP(e)}_LIST_SPEC);`, `    assert.deepEqual(query.sort, [{ column: ${q(sortField)}, direction: 'DESC' }]);`, '  });') : undefined,
+    filter ? lines('', "  it('parses a typed filter', () => {", `    const query = parseListQuery({ ${q(filter.name + '.equals')}: String(${filter.example}) }, ${UP(e)}_LIST_SPEC);`, '    assert.equal(query.where.length, 1);', '  });') : undefined,
+    '});',
+  ));
+}

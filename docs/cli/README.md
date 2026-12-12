@@ -4,10 +4,25 @@
 stackfoundry validate [schema...] [--config file | --no-config] [--format human|json]
 stackfoundry inspect  [schema...] [--config file | --no-config] [--format json|human] [--canonical]
 stackfoundry convert  <schema...> --to jdl|gdl [--out file] [--allow-loss]
+stackfoundry generate [schema...] [--config file] [--out dir] [--dry-run] [--force] [--format human|json]
 stackfoundry --help | --version
 ```
 
-Exit codes: **0** success (warnings allowed), **1** the schema or config has errors, **2** usage error.
+Exit codes: **0** success (warnings allowed), **1** the schema or config has errors (or `generate` found conflicts),
+**2** usage error.
+
+## generate
+
+Writes a NestJS API project ([how it works](../architecture/nest-generator.md)). Needs a project config; the project
+root is the folder above `config/` when the config lives there, otherwise the config's folder, or `--out dir`.
+Generation runs only when every capability the schema and config need is supported (see `validate`).
+
+- `*.generated.*` files and `tests/generated/` are rewritten; your files are created once and never touched;
+  shared files keep their `stackfoundry-custom-start/end <id>` zones; `package.json` keeps keys you add.
+- If you edited a generated file (or a shared file outside its zones), nothing is written and the files are listed.
+  Move the change into a custom file or zone, or pass `--force` (your own files are still never touched).
+- `--dry-run` prints the plan without writing; `--format json` prints every planned write and conflict.
+- Regenerating an unchanged schema writes nothing ("Nothing changed.").
 Diagnostics go to stderr as `file:line:col severity CODE: message`; results go to stdout. Codes are listed in
 [ir.md](../language/ir.md#diagnostics).
 

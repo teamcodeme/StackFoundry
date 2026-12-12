@@ -11,8 +11,8 @@
     "node": "^22.14.0 || ^24.0.0"
   },
   "scripts": {
-    "build": "node scripts/clean-dist.mjs && npm run build -w packages/core/generator-core && npm run build -w packages/core/compiler && npm run build -w packages/core/cli",
-    "typecheck": "npm run build -w packages/core/generator-core && npm run build -w packages/core/compiler && npm run typecheck --workspaces --if-present",
+    "build": "node scripts/clean-dist.mjs && npm run build -w packages/core/generator-core && npm run build -w packages/core/compiler && npm run build -w packages/core/templates && npm run build -w packages/generators/nest && npm run build -w packages/core/cli",
+    "typecheck": "npm run build -w packages/core/generator-core && npm run build -w packages/core/compiler && npm run build -w packages/core/templates && npm run build -w packages/generators/nest && npm run typecheck --workspaces --if-present",
     "test": "npm run build && node --test \"tests/**/*.test.mjs\"",
     "test:pack": "node scripts/pack-smoke.mjs",
     "check": "npm run check:foundation && npm run typecheck && npm test && npm run test:pack",
