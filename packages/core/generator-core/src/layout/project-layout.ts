@@ -93,6 +93,19 @@ const CI: readonly LayoutEntry[] = [
 /** NestJS reference backend: project-level wiring around apps/api/src/modules (entity paths come from planEntityLayout).
  * `.generated` files are rewritten; `tsconfig.json`, `eslint.config.mjs`, `main.ts`, `app.module.ts` and
  * `policy-extensions.ts` are yours and extend or import their generated counterpart. */
+/** Shared-database tenancy (row-level security): tenant registry, tenant guard, platform API and isolation tests. */
+const NEST_SHARED_TENANCY: readonly LayoutEntry[] = [
+  g('apps/api/src/tenancy/tenant.entity.generated.ts'),
+  g('apps/api/src/tenancy/tenant.guard.generated.ts'),
+  g('apps/api/src/tenancy/tenancy.module.generated.ts'),
+  g('apps/api/src/platform/platform.controller.generated.ts'),
+  g('apps/api/src/platform/platform.service.generated.ts'),
+  g('apps/api/src/platform/dto/platform.dto.generated.ts'),
+  g('tests/generated/tenancy/'),
+  g('disaster-recovery/restore/restore-tenant.generated.sh'),
+  s('disaster-recovery/runbooks/tenant-restore.md'),
+];
+
 const NEST_API: readonly LayoutEntry[] = [
   s('package.json'),
   g('apps/api/Dockerfile.generated.dockerignore'),
@@ -126,6 +139,7 @@ const NEST_API: readonly LayoutEntry[] = [
   g('apps/api/src/audit/audit-log.entity.generated.ts'),
   g('apps/api/src/database/data-source.generated.ts'),
   g('apps/api/src/database/migrate.generated.ts'),
+  g('apps/api/src/database/unit-of-work.generated.ts'),
   g('apps/api/src/database/migrations/'),
   g('apps/api/src/health/health.controller.generated.ts'),
   g('apps/api/src/health/health.module.generated.ts'),
@@ -165,7 +179,7 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   const paths: LayoutEntry[] = [...ROOT];
   // Native NestJS is the only backend with a designed renderer layout. External providers own apps/api; other
   // native targets keep their documented framework idioms and get paths once their renderer is designed.
-  if (backend.ownership === 'native-layout') paths.push(...NEST_API);
+  if (backend.ownership === 'native-layout') paths.push(...NEST_API, ...(selection.tenancy === 'shared' ? NEST_SHARED_TENANCY : []));
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));
   if (selection.mode === 'fullstack') {
     if (delegation !== null) paths.push(s(delegation.configPath), ext(delegation.outputRoot + '/'));

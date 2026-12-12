@@ -10,7 +10,7 @@ By unifying native generators and external tools such as GO-DUCK, JHipster and C
 
 Every application StackFoundry generates is **secure by default at a high level** and comes with a **disaster recovery plan**: backups, restore, RPO/RTO targets, restore drills and runbooks.
 
-> **Development preview — Phase 2 in progress.** The CLI validates, inspects and converts JDL and GDL schemas, and `stackfoundry generate` writes a secure, API-only, single-tenant NestJS + PostgreSQL backend with its disaster recovery plan ([NestJS generator](docs/architecture/nest-generator.md)). Multi-tenancy, frontends and external generators are not generated yet. No public npm release is available.
+> **Development preview — Phase 2 in progress.** The CLI validates, inspects and converts JDL and GDL schemas, and `stackfoundry generate` writes a secure, API-only NestJS + PostgreSQL backend, single-tenant or multi-tenant on one database with row-level security, with its disaster recovery plan ([NestJS generator](docs/architecture/nest-generator.md)). Other tenancy modes, frontends and external generators are not generated yet. No public npm release is available.
 
 ## Contents
 
@@ -77,11 +77,11 @@ Initially, a project selects one backend and at most one frontend. The proposed 
 | External OIDC | Existing compatible identity provider |
 | Local session | Application-managed server-side session |
 
-Native JWT is the default planning selection. No runtime token issuance, verification or session management exists yet. All modes require tested backend capabilities and independent tenant authorization. See [authentication architecture](docs/architecture/authentication.md).
+Native JWT is the default selection. The NestJS generator verifies JWT, Keycloak and OIDC access tokens (Keycloak is tested against a real server); token issuance and local sessions are planned for P4. All modes require tested backend capabilities and independent tenant authorization. See [authentication architecture](docs/architecture/authentication.md).
 
 ### Multi-tenancy
 
-Planned profiles: single-tenant, shared PostgreSQL database with row-level security, schema-per-tenant, database-per-tenant and hybrid placement. Controlled federation is a separate explicit opt-in. Tenant identity is not proof of membership. See [multi-tenancy architecture](docs/architecture/multi-tenancy.md).
+Generated today: single-tenant and shared PostgreSQL database with row-level security (adversarial cross-tenant tests and single-tenant restore included). Planned: schema-per-tenant, database-per-tenant and hybrid placement. Controlled federation is a separate explicit opt-in. Tenant identity is not proof of membership. See [multi-tenancy architecture](docs/architecture/multi-tenancy.md).
 
 ## Enterprise capabilities
 

@@ -26,6 +26,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     "import { SecurityModule } from './security/security.module.generated.js';",
     "import { AuditModule } from './audit/audit.module.generated.js';",
     "import { HealthModule } from './health/health.module.generated.js';",
+    m.tenancy.mode === 'shared' ? "import { TenancyModule } from './tenancy/tenancy.module.generated.js';" : undefined,
     ...m.entities.map(e => entityImport(m, e.name, e.kebab, `${e.name}Module`)),
     '',
     '@Module({',
@@ -34,6 +35,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     '    AuditModule,',
     '    SecurityModule,',
     '    HealthModule,',
+    m.tenancy.mode === 'shared' ? '    TenancyModule,' : undefined,
     ...m.entities.map(e => `    ${e.name}Module,`),
     '  ],',
     '})',
@@ -151,9 +153,10 @@ export function dataSource(m: ProjectModel): string {
     "import { loadDatabaseConfig, type AppConfig } from '../config/configuration.generated.js';",
     "import { AuditLogEntry } from '../audit/audit-log.entity.generated.js';",
     "import { MIGRATIONS } from './migrations/index.generated.js';",
+    m.tenancy.mode === 'shared' ? "import { Tenant, TenantMember } from '../tenancy/tenant.entity.generated.js';" : undefined,
     ...m.entities.map(e => entityImport(m, e.name, e.kebab, e.name, '../')),
     '',
-    `export const ENTITIES = [AuditLogEntry, ${m.entities.map(e => e.name).join(', ')}];`,
+    `export const ENTITIES = [AuditLogEntry, ${[...(m.tenancy.mode === 'shared' ? ['Tenant', 'TenantMember'] : []), ...m.entities.map(e => e.name)].join(', ')}];`,
     '',
     "export function dataSourceOptions(database: AppConfig['database']): DataSourceOptions {",
     '  return {',
@@ -183,9 +186,10 @@ import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { ApiTags } from '@nestjs/swagger';
 import type { DataSource } from 'typeorm';
-import { Public } from '../security/decorators.generated.js';
+import { Public, TenantScope } from '../security/decorators.generated.js';
 
 @ApiTags('Health')
+@TenantScope('none')
 @Controller('health')
 export class HealthController {
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
@@ -218,4 +222,46 @@ import { HealthController } from './health.controller.generated.js';
 @Module({ controllers: [HealthController] })
 export class HealthModule {}
 `);
+}
+
+/**
+ * apps/api/src/database/unit-of-work.generated.ts — every data access runs in one transaction from here. In shared
+ * tenancy it sets the transaction-local `app.tenant_id` that the row-level security policies read, on the same
+ * connection as the queries; tenant-owned work without a selected tenant is refused (fail closed).
+ */
+export function unitOfWork(m: ProjectModel): string {
+  const shared = m.tenancy.mode === 'shared';
+  return file(lines(
+    GENERATED_TS,
+    shared
+      ? "import { Injectable, InternalServerErrorException } from '@nestjs/common';"
+      : "import { Injectable } from '@nestjs/common';",
+    "import { InjectDataSource } from '@nestjs/typeorm';",
+    "import type { DataSource, EntityManager } from 'typeorm';",
+    shared ? "import { currentContext } from '../common/request-context/request-context.generated.js';" : undefined,
+    '',
+    '/** `tenant`: tenant-owned data (needs a tenant in shared tenancy). `global`: shared reference data. */',
+    "export type DataScope = 'tenant' | 'global';",
+    '',
+    '@Injectable()',
+    'export class UnitOfWork {',
+    '  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}',
+    '',
+    shared ? lines(
+      "  async run<T>(work: (manager: EntityManager) => Promise<T>, scope: DataScope = 'tenant'): Promise<T> {",
+      '    const tenantId = currentContext()?.tenant?.id;',
+      "    // The tenant guard selects a tenant for every tenant route; reaching here without one is a wiring bug.",
+      "    if (scope === 'tenant' && !tenantId) throw new InternalServerErrorException('No tenant context.');",
+      '    return this.dataSource.transaction(async manager => {',
+      `      if (tenantId) await manager.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);`,
+      '      return work(manager);',
+      '    });',
+      '  }',
+    ) : lines(
+      "  run<T>(work: (manager: EntityManager) => Promise<T>, _scope: DataScope = 'tenant'): Promise<T> {",
+      '    return this.dataSource.transaction(work);',
+      '  }',
+    ),
+    '}',
+  ));
 }

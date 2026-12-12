@@ -20,6 +20,8 @@ export function rootPackageJson(m: ProjectModel): string {
       'test:contract': 'npm run test:contract -w apps/api',
       'test:security': 'npm run test:security -w apps/api',
       'test:dr': 'npm run test:dr -w apps/api',
+      ...(m.tenancy.mode === 'shared' ? { 'test:tenancy': 'npm run test:tenancy -w apps/api' } : {}),
+      ...(m.auth.mode === 'keycloak' ? { 'test:keycloak': 'npm run test:keycloak -w apps/api' } : {}),
       'dr:backup': 'bash disaster-recovery/backup/backup.generated.sh',
       'dr:drill': 'bash disaster-recovery/drills/restore-drill.generated.sh',
       'migration:run': 'npm run migration:run -w apps/api',
@@ -280,7 +282,7 @@ ${GENERATED_HASH}
 set -euo pipefail
 : "\${APP_DB_PASSWORD:?APP_DB_PASSWORD must be set}"
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -v app_password="$APP_DB_PASSWORD" <<'SQL'
-CREATE ROLE app LOGIN PASSWORD :'app_password';
+CREATE ROLE app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD :'app_password';
 GRANT CONNECT ON DATABASE :"DBNAME" TO app;
 SQL
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'

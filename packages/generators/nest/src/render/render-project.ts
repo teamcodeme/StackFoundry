@@ -53,18 +53,27 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'security/decorators.generated.ts', t.decorators());
   put(src + 'security/auth/token-verifier.generated.ts', t.tokenVerifier(m));
   put(src + 'security/guards/authentication.guard.generated.ts', t.authenticationGuard());
-  put(src + 'security/guards/authorization.guard.generated.ts', t.authorizationGuard());
+  put(src + 'security/guards/authorization.guard.generated.ts', t.authorizationGuard(m));
   put(src + 'security/policies/policies.generated.ts', t.policies(m));
   put(src + 'security/policies/policy-extensions.ts', t.policyExtensions());
   put(src + 'audit/audit.module.generated.ts', t.auditModule());
   put(src + 'audit/audit.service.generated.ts', t.auditService(m));
-  put(src + 'audit/audit-log.entity.generated.ts', t.auditEntity());
+  put(src + 'audit/audit-log.entity.generated.ts', t.auditEntity(m));
   put(src + 'database/data-source.generated.ts', t.dataSource(m));
   put(src + 'database/migrate.generated.ts', t.migrateScript());
+  put(src + 'database/unit-of-work.generated.ts', t.unitOfWork(m));
   put(src + 'database/migrations/index.generated.ts', t.migrationsIndex());
   put(src + 'database/migrations/0001-initial-schema.generated.ts', t.initialMigration(m));
   put(src + 'health/health.controller.generated.ts', t.healthController());
   put(src + 'health/health.module.generated.ts', t.healthModule());
+  if (m.tenancy.mode === 'shared') {
+    put(src + 'tenancy/tenant.entity.generated.ts', t.tenantEntities());
+    put(src + 'tenancy/tenant.guard.generated.ts', t.tenantGuard(m));
+    put(src + 'tenancy/tenancy.module.generated.ts', t.tenancyModule());
+    put(src + 'platform/platform.controller.generated.ts', t.platformController(m));
+    put(src + 'platform/platform.service.generated.ts', t.platformService());
+    put(src + 'platform/dto/platform.dto.generated.ts', t.platformDtos());
+  }
 
   // Domain enums and entities
   for (const en of m.enums) put(`${src}modules/${m.domain}/enums/${en.kebab}.enum.generated.ts`, t.enumFile(en));
@@ -79,7 +88,7 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(`${d}repositories/${k}.repository.generated.ts`, t.repositoryFile(e));
     put(`${d}services/${k}.service.generated.ts`, t.serviceFile(e));
     put(`${d}services/${k}.service.ts`, t.customService(e));
-    put(`${d}controllers/${k}.controller.generated.ts`, t.controllerFile(e));
+    put(`${d}controllers/${k}.controller.generated.ts`, t.controllerFile(e, m));
     put(`${d}mappers/${k}.mapper.generated.ts`, t.mapperFile(e));
     put(`${d}validators/${k}.validator.generated.ts`, t.validatorFile(e));
     put(`${d}constants/${k}.constants.generated.ts`, t.constantsFile(e, m));
@@ -101,6 +110,10 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('disaster-recovery/backup/backup.generated.sh', t.backupScript(m), true);
   put('disaster-recovery/restore/restore-full.generated.sh', t.restoreFullScript(m), true);
   put('disaster-recovery/restore/restore-database.generated.sh', t.restoreDatabaseScript(m), true);
+  if (m.tenancy.mode === 'shared') {
+    put('disaster-recovery/restore/restore-tenant.generated.sh', t.restoreTenantScript(m), true);
+    put('disaster-recovery/runbooks/tenant-restore.md', t.tenantRestoreRunbook(m));
+  }
   put('disaster-recovery/drills/restore-drill.generated.sh', t.restoreDrillScript(m), true);
   put('disaster-recovery/runbooks/backup-verification.md', t.backupVerificationRunbook(m));
   put('disaster-recovery/runbooks/full-restore.md', t.fullRestoreRunbook(m));
@@ -111,12 +124,20 @@ function renderSources(m: ProjectModel): Rendered[] {
   // Tests: tests/generated is rewritten on every run; tests/custom is yours
   put('tests/generated/support/test-app.ts', t.testApp(m));
   put('tests/generated/support/fixtures.generated.ts', t.fixtures(m));
-  for (const e of m.entities) put(`tests/generated/contract/${e.kebab}.contract.test.ts`, t.contractTest(e));
+  for (const e of m.entities) put(`tests/generated/contract/${e.kebab}.contract.test.ts`, t.contractTest(e, m));
   put('tests/generated/security/access-control.test.ts', t.accessControlTest(m));
   put('tests/generated/security/http-hardening.test.ts', t.hardeningTest(m));
   put('tests/generated/security/rate-limit.test.ts', t.rateLimitTest(m));
   put('tests/generated/security/audit-log.test.ts', t.auditTest(m));
+  if (m.auth.mode === 'keycloak') put('tests/generated/security/keycloak.integration.test.ts', t.keycloakIntegrationTest(m));
   put('tests/generated/disaster-recovery/restore-drill.test.ts', t.drTest(m));
+  put('tests/generated/disaster-recovery/point-in-time-recovery.test.ts', t.pointInTimeRecoveryTest(m));
+  if (m.tenancy.mode === 'shared') {
+    put('tests/generated/tenancy/tenant-isolation.test.ts', t.tenantIsolationTest(m));
+    put('tests/generated/tenancy/row-level-security.test.ts', t.rowLevelSecurityTest(m));
+    put('tests/generated/tenancy/platform-api.test.ts', t.platformApiTest(m));
+    put('tests/generated/disaster-recovery/tenant-restore.test.ts', t.tenantRestoreTest(m));
+  }
   put('tests/custom/.gitkeep', '');
 
   // CI
@@ -129,7 +150,7 @@ function renderSources(m: ProjectModel): Rendered[] {
 /** The layout this project must have: project plan + every entity and enum. */
 export function plannedLayout(m: ProjectModel): LayoutEntry[] {
   return [
-    ...planProjectLayout(SELECTION),
+    ...planProjectLayout({ ...SELECTION, tenancy: m.tenancy.mode }),
     ...m.entities.flatMap(e => planEntityLayout(m.domain, e.kebab, SELECTION)),
     ...m.enums.flatMap(en => planEnumLayout(m.domain, en.kebab, SELECTION)),
   ];

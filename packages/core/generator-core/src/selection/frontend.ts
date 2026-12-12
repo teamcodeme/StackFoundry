@@ -11,7 +11,10 @@ export type AngularProvider = 'native' | 'crudforge';
 export type GenerationSelection = (
   | { readonly mode: 'api'; readonly frontend?: never; readonly frontendGenerator?: never }
   | { readonly mode: 'fullstack'; readonly frontend: 'angular'; readonly frontendGenerator?: AngularProvider }
-  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection; readonly auth?: AuthMode };
+  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection; readonly auth?: AuthMode; readonly tenancy?: TenancySelection };
+
+/** Tenancy modes with a planned layout. `shared` adds the tenant registry, tenant guard and platform API. */
+export type TenancySelection = 'single' | 'shared';
 
 export interface FrontendDelegation {
   readonly provider: 'crudforge';
@@ -25,7 +28,8 @@ export interface FrontendDelegation {
 
 /** Selection validation and provider boundary only; never executes or installs a CLI. */
 export function validateSelection(value: unknown): GenerationSelection {
-  const selection = readSelection(value, ['mode', 'frontend', 'frontendGenerator', 'backend', 'auth'], 'generation selection');
+  const selection = readSelection(value, ['mode', 'frontend', 'frontendGenerator', 'backend', 'auth', 'tenancy'], 'generation selection');
+  if (selection.tenancy !== undefined && selection.tenancy !== 'single' && selection.tenancy !== 'shared') throw new Error('Unsupported tenancy selection');
   planBackend(selection.backend);
   planAuthentication(selection.auth);
   const { mode, frontend, frontendGenerator } = selection;

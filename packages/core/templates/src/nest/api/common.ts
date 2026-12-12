@@ -13,9 +13,16 @@ export interface Principal {
   readonly claims: Readonly<Record<string, unknown>>;
 }
 
+/** The tenant selected for this request (shared tenancy) and the caller's roles in it (from tenant_member). */
+export interface TenantSelection {
+  readonly id: string;
+  readonly roles: readonly string[];
+}
+
 export interface RequestContext {
   readonly requestId: string;
   principal?: Principal | undefined;
+  tenant?: TenantSelection | undefined;
   readonly ip: string;
 }
 

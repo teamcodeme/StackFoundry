@@ -2,7 +2,7 @@ import { recoveryTargets, durationMinutes, type ProjectConfig, type SchemaIR } f
 import { LAYOUT_VERSION, PROJECT_LAYOUT_VERSION } from '@teamcodeme/stackfoundry-generator-core';
 import type { nest } from '@teamcodeme/stackfoundry-templates';
 import { FieldError, mapField } from './fields.js';
-import { ENTITY_CLASS_SUFFIXES, RESERVED_FIELD_NAMES, RESERVED_TYPE_NAMES, camel, kebab, plural, singular, snake } from './naming.js';
+import { ENTITY_CLASS_SUFFIXES, RESERVED_FIELD_NAMES, RESERVED_TABLE_NAMES, RESERVED_TYPE_NAMES, camel, kebab, plural, singular, snake } from './naming.js';
 
 type ProjectModel = nest.ProjectModel;
 type EntityModel = nest.EntityModel;
@@ -27,7 +27,13 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (config.backend.language !== 'nodejs' || config.backend.framework !== 'nestjs' || config.backend.provider !== 'native') errors.push('the NestJS generator needs backend nodejs/nestjs/native');
   if (config.mode !== 'api') errors.push('fullstack mode is planned for P4; set mode: api');
   if (config.auth.mode === 'local') errors.push('auth.mode local (server sessions) is planned for P4; use jwt, keycloak or oidc');
-  if (config.tenancy.mode !== 'single') errors.push(`tenancy.mode ${config.tenancy.mode} is not generated yet; the NestJS generator supports single in this release (shared/RLS follows in P2)`);
+  if (config.tenancy.mode !== 'single' && config.tenancy.mode !== 'shared') errors.push(`tenancy.mode ${config.tenancy.mode} is planned for P4; the NestJS generator supports single and shared (row-level security)`);
+  if (config.tenancy.federation) errors.push('tenancy.federation is planned for P5');
+  const shared = config.tenancy.mode === 'shared';
+  const scopeOf = (name: string): 'tenant' | 'global' => {
+    const t = ir.entities.find(e => e.name === name)?.tenancy ?? 'inherit';
+    return shared && (t === 'global' || t === 'system') ? 'global' : 'tenant';
+  };
 
   const names = new Set<string>();
   for (const x of [...ir.entities.map(e => e.name), ...ir.enums.map(e => e.name)]) {
@@ -40,7 +46,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     for (const s of ENTITY_CLASS_SUFFIXES) if (ir.entities.some(o => o.name === e.name + s)) errors.push(`entity '${e.name + s}' collides with the generated class of '${e.name}'`);
     if (e.storage === 'document') errors.push(`${e.name}: document storage is planned for P5`);
     if (e.embedded) errors.push(`${e.name}: embedded entities are planned for P5`);
-    if (e.tenancy !== 'inherit') errors.push(`${e.name}: per-entity tenancy needs a multi-tenant mode (follows in P2)`);
+    if (e.tenancy !== 'inherit' && !shared) errors.push(`${e.name}: @tenancy(${e.tenancy}) needs tenancy.mode shared`);
   }
 
   const entityTables = new Map<string, string>();
@@ -102,6 +108,13 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       try { fields.push(mapField(f, ir.enums)); } catch (err) { if (err instanceof FieldError) errors.push(`${e.name}.${err.message}`); else throw err; }
     }
     const relations = rels.get(e.name) ?? [];
+    if (shared && scopeOf(e.name) === 'global') {
+      for (const r of relations) {
+        const holdsReference = r.side === 'many-to-one' || r.side === 'one-to-one-owner' || r.side === 'many-to-many-owner';
+        if (holdsReference && scopeOf(r.target) === 'tenant') errors.push(`${e.name}.${r.name}: a global entity cannot reference tenant-owned ${r.target} (tenant data would leak into shared rows)`);
+      }
+    }
+    if (shared && e.fields.some(f => f.name === 'tenantId')) errors.push(`${e.name}.tenantId: 'tenantId' is reserved in shared tenancy (the tenant column is managed by the database)`);
     const taken = new Map<string, string>();
     const claim = (n: string | undefined, what: string) => {
       if (!n) return;
@@ -119,10 +132,12 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     const actions: CrudAction[] = readOnly ? ['read'] : ['read', 'create', 'update', 'delete'];
     const versionField = fields.find(f => f.version)?.name;
     const table = e.tableName ?? snake(e.name);
+    if (RESERVED_TABLE_NAMES.has(table)) errors.push(`${e.name}: table '${table}' is reserved for generated platform tables; rename the entity or set a table name`);
     if (entityTables.has(table)) errors.push(`${e.name}: table '${table}' is also used by ${entityTables.get(table)}`);
     entityTables.set(table, e.name);
     entities.push({
       name: e.name,
+      scope: scopeOf(e.name),
       kebab: kebab(e.name),
       camel: camel(e.name),
       resource: plural(kebab(e.name)),
@@ -175,6 +190,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     generator: { name: 'stackfoundry', version: options.generatorVersion, layoutVersion: PROJECT_LAYOUT_VERSION, entityLayoutVersion: LAYOUT_VERSION },
     domain: DOMAIN,
     auth: { mode: config.auth.mode as nest.AuthMode },
+    tenancy: { mode: shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: 'ROLE_PLATFORM_ADMIN' },
     security: {
       level: sec.level,
       encryptionAtRest: sec.encryptionAtRest,

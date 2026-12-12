@@ -7,12 +7,17 @@ const entityPath = (m: ProjectModel, e: EntityModel, sub: string) => `${API}modu
 /** tests/generated/support/test-app.ts — boots the real app against PostgreSQL with a test token issuer. */
 export function testApp(m: ProjectModel): string {
   const mode = m.auth.mode;
+  const shared = m.tenancy.mode === 'shared';
+  const testRole = m.name.replace(/-/g, '_') + '_rls_test';
   const rolesClaim = mode === 'keycloak' ? '{ realm_access: { roles } }' : '{ roles }';
   return file(`${GENERATED_TS}
 // Boots the generated API in-process (Fastify inject, no network port) against the PostgreSQL in DATABASE_URL,
-// with a throwaway token issuer for the ${mode} auth profile. Each test file runs in its own process.
+// with a throwaway token issuer for the ${mode} auth profile. Each test file runs in its own process.${shared ? `
+// Shared tenancy: migrations run as the DATABASE_URL owner, then the API connects as a separate login role without
+// BYPASSRLS (${testRole}, created here; DATABASE_URL needs CREATEROLE), so row-level security is really enforced.
+// Every token is made a member of a fresh test tenant unless told otherwise, and requests carry its ${m.tenancy.header}.` : ''}
 import 'reflect-metadata';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { ${shared ? 'createHash, ' : ''}randomBytes, randomUUID } from 'node:crypto';
 ${mode === 'jwt' ? '' : "import { createServer, type Server } from 'node:http';\nimport type { AddressInfo } from 'node:net';"}
 ${mode === 'jwt' ? "import { SignJWT, type JWTPayload } from 'jose';" : "import { SignJWT, exportJWK, generateKeyPair, type JWTPayload } from 'jose';"}
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -24,13 +29,29 @@ export interface Response {
   readonly body: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
+export interface TokenOptions extends JWTPayload {
+  expiresIn?: string;${shared ? `
+  /** Tenant to make the subject a member of (default: the test tenant); false = no membership. */
+  member?: string | false;
+  /** Roles in that tenant (default: the token roles). */
+  tenantRoles?: readonly string[];` : ''}
+}
+
 export interface TestApp {
   readonly app: NestFastifyApplication;
-  readonly dataSource: DataSource;
-  token(roles?: readonly string[], claims?: JWTPayload & { expiresIn?: string }): Promise<string>;
+  /** Owner connection for fixtures and assertions${shared ? ' (bypasses row-level security)' : ''}. */
+  readonly dataSource: DataSource;${shared ? `
+  /** The API's own connection (the RLS-bound login role). */
+  readonly appDataSource: DataSource;
+  /** The default test tenant: every token is a member, every request sends it. */
+  readonly tenantId: string;
+  createTenant(status?: 'active' | 'suspended'): Promise<string>;
+  /** A token with the platform role and no tenant membership. */
+  platformAdmin(): Promise<string>;` : ''}
+  token(roles?: readonly string[], claims?: TokenOptions): Promise<string>;
   /** A token with a valid shape signed by an untrusted key. */
   foreignToken(): Promise<string>;
-  request(method: string, url: string, options?: { token?: string | undefined; body?: unknown; headers?: Record<string, string>; raw?: string }): Promise<Response>;
+  request(method: string, url: string, options?: { token?: string | undefined; body?: unknown; headers?: Record<string, string>; raw?: string${shared ? '; tenant?: string | null' : ''} }): Promise<Response>;
   admin(): Promise<string>;
   user(): Promise<string>;
   reset(): Promise<void>;
@@ -64,16 +85,40 @@ ${mode === 'jwt' ? `  const secret = randomBytes(48).toString('base64');
   process.env['OIDC_ISSUER_URL'] = issuer;
   process.env['OIDC_JWKS_URL'] = \`http://127.0.0.1:\${port}/jwks\`;
   process.env['OIDC_AUDIENCE'] = audience;
-${mode === 'keycloak' ? `  process.env['KEYCLOAK_CLIENT_ID'] = audience;\n` : ''}  const key = privateKey;
+${mode === 'keycloak' ? `  process.env['KEYCLOAK_CLIENT_ID'] = audience;\n` : ''}  Object.assign(process.env, env); // explicit settings win, e.g. a real identity provider in integration tests
+  const key = privateKey;
   const alg = 'ES256';`}
-  const { AppModule } = await import('${API}app.module.js');
+${shared ? `  // Owner connection: run migrations, create the RLS-bound login role, then point the API at that role.
+  const adminUrl = process.env['DATABASE_URL'];
+  const { default: dataSource } = await import('${API}database/data-source.generated.js');
+  await dataSource.initialize();
+  await dataSource.runMigrations();
+  const password = createHash('sha256').update('rls-test:' + adminUrl).digest('hex');
+  await dataSource.query(\`DO $do$ BEGIN CREATE ROLE "${testRole}" LOGIN NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $do$\`);
+  await dataSource.query(\`ALTER ROLE "${testRole}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '\${password}'\`);
+  await dataSource.query('GRANT USAGE ON SCHEMA public TO "${testRole}"');
+  await dataSource.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${testRole}"');
+  await dataSource.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${testRole}"');
+  const appUrl = new URL(adminUrl);
+  appUrl.username = '${testRole}';
+  appUrl.password = password;
+  process.env['DATABASE_URL'] = appUrl.toString();
+  process.env['DATABASE_MIGRATIONS_RUN'] = 'false';
+` : ''}  const { AppModule } = await import('${API}app.module.js');
   const { createApp } = await import('${API}bootstrap/bootstrap.generated.js');
   const { DataSource: DataSourceClass } = await import('typeorm');
   const app = await createApp(AppModule);
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
-  const dataSource = app.get(DataSourceClass);
-
+  ${shared ? 'const appDataSource' : 'const dataSource'} = app.get(DataSourceClass);
+${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js');
+  const createTenant = async (status: 'active' | 'suspended' = 'active'): Promise<string> => {
+    const rows: { id: string }[] = await dataSource.query('INSERT INTO tenant (slug, name, status) VALUES ($1, $2, $3) RETURNING id', ['t-' + randomUUID().slice(0, 18), 'Test tenant', status]);
+    return rows[0]!.id;
+  };
+  const tenantId = await createTenant();
+  setFixtureTenant(tenantId);
+` : ''}
   const sign = async (payload: JWTPayload, opts: { issuer?: string; audience?: string; expiresIn?: string; signer?: typeof key }) => {
     const jwt = new SignJWT(payload).setProtectedHeader({ alg${mode === 'jwt' ? '' : ", kid: 'test'"} }).setSubject(String(payload.sub ?? 'user-' + randomUUID()))
       .setIssuer(opts.issuer ?? issuer).setAudience(opts.audience ?? audience).setIssuedAt().setJti(randomUUID());
@@ -82,17 +127,26 @@ ${mode === 'keycloak' ? `  process.env['KEYCLOAK_CLIENT_ID'] = audience;\n` : ''
   };
   const ctx: TestApp = {
     app,
-    dataSource,
+    dataSource,${shared ? `
+    appDataSource,
+    tenantId,
+    createTenant,
+    platformAdmin: () => ctx.token([${q(m.tenancy.platformRole)}], { member: false }),` : ''}
     token: async (roles = [], claims = {}) => {
-      const { expiresIn, iss, aud, ...rest } = claims;
-      return sign({ ...${rolesClaim}, ...rest }, { ...(typeof iss === 'string' ? { issuer: iss } : {}), ...(typeof aud === 'string' ? { audience: aud } : {}), ...(expiresIn ? { expiresIn } : {}) });
+      const { expiresIn, iss, aud, ${shared ? 'member, tenantRoles, ' : ''}...rest } = claims;
+      ${shared ? `const sub = typeof rest.sub === 'string' ? rest.sub : 'user-' + randomUUID();
+      const tenant = member === undefined ? tenantId : member;
+      if (tenant !== false) {
+        await dataSource.query('INSERT INTO tenant_member (tenant_id, subject, roles) VALUES ($1, $2, $3) ON CONFLICT (tenant_id, subject) DO UPDATE SET roles = EXCLUDED.roles', [tenant, sub, [...(tenantRoles ?? roles)]]);
+      }
+      return sign({ ...${rolesClaim}, ...rest, sub }, ` : 'return sign({ ...' + rolesClaim + ', ...rest }, '}{ ...(typeof iss === 'string' ? { issuer: iss } : {}), ...(typeof aud === 'string' ? { audience: aud } : {}), ...(expiresIn ? { expiresIn } : {}) });
     },
     foreignToken: async () => {
       ${mode === 'jwt' ? "const other = new TextEncoder().encode(randomBytes(48).toString('base64'));" : "const other = (await generateKeyPair('ES256')).privateKey;"}
       return sign({ ...${rolesClaim.replace('roles', "roles: ['ROLE_ADMIN']")} }, { signer: other });
     },
     request: async (method, url, options = {}) => {
-      const headers: Record<string, string> = { ...(options.headers ?? {}) };
+      const headers: Record<string, string> = { ${shared ? `...(options.tenant === null ? {} : { ${q(m.tenancy.header.toLowerCase())}: options.tenant ?? tenantId }), ` : ''}...(options.headers ?? {}) };
       if (options.token) headers['authorization'] = \`Bearer \${options.token}\`;
       let payload: string | undefined = options.raw;
       if (options.body !== undefined) { headers['content-type'] ??= 'application/json'; payload = JSON.stringify(options.body); }
@@ -107,7 +161,8 @@ ${mode === 'keycloak' ? `  process.env['KEYCLOAK_CLIENT_ID'] = audience;\n` : ''
       if (ENTITY_TABLES.length) await dataSource.query(\`TRUNCATE \${ENTITY_TABLES.map(t => '"' + t + '"').join(', ')} CASCADE\`);
     },
     close: async () => {
-      await app.close();
+      await app.close();${shared ? `
+      await dataSource.destroy();` : ''}
 ${mode === 'jwt' ? '' : '      await new Promise<void>(resolve => server.close(() => resolve()));'}
     },
   };
@@ -149,17 +204,36 @@ export function fixtures(m: ProjectModel): string {
       '',
       `export async function insert${e.name}(ds: DataSource, n = next()): Promise<${e.name}> {`,
       `  const body = await ${e.camel}Body(ds, n);`,
-      `  const entity = apply${e.name}Dto(ds.getRepository(${e.name}).create(), body as never);`,
-      `  return ds.getRepository(${e.name}).save(entity);`,
+      ...(m.tenancy.mode === 'shared' ? [
+        `  return inTenant(ds, manager => manager.getRepository(${e.name}).save(apply${e.name}Dto(manager.getRepository(${e.name}).create(), body as never)));`,
+      ] : [
+        `  const entity = apply${e.name}Dto(ds.getRepository(${e.name}).create(), body as never);`,
+        `  return ds.getRepository(${e.name}).save(entity);`,
+      ]),
       '}',
     ));
   }
   return file(lines(
     GENERATED_TS,
     "import { randomUUID } from 'node:crypto';",
-    "import type { DataSource } from 'typeorm';",
+    `import type { DataSource${m.tenancy.mode === 'shared' ? ', EntityManager' : ''} } from 'typeorm';`,
     ...imports,
     '',
+    m.tenancy.mode === 'shared' ? lines(
+      '/** Tenant that fixtures insert into (the tenant_id column defaults to the transaction tenant). */',
+      'let fixtureTenant: string | undefined;',
+      'export function setFixtureTenant(id: string | undefined): void {',
+      '  fixtureTenant = id;',
+      '}',
+      '',
+      'async function inTenant<T>(ds: DataSource, work: (manager: EntityManager) => Promise<T>): Promise<T> {',
+      '  return ds.transaction(async manager => {',
+      "    if (fixtureTenant) await manager.query(\"SELECT set_config('app.tenant_id', $1, true)\", [fixtureTenant]);",
+      '    return work(manager);',
+      '  });',
+      '}',
+      '',
+    ) : undefined,
     'let counter = 0;',
     'export const next = (): number => ++counter;',
     '',
