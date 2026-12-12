@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [development, main]
   push:
-    branches: [development, main, 'feature/**', 'fix/**', 'docs/**']
+    branches: [development, main, 'feature/**', 'fix/**', 'docs/**', 'v*/**']
 permissions:
   contents: read
 concurrency:

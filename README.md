@@ -220,7 +220,7 @@ See [Phase 1 implementation plan](docs/architecture/phase-1-implementation.md), 
 
 ## Development and security
 
-Feature and fix branches target `development`; `main` is release-only and requires owner approval. Branch rulesets must be configured and verified before integration. No public npm publication is authorized.
+Version-first work branches (e.g. `v1.0/feature/phase-1-compiler`) target `development`; `main` is release-only and requires owner approval. Branch rulesets must be configured and verified before integration. No public npm publication is authorized. See [versioned branch strategy](docs/architecture/versioned-branch-strategy.md).
 
 The original NHipster application is preserved as an archival baseline, outside the new npm workspace. Do not deploy it using committed default credentials or signing keys. Review and rotate any reused credentials. Do not include secrets in issues, configuration examples or logs.
 
