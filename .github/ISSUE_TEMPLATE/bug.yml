@@ -1,0 +1,48 @@
+name: Bug
+description: Something in the generator, CLI or generated output is broken
+title: "[Bug] "
+labels: ["type:bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Security vulnerabilities go through a private advisory (SECURITY.md), not here."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest JDL/GDL schema and stackfoundry.config.yaml that shows it.
+      render: shell
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: StackFoundry version / commit
+    validations: { required: true }
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "Node 22, macOS 15"
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [compiler, cli, backend, frontend, tenancy, regeneration, infra, adapters, studio, docs, ci]
+  - type: checkboxes
+    id: impact
+    attributes:
+      label: Impact
+      options:
+        - label: Weakens a security default in generated output
+        - label: Affects backups, restore or DR in generated output
+        - label: Causes data loss or a destructive migration
