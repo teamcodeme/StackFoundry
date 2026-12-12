@@ -6,9 +6,7 @@
 
 Stackestra is a universal, model-driven application engineering and orchestration platform designed to transform JDL and GDL domain specifications into scalable, secure and maintainable applications across multiple programming languages, frameworks and infrastructure environments.
 
-By unifying native generators and external tools such as GO-DUCK, JHipster and CRUDForge, Stackestra aims to simplify full-stack application development, multi-tenancy, security, infrastructure provisioning and continuous software evolution.
-
-> **Development preview — Phase 1 (compiler) feature-complete, pending review.** The CLI validates, inspects and converts JDL and GDL schemas against a versioned project config and a provider capability registry. Stackestra does not yet generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
+> **Development preview — Phase 1 (compiler) in progress.** The foundation includes a minimal CLI, validated technology selections, entity path planning and CI. The compiler now parses JDL and GDL into a validated canonical IR (library API only; CLI commands come next). It does not yet generate applications, execute external generators or implement runtime authentication/tenancy. No public npm release is available.
 
 ## Contents
 
@@ -217,7 +215,7 @@ See [Phase 1 implementation plan](docs/architecture/phase-1-implementation.md), 
 
 ## Development and security
 
-Feature and fix branches target `development`; `main` is release-only and requires owner approval. Branch rulesets must be configured and verified before integration. No public npm publication is authorized.
+Version-first work branches (e.g. `v1.0/feature/phase-1-compiler`) target `development`; `main` is release-only and requires owner approval. Branch rulesets must be configured and verified before integration. No public npm publication is authorized. See [versioned branch strategy](docs/architecture/versioned-branch-strategy.md).
 
 The original NHipster application is preserved as an archival baseline, outside the new npm workspace. Do not deploy it using committed default credentials or signing keys. Review and rotate any reused credentials. Do not include secrets in issues, configuration examples or logs.
 
