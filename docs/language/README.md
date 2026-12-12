@@ -17,7 +17,7 @@ StackFoundry compiles two schema dialects into one canonical IR (`@teamcodeme/st
    an error (`NK4001` not supported yet, `NK4002` unknown) or, for a few JHipster-Java-only options, a warning
    (`NK4101`).
 3. **Same meaning, same IR.** Equivalent JDL and GDL schemas produce byte-identical canonical IR
-   (`fixtures/dialects/equivalent` and `fixtures/golden/blog.ir.json`).
+   (`tests/fixtures/dialects/equivalent` and `tests/fixtures/golden/blog.ir.json`).
 4. **Deterministic.** Entities and enums are ordered by name, relationships by their ends; field order follows the
    source. Diagnostics are sorted by file, position and code.
 5. **Bounded.** 1 MiB per file, 256 files per compile, 32 levels of braces, 8 levels of nested document objects.

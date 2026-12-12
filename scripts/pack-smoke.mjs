@@ -12,7 +12,7 @@ function exec(command, args, cwd) {
   return r.stdout;
 }
 try {
-  const [packed] = JSON.parse(exec('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', dir], resolve('packages/cli')));
+  const [packed] = JSON.parse(exec('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', dir], resolve('packages/core/cli')));
   const paths = packed.files.map(f => f.path);
   assert(paths.includes('dist/index.js'));
   assert(paths.includes('bin/stackfoundry.mjs'));

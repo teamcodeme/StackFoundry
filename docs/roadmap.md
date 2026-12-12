@@ -29,7 +29,7 @@ All baseline phases target the **v1.0** release family (branches `v1.0/<kind>/<t
 | Phase | Theme | Main outcome | Status |
 |---|---|---|---|
 | P0 | Foundation | Private monorepo, CLI shell, selection contracts, CI, legacy preserved | Done (merged to `development`; release PR to `main` awaiting owner review) |
-| P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | Implemented; PRs in review |
+| P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | Done (merged to `development`) |
 | P2 | NestJS backend | Secure reference backend generated from the IR | Planned |
 | P3 | Smart regeneration | Plan/apply, generated vs custom ownership, 3-way merge, reviewed migrations | Planned |
 | P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | Planned |
@@ -49,6 +49,21 @@ them ([requirements](architecture/security-and-disaster-recovery.md)).
 | P4 | Policies/ABAC, admin boundary, tenant-escape suites, frontend CSP and token handling | Per-tenant backup and restore, tenant export, restore drills per placement mode |
 | P5 | Hardening layer around GO-DUCK/JHipster output, secret stores (Vault, cloud managers), K8s NetworkPolicies and Pod Security | MongoDB/other store backups, warm/hot standby, multi-region and cluster-loss recovery, Velero-style K8s backups |
 | P6 | Security review of generator and output; SBOM and provenance for releases | DR drill evidence as a 1.0 release gate; Studio shows RPO/RTO and drill status |
+
+## Folder layout (ADR 0014)
+
+StackFoundry's own repository and every generated project follow CRUDForge CLI's organisation
+([repository layout](architecture/repository-layout.md), [generated application layout](architecture/generated-source-layout.md)).
+Done on `development`: packages grouped by role, source grouped by responsibility, tested project and entity layout
+planners. Each later phase renders into that layout:
+
+| Phase | Layout work |
+|---|---|
+| P2 | NestJS renderer writes `apps/api`, `packages/contracts`, `security/`, `disaster-recovery/`, `tests/generated/` and `.stackfoundry/manifest.json` as planned; templates in `packages/core/templates/nest/` |
+| P3 | Enforce the ownership classes: 3-way merge for `shared` files and merge zones, never touch `custom` files or `tests/custom/`, layout-version moves need a reviewed plan |
+| P4 | Frontend renderers fill the `apps/web` shells; CRUDForge owns `apps/web` when selected |
+| P5 | Native Go/Java/Python/Laravel layouts become planned paths; `services/<service>/` for microservices with per-service backup and restore |
+| P6 | Studio shows the layout and ownership; plugin SDK template packs follow `templates/<stack>/<unit>/` |
 
 ## P0 — Foundation
 
@@ -93,7 +108,8 @@ preserved byte-for-byte under `legacy/nhipster`; ADRs 0001–0009.
 **Scope.** First real generator, consuming only the IR: NestJS (Fastify) + TypeORM + PostgreSQL; REST CRUD with
 pagination, sorting and go-duck/JHipster-style filters; validation from IR constraints; OpenAPI; migrations;
 Docker Compose; native JWT and Keycloak/OIDC authentication (ADR 0008); single-tenant and shared-database/RLS tenancy
-with fail-closed tenant context; generated `apps/api` layout (ADR 0003). API-only mode.
+with fail-closed tenant context; generated `apps/api` layout (ADR 0003) inside the `stackfoundry-project-v1` project
+layout (ADR 0014), rendering exactly what `planProjectLayout` and `planEntityLayout` plan. API-only mode.
 
 **Exit criteria.**
 - Generated project for the fixture schemas builds, lints and passes generated unit, API contract and database tests

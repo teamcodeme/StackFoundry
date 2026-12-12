@@ -36,7 +36,7 @@ The default `security.level` is `high`. Lowering any control requires `security.
 | Restore drills | Scheduled (`weekly`/`monthly`/`quarterly`) automated restore into an isolated environment that checks data integrity and measures the achieved RPO/RTO; failures alert |
 | Migrations | Pre-migration backup and a tested rollback path for every migration plan (P3); destructive changes still need approval |
 | Standby | `none`, `warm` or `hot` standby; the `critical` tier requires one |
-| Runbooks | `docs/runbooks/` in the generated project: backup verification, full restore, tenant restore, credential/key rotation, region or cluster loss, ransomware response, incident communication; each with owners, RPO/RTO and commands |
+| Runbooks | In the generated project, `disaster-recovery/runbooks/` (backup verification, full restore, tenant restore, region or cluster loss, ransomware response, incident communication) and `security/runbooks/` (credential/key rotation, incident response); each with owners, RPO/RTO and commands. Full layout in [generated-source-layout.md](generated-source-layout.md) |
 | Observability | Backup success/age, replication lag and drill results exported as metrics with alerts |
 
 ## 3. How it is enforced

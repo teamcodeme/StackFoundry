@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { workspacePackageDirs } from './workspace-packages.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = p => JSON.parse(readFileSync(join(root,p),'utf8'));
 const pkg = read('package.json');
-assert.deepEqual(pkg.workspaces, ['packages/*'], 'review workspace expansion before changing');
+assert.deepEqual(pkg.workspaces, ['packages/*/*'], 'review workspace expansion before changing');
 const manifests = ['package.json'];
-for (const dir of readdirSync(join(root,'packages'), {withFileTypes:true})) {
-  assert(!dir.isSymbolicLink(), 'workspace symlink not allowed');
-  if (!dir.isDirectory()) continue;
-  const relative = 'packages/'+dir.name+'/package.json';
+for (const dir of workspacePackageDirs(join(root,'packages'))) {
+  const relative = 'packages/'+dir+'/package.json';
   try { read(relative); manifests.push(relative); } catch(e) { if(e.code!=='ENOENT') throw e; }
 }
 for (const path of manifests) {

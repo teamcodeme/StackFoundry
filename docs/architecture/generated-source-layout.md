@@ -1,31 +1,122 @@
-# StackFoundry generated source layout — feature-based-v1
+# StackFoundry generated application layout
 
-Status: accepted layout direction; pure entity path planner implemented in Phase 0. No files are generated yet. This supersedes the output tree in the historical generator-rebuild proposal. The generator repository monorepo is unchanged.
+Status: accepted. Two pure path planners in `packages/core/generator-core` implement it and are tested:
+`planProjectLayout(selection)` for the project skeleton (layout `stackfoundry-project-v1`, ADR 0014) and
+`planEntityLayout(domain, entity, selection)` for per-entity code (layout `feature-based-v1`, ADR 0003). No files are
+written yet; renderers arrive from P2.
 
-## Reference
-CRUDForge's existing Fuse generator groups model, service, form, form-page, detail, card, filter, actions, list and routes under entities/<entity>. Reference: https://github.com/MS-Official/CRUDForge-AI/blob/main/src/utils/fuseGenerator.ts. Its prior feature-based design groups components into presentation/forms/interaction and uses services/models/routing/validators/mappers/constants/testing. Adapt these responsibilities to NestJS, Angular, React and Next.js; do not copy source code or Angular templates. The latest standalone CRUDForge CLI source was not located in the accessible repositories, so this is a compatible design adaptation, not a byte-identical copy.
+## Reference: CRUDForge CLI
 
-## Project root
+The layout follows [CRUDForge CLI](https://github.com/teamcodeme/crudforge-cli) (1.0.4, commit `beb9b39`), adapted to
+every StackFoundry stack. StackFoundry adapts its responsibilities and conventions; it does not copy source code or
+Angular templates.
+
+| CRUDForge | StackFoundry generated project |
+|---|---|
+| `config/crudforge.config.yml` + `gdl/` created by `init` | `config/stackfoundry.config.yaml` + `jdl/` and/or `gdl/` |
+| App generated into the same folder, no nested project | Same: one project root, regeneration never nests |
+| `micro-functions/<service>/entities/<entity>/`, `enum/` per service | `apps/api/src/modules/<domain>/entities/<entity>/`; P5 microservices under `services/<service>/` |
+| `entities/<entity>/{service,components/{presentation,forms,interaction}}` | Same responsibility folders in `apps/web/…/entities/<entity>/` (all frontends) |
+| `.crudforge/{changelog,baselines,logs}` | `.stackfoundry/{manifest.json,snapshots,baselines,changelog,logs}` |
+| `// cforge-custom-code-start` … `-end`, `// cforge-routes-start` … `-end` | `stackfoundry-custom-start` … `-end`, `stackfoundry-routes-start` … `-end` |
+| `tests/generated/` vs `tests/custom/` | Same |
+| `--allow-destructive` | Destructive changes need explicit approval (P3) |
+
+## Project layout (`stackfoundry-project-v1`)
+
 ```text
 my-app/
-  config/stackfoundry.config.yaml
-  jdl/
-  gdl/
-  apps/api/
-  apps/web/                         # only fullstack
-  packages/contracts/
-  infrastructure/
-  docs/
-  tests/
-  .stackfoundry/
-  .github/workflows/
-  .env.example
-  package.json
-  README.md
+├── config/
+│   ├── stackfoundry.config.yaml          custom    the one blueprint config
+│   └── crudforge.config.yml              shared    only for Angular via CRUDForge
+├── jdl/  gdl/                            custom    schema inputs (either or both)
+├── apps/
+│   ├── api/                              backend, framework-native (see per-stack table)
+│   └── web/                              frontend, fullstack only
+├── services/<service>/                   P5 microservices: each one laid out like apps/api for its stack
+├── packages/contracts/
+│   ├── openapi/openapi.generated.yaml    generated shared API contract
+│   └── src/<domain>/…contract.generated.ts
+├── infrastructure/
+│   ├── docker/compose.generated.yaml     generated (compose.override.yaml is custom)
+│   └── kubernetes/  terraform/           P5
+├── security/                             high security by default (ADR 0013)
+│   ├── SECURITY.md                       shared    contacts and disclosure in a custom zone
+│   ├── baseline.generated.yaml           generated resolved security config: TLS, CORS, headers, rate limits, secrets
+│   ├── policies/access-policies.generated.yaml   endpoint/row/field policies from the IR
+│   ├── policies/custom/                  custom    policy extensions
+│   ├── threat-model.md                   custom    scaffolded once
+│   └── runbooks/{key-rotation,incident-response}.md          shared
+├── disaster-recovery/                    always present, cannot be disabled (ADR 0013)
+│   ├── dr-plan.md                        shared    tier, RPO/RTO, scope generated; owners and contacts custom
+│   ├── backup/{backup-policy.generated.yaml,backup.generated.sh}
+│   ├── restore/{restore-full,restore-database}.generated.sh  (+ restore-tenant when multi-tenant)
+│   ├── drills/restore-drill.generated.sh scheduled restore into an isolated env, measures RPO/RTO
+│   └── runbooks/{backup-verification,full-restore,region-loss,ransomware-response,incident-communication}.md
+├── docs/{README.md,architecture.generated.md}
+├── tests/
+│   ├── generated/{contract,security,disaster-recovery}/   rewritten on every run
+│   └── custom/                           never touched by the generator
+├── .stackfoundry/                        state: manifest.json, snapshots/, baselines/, changelog/, logs/ (git-ignored)
+├── .github/workflows/{ci,security,dr-drill}.generated.yml
+├── .env.example  .gitignore  README.md   shared
 ```
-Init creates one project directory. Configuration, JDL/GDL inputs and generation output are project-relative. Regeneration targets that existing root, never creates a duplicate nested project. Separate input directories are optional if unused. Detect dialect from extension unless explicitly overridden. Mixing dialect files in one application requires deterministic linking and conflict detection in Phase 1+; do not silently duplicate entities.
 
-## Backend (default feature-based layout)
+`planProjectLayout` returns exactly these entries (plus the stack-specific ones below); `planEntityLayout` adds the
+per-entity files. Tests prove the two never collide.
+
+### Ownership conventions
+
+| Ownership | Rule |
+|---|---|
+| `generated` | Name contains `.generated` (`*.generated.ts`, `Dockerfile.generated`, `*.generated.yml`) or the file is inside a generator-owned tree (`tests/generated/`). Rewritten on every run; edits are reported as conflicts, never silently lost. |
+| `custom` | Scaffolded once (`main.ts`, `app.module.ts`, `*.service.ts`, `custom/`, `tests/custom/`), then developer-owned and never overwritten. |
+| `shared` | Generated with `stackfoundry-custom-start` / `stackfoundry-custom-end` zones (`README.md`, `dr-plan.md`, runbooks, route registration with `stackfoundry-routes-start` / `-end`, `package.json`). Regeneration rewrites outside the zones and keeps inside them through the 3-way merge (P3). |
+| `external-provider` | A delegated tool (CRUDForge, GO-DUCK, JHipster) owns the whole tree; StackFoundry plans no files inside it. |
+| `state` | `.stackfoundry/` bookkeeping. |
+
+The suffix is a convention, not proof: ownership is recorded per file in `.stackfoundry/manifest.json` with hashes.
+
+### Security and disaster recovery in every project
+
+`security/`, `disaster-recovery/`, `tests/generated/{security,disaster-recovery}/` and the `security` and `dr-drill`
+workflows are planned for every selection, including external providers, because StackFoundry wraps their output
+with its own hardening and backup layer. A test fails if any selection lacks them. Runbooks live next to what they
+operate: security runbooks in `security/runbooks/`, recovery runbooks in `disaster-recovery/runbooks/`.
+
+### Backend per stack
+
+| Profile | `apps/api` layout | Planner today |
+|---|---|---|
+| NestJS (native) | `src/{main.ts, app.module(.generated).ts, config/, security/, audit/, database/{data-source,migrations}/, health/, common/, modules/<domain>/entities/<entity>/}`, `Dockerfile.generated` | Full project and entity paths |
+| Go Gin (native) | `cmd/server/main.go`, `internal/{app,security,audit,platform/database}/`, `internal/modules/<domain>/<entity>/`, `migrations/`, `go.mod` | Reserved: no paths until the renderer is designed |
+| Java Spring Boot (native) | `src/main/java/<pkg>/{config,security,audit,modules/<domain>/<entity>}/`, `src/main/resources/db/migration/`, `src/test/java/` | Reserved |
+| Python FastAPI (native) | `app/{main.py,core,security,audit,db,modules/<domain>/<entity>}/`, `migrations/`, `tests/` | Reserved |
+| PHP Laravel (native) | `app/Domain/<Domain>/<Entity>/`, `app/Http/`, `routes/`, `database/migrations/`, `tests/` | Reserved |
+| GO-DUCK, JHipster (external) | The provider's native tree | `apps/api/` as one `external-provider` entry |
+
+Every stack keeps the same project root, `packages/contracts`, `security/`, `disaster-recovery/` and `tests/`
+around `apps/api`, so moving between stacks never moves the security or DR artifacts.
+
+### Frontend per stack
+
+| Target | App shell planned by `planProjectLayout` |
+|---|---|
+| Angular (native) | `apps/web/src/app/app.routes.ts` (routes zone), `core/auth/auth.interceptor.generated.ts`, `core/security/csp.generated.ts`, `shared/` |
+| React + Vite | `apps/web/src/app/routes.tsx` (routes zone), `core/auth/auth-client.generated.ts`, `core/security/csp.generated.ts`, `shared/` |
+| Next.js | `apps/web/src/app/layout.tsx` (custom), `src/middleware.generated.ts` (auth + CSP), `core/auth/`, `shared/` |
+| Angular via CRUDForge | `config/crudforge.config.yml` (shared) and `apps/web/` owned by CRUDForge |
+
+All native frontends also get `apps/web/package.json` (shared) and `apps/web/Dockerfile.generated`.
+
+### Microservices (P5)
+
+Each service becomes `services/<service>/`, laid out like `apps/api` for its own stack, with its own
+`packages/contracts/src/<service>/` contracts. Security and DR stay at the project root and cover every service
+(per-service backup and restore scripts are added under `disaster-recovery/backup/<service>/` and
+`disaster-recovery/restore/<service>/`). This mirrors CRUDForge's one-folder-per-service `input.sources[]` model.
+
+## Entity layout: NestJS backend (`feature-based-v1`)
 ```text
 apps/api/src/
   modules/
@@ -54,7 +145,7 @@ apps/api/src/
 ```
 Domain modules own entity-specific code; shared infrastructure lives in common/security/database. Migrations are centralized with deterministic order. DTOs distinct from database entities. Generated files use *.generated.ts; handwritten extension files use normal names and are scaffolded only once. Module wiring must compose extensions and avoid duplicate route registration. Domains default to an explicit domain or 'core'; normalized names are kebab-case, classes PascalCase. Relations across domains reference public contracts/module interfaces, not internal paths. Reject collisions after normalization. No global layer directories for entity-specific code.
 
-## Next.js frontend example (fullstack only)
+## Entity layout: Next.js frontend example (fullstack only)
 
 Angular and React are also selectable targets. See [frontend targets](frontend-targets.md) for their feature roots, component conventions and selection contract.
 ```text
@@ -97,7 +188,8 @@ Next.js App Router pages are thin route entrypoints, not the business logic loca
 Generated artifacts use *.generated.ts/tsx and manifest ownership. Never overwrite developer-owned files, and never assume suffix alone proves ownership. Regeneration will compare hashes and prior bases, require reviewed merges for edits, and never apply destructive DB migrations implicitly. Generated layout version pinned in project config/manifest; layout change requires reviewed move/import plan. Support API-only and fullstack with exactly the same backend structure. The pure planEntityLayout(domain, entity, selection) contract validates safe portable normalized segments and produces deterministic path/ownership entries. The writer must additionally enforce root containment, symlink protections, cross-entity collision checks and atomic/recoverable writes. Future options: simple-entity, layer-based, domain-module, custom template packs; not implemented in Phase 0.
 
 ## Verification
-Tests cover API-only exclusion, fullstack groups, identical backend paths, deterministic output, uniqueness within one entity, custom ownership and unsafe names. Future generation tests must verify actual rendered files, imports, Nest module wiring, Angular/React/Next routes and preservation across regeneration.
+Entity tests (`tests/core/layout.test.mjs`) cover API-only exclusion, fullstack groups, identical backend paths, deterministic output, uniqueness within one entity, custom ownership and unsafe names. Future generation tests must verify actual rendered files, imports, Nest module wiring, Angular/React/Next routes and preservation across regeneration.
+Project tests (`tests/core/project-layout.test.mjs`) prove that every selection gets the security and DR artifacts, that paths are portable, unique and deterministic, that ownership follows the conventions above, that external providers own their whole tree, and that project and entity paths never collide.
 
 ## Multi-framework amendment
 Fullstack requires an explicit angular, react or nextjs selection; API-only forbids frontend. Generated backend paths and contracts are invariant. Angular component templates and styles use .generated.html and .generated.scss as well as .generated.ts. See ADR 0004.

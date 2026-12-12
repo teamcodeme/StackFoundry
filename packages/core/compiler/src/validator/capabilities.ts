@@ -1,0 +1,316 @@
+/**
+ * Capability registry: what each generation provider (per version) can do with an IR + config.
+ *
+ * Rule: nothing is `supported` until a generator for it exists and is tested. In Phase 1 every native
+ * capability is therefore `planned` (with the roadmap phase that delivers it). External providers are recorded from
+ * their public documentation as `planned` (the adapter is not built yet) or `unsupported` (the tool cannot do it).
+ * `unsupported` is an error now; `planned` only blocks generation, which does not exist yet.
+ */
+import type { ProjectConfig } from '../config/project-config.js';
+import type { Diagnostic, SourceSpan } from './diagnostics.js';
+import type { Field, FieldType, SchemaIR } from '../ir/schema.js';
+
+export type CapabilityStatus = 'supported' | 'planned' | 'unsupported' | 'not-applicable';
+export type Phase = 'P2' | 'P3' | 'P4' | 'P5' | 'P6';
+
+export interface CapabilityRule {
+  readonly status: CapabilityStatus;
+  readonly phase?: Phase;
+  readonly note?: string;
+}
+
+export interface ProviderVersion {
+  /** `stackfoundry` for native providers (versioned with StackFoundry itself); otherwise the external tool's version line. */
+  readonly version: string;
+  /** True only once StackFoundry has run this exact version in CI. */
+  readonly verified: boolean;
+  readonly source: string;
+  /** Keys are capability ids, `prefix.*` wildcards, or `*`. The most specific key wins. */
+  readonly rules: Readonly<Record<string, CapabilityRule>>;
+}
+
+export interface ProviderEntry {
+  readonly id: string;
+  readonly kind: 'backend' | 'frontend';
+  readonly title: string;
+  readonly match: Readonly<Record<string, string>>;
+  readonly versions: readonly ProviderVersion[];
+}
+
+const planned = (phase: Phase, note?: string): CapabilityRule => ({ status: 'planned', phase, ...(note ? { note } : {}) });
+const unsupported = (note: string): CapabilityRule => ({ status: 'unsupported', note });
+const notApplicable = (note: string): CapabilityRule => ({ status: 'not-applicable', note });
+
+const JAVA_ONLY = notApplicable('JHipster/Java-specific option');
+const nestRules: Record<string, CapabilityRule> = {
+  '*': planned('P2'),
+  'mode.fullstack': planned('P4'),
+  'storage.document': planned('P5', 'MongoDB and hybrid persistence'),
+  'type.object': planned('P5', 'nested documents need MongoDB'),
+  'tenancy.schema': planned('P4'), 'tenancy.database': planned('P4'), 'tenancy.hybrid': planned('P4'),
+  'tenancy.federation': planned('P5'), 'feature.federated': planned('P5'),
+  'feature.searchable': planned('P5'), 'integration.*': planned('P5'), 'integration.cache.redis': planned('P4'),
+  'api.graphql': planned('P5'), 'api.grpc': planned('P5'), 'deployment.kubernetes': planned('P5'),
+  'feature.audited': planned('P4'), 'feature.softDelete': planned('P4'), 'feature.draftable': planned('P4'),
+  'feature.trackViews': planned('P4'), 'feature.archiveStatus': planned('P4'), 'feature.activeStatus': planned('P4'),
+  'feature.markedForDeletion': planned('P3', 'reviewed removal plan'), 'entity.tenancy': planned('P2'),
+  'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
+  // Security baseline and PostgreSQL backup/restore ship with the first backend (P2); see docs/roadmap.md.
+  'security.*': planned('P2'), 'security.secrets.*': planned('P5', 'external secret stores'), 'security.secrets.env': planned('P2'),
+  'security.secrets.kubernetes': planned('P5'),
+  'dr.*': planned('P2'), 'dr.backup.mongodb': planned('P5'), 'dr.standby.*': planned('P5'), 'dr.tenantRestore': planned('P4'),
+};
+
+/** For external providers StackFoundry wraps the generated service with its own security and DR layer. */
+const WRAPPED: Record<string, CapabilityRule> = {
+  'security.*': planned('P5', 'StackFoundry hardening layer around the provider output'),
+  'dr.*': planned('P5', 'StackFoundry backup/restore layer around the provider output'),
+};
+
+export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
+  {
+    id: 'native-nestjs', kind: 'backend', title: 'StackFoundry NestJS (reference backend)',
+    match: { language: 'nodejs', framework: 'nestjs', provider: 'native' },
+    versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md', rules: nestRules }],
+  },
+  ...([['golang', 'gin', 'Go Gin'], ['java', 'spring-boot', 'Spring Boot'], ['python', 'fastapi', 'FastAPI'], ['php', 'laravel', 'Laravel']] as const).map(([language, framework, title]) => ({
+    id: `native-${framework}`, kind: 'backend' as const, title: `StackFoundry ${title}`,
+    match: { language, framework, provider: 'native' },
+    versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md (ADR 0007)', rules: { '*': planned('P5'), 'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY } }],
+  })),
+  {
+    id: 'go-duck', kind: 'backend', title: 'GO-DUCK (Go, Gin + Kratos)',
+    match: { language: 'golang', framework: 'gin-kratos', provider: 'go-duck' },
+    versions: [{
+      version: '2.23.x', verified: false,
+      source: 'go-duck-cli 2.23.1 README and parser/generators at commit bed41b1',
+      rules: {
+        '*': planned('P5', 'go-duck adapter'),
+        ...WRAPPED,
+        'tenancy.shared': unsupported('go-duck isolates tenants by database only'),
+        'tenancy.schema': unsupported('go-duck isolates tenants by database only'),
+        'tenancy.hybrid': unsupported('go-duck isolates tenants by database only'),
+        'auth.jwt': unsupported('go-duck validates Keycloak-issued JWTs; it does not issue its own'),
+        'auth.local': unsupported('go-duck has no server-side sessions'),
+        'integration.messaging.kafka': unsupported('go-duck supports MQTT and NATS'),
+        'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
+        'feature.pagination': notApplicable('go-duck always paginates'),
+        'feature.filterable': notApplicable('go-duck always enables filters'),
+        'feature.skipClient': notApplicable('go-duck generates no UI'),
+        'feature.skipServer': notApplicable('go-duck is a backend generator'),
+      },
+    }],
+  },
+  {
+    id: 'jhipster', kind: 'backend', title: 'JHipster (Java, Spring Boot)',
+    match: { language: 'java', framework: 'spring-boot', provider: 'jhipster' },
+    versions: [{
+      version: '8.x', verified: false, source: 'JHipster 8 JDL documentation',
+      rules: {
+        '*': planned('P5', 'JHipster adapter'),
+        ...WRAPPED,
+        'type.json': unsupported('JDL has no JSON field type'),
+        'type.list': unsupported('JDL has no list fields'),
+        'type.object': unsupported('JDL has no nested document fields'),
+        'feature.audited': unsupported('no per-entity audit option in JDL'),
+        'feature.federated': unsupported('no tenant federation'),
+        'feature.draftable': unsupported('no draft/publish option'),
+        'feature.softDelete': unsupported('no soft delete option'),
+        'feature.trackViews': unsupported('no read receipts'),
+        'feature.archiveStatus': unsupported('no archive flag option'),
+        'feature.activeStatus': unsupported('no active flag option'),
+        'access.public': unsupported('no per-entity public endpoints'),
+        'tenancy.shared': unsupported('no built-in multi-tenancy'),
+        'tenancy.schema': unsupported('no built-in multi-tenancy'),
+        'tenancy.database': unsupported('no built-in multi-tenancy'),
+        'tenancy.hybrid': unsupported('no built-in multi-tenancy'),
+        'tenancy.federation': unsupported('no built-in multi-tenancy'),
+        'entity.tenancy': unsupported('no built-in multi-tenancy'),
+        'integration.messaging.nats': unsupported('JHipster offers Kafka and Pulsar'),
+        'integration.messaging.mqtt': unsupported('JHipster offers Kafka and Pulsar'),
+        'api.grpc': unsupported('no gRPC generation'),
+        'api.graphql': unsupported('no GraphQL generation'),
+      },
+    }],
+  },
+  ...(['angular', 'react', 'nextjs'] as const).map(framework => ({
+    id: `native-${framework}`, kind: 'frontend' as const, title: `StackFoundry ${framework}`,
+    match: { framework, provider: 'native' },
+    versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md (ADR 0004)', rules: { '*': planned('P4') } }],
+  })),
+  {
+    id: 'crudforge', kind: 'frontend', title: 'CRUDForge (Angular)',
+    match: { framework: 'angular', provider: 'crudforge' },
+    versions: [{ version: 'unpinned', verified: false, source: 'ADR 0005; CLI version and licence not yet verified', rules: { '*': planned('P4', 'CRUDForge adapter') } }],
+  },
+]);
+
+export interface Requirement {
+  readonly capability: string;
+  readonly reason: string;
+  readonly span?: SourceSpan;
+}
+
+export interface CapabilityFinding {
+  readonly provider: string;
+  readonly version: string;
+  readonly verified: boolean;
+  readonly capability: string;
+  readonly status: CapabilityStatus;
+  readonly phase?: Phase;
+  readonly note?: string;
+  readonly reasons: readonly string[];
+}
+
+export interface CapabilityReport {
+  readonly providers: readonly { readonly id: string; readonly kind: string; readonly version: string; readonly verified: boolean }[];
+  readonly findings: readonly CapabilityFinding[];
+  readonly diagnostics: readonly Diagnostic[];
+  /** True when every requirement is `supported`, i.e. generation could run. Always false in Phase 1. */
+  readonly generationReady: boolean;
+}
+
+export function ruleFor(version: ProviderVersion, capability: string): CapabilityRule {
+  const rules = version.rules;
+  if (rules[capability]) return rules[capability];
+  const parts = capability.split('.');
+  for (let n = parts.length - 1; n > 0; n--) {
+    const key = `${parts.slice(0, n).join('.')}.*`;
+    if (rules[key]) return rules[key];
+  }
+  return rules['*'] ?? { status: 'unsupported', note: 'not in the capability registry' };
+}
+
+/** Every capability the schema and config ask for, with the first place that asks for it. */
+export function requiredCapabilities(ir: SchemaIR, config: ProjectConfig): Requirement[] {
+  const out = new Map<string, Requirement>();
+  const need = (capability: string, reason: string, span?: SourceSpan) => {
+    if (!out.has(capability)) out.set(capability, { capability, reason, ...(span ? { span } : {}) });
+  };
+  const visitType = (t: FieldType, where: string, span?: SourceSpan) => {
+    if (t.kind === 'scalar') need(`type.${t.scalar}`, where, span);
+    else if (t.kind === 'enum') need('type.enum', where, span);
+    else if (t.kind === 'list') { need('type.list', where, span); visitType(t.element, where, span); }
+    else { need('type.object', where, span); for (const f of t.fields) visitField(f, where); }
+  };
+  const visitField = (f: Field, entity: string) => {
+    const where = `${entity}.${f.name}`;
+    visitType(f.type, where, f.span);
+    if (f.default) need('field.default', where, f.span);
+    if (f.version) need('field.version', where, f.span);
+  };
+  for (const e of ir.entities) {
+    need('entity.crud', e.name, e.span);
+    if (e.storage === 'document') need('storage.document', e.name, e.span);
+    if (e.embedded) need('entity.embedded', e.name, e.span);
+    if (e.tenancy !== 'inherit') need('entity.tenancy', e.name, e.span);
+    if (e.publicActions.length) need('access.public', e.name, e.span);
+    for (const [k, v] of Object.entries(e.features)) if (v !== undefined && v !== false) need(`feature.${k}`, e.name, e.span);
+    for (const f of e.fields) visitField(f, e.name);
+  }
+  for (const r of ir.relationships) need(`relationship.${r.kind}`, `${r.from.entity} -> ${r.to.entity}`, r.span);
+  need(`auth.${config.auth.mode}`, 'config auth.mode');
+  need(`tenancy.${config.tenancy.mode}`, 'config tenancy.mode');
+  if (config.tenancy.federation) need('tenancy.federation', 'config tenancy.federation');
+  if (config.persistence.document) need('persistence.mongodb', 'config persistence.document');
+  for (const [k, v] of Object.entries(config.integrations)) if (v) need(`integration.${k}.${v}`, `config integrations.${k}`);
+  if (config.api.graphql) need('api.graphql', 'config api.graphql');
+  if (config.api.grpc) need('api.grpc', 'config api.grpc');
+  if (config.deployment.docker) need('deployment.docker', 'config deployment.docker');
+  if (config.deployment.kubernetes) need('deployment.kubernetes', 'config deployment.kubernetes');
+  if (config.mode === 'fullstack') need('mode.fullstack', 'config mode');
+  // Security baseline and disaster recovery apply to every generated application (ADR 0013).
+  need(`security.level.${config.security.level}`, 'config security.level');
+  if (config.security.encryptionAtRest) need('security.encryptionAtRest', 'config security.encryptionAtRest');
+  if (config.security.auditLog) need('security.auditLog', 'config security.auditLog');
+  if (config.security.rateLimiting) need('security.rateLimiting', 'config security.rateLimiting');
+  need(`security.secrets.${config.security.secrets.provider}`, 'config security.secrets.provider');
+  const dr = config.disasterRecovery;
+  need(`dr.backup.${config.persistence.relational}`, 'disaster recovery (relational store)');
+  if (config.persistence.document) need(`dr.backup.${config.persistence.document}`, 'disaster recovery (document store)');
+  if (dr.backups.pointInTimeRecovery) need('dr.pointInTimeRecovery', 'config disasterRecovery.backups.pointInTimeRecovery');
+  if (dr.backups.offsite) need('dr.offsite', 'config disasterRecovery.backups.offsite');
+  if (dr.backups.immutable) need('dr.immutable', 'config disasterRecovery.backups.immutable');
+  need('dr.restore', 'disaster recovery (restore tooling)');
+  need('dr.restoreDrill', 'config disasterRecovery.restoreDrill');
+  need('dr.runbooks', 'disaster recovery (runbooks)');
+  if (dr.standby !== 'none') need(`dr.standby.${dr.standby}`, 'config disasterRecovery.standby');
+  if (ir.entities.some(e => e.tenancy === 'tenant') || config.tenancy.mode !== 'single') need('dr.tenantRestore', 'multi-tenancy (per-tenant restore)');
+  return [...out.values()].sort((a, b) => (a.capability < b.capability ? -1 : a.capability > b.capability ? 1 : 0));
+}
+
+function findProvider(kind: 'backend' | 'frontend', selection: Readonly<Record<string, unknown>>): ProviderEntry | undefined {
+  return PROVIDERS.find(p => p.kind === kind && Object.entries(p.match).every(([k, v]) => selection[k] === v));
+}
+
+/** Check a compiled schema against the providers selected in the config. */
+export function checkCapabilities(ir: SchemaIR, config: ProjectConfig): CapabilityReport {
+  const diagnostics: Diagnostic[] = [];
+  const findings: CapabilityFinding[] = [];
+  const providers: { id: string; kind: string; version: string; verified: boolean }[] = [];
+
+  // Schema/config consistency: the schema may not use what the project has not enabled.
+  const anySpan = (pred: (e: SchemaIR['entities'][number]) => boolean) => ir.entities.find(pred);
+  const consistency: [boolean, string, SchemaIR['entities'][number] | undefined][] = [
+    [!config.persistence.document, 'Document entities need `persistence.document: mongodb` in the config.', anySpan(e => e.storage === 'document')],
+    [!config.integrations.search, '@Searchable entities need `integrations.search: elasticsearch` in the config.', anySpan(e => e.features.searchable === true)],
+    [!config.tenancy.federation, '@Federated entities need `tenancy.federation: true` in the config.', anySpan(e => e.features.federated === true)],
+    [config.tenancy.mode === 'single', 'Entities with @tenancy need a multi-tenant `tenancy.mode` in the config.', anySpan(e => e.tenancy !== 'inherit')],
+  ];
+  for (const [condition, message, entity] of consistency) {
+    if (condition && entity) diagnostics.push({ code: 'NK5103', severity: 'error', message: `${message} ('${entity.name}')`, ...(entity.span ? { span: entity.span } : {}) });
+  }
+
+  const requirements = requiredCapabilities(ir, config);
+  const selections: ['backend' | 'frontend', Readonly<Record<string, unknown>>][] = [['backend', config.backend]];
+  if (config.frontend) selections.push(['frontend', config.frontend]);
+  for (const [kind, selection] of selections) {
+    const provider = findProvider(kind, selection);
+    if (!provider) {
+      diagnostics.push({ code: 'NK5101', severity: 'error', message: `No ${kind} provider is registered for ${Object.values(selection).join('/')}.` });
+      continue;
+    }
+    const wanted = typeof selection.version === 'string' ? selection.version : undefined;
+    const version = wanted === undefined ? provider.versions[provider.versions.length - 1]! : provider.versions.find(v => versionMatches(v.version, wanted));
+    if (!version) {
+      diagnostics.push({ code: 'NK5102', severity: 'error', message: `${provider.title} version ${wanted} is not in the capability registry; known: ${provider.versions.map(v => v.version).join(', ')}.` });
+      continue;
+    }
+    providers.push({ id: provider.id, kind, version: version.version, verified: version.verified });
+    const relevant = kind === 'frontend' ? requirements.filter(r => FRONTEND_PREFIXES.some(p => r.capability.startsWith(p))) : requirements;
+    const grouped = new Map<string, Requirement[]>();
+    for (const r of relevant) grouped.set(r.capability, [...(grouped.get(r.capability) ?? []), r]);
+    for (const [capability, reqs] of grouped) {
+      const rule = ruleFor(version, capability);
+      findings.push({
+        provider: provider.id, version: version.version, verified: version.verified, capability, status: rule.status,
+        ...(rule.phase ? { phase: rule.phase } : {}), ...(rule.note ? { note: rule.note } : {}), reasons: reqs.map(r => r.reason),
+      });
+      const first = reqs[0]!;
+      if (rule.status === 'unsupported') {
+        diagnostics.push({ code: 'NK5101', severity: 'error', message: `${provider.title} cannot provide '${capability}' (needed by ${first.reason})${rule.note ? `: ${rule.note}` : ''}.`, ...(first.span ? { span: first.span } : {}) });
+      } else if (rule.status === 'not-applicable') {
+        diagnostics.push({ code: 'NK5104', severity: 'warning', message: `'${capability}' has no effect with ${provider.title}${rule.note ? ` (${rule.note})` : ''}.`, ...(first.span ? { span: first.span } : {}) });
+      }
+    }
+  }
+  return {
+    providers,
+    findings,
+    diagnostics,
+    generationReady: diagnostics.every(d => d.severity !== 'error') && findings.every(f => f.status === 'supported' || f.status === 'not-applicable') && providers.every(p => p.verified),
+  };
+}
+
+/** Frontend providers only care about the UI-facing part of the schema. */
+const FRONTEND_PREFIXES = ['type.', 'entity.crud', 'relationship.', 'auth.', 'mode.', 'feature.pagination', 'feature.skipClient'];
+
+function versionMatches(pattern: string, wanted: string): boolean {
+  const p = pattern.split('.');
+  const w = wanted.split('.');
+  for (let i = 0; i < Math.min(p.length, w.length); i++) {
+    if (p[i] === 'x' || w[i] === 'x') return true;
+    if (p[i] !== w[i]) return false;
+  }
+  return true;
+}

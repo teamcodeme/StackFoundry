@@ -130,9 +130,9 @@ git clone --branch development https://github.com/teamcodeme/StackFoundry.git St
 cd StackFoundry
 npm ci --ignore-scripts
 npm run check
-node packages/cli/bin/stackfoundry.mjs --help
-node packages/cli/bin/stackfoundry.mjs validate fixtures/dialects/jdl/store.jdl
-node packages/cli/bin/stackfoundry.mjs convert fixtures/dialects/equivalent/blog.jdl --to gdl
+node packages/core/cli/bin/stackfoundry.mjs --help
+node packages/core/cli/bin/stackfoundry.mjs validate tests/fixtures/dialects/jdl/store.jdl
+node packages/core/cli/bin/stackfoundry.mjs convert tests/fixtures/dialects/equivalent/blog.jdl --to gdl
 ```
 
 No database, Docker or Kubernetes installation is required for the checks. Run the checks inside a Git checkout so legacy integrity can be verified.
@@ -143,7 +143,7 @@ No database, Docker or Kubernetes installation is required for the checks. Run t
 - JDL and GDL compiler: Chevrotain grammars, canonical IR v1 validated with Zod, source-located diagnostics, multi-file schemas. See [schema languages](docs/language/README.md) and the [compatibility matrix](docs/language/compatibility-matrix.md).
 - Versioned project config (`stackfoundry.config.yaml`) with strict keys, and a capability registry that checks a schema against the selected providers and versions.
 - Validated backend/frontend/provider/authentication selection.
-- Pure, CRUDForge-inspired entity layout planning.
+- Pure, CRUDForge-style layout planning for generated projects (project skeleton with security and DR artifacts) and entities. See [generated application layout](docs/architecture/generated-source-layout.md).
 - Strict TypeScript build, regression tests, workspace privacy and legacy tree guards, dependency audit in CI and offline CLI package smoke test.
 
 ## CLI
@@ -176,31 +176,35 @@ The proposed package is `@teamcodeme/stackfoundry`. Scope ownership, package ava
 
 ## Repository structure
 
+Organised like [CRUDForge CLI](https://github.com/teamcodeme/crudforge-cli): packages grouped by role, source grouped
+by responsibility ([repository layout](docs/architecture/repository-layout.md), ADR 0014).
+
 ```text
 StackFoundry/
-├── apps/                     # Reserved Studio and documentation apps
+├── apps/                         # Reserved Studio and documentation apps
 ├── packages/
-│   ├── cli/                  # CLI: validate, inspect, convert (bundled)
-│   ├── compiler/             # JDL/GDL parsers, IR v1, config, capabilities, converter
-│   ├── generator-core/       # Selection and layout planning
-│   ├── parser-jdl/           # Reserved (parsers live in compiler, ADR 0011)
-│   ├── parser-gdl/           # Reserved (parsers live in compiler, ADR 0011)
-│   ├── generator-*/          # Reserved language/UI/infra renderers
-│   ├── integration-*/        # Reserved external adapters
-│   ├── runtime*/             # Reserved enterprise runtime modules
-│   ├── adapter-typeorm/      # Reserved persistence adapter
-│   ├── plugin-sdk/           # Reserved extension interface
-│   └── templates/            # Reserved templates
-├── docs/                     # Architecture, ADRs and licensing
-├── examples/                 # Illustrative examples
-├── fixtures/                 # Dialect fixtures and golden IR
-├── tests/                    # Foundation and regression tests
-├── scripts/                  # Build and integrity checks
-├── legacy/nhipster/          # Exact original application tree
-└── .github/workflows/         # CI
+│   ├── core/
+│   │   ├── cli/                  # CLI: src/commands/{validate,inspect,convert}.ts (bundled)
+│   │   ├── compiler/             # src/{parser,ir,validator,config,converter}/
+│   │   ├── generator-core/       # src/{selection,layout}/: selection contracts, project + entity layout planners
+│   │   ├── plugin-sdk/           # Reserved extension interface
+│   │   └── templates/            # Reserved template packs: <stack>/<unit>/
+│   ├── generators/               # Reserved native renderers: nest, go, java, python, laravel, angular, react, next, contracts, gateway, infra, workflow
+│   ├── integrations/             # Reserved external providers: crudforge, go-duck, jhipster
+│   ├── runtime/                  # Reserved runtime modules: core, audit, events, security, tenancy
+│   └── adapters/                 # Reserved persistence adapters: typeorm
+├── tests/                        # compiler/, cli/, core/, foundation/, helpers/, fixtures/{dialects,golden}/
+├── docs/                         # Architecture, ADRs, language specs, roadmap
+├── examples/                     # Illustrative examples
+├── scripts/                      # Build, integrity and smoke checks
+├── legacy/nhipster/              # Exact original application tree
+└── .github/                      # CI, issue and PR templates
 ```
 
-Generated projects will use a separate, consistent root containing `apps/api`, optional `apps/web`, `packages/contracts`, `config`, domain files, infrastructure and a generation manifest. External providers retain their native structures. See [generated source layout](docs/architecture/generated-source-layout.md).
+Every generated application follows one layout too: `config/`, `jdl/`/`gdl/`, `apps/api`, `apps/web`,
+`packages/contracts`, `infrastructure/`, **`security/`**, **`disaster-recovery/`**, `tests/{generated,custom}/` and
+`.stackfoundry/`, with generated, custom and shared files kept apart. See
+[generated application layout](docs/architecture/generated-source-layout.md).
 
 ## Roadmap
 

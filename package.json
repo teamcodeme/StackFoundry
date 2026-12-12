@@ -5,15 +5,15 @@
   "license": "UNLICENSED",
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*/*"
   ],
   "engines": {
     "node": "^22.14.0 || ^24.0.0"
   },
   "scripts": {
-    "build": "node scripts/clean-dist.mjs && npm run build -w packages/generator-core && npm run build -w packages/compiler && npm run build -w packages/cli",
-    "typecheck": "npm run build -w packages/generator-core && npm run build -w packages/compiler && npm run typecheck --workspaces --if-present",
-    "test": "npm run build && node --test tests/*.test.mjs",
+    "build": "node scripts/clean-dist.mjs && npm run build -w packages/core/generator-core && npm run build -w packages/core/compiler && npm run build -w packages/core/cli",
+    "typecheck": "npm run build -w packages/core/generator-core && npm run build -w packages/core/compiler && npm run typecheck --workspaces --if-present",
+    "test": "npm run build && node --test \"tests/**/*.test.mjs\"",
     "test:pack": "node scripts/pack-smoke.mjs",
     "check": "npm run check:foundation && npm run typecheck && npm test && npm run test:pack",
     "check:foundation": "node scripts/foundation-guard.mjs"
