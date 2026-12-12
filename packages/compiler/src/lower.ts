@@ -120,7 +120,8 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
         const value = v.value === undefined ? undefined : v.value.kind === 'boolean' ? String(v.value.value) : v.value.value;
         values.push({ name: v.name.text, ...(value !== undefined ? { value } : {}), ...(v.doc ? { doc: v.doc } : {}) });
       }
-      if (values.length === 0) { report('NK3013', `Enum '${en.name.text}' has no values.`, en.name.span); continue; }
+      if (values.length === 0 && en.values.length === 0) { report('NK3013', `Enum '${en.name.text}' has no values.`, en.name.span); continue; }
+      if (values.length === 0) continue;
       enumKeys.set(key, en.name.text);
       enums.set(en.name.text, { name: en.name.text, values, ...(en.doc ? { doc: en.doc } : {}), span: en.span });
     }
@@ -530,7 +531,7 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
       embedded: e.embedded,
       tenancy: e.tenancy,
       publicActions: CRUD.filter(a => e.publicActions.has(a)),
-      features: sortKeys(e.features),
+      features: e.features,
       fields: e.fields,
       ...(e.node.doc ? { doc: e.node.doc } : {}),
       span: e.node.span,
@@ -542,8 +543,4 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
     }),
   };
   return { ir, diagnostics };
-}
-
-function sortKeys<T extends object>(o: T): T {
-  return Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1))) as T;
 }

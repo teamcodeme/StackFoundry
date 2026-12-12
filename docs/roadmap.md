@@ -1,0 +1,142 @@
+# Stackestra roadmap (P0–P6)
+
+Status: accepted planning baseline, 2026-12-12. This is the single phase numbering for Stackestra. It folds the
+earlier nine-stage dependency order (0–8, still used in the [GO-DUCK parity backlog](architecture/go-duck-parity-roadmap.md))
+into seven phases; the mapping is in the last section. Phases describe the order of work, not dates. Nothing here
+authorises a merge to `main`, a release or an npm publication: those always need the owner's approval
+([ADR 0002](adr/0002-release-governance.md)).
+
+All baseline phases target the **v1.0** release family (branches `v1.0/<kind>/<topic>`, PRs into `development`).
+1.0 means "the supported profiles are tested end to end", not "every backlog item is done".
+
+## Summary
+
+| Phase | Theme | Main outcome | Status |
+|---|---|---|---|
+| P0 | Foundation | Private monorepo, CLI shell, selection contracts, CI, legacy preserved | Done (merged to `development`; release PR to `main` awaiting owner review) |
+| P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | In progress |
+| P2 | NestJS backend | Secure reference backend generated from the IR | Planned |
+| P3 | Smart regeneration | Plan/apply, generated vs custom ownership, 3-way merge, reviewed migrations | Planned |
+| P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | Planned |
+| P5 | Microservices and infrastructure | Polyglot backends via adapters, distributed features, gateway, K8s/Helm | Planned |
+| P6 | Studio and plugins (1.0) | Studio, plugin SDK and hub, conversion tooling; 1.0 release gates | Planned |
+
+## P0 — Foundation
+
+**Scope.** npm workspaces with strict ESM TypeScript; every package private and `UNLICENSED` until the licence audit
+clears; CLI help/version; dialect detection; validated backend/frontend/provider/auth selection contracts; generated
+source layout planner; CI on Node 22 and 24 with dependency audit and package smoke test; the original NHipster tree
+preserved byte-for-byte under `legacy/nhipster`; ADRs 0001–0009.
+
+**Exit criteria.**
+- `npm run check` green in CI on Node 22 and 24. ✔
+- Foundation guard: all manifests private/unlicensed, legacy tree hash unchanged. ✔
+- Phase 0 audit findings dispositioned ([phase-0-audit.md](architecture/phase-0-audit.md)). ✔
+- Owner approval of the `development` → `main` release PR. *Pending (owner).*
+- Branch protection on `main` and `development`. *Pending (owner action, finding A07).*
+
+## P1 — Compiler
+
+**Scope.**
+- Written specifications of the supported JDL and GDL subsets, a canonical IR v1 reference, a diagnostic catalogue and
+  a JDL/GDL/go-duck compatibility matrix ([docs/language](language/README.md)).
+- Chevrotain lexer and grammars for both dialects (no regex translation), one dialect-neutral syntax tree, lowering
+  to an IR defined in Zod (types inferred from the schema, JSON Schema exported).
+- Semantic validation: names, duplicates, types, constraints, defaults, relationships, annotations, options,
+  directives, tenancy classification, limits. Anything not modelled is an error or an explicit warning, never dropped.
+- Multi-file schemas (mixing dialects), deterministic order, source spans on every node.
+- Then: versioned project config schema (strict unknown keys) feeding the existing selection contracts; capability
+  registry per provider/version; `stackestra validate` and `stackestra inspect` with human and JSON output and exit
+  codes; loss-aware `convert` between dialects for the equivalent subset.
+
+**Exit criteria.**
+- Supported subsets documented; every row of the compatibility matrix backed by at least one test.
+- Equivalent JDL and GDL fixtures compile to byte-identical canonical IR, checked against a golden file.
+- Invalid input yields stable `NK` codes with file/line/column and a non-zero CLI exit; the compiler never throws on
+  user input (seeded fuzz tests).
+- Every unsupported construct (e.g. JDL `application {}`) is reported, none silently ignored.
+- `validate`/`inspect` shipped in the CLI with the package smoke test still passing offline.
+- Phase 0 checks still green.
+
+## P2 — NestJS reference backend
+
+**Scope.** First real generator, consuming only the IR: NestJS (Fastify) + TypeORM + PostgreSQL; REST CRUD with
+pagination, sorting and go-duck/JHipster-style filters; validation from IR constraints; OpenAPI; migrations;
+Docker Compose; native JWT and Keycloak/OIDC authentication (ADR 0008); single-tenant and shared-database/RLS tenancy
+with fail-closed tenant context; generated `apps/api` layout (ADR 0003). API-only mode.
+
+**Exit criteria.**
+- Generated project for the fixture schemas builds, lints and passes generated unit, API contract and database tests
+  against real PostgreSQL in CI.
+- Adversarial tenant-isolation tests pass (no cross-tenant read/write via REST, filters or relations); no
+  tenant-enabled preview ships before this gate.
+- Golden-file tests for generated output; deterministic regeneration of an unchanged schema is a no-op.
+- Generated dependency manifests derived from what templates import (no hard-coded duplicates).
+
+## P3 — Smart regeneration
+
+**Scope.** `.stackestra/` snapshots of IR and file hashes; plan/apply with dry run; `generated/` vs `custom/` ownership
+split; 3-way merge for shared files instead of go-duck's whole-file skip; rename identity so renames are not
+drop+add; migration planning from IR diffs, with destructive changes (drop column/table, type narrowing,
+`@Delete`) requiring explicit approval; contract compatibility checks between versions.
+
+**Exit criteria.**
+- Property tests: regenerate(old → new) preserves every custom edit outside generated regions, or reports a conflict.
+- Every destructive migration is listed in the plan and blocked until approved; data-preservation tests on PostgreSQL.
+- One shared create/update pipeline (no copy-pasted code paths).
+- Beta label allowed only after these gates.
+
+## P4 — Full stack, security and tenancy
+
+**Scope.**
+- Frontends: Angular (native or the pinned, verified CRUDForge provider, ADR 0005), React + Vite, Next.js; typed API
+  SDK from shared contracts; full-stack mode.
+- Security: endpoint/row/field policies, deny by default, RBAC/ABAC, policy simulation (go-duck DuckGuard parity),
+  audit history, admin boundary, `open` public actions from the IR.
+- Tenancy: schema-per-tenant and database-per-tenant placement, tenant registry with opaque IDs, provisioning,
+  quotas, restore; Redis/Valkey caching with tenant namespaces.
+- go-duck entity features: soft delete, drafts, archive/active status, read receipts, optimistic locking.
+
+**Exit criteria.**
+- Each frontend target builds and passes E2E tests against the generated backend; one frontend per project.
+- Policy and tenant-escape adversarial suites pass for every placement mode; secrets never in config maps or logs.
+- Every go-duck entity annotation in the compatibility matrix has a generated, tested behaviour on the NestJS target.
+
+## P5 — Microservices and infrastructure
+
+**Scope.** Backend adapters: go-duck (Go) and JHipster (Java) through version-pinned external providers, native Go,
+Python/FastAPI and PHP/Laravel (ADR 0007); MongoDB and hybrid stores, nested documents; Elasticsearch search;
+GraphQL and gRPC/Protobuf; NATS/MQTT, outbox/saga, SSE/WebSockets, AsyncAPI; explicit federation; service
+assignment (JDL `microservice`, `application` and `deployment` blocks); gateway with discovery, WSO2; Docker,
+Kubernetes/Helm, storage adapters, observability, serverless.
+
+**Exit criteria.**
+- Each backend profile passes the same API contract test suite generated from the IR.
+- External providers run pinned versions with recorded provenance; their output is verified, not trusted.
+- Microservice sample (gateway + 2 services) deploys to a kind/K8s cluster in CI with smoke tests and NetworkPolicies.
+- Federation and cross-store features have explicit consistency and partial-failure tests.
+
+## P6 — Studio, plugins and 1.0
+
+**Scope.** Studio (schema/ER editor over the same compiler, config builder, plan and migration preview); plugin SDK
+with versioned capabilities, signed template packs and a Hub; JDL ↔ GDL conversion and reverse engineering;
+workflow, entitlement and reporting packs; offline clients; benchmarks. Then the 1.0 release.
+
+**Exit criteria (1.0 release gates).**
+- Supported profiles listed and each covered by CI end to end.
+- Licence and provenance audit complete; packages switched from `UNLICENSED` to the approved licence (Apache-2.0 proposed).
+- npm scope ownership confirmed, trusted publishing configured, SBOM and provenance attached.
+- Security review of generated code and of the generator; docs site published.
+- Owner approval of the release PR to `main` and of the publication.
+
+## Mapping from the earlier 0–8 stages
+
+| Earlier stage | Now |
+|---|---|
+| 0 Foundation | P0 |
+| 1 Compiler | P1 |
+| 2 Secure backend | P2 |
+| 3 Evolution | P3 |
+| 4 Enterprise tenancy/security, 5 Frontends and business packs | P4 (business packs move to P6) |
+| 6 Distributed capabilities, 7 Gateway and operations | P5 |
+| 8 Ecosystem | P6 |
