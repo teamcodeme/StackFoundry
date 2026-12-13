@@ -150,18 +150,84 @@ const NEST_API: readonly LayoutEntry[] = [
   g('tests/generated/support/'),
 ];
 
+/** Full-stack mode adds the account endpoint and contracts to the NestJS API (P4). */
+const NEST_FULLSTACK: readonly LayoutEntry[] = [
+  g('apps/api/src/account/account.controller.generated.ts'),
+  g('apps/api/src/account/account.module.generated.ts'),
+  g('packages/contracts/src/platform/account.contract.generated.ts'),
+];
+
+/** Built-in identity (auth jwt in full-stack mode): users, sessions, login/refresh/logout and the user CLI. */
+const NEST_IDENTITY: readonly LayoutEntry[] = [
+  g('apps/api/src/identity/password.generated.ts'),
+  g('apps/api/src/identity/dto/login.dto.generated.ts'),
+  g('apps/api/src/identity/identity.service.generated.ts'),
+  g('apps/api/src/identity/identity.controller.generated.ts'),
+  g('apps/api/src/identity/identity.module.generated.ts'),
+  g('apps/api/src/identity/manage-users.generated.ts'),
+];
+
+/** Every frontend: the app manifest, container image, browser E2E tests against the generated API. */
 const WEB_COMMON: readonly LayoutEntry[] = [
   s('apps/web/package.json'),
   g('apps/web/Dockerfile.generated'),
+  g('apps/web/Dockerfile.generated.dockerignore'),
+  g('apps/web/nginx/default.generated.conf.template'),
+  g('apps/web/nginx/security-headers.generated.conf'),
+  g('apps/web/nginx/runtime-config.generated.sh'),
+  c('apps/web/public/runtime-config.json'),
+  g('tests/generated/e2e/'),
 ];
 
-const WEB: Readonly<Record<'angular' | 'react' | 'nextjs', readonly LayoutEntry[]>> = {
-  angular: [
-    s('apps/web/src/app/app.routes.ts'),
-    g('apps/web/src/app/core/auth/auth.interceptor.generated.ts'),
-    g('apps/web/src/app/core/security/csp.generated.ts'),
-    c('apps/web/src/app/shared/.gitkeep'),
-  ],
+/**
+ * Native Angular (CRUDForge-style): core/ (config, auth, account, http, tenancy), layout/ (shell, navigation),
+ * pages/, shared/ (base + ui generated, the rest yours) and features/<domain>/entities/<entity>/ from planEntityLayout.
+ */
+const ANGULAR: readonly LayoutEntry[] = [
+  s('apps/web/angular.json'),
+  g('apps/web/tsconfig.generated.json'),
+  c('apps/web/tsconfig.json'),
+  g('apps/web/tsconfig.app.generated.json'),
+  g('apps/web/tsconfig.spec.generated.json'),
+  g('apps/web/proxy.conf.generated.json'),
+  s('apps/web/src/index.html'),
+  c('apps/web/src/main.ts'),
+  c('apps/web/src/styles.scss'),
+  g('apps/web/src/styles/theme.generated.scss'),
+  c('apps/web/src/app/app.ts'),
+  g('apps/web/src/app/app.config.generated.ts'),
+  c('apps/web/src/app/app.config.ts'),
+  g('apps/web/src/app/app.routes.generated.ts'),
+  s('apps/web/src/app/app.routes.ts'),
+  g('apps/web/src/app/core/config/runtime-config.generated.ts'),
+  g('apps/web/src/app/core/http/problem.generated.ts'),
+  g('apps/web/src/app/core/auth/auth.service.generated.ts'),
+  g('apps/web/src/app/core/auth/auth.interceptor.generated.ts'),
+  g('apps/web/src/app/core/auth/auth.interceptor.generated.spec.ts'),
+  g('apps/web/src/app/core/auth/auth.guard.generated.ts'),
+  g('apps/web/src/app/core/auth/has-permission.directive.generated.ts'),
+  g('apps/web/src/app/core/auth/login.component.generated.ts'),
+  g('apps/web/src/app/core/auth/login.component.generated.html'),
+  g('apps/web/src/app/core/account/account.service.generated.ts'),
+  g('apps/web/src/app/layout/shell.component.generated.ts'),
+  g('apps/web/src/app/layout/shell.component.generated.html'),
+  g('apps/web/src/app/layout/shell.component.generated.scss'),
+  g('apps/web/src/app/layout/navigation.generated.ts'),
+  g('apps/web/src/app/pages/home.component.generated.ts'),
+  g('apps/web/src/app/pages/not-found.component.generated.ts'),
+  g('apps/web/src/app/shared/base/list-query.generated.ts'),
+  g('apps/web/src/app/shared/base/list-query.generated.spec.ts'),
+  g('apps/web/src/app/shared/ui/confirm-dialog.component.generated.ts'),
+  c('apps/web/src/app/shared/.gitkeep'),
+];
+
+const ANGULAR_SHARED_TENANCY: readonly LayoutEntry[] = [
+  g('apps/web/src/app/core/tenancy/tenant.service.generated.ts'),
+  g('apps/web/src/app/core/tenancy/tenant-switcher.component.generated.ts'),
+];
+
+/** React and Next.js keep their Phase 0 shells until their renderers land (P4 follow-up PRs). */
+const WEB: Readonly<Record<'react' | 'nextjs', readonly LayoutEntry[]>> = {
   react: [
     s('apps/web/src/app/routes.tsx'),
     g('apps/web/src/core/auth/auth-client.generated.ts'),
@@ -176,6 +242,11 @@ const WEB: Readonly<Record<'angular' | 'react' | 'nextjs', readonly LayoutEntry[
   ],
 };
 
+/** Paths a frontend renderer writes (the rest of a full-stack project comes from the backend renderer). */
+export function isFrontendPath(path: string): boolean {
+  return path.startsWith('apps/web/') || path.startsWith('tests/generated/e2e/');
+}
+
 export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   const selection = validateSelection(value);
   const backend = planBackend(selection.backend);
@@ -183,10 +254,14 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   const paths: LayoutEntry[] = [...ROOT];
   // Native NestJS is the only backend with a designed renderer layout. External providers own apps/api; other
   // native targets keep their documented framework idioms and get paths once their renderer is designed.
-  if (backend.ownership === 'native-layout') paths.push(...NEST_API, ...(selection.tenancy === 'shared' ? NEST_SHARED_TENANCY : []));
+  if (backend.ownership === 'native-layout') {
+    paths.push(...NEST_API, ...(selection.tenancy === 'shared' ? NEST_SHARED_TENANCY : []));
+    if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));
+  }
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));
   if (selection.mode === 'fullstack') {
     if (delegation !== null) paths.push(s(delegation.configPath), ext(delegation.outputRoot + '/'));
+    else if (selection.frontend === 'angular') paths.push(...WEB_COMMON, ...ANGULAR, ...(selection.tenancy === 'shared' ? ANGULAR_SHARED_TENANCY : []));
     else paths.push(...WEB_COMMON, ...WEB[selection.frontend]);
   }
   // StackFoundry's own hardening and DR layer applies to every stack, including external providers.

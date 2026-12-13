@@ -45,6 +45,55 @@ const keycloak = `      - name: Keycloak integration (real server)
           for i in $(seq 1 60); do curl -sf "$KEYCLOAK_TEST_URL/realms/master" >/dev/null && break; sleep 3; done
           npm run test:keycloak`;
 
+/**
+ * Full-stack projects: web unit tests, then the real serving path in the browser: the web container (nginx, CSP)
+ * in front of the built API, which connects as a role without BYPASSRLS. Built-in identity creates its users here;
+ * with an external IdP the browser tests need E2E_* secrets for a test user and run only when they are set.
+ */
+function webSteps(m: ProjectModel, db: string): string {
+  const shared = m.tenancy.mode === 'shared';
+  const users = m.identity ? `
+          export STACKFOUNDRY_USER_PASSWORD="$E2E_PASSWORD"
+          npm run user:create -w apps/api -- "$E2E_USERNAME" ${shared ? 'ROLE_USER' : 'ROLE_ADMIN'}${shared ? `
+          STACKFOUNDRY_USER_PASSWORD="$E2E_ADMIN_PASSWORD" npm run user:create -w apps/api -- "$E2E_ADMIN_USERNAME" ${m.tenancy.platformRole}` : ''}` : '';
+  return `      - name: Web unit tests
+        run: npm run test:web
+      - name: Browser end-to-end tests (nginx + API + PostgreSQL)
+${m.identity ? '' : "        if: ${{ env.E2E_USERNAME != '' }}\n"}        env:
+          NODE_ENV: test
+          JWT_SECRET: ${m.auth.mode === 'jwt' ? 'ci-only-secret-0123456789abcdef0123456789abcdef' : "''"}
+          E2E_BASE_URL: http://localhost:8080
+          E2E_USERNAME: ${m.identity ? 'e2e-user' : '${{ secrets.E2E_USERNAME }}'}
+          E2E_PASSWORD: ${m.identity ? 'Browser-Test-Pass-0123456789' : '${{ secrets.E2E_PASSWORD }}'}${m.identity && shared ? `
+          E2E_ADMIN_USERNAME: e2e-platform
+          E2E_ADMIN_PASSWORD: Platform-Admin-Pass-0123456789` : ''}
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN CREATE ROLE e2e_app LOGIN PASSWORD 'e2e_app' NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+          GRANT USAGE ON SCHEMA public TO e2e_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO e2e_app;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO e2e_app;
+          SQL${users}
+          DATABASE_URL=postgres://e2e_app:e2e_app@localhost:5432/${db} DATABASE_MIGRATIONS_RUN=false TRUST_PROXY=true${m.identity ? ' RATE_LIMIT_LOGIN_PER_MINUTE=1000' : ''} \\
+            nohup node apps/api/dist/main.js > api-e2e.log 2>&1 &
+          docker build -f apps/web/Dockerfile.generated -t web-e2e .
+          docker run -d --name web-e2e --network host --read-only --tmpfs /tmp -e API_UPSTREAM=http://127.0.0.1:3000 web-e2e
+          for i in $(seq 1 60); do curl -sf http://localhost:8080/api/health/ready >/dev/null && break; sleep 2; done
+          npm exec -w apps/web -- playwright install --with-deps chromium
+          npm run test:e2e
+      - name: E2E logs
+        if: failure()
+        run: |
+          cat api-e2e.log || true
+          docker logs web-e2e || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: e2e-results
+          path: tests/generated/e2e/results
+          retention-days: 7`;
+}
+
 /** .github/workflows/ci.generated.yml — lint, build and every generated test against real PostgreSQL. */
 export function ciWorkflow(m: ProjectModel): string {
   const db = `${m.name.replace(/-/g, '_')}_test`;
@@ -80,7 +129,7 @@ ${install}
       - run: npm run build
       - name: Unit, API contract${m.tenancy.mode === 'shared' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
         run: npm test
-${m.auth.mode === 'keycloak' ? keycloak + '\n' : ''}${pgTools}
+${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' ? keycloak + '\n' : ''}${pgTools}
       - name: Disaster recovery (encrypted backup, restore${m.dr.pointInTimeRecovery ? ', point-in-time recovery' : ''}${m.tenancy.mode === 'shared' ? ', tenant restore' : ''}, RPO/RTO)
         run: npm run test:dr
 `);

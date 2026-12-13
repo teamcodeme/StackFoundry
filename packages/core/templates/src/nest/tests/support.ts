@@ -65,7 +65,7 @@ export async function startTestApp(env: Record<string, string> = {}): Promise<Te
   process.env['NODE_ENV'] = 'test';
   process.env['DATABASE_SSL'] ??= 'false';
   process.env['DATABASE_MIGRATIONS_RUN'] = 'true';
-  process.env['RATE_LIMIT_PER_MINUTE'] ??= '100000';
+  process.env['RATE_LIMIT_PER_MINUTE'] ??= '100000';${m.identity ? "\n  process.env['RATE_LIMIT_LOGIN_PER_MINUTE'] ??= '10000';" : ''}
   process.env['API_DOCS_ENABLED'] = 'false';
   Object.assign(process.env, env);
 ${mode === 'jwt' ? `  const secret = randomBytes(48).toString('base64');

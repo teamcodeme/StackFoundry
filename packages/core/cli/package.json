@@ -11,7 +11,7 @@
     "build": "tsc -p tsconfig.json && node build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
-  "description": "StackFoundry CLI: validate, inspect and convert JDL/GDL schemas, and generate NestJS backends",
+  "description": "StackFoundry CLI: validate, inspect and convert JDL/GDL schemas, and generate NestJS backends with optional Angular frontends",
   "bin": {
     "stackfoundry": "./bin/stackfoundry.mjs"
   },
@@ -27,6 +27,7 @@
   },
   "devDependencies": {
     "@teamcodeme/stackfoundry-compiler": "0.0.0",
+    "@teamcodeme/stackfoundry-generator-angular": "0.0.0",
     "@teamcodeme/stackfoundry-generator-core": "0.0.0",
     "@teamcodeme/stackfoundry-generator-nest": "0.0.0",
     "@teamcodeme/stackfoundry-templates": "0.0.0",

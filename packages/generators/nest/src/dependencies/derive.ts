@@ -28,7 +28,8 @@ export function importsOf(content: string): string[] {
 
 /** Runtime code is everything compiled into apps/api/dist: src/ without specs. Tests, specs and tooling are dev-only. */
 const isRuntime = (path: string) => path.startsWith('apps/api/src/') && !path.endsWith('.spec.ts');
-const isApiTooling = (path: string) => path.startsWith('apps/api/') || path.startsWith('tests/');
+// Browser E2E tests (tests/generated/e2e) belong to the web app's toolchain, not the API's.
+const isApiTooling = (path: string) => path.startsWith('apps/api/') || (path.startsWith('tests/') && !path.startsWith('tests/generated/e2e/'));
 
 export interface Dependencies {
   readonly dependencies: Readonly<Record<string, string>>;

@@ -42,6 +42,14 @@ function schemas(m: ProjectModel): Record<string, unknown> {
     if (e.actions.includes('update')) out[`Update${e.name}`] = write(false);
     out[`${e.name}Page`] = { type: 'object', required: ['items', 'page', 'size', 'total'], properties: { items: { type: 'array', items: { $ref: `#/components/schemas/${e.name}` } }, page: { type: 'integer' }, size: { type: 'integer' }, total: { type: 'integer' } } };
   }
+  if (m.frontend) {
+    out['Account'] = { type: 'object', required: ['subject', 'username', 'roles', 'permissions', ...(m.tenancy.mode === 'shared' ? ['tenantId'] : [])], properties: { subject: { type: 'string' }, username: { type: 'string', nullable: true }, roles: { type: 'array', items: { type: 'string' } }, ...(m.tenancy.mode === 'shared' ? { tenantId: { type: 'string', format: 'uuid', nullable: true } } : {}), permissions: { type: 'array', items: { type: 'string' } } } };
+    if (m.tenancy.mode === 'shared') out['TenantMembership'] = { type: 'object', required: ['id', 'slug', 'name', 'roles'], properties: { id: { type: 'string', format: 'uuid' }, slug: { type: 'string' }, name: { type: 'string' }, roles: { type: 'array', items: { type: 'string' } } } };
+  }
+  if (m.identity) {
+    out['LoginRequest'] = { type: 'object', additionalProperties: false, required: ['username', 'password'], properties: { username: { type: 'string', minLength: 1, maxLength: 64 }, password: { type: 'string', minLength: 1, maxLength: 256, format: 'password' } } };
+    out['TokenResponse'] = { type: 'object', required: ['accessToken', 'tokenType', 'expiresIn'], properties: { accessToken: { type: 'string' }, tokenType: { type: 'string', enum: ['Bearer'] }, expiresIn: { type: 'integer' } } };
+  }
   out['Problem'] = { type: 'object', required: ['type', 'title', 'status'], properties: { type: { type: 'string' }, title: { type: 'string' }, status: { type: 'integer' }, detail: { type: 'string' }, errors: { type: 'array', items: { type: 'string' } }, requestId: { type: 'string' } } };
   return out;
 }
@@ -76,6 +84,17 @@ export function openapi(m: ProjectModel): string {
     if (e.actions.includes('delete')) item['delete'] = { tags: [e.name], operationId: `delete${e.name}`, ...sec('delete'), parameters: [idParam], responses: { '204': { description: 'Deleted' }, '404': problem('Not found'), '409': problem('Still referenced'), ...errs('delete') } };
     paths[`/api/${e.resource}`] = col;
     paths[`/api/${e.resource}/{id}`] = item;
+  }
+  if (m.frontend) {
+    paths['/api/account'] = { get: { tags: ['Account'], operationId: 'getAccount', responses: { '200': { description: 'The signed-in caller and their permissions', content: json('Account') }, '401': problem('Missing or invalid token') } } };
+    if (m.tenancy.mode === 'shared') paths['/api/account/tenants'] = { get: { tags: ['Account'], operationId: 'listMyTenants', responses: { '200': { description: 'Active tenants the caller belongs to', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/TenantMembership' } } } } }, '401': problem('Missing or invalid token') } } };
+  }
+  if (m.identity) {
+    const cookie = 'Sets the refresh token in the HttpOnly sf_refresh cookie (Path=/api/auth, Secure, SameSite=Strict).';
+    const csrf = { name: 'x-stackfoundry-csrf', in: 'header', required: true, schema: { type: 'string', enum: ['1'] } };
+    paths['/api/auth/login'] = { post: { tags: ['Auth'], operationId: 'login', security: [], description: cookie, requestBody: { required: true, content: json('LoginRequest') }, responses: { '200': { description: 'Signed in', content: json('TokenResponse') }, '400': problem('Invalid input'), '401': problem('Invalid username or password'), '429': problem('Too many requests') } } };
+    paths['/api/auth/refresh'] = { post: { tags: ['Auth'], operationId: 'refresh', security: [], description: 'Rotates the refresh token from the sf_refresh cookie. ' + cookie, parameters: [csrf], responses: { '200': { description: 'New access token', content: json('TokenResponse') }, '401': problem('Session ended'), '403': problem('Missing CSRF header'), '429': problem('Too many requests') } } };
+    paths['/api/auth/logout'] = { post: { tags: ['Auth'], operationId: 'logout', security: [], description: 'Ends the session of the sf_refresh cookie.', parameters: [csrf], responses: { '204': { description: 'Signed out' }, '403': problem('Missing CSRF header') } } };
   }
   paths['/api/health/live'] = { get: { tags: ['Health'], operationId: 'live', security: [], responses: { '200': { description: 'Up' } } } };
   paths['/api/health/ready'] = { get: { tags: ['Health'], operationId: 'ready', security: [], responses: { '200': { description: 'Ready' }, '503': problem('Not ready') } } };
@@ -142,6 +161,7 @@ export function contractsIndex(m: ProjectModel): string {
     '  requestId?: string;',
     '}',
     '',
+    m.frontend ? "export * from './platform/account.contract.generated.js';" : undefined,
     ...m.enums.map(en => `export * from './${m.domain}/${en.kebab}.enum.contract.generated.js';`),
     ...m.entities.map(e => `export * from './${m.domain}/${e.kebab}.contract.generated.js';`),
   ));
@@ -165,4 +185,40 @@ export function contractsTsconfig(): string {
     compilerOptions: { target: 'ES2023', module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, noEmit: true, skipLibCheck: true, types: [] },
     include: ['src/**/*.ts'],
   }, null, 2));
+}
+
+/** packages/contracts/src/platform/account.contract.generated.ts — account, tenant membership and login types (full-stack mode). */
+export function accountContract(m: ProjectModel): string {
+  const shared = m.tenancy.mode === 'shared';
+  return file(lines(
+    GENERATED_TS,
+    '',
+    '/** GET /api/account: the signed-in caller. Permissions are a display hint; the API authorises every request. */',
+    'export interface Account {',
+    '  subject: string;',
+    '  username: string | null;',
+    '  roles: string[];',
+    shared ? '  tenantId: string | null;' : undefined,
+    '  permissions: string[];',
+    '}',
+    "export const ACCOUNT_PATH = '/api/account';",
+    shared ? lines('', '/** GET /api/account/tenants */', 'export interface TenantMembership {', '  id: string;', '  slug: string;', '  name: string;', '  roles: string[];', '}', "export const ACCOUNT_TENANTS_PATH = '/api/account/tenants';", `export const TENANT_HEADER = ${JSON.stringify(m.tenancy.header).replace(/"/g, "'")};`) : undefined,
+    m.identity ? lines(
+      '',
+      '/** Built-in identity: POST /api/auth/login. The refresh token is an HttpOnly cookie and never visible here. */',
+      'export interface LoginRequest {',
+      '  username: string;',
+      '  password: string;',
+      '}',
+      '',
+      'export interface TokenResponse {',
+      '  accessToken: string;',
+      "  tokenType: 'Bearer';",
+      '  expiresIn: number;',
+      '}',
+      "export const AUTH_PATH = '/api/auth';",
+      "/** /refresh and /logout need this header with the value '1'. */",
+      "export const CSRF_HEADER = 'x-stackfoundry-csrf';",
+    ) : undefined,
+  ));
 }

@@ -12,6 +12,7 @@ import {
   type ContractChange, type GeneratedFile, type Renames, type SecurityChange, type WritePlan,
 } from '@teamcodeme/stackfoundry-generator-core';
 import { MIGRATIONS_DIR, generateNest, type MigrationPlan } from '@teamcodeme/stackfoundry-generator-nest';
+import { renderAngularApp } from '@teamcodeme/stackfoundry-generator-angular';
 import { nest } from '@teamcodeme/stackfoundry-templates';
 import { UsageError } from '../utils/result.js';
 import type { ProjectFs } from '../utils/write-files.js';
@@ -94,8 +95,11 @@ export function planRegeneration(input: PlanInput): RegenerationPlan {
       return { seq: r.seq, slug: r.slug, file, sha256: sha256(immutable.find(f => f.path === MIGRATIONS_DIR + file)!.content) };
     }),
   };
+  // Full-stack mode: the web app is rendered from the same model, so API, contracts and UI always agree.
+  const web = generated.model.frontend?.framework === 'angular' ? renderAngularApp(generated.model) : [];
   const files: GeneratedFile[] = [
     ...generated.files,
+    ...web,
     { path: CONFIG_IN_PROJECT, ownership: 'custom', content: input.configText },
     { path: SNAPSHOT.ir, ownership: 'state', content: irJson },
     { path: SNAPSHOT.schema, ownership: 'state', content: json(generated.snapshots.schema) },

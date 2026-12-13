@@ -14,7 +14,7 @@
   "apps/api/src/audit/audit-log.entity.generated.ts": "generated 0f7dccab481e23eb39ce0249c4ec7daca3e8d822daaa58d4c5c333a55a14e6b1",
   "apps/api/src/audit/audit.module.generated.ts": "generated 6e642224cd32636c115d567b5c1af196fd7f6c35754504e1eebddcb73a154c6a",
   "apps/api/src/audit/audit.service.generated.ts": "generated 62dc6d5a0dc16c3667526e81324442ffba967aa05e93f2071bf61af97318fc64",
-  "apps/api/src/bootstrap/bootstrap.generated.ts": "generated 48c6d5b80f2e5462258d25aa4749677b06e7642ad94cd7e9ddacd5bdc1efbccb",
+  "apps/api/src/bootstrap/bootstrap.generated.ts": "generated a312c5fbb313dd49a577ba3d3f6027dcf82049a8fc225278e6ef8ecabae4f3bc",
   "apps/api/src/common/errors/problem.filter.generated.ts": "generated 1074c626821789c6ee92016588af41554b52857a3563e7237f0b963d35ecfb6d",
   "apps/api/src/common/query/list-query.generated.ts": "generated 5319fbf5bd299183f4d29bff164a741fb1e725b6b4da9cd6d34193c00b7cd0bc",
   "apps/api/src/common/request-context/request-context.generated.ts": "generated 8fc5457268c68fec56d211f45d8a5638e244b48af57e2e1d234409837aeb0be0",

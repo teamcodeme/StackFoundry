@@ -54,7 +54,8 @@ const nestRules: Record<string, CapabilityRule> = {
   'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P4', 'server sessions'),
   'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED,
   'deployment.docker': SUPPORTED,
-  'mode.fullstack': planned('P4'),
+  // Full-stack mode (P4): the API side (account endpoints, built-in sign-in for jwt); the UI is the frontend provider's.
+  'mode.fullstack': SUPPORTED,
   'storage.document': planned('P5', 'MongoDB and hybrid persistence'),
   'entity.embedded': planned('P5', 'embedded entities need document storage'),
   'type.object': planned('P5', 'nested documents need MongoDB'),
@@ -73,6 +74,17 @@ const nestRules: Record<string, CapabilityRule> = {
   'dr.backup.postgresql': SUPPORTED, 'dr.pointInTimeRecovery': SUPPORTED, 'dr.offsite': SUPPORTED, 'dr.immutable': SUPPORTED,
   'dr.restore': SUPPORTED, 'dr.restoreDrill': SUPPORTED, 'dr.runbooks': SUPPORTED,
   'dr.backup.mongodb': planned('P5'), 'dr.standby.*': planned('P5'), 'dr.tenantRestore': SUPPORTED,
+};
+
+/** What the native Angular generator (P4, generator-angular) produces and tests: the UI-facing capabilities. */
+const angularRules: Record<string, CapabilityRule> = {
+  '*': planned('P4'),
+  'entity.crud': SUPPORTED, 'type.*': SUPPORTED, 'type.list': SUPPORTED, 'type.enum': SUPPORTED,
+  'type.object': planned('P5', 'nested documents need MongoDB'),
+  'relationship.*': SUPPORTED, 'feature.pagination': SUPPORTED,
+  'feature.skipClient': planned('P4', 'entities without screens'),
+  'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P4', 'server sessions'),
+  'mode.fullstack': SUPPORTED,
 };
 
 /** For external providers StackFoundry wraps the generated service with its own security and DR layer. */
@@ -148,7 +160,13 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
       },
     }],
   },
-  ...(['angular', 'react', 'nextjs'] as const).map(framework => ({
+  {
+    id: 'native-angular', kind: 'frontend', title: 'StackFoundry Angular',
+    match: { framework: 'angular', provider: 'native' },
+    // verified: the generated-app CI job builds and unit-tests the web app and runs the browser E2E tests against it.
+    versions: [{ version: 'stackfoundry', verified: true, source: 'packages/generators/angular (P4), CI job generated-app', rules: angularRules }],
+  },
+  ...(['react', 'nextjs'] as const).map(framework => ({
     id: `native-${framework}`, kind: 'frontend' as const, title: `StackFoundry ${framework}`,
     match: { framework, provider: 'native' },
     versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md (ADR 0004)', rules: { '*': planned('P4') } }],

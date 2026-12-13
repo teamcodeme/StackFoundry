@@ -102,7 +102,9 @@ test('security baseline and DR plan are always present, even on the standard lev
 });
 
 test('model errors are reported, not thrown', () => {
-  assert.deepEqual(errorsOf('entity A { name String }', 'mode: fullstack\nfrontend: { framework: react }\n'), ['fullstack mode is planned for P4; set mode: api']);
+  assert.match(errorsOf('entity A { name String }', 'mode: fullstack\nfrontend: { framework: react }\n')[0], /react is not generated yet \(P4 follow-up\)/);
+  assert.match(errorsOf('entity A { name String }', 'mode: fullstack\nfrontend: { framework: angular, provider: crudforge }\n').join('\n'), /crudforge is not wired yet/);
+  assert.deepEqual(errorsOf('entity A { name String }', 'mode: fullstack\nfrontend: { framework: angular, provider: native }\n'), []);
   assert.match(errorsOf('entity A { name String }', 'auth: { mode: local }\n')[0], /local .* P4/);
   assert.match(errorsOf('entity A { name String }', 'tenancy: { mode: schema }\n')[0], /tenancy.mode schema .*P4/);
   assert.match(errorsOf('entity A { name String }', 'tenancy: { mode: shared, federation: true }\n').join('\n'), /federation .*P5/);

@@ -16,6 +16,8 @@ export const CATALOG: Readonly<Record<string, string>> = {
   '@nestjs/throttler': '6.8.0',
   '@nestjs/typeorm': '12.0.3',
   'class-transformer': '0.5.1',
+  // Same version @nestjs/platform-fastify pins; imported for request/reply types (identity cookies).
+  fastify: '5.12.8',
   'class-validator': '0.15.1',
   jose: '6.3.1',
   pg: '8.23.1',

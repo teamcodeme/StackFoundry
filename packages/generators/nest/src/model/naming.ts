@@ -31,10 +31,12 @@ export const RESERVED_TYPE_NAMES: ReadonlySet<string> = new Set([
   'HealthController', 'HealthModule', 'SecurityModule', 'TokenVerifier', 'AuthenticationGuard', 'AuthorizationGuard',
   'Migration', 'Migrations', 'InitialSchema',
   'Tenant', 'TenantMember', 'TenantGuard', 'TenantService', 'PlatformModule', 'UnitOfWork',
+  'AppUser', 'AppSession', 'IdentityModule', 'IdentityService', 'IdentityController', 'AccountModule', 'AccountController',
+  'Account', 'TenantMembership', 'LoginRequest', 'TokenResponse',
 ]);
 
 /** Tables the generated platform code owns. */
-export const RESERVED_TABLE_NAMES: ReadonlySet<string> = new Set(['audit_log', 'tenant', 'tenant_member', 'migrations', 'typeorm_metadata']);
+export const RESERVED_TABLE_NAMES: ReadonlySet<string> = new Set(['audit_log', 'tenant', 'tenant_member', 'app_user', 'app_session', 'migrations', 'typeorm_metadata']);
 
 /** Field names the generator uses itself or that break JavaScript objects. */
 export const RESERVED_FIELD_NAMES: ReadonlySet<string> = new Set([

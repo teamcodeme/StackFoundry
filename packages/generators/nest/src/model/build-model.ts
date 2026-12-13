@@ -25,7 +25,9 @@ export interface ModelOptions {
 export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOptions): ModelResult {
   const errors: string[] = [];
   if (config.backend.language !== 'nodejs' || config.backend.framework !== 'nestjs' || config.backend.provider !== 'native') errors.push('the NestJS generator needs backend nodejs/nestjs/native');
-  if (config.mode !== 'api') errors.push('fullstack mode is planned for P4; set mode: api');
+  const frontend = config.mode === 'fullstack' ? config.frontend : undefined;
+  if (frontend && frontend.framework !== 'angular') errors.push(`frontend.framework ${frontend.framework} is not generated yet (P4 follow-up); use angular, or mode: api`);
+  if (frontend && frontend.provider === 'crudforge') errors.push('frontend.provider crudforge is not wired yet (P4 follow-up); use provider: native');
   if (config.auth.mode === 'local') errors.push('auth.mode local (server sessions) is planned for P4; use jwt, keycloak or oidc');
   if (config.tenancy.mode !== 'single' && config.tenancy.mode !== 'shared') errors.push(`tenancy.mode ${config.tenancy.mode} is planned for P4; the NestJS generator supports single and shared (row-level security)`);
   if (config.tenancy.federation) errors.push('tenancy.federation is planned for P5');
@@ -221,6 +223,8 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     entities: finalEntities,
     bodyLimitBytes: Math.max(1_048_576, largest + 65_536),
     docker: config.deployment.docker,
+    ...(frontend ? { frontend: { framework: 'angular' as const, provider: 'native' as const, basePath: '/' as const } } : {}),
+    identity: frontend !== undefined && config.auth.mode === 'jwt',
   };
   return { model, errors: [] };
 }

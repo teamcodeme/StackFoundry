@@ -27,6 +27,8 @@ export function appModuleGenerated(m: ProjectModel): string {
     "import { AuditModule } from './audit/audit.module.generated.js';",
     "import { HealthModule } from './health/health.module.generated.js';",
     m.tenancy.mode === 'shared' ? "import { TenancyModule } from './tenancy/tenancy.module.generated.js';" : undefined,
+    m.frontend ? "import { AccountModule } from './account/account.module.generated.js';" : undefined,
+    m.identity ? "import { IdentityModule } from './identity/identity.module.generated.js';" : undefined,
     ...m.entities.map(e => entityImport(m, e.name, e.kebab, `${e.name}Module`)),
     '',
     '@Module({',
@@ -36,6 +38,8 @@ export function appModuleGenerated(m: ProjectModel): string {
     '    SecurityModule,',
     '    HealthModule,',
     m.tenancy.mode === 'shared' ? '    TenancyModule,' : undefined,
+    m.frontend ? '    AccountModule,' : undefined,
+    m.identity ? '    IdentityModule,' : undefined,
     ...m.entities.map(e => `    ${e.name}Module,`),
     '  ],',
     '})',
@@ -110,7 +114,7 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
     crossOriginOpenerPolicy: { policy: 'same-origin' },
   });
   app.enableCors(config.corsOrigins.length
-    ? { origin: [...config.corsOrigins], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ['authorization', 'content-type', 'x-request-id'], exposedHeaders: ['x-request-id'], credentials: false, maxAge: 600 }
+    ? { origin: [...config.corsOrigins], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ${JSON.stringify(['authorization', 'content-type', 'x-request-id', ...(m.tenancy.mode === 'shared' ? [m.tenancy.header.toLowerCase()] : [])]).replace(/"/g, "'").replace(/,/g, ', ')}, exposedHeaders: ['x-request-id'], credentials: false, maxAge: 600 }
     : { origin: false });
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new ValidationPipe({
