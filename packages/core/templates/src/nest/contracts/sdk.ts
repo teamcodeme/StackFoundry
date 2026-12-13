@@ -1,0 +1,297 @@
+/**
+ * packages/contracts/src/sdk/: a typed, framework-free API client generated from the same model as the API (P4).
+ * React and Next.js use it directly; any other TypeScript client (scripts, other apps) can too.
+ *
+ * Security rules it enforces: requests only go to paths under /api on the configured origin (same origin by default),
+ * ids are URL-encoded, list parameters are validated and clamped like the API does, and errors carry the parsed
+ * problem+json body but never the raw response text.
+ */
+import type { EntityModel, ProjectModel } from '../model.js';
+import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+
+const camel = (kebab: string) => kebab.replace(/-([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
+const canCreate = (e: EntityModel) => e.actions.includes('create');
+const canUpdate = (e: EntityModel) => e.actions.includes('update');
+const ownerSingle = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-one' || r.side === 'one-to-one-owner');
+
+/** The property an entity's client has on the SDK object: its resource name in camelCase (`orderItems`). */
+export const sdkProperty = (e: EntityModel) => camel(e.resource);
+export const sdkClientName = (e: EntityModel) => `${e.name}Client`;
+
+/** packages/contracts/src/sdk/client.generated.ts */
+export function sdkClient(m: ProjectModel): string {
+  return file(`${GENERATED_TS}
+import type { Page, Problem } from '../index.generated.js';
+
+export type { Page, Problem };
+
+/** Largest page the API serves (security.maxPageSize). */
+export const MAX_PAGE_SIZE = ${m.security.maxPageSize};
+
+export type QueryValue = string | number | boolean | readonly (string | number)[] | null | undefined;
+export type SortDirection = 'asc' | 'desc';
+
+/** List parameters: paging, sort ("field,asc") and filters ("field.operator" -> value). */
+export interface ListQuery<F extends string = string, S extends string = string> {
+  readonly page?: number | undefined;
+  readonly size?: number | undefined;
+  readonly sort?: \`\${S},\${SortDirection}\` | readonly \`\${S},\${SortDirection}\`[] | undefined;
+  readonly filters?: Partial<Record<F, QueryValue>> | undefined;
+}
+
+export interface RequestOptions {
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface ApiClientOptions {
+  /** Origin of the API, e.g. https://app.example.com. Default '': the page's own origin (browsers). */
+  readonly baseUrl?: string;
+  /** Current access token, or null when signed out. Only ever sent to this client's /api. */
+  readonly accessToken?: () => string | null;
+  /** Called once when a request gets 401; resolve true after a new token was obtained to retry the request. */
+  readonly refresh?: () => Promise<boolean>;
+  /** Called when a request is still 401 after refreshing (the user has to sign in again). */
+  readonly onUnauthorized?: () => void;
+  /** Extra headers for every API request (for example the selected tenant). */
+  readonly headers?: () => Readonly<Record<string, string>>;
+  readonly fetch?: typeof fetch;
+}
+
+/** An API error: HTTP status plus the problem+json body when the API sent one. */
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly problem: Problem | null) {
+    super(problem?.title ?? \`HTTP \${status}\`);
+    this.name = 'ApiError';
+  }
+}
+
+const PATH = /^\\/api(\\/[A-Za-z0-9._~%!$&'()*+,;=:@-]*)*$/;
+const FIELD_KEY = /^[A-Za-z][A-Za-z0-9]*\\.(equals|notEquals|contains|in|gt|gte|lt|lte|specified)$/;
+const SORT = /^[A-Za-z][A-Za-z0-9]*,(asc|desc)$/;
+
+/** Path of one record: the id is URL-encoded, so it can never change the path. */
+export const itemPath = (base: string, id: string) => \`\${base}/\${encodeURIComponent(id)}\`;
+
+/** Only well-formed, non-empty values become query parameters; paging is clamped to what the API accepts. */
+export function toSearchParams(query: ListQuery = {}): URLSearchParams {
+  const params = new URLSearchParams();
+  const page = Number.isFinite(query.page) ? Math.max(0, Math.trunc(query.page as number)) : 0;
+  const size = Number.isFinite(query.size) ? Math.min(MAX_PAGE_SIZE, Math.max(1, Math.trunc(query.size as number))) : Math.min(20, MAX_PAGE_SIZE);
+  params.set('page', String(page));
+  params.set('size', String(size));
+  const sorts = query.sort === undefined ? [] : typeof query.sort === 'string' ? [query.sort] : query.sort;
+  for (const s of sorts) if (SORT.test(s)) params.append('sort', s);
+  for (const [key, raw] of Object.entries(query.filters ?? {}) as [string, QueryValue][]) {
+    if (!FIELD_KEY.test(key) || raw === null || raw === undefined) continue;
+    const value = Array.isArray(raw) ? raw.map(String).map(v => v.trim()).filter(v => v !== '').join(',') : String(raw).trim();
+    if (value !== '') params.set(key, value);
+  }
+  return params;
+}
+
+function isProblem(body: unknown): body is Problem {
+  return typeof body === 'object' && body !== null && typeof (body as Problem).status === 'number' && typeof (body as Problem).title === 'string';
+}
+
+export interface Call {
+  readonly query?: URLSearchParams | undefined;
+  readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+  /** Send the access token (default true). Sign-in calls set false. */
+  readonly auth?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+export class ApiClient {
+  private readonly baseUrl: string;
+  private readonly fetcher: typeof fetch;
+
+  constructor(private readonly options: ApiClientOptions = {}) {
+    const base = (options.baseUrl ?? '').replace(/\\/+$/, '');
+    if (base !== '' && !/^https?:\\/\\/[^/?#\\s]+$/.test(base)) throw new Error('baseUrl must be an origin such as https://app.example.com');
+    this.baseUrl = base;
+    this.fetcher = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  }
+
+  async request<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, call: Call = {}): Promise<T> {
+    if (!PATH.test(path) || path.includes('..')) throw new Error('API paths must stay under /api');
+    const url = this.baseUrl + path + (call.query && [...call.query.keys()].length ? \`?\${call.query.toString()}\` : '');
+    const send = () => {
+      const headers: Record<string, string> = { accept: 'application/json, application/problem+json', ...(this.options.headers?.() ?? {}), ...(call.headers ?? {}) };
+      const token = call.auth === false ? null : this.options.accessToken?.() ?? null;
+      if (token) headers['authorization'] = \`Bearer \${token}\`;
+      if (call.body !== undefined) headers['content-type'] = 'application/json';
+      return this.fetcher(url, {
+        method,
+        headers,
+        body: call.body === undefined ? null : JSON.stringify(call.body),
+        // Same origin only: cookies (the HttpOnly refresh token) never go to another site.
+        credentials: 'same-origin',
+        redirect: 'error',
+        ...(call.signal ? { signal: call.signal } : {}),
+      });
+    };
+    let response = await send();
+    if (response.status === 401 && call.auth !== false && this.options.refresh) {
+      if (await this.options.refresh()) response = await send();
+      if (response.status === 401) this.options.onUnauthorized?.();
+    }
+    if (!response.ok) {
+      let problem: Problem | null = null;
+      try { const body: unknown = await response.json(); if (isProblem(body)) problem = body; } catch { /* not JSON */ }
+      throw new ApiError(response.status, problem);
+    }
+    if (response.status === 204 || method === 'DELETE') return undefined as T;
+    return (await response.json()) as T;
+  }
+}
+
+/** One readable message for an error, from problem+json when there is one. Never a stack trace or raw response. */
+export function problemMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const p = error.problem;
+    if (p) {
+      const details = Array.isArray(p.errors) ? p.errors.filter((e): e is string => typeof e === 'string').slice(0, 5) : [];
+      const main = typeof p.detail === 'string' ? p.detail : p.title;
+      if (main || details.length) return [main, ...details].filter(Boolean).join(' ');
+    }
+    if (error.status === 401) return 'Please sign in again.';
+    if (error.status === 403) return 'You are not allowed to do this.';
+    if (error.status === 404) return 'Not found.';
+    if (error.status === 409) return 'Someone else changed this in the meantime. Reload and try again.';
+    if (error.status === 429) return 'Too many requests. Wait a moment and try again.';
+  }
+  if (error instanceof TypeError) return 'The server cannot be reached. Check your connection and try again.';
+  return 'Something went wrong. Try again.';
+}
+`);
+}
+
+/** packages/contracts/src/sdk/<domain>/<entity>.client.generated.ts */
+export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
+  const P = `${e.name.toUpperCase()}_PATH`;
+  const filters = [
+    ...e.fields.flatMap(f => f.filters.map(op => `${f.name}.${op}`)),
+    ...ownerSingle(e).flatMap(r => ['equals', 'in', 'specified'].map(op => `${r.dtoProperty}.${op}`)),
+  ];
+  const sortable = e.fields.filter(f => f.sortable).map(f => f.name);
+  const types = [e.name, ...(canCreate(e) ? [`Create${e.name}`] : []), ...(canUpdate(e) ? [`Update${e.name}`] : [])];
+  return file(lines(
+    GENERATED_TS,
+    `import { ${P}, type ${types.join(', type ')} } from '../../${m.domain}/${e.kebab}.contract.generated.js';`,
+    "import { type ApiClient, type ListQuery, type Page, type RequestOptions, itemPath, toSearchParams } from '../client.generated.js';",
+    '',
+    `/** Filters and sort fields the API accepts on GET /api/${e.resource}. */`,
+    `export type ${e.name}Filter = ${filters.length ? filters.map(x => q(x)).join(' | ') : 'never'};`,
+    `export type ${e.name}Sort = ${sortable.length ? sortable.map(x => q(x)).join(' | ') : 'never'};`,
+    `export type ${e.name}ListQuery = ListQuery<${e.name}Filter, ${e.name}Sort>;`,
+    '',
+    `export class ${sdkClientName(e)} {`,
+    '  constructor(private readonly api: ApiClient) {}',
+    '',
+    `  list(query: ${e.name}ListQuery = {}, options: RequestOptions = {}): Promise<Page<${e.name}>> {`,
+    `    return this.api.request<Page<${e.name}>>('GET', ${P}, { query: toSearchParams(query), signal: options.signal });`,
+    '  }',
+    '',
+    `  get(id: string, options: RequestOptions = {}): Promise<${e.name}> {`,
+    `    return this.api.request<${e.name}>('GET', itemPath(${P}, id), { signal: options.signal });`,
+    '  }',
+    canCreate(e) ? lines(
+      '',
+      `  create(body: Create${e.name}): Promise<${e.name}> {`,
+      `    return this.api.request<${e.name}>('POST', ${P}, { body });`,
+      '  }',
+      '',
+      `  replace(id: string, body: Create${e.name}): Promise<${e.name}> {`,
+      `    return this.api.request<${e.name}>('PUT', itemPath(${P}, id), { body });`,
+      '  }',
+    ) : undefined,
+    canUpdate(e) ? lines(
+      '',
+      `  update(id: string, body: Update${e.name}): Promise<${e.name}> {`,
+      `    return this.api.request<${e.name}>('PATCH', itemPath(${P}, id), { body });`,
+      '  }',
+    ) : undefined,
+    e.actions.includes('delete') ? lines(
+      '',
+      '  remove(id: string): Promise<void> {',
+      `    return this.api.request<void>('DELETE', itemPath(${P}, id));`,
+      '  }',
+    ) : undefined,
+    '}',
+  ));
+}
+
+/** packages/contracts/src/sdk/index.generated.ts — createSdk(api) gives one typed client per resource. */
+export function sdkIndex(m: ProjectModel): string {
+  const shared = m.tenancy.mode === 'shared';
+  const account = m.frontend !== undefined;
+  const platform = [
+    account ? 'ACCOUNT_PATH' : undefined, account && shared ? 'ACCOUNT_TENANTS_PATH' : undefined,
+    m.identity ? 'AUTH_PATH' : undefined, m.identity ? 'CSRF_HEADER' : undefined,
+    account ? 'type Account' : undefined, account && shared ? 'type TenantMembership' : undefined, m.identity ? 'type TokenResponse' : undefined,
+  ].filter(Boolean);
+  return file(lines(
+    GENERATED_TS,
+    "import type { ApiClient } from './client.generated.js';",
+    platform.length ? `import { ${platform.join(', ')} } from '../platform/account.contract.generated.js';` : undefined,
+    ...m.entities.map(e => `import { ${sdkClientName(e)} } from './${m.domain}/${e.kebab}.client.generated.js';`),
+    '',
+    "export * from './client.generated.js';",
+    ...m.entities.map(e => `export * from './${m.domain}/${e.kebab}.client.generated.js';`),
+    account ? lines(
+      '',
+      '/** The signed-in caller. Permissions are display hints; the API authorises every request. */',
+      'export class AccountClient {',
+      '  constructor(private readonly api: ApiClient) {}',
+      '',
+      '  me(): Promise<Account> {',
+      "    return this.api.request<Account>('GET', ACCOUNT_PATH);",
+      '  }',
+      shared ? lines(
+        '',
+        '  /** Active tenants the caller is a member of. */',
+        '  tenants(): Promise<TenantMembership[]> {',
+        "    return this.api.request<TenantMembership[]>('GET', ACCOUNT_TENANTS_PATH);",
+        '  }',
+      ) : undefined,
+      '}',
+    ) : undefined,
+    m.identity ? lines(
+      '',
+      '/**',
+      ' * Built-in sign-in. The refresh token is an HttpOnly cookie (Path=/api/auth) that scripts cannot read; refresh and',
+      ' * logout need the CSRF header. Never send these requests to another origin.',
+      ' */',
+      'export class AuthClient {',
+      '  constructor(private readonly api: ApiClient) {}',
+      '',
+      '  login(username: string, password: string): Promise<TokenResponse> {',
+      "    return this.api.request<TokenResponse>('POST', `${AUTH_PATH}/login`, { body: { username, password }, auth: false });",
+      '  }',
+      '',
+      '  refresh(): Promise<TokenResponse> {',
+      "    return this.api.request<TokenResponse>('POST', `${AUTH_PATH}/refresh`, { headers: { [CSRF_HEADER]: '1' }, auth: false });",
+      '  }',
+      '',
+      '  logout(): Promise<void> {',
+      "    return this.api.request<void>('POST', `${AUTH_PATH}/logout`, { headers: { [CSRF_HEADER]: '1' }, auth: false });",
+      '  }',
+      '}',
+    ) : undefined,
+    '',
+    'export interface Sdk {',
+    ...m.entities.map(e => `  readonly ${sdkProperty(e)}: ${sdkClientName(e)};`),
+    account ? '  readonly account: AccountClient;' : undefined,
+    m.identity ? '  readonly auth: AuthClient;' : undefined,
+    '}',
+    '',
+    'export function createSdk(api: ApiClient): Sdk {',
+    '  return {',
+    ...m.entities.map(e => `    ${sdkProperty(e)}: new ${sdkClientName(e)}(api),`),
+    account ? '    account: new AccountClient(api),' : undefined,
+    m.identity ? '    auth: new AuthClient(api),' : undefined,
+    '  };',
+    '}',
+  ));
+}

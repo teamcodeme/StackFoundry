@@ -2,7 +2,8 @@
  * Serving the web app (ADR 0018): a static build behind nginx-unprivileged, on the same origin as the API.
  * - /api/ is reverse-proxied to the API, so tokens never cross origins and cookies stay SameSite=Strict.
  * - A strict Content-Security-Policy with a per-request nonce (nginx $request_id substituted into index.html for
- *   Angular's ngCspNonce), Trusted Types for Angular, no inline scripts, no third-party origins except the OIDC issuer.
+ *   Angular's ngCspNonce and Vite's script tags), Trusted Types (Angular's policies; none at all for React), no inline
+ *   scripts, no third-party origins except the OIDC issuer.
  * - /runtime-config.json is written at container start from environment variables (no secrets: it is public).
  * - The container runs as uid 101 with a read-only root filesystem; only /tmp is writable.
  */
@@ -36,7 +37,7 @@ RUN rm -f /etc/nginx/conf.d/*.conf \\
 COPY apps/web/nginx/default.generated.conf.template /etc/nginx/templates/default.conf.template
 COPY apps/web/nginx/security-headers.generated.conf /etc/nginx/stackfoundry/security-headers.conf
 COPY --chmod=0755 apps/web/nginx/runtime-config.generated.sh /docker-entrypoint.d/15-stackfoundry-runtime-config.sh
-COPY --from=build /app/apps/web/dist/web/browser /usr/share/nginx/html
+COPY --from=build /app/apps/web/${m.frontend?.framework === 'react' ? 'dist' : 'dist/web/browser'} /usr/share/nginx/html
 RUN rm -f /usr/share/nginx/html/runtime-config.json && chown -R root:root /usr/share/nginx/html /etc/nginx
 USER 101
 EXPOSE 8080
@@ -110,7 +111,7 @@ server {
   }
 
   # Hashed build output: cache for a year.
-  location ~* "^/[^/]+-[A-Za-z0-9_-]{8}\\.(js|css)$" {
+  location ~* "^/(assets/)?[^/]+-[A-Za-z0-9_-]{8}\\.(js|css)$" {
     include /etc/nginx/stackfoundry/security-headers.conf;
     include /tmp/stackfoundry/csp.conf;
     add_header Cache-Control "public, max-age=31536000, immutable" always;
@@ -192,7 +193,7 @@ extra_form=""
 `}
 # Strict CSP: scripts and styles only from this origin or with this request's nonce; no plugins, no framing.
 # $request_id is left for nginx: it is the per-request nonce also written into index.html.
-csp="default-src 'self'; script-src 'self' 'nonce-\\$request_id'; style-src 'self' 'nonce-\\$request_id'; img-src 'self' data:; font-src 'self'; connect-src 'self'$extra_connect; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'$extra_form; manifest-src 'self'; worker-src 'self'; require-trusted-types-for 'script'; trusted-types angular angular#bundler"
+csp="default-src 'self'; script-src 'self' 'nonce-\\$request_id'; style-src 'self' 'nonce-\\$request_id'; img-src 'self' data:; font-src 'self'; connect-src 'self'$extra_connect; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'$extra_form; manifest-src 'self'; worker-src 'self'; require-trusted-types-for 'script'; trusted-types ${m.frontend?.framework === 'react' ? "'none'" : 'angular angular#bundler'}"
 printf 'add_header Content-Security-Policy "%s" always;\\n' "$csp" > "$out/csp.conf"
 `);
 }

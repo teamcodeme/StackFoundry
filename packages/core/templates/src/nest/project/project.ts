@@ -53,7 +53,8 @@ export function gitignore(m?: ProjectModel): string {
     '.stackfoundry/backups/',
     'disaster-recovery/backups/',
     'disaster-recovery/drills/reports/',
-    m?.frontend ? '# Angular build cache and Playwright results.\n.angular/\ntests/generated/e2e/results/' : undefined,
+    m?.frontend?.framework === 'angular' ? '# Angular build cache and Playwright results.\n.angular/\ntests/generated/e2e/results/' : undefined,
+    m?.frontend?.framework === 'react' ? '# Vite cache and Playwright results.\napps/web/node_modules/.vite/\ntests/generated/e2e/results/' : undefined,
     zone.hash('gitignore'),
   ));
 }
@@ -132,7 +133,7 @@ export function readme(m: ProjectModel): string {
     m.frontend ? lines(
       '## Web app',
       '',
-      'The Angular app in `apps/web` talks to the API on the same origin: `npm run start:web` serves it on',
+      `The ${m.frontend.framework === 'react' ? 'React (Vite)' : 'Angular'} app in \`apps/web\` talks to the API on the same origin: \`npm run start:web\` serves it on`,
       'http://localhost:4200 and proxies `/api` to the API on port 3000. In containers, nginx serves it on port 8080 with a',
       'strict Content-Security-Policy and forwards `/api` (`docker compose -f infrastructure/docker/compose.generated.yaml up -d`).',
       m.identity
@@ -200,7 +201,7 @@ export function architectureDoc(m: ProjectModel): string {
     '',
     '- `apps/api/src/modules/' + m.domain + '/entities/<entity>/`: models, dto, repositories, services, controllers, mappers, validators, constants, testing',
     '- `apps/api/src/{config,security,audit,database,health,common,bootstrap}/`: cross-cutting code',
-    '- `packages/contracts/`: OpenAPI and TypeScript contracts for clients',
+    '- `packages/contracts/`: OpenAPI, TypeScript contracts and the typed API client (`sdk/`, `createSdk`) for clients',
     '- `security/`, `disaster-recovery/`: security baseline, policies, runbooks, backup and restore tooling',
     '- `tests/generated/` (rewritten) and `tests/custom/` (yours)',
   ));
@@ -307,7 +308,7 @@ export function compose(m: ProjectModel): string {
     '',
     m.frontend ? lines(
       '  web:',
-      '    # nginx-unprivileged: the Angular build with a strict CSP; /api is forwarded to the api service (same origin).',
+      `    # nginx-unprivileged: the ${m.frontend.framework === 'react' ? 'React' : 'Angular'} build with a strict CSP; /api is forwarded to the api service (same origin).`,
       '    build:',
       '      context: ../..',
       '      dockerfile: apps/web/Dockerfile.generated',

@@ -4,7 +4,8 @@
  * and one create/read/delete round trip through the generated screens.
  *
  * Environment: E2E_BASE_URL (default http://localhost:8080, the web container), E2E_USERNAME, E2E_PASSWORD,
- * E2E_EXPECT_HEADERS=false when testing `ng serve` (no nginx headers), E2E_BROWSER_CHANNEL (e.g. chrome).
+ * E2E_EXPECT_HEADERS=false when testing a dev server (no nginx headers), E2E_BROWSER_CHANNEL (e.g. chrome).
+ * The same tests run against every frontend (Angular, React): they only use roles, labels and test ids.
  */
 import type { EntityModel, FieldModel, ProjectModel } from '../../nest/model.js';
 import { GENERATED_TS, file, lines, q } from '../../nest/shared/code.js';
@@ -200,7 +201,7 @@ export function authE2e(m: ProjectModel): string {
   ));
 }
 
-/** tests/generated/e2e/security.e2e.spec.ts — what nginx serves (skipped against `ng serve`). */
+/** tests/generated/e2e/security.e2e.spec.ts — what nginx serves (skipped against a dev server). */
 export function securityE2e(m: ProjectModel): string {
   return file(lines(
     GENERATED_TS,
@@ -223,7 +224,7 @@ export function securityE2e(m: ProjectModel): string {
     "    const nonce = /'nonce-([^']+)'/.exec(csp)?.[1];",
     '    expect(nonce).toBeTruthy();',
     '    const html = await a.text();',
-    "    expect(html.toLowerCase()).toContain(`ngcspnonce=\"${nonce}\"`);",
+    m.frontend?.framework === 'angular' ? "    expect(html.toLowerCase()).toContain(`ngcspnonce=\"${nonce}\"`);" : undefined,
     "    expect(html).toMatch(new RegExp(`<script[^>]+nonce=\"${nonce}\"`));",
     "    expect(html).not.toContain('__CSP_NONCE__');",
     "    expect(/'nonce-([^']+)'/.exec(b.headers()['content-security-policy'] ?? '')?.[1]).not.toBe(nonce);",
@@ -257,6 +258,7 @@ export function securityE2e(m: ProjectModel): string {
   ));
 }
 
+let NATIVE_SELECT = false;
 /** Fills one field in the generated form with its example value, or returns false when it cannot. */
 function fill(f: FieldModel): string | undefined {
   const value = exampleValue(f.example);
@@ -267,7 +269,7 @@ function fill(f: FieldModel): string | undefined {
       return `    await page.getByLabel(${label}, { exact: true }).fill(${q(String(value))});`;
     case 'time': return `    await page.getByLabel(${label}, { exact: true }).fill(${q(String(value).slice(0, 8))});`;
     case 'checkbox': return value === true ? `    await page.getByLabel(${label}, { exact: true }).check();` : '';
-    case 'enum': return lines(
+    case 'enum': return NATIVE_SELECT ? `    await page.getByLabel(${label}, { exact: true }).selectOption(${q(String(value))});` : lines(
       `    await page.getByLabel(${label}, { exact: true }).click();`,
       `    await page.getByRole('option', { name: ${q(String(value))}, exact: true }).click();`,
     );
@@ -277,6 +279,7 @@ function fill(f: FieldModel): string | undefined {
 
 /** The first entity the UI can create and delete with example values only (no required references or files). */
 export function roundTripEntity(m: ProjectModel): EntityModel | undefined {
+  NATIVE_SELECT = m.frontend?.framework !== 'angular';
   return m.entities.find(e => e.scope === 'tenant'
     && e.actions.includes('create') && e.actions.includes('delete')
     && !references(e).some(r => r.required)

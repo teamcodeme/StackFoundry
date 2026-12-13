@@ -13,6 +13,7 @@ import {
 } from '@teamcodeme/stackfoundry-generator-core';
 import { MIGRATIONS_DIR, generateNest, type MigrationPlan } from '@teamcodeme/stackfoundry-generator-nest';
 import { renderAngularApp } from '@teamcodeme/stackfoundry-generator-angular';
+import { renderReactApp } from '@teamcodeme/stackfoundry-generator-react';
 import { nest } from '@teamcodeme/stackfoundry-templates';
 import { UsageError } from '../utils/result.js';
 import type { ProjectFs } from '../utils/write-files.js';
@@ -96,7 +97,8 @@ export function planRegeneration(input: PlanInput): RegenerationPlan {
     }),
   };
   // Full-stack mode: the web app is rendered from the same model, so API, contracts and UI always agree.
-  const web = generated.model.frontend?.framework === 'angular' ? renderAngularApp(generated.model) : [];
+  const framework = generated.model.frontend?.framework;
+  const web = framework === 'angular' ? renderAngularApp(generated.model) : framework === 'react' ? renderReactApp(generated.model) : [];
   const files: GeneratedFile[] = [
     ...generated.files,
     ...web,

@@ -40,6 +40,9 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('packages/contracts/tsconfig.generated.json', t.contractsTsconfig());
   for (const en of m.enums) put(`packages/contracts/src/${m.domain}/${en.kebab}.enum.contract.generated.ts`, t.enumContract(en));
   for (const e of m.entities) put(`packages/contracts/src/${m.domain}/${e.kebab}.contract.generated.ts`, t.entityContract(e, m));
+  put('packages/contracts/src/sdk/client.generated.ts', t.sdkClient(m));
+  put('packages/contracts/src/sdk/index.generated.ts', t.sdkIndex(m));
+  for (const e of m.entities) put(`packages/contracts/src/sdk/${m.domain}/${e.kebab}.client.generated.ts`, t.sdkEntityClient(e, m));
 
   // API tooling and wiring
   put(api + 'Dockerfile.generated', t.dockerfile());

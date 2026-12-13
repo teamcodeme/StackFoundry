@@ -76,7 +76,7 @@ const nestRules: Record<string, CapabilityRule> = {
   'dr.backup.mongodb': planned('P5'), 'dr.standby.*': planned('P5'), 'dr.tenantRestore': SUPPORTED,
 };
 
-/** What the native Angular generator (P4, generator-angular) produces and tests: the UI-facing capabilities. */
+/** What the native Angular and React generators (P4) produce and test: the UI-facing capabilities. */
 const angularRules: Record<string, CapabilityRule> = {
   '*': planned('P4'),
   'entity.crud': SUPPORTED, 'type.*': SUPPORTED, 'type.list': SUPPORTED, 'type.enum': SUPPORTED,
@@ -166,11 +166,17 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
     // verified: the generated-app CI job builds and unit-tests the web app and runs the browser E2E tests against it.
     versions: [{ version: 'stackfoundry', verified: true, source: 'packages/generators/angular (P4), CI job generated-app', rules: angularRules }],
   },
-  ...(['react', 'nextjs'] as const).map(framework => ({
-    id: `native-${framework}`, kind: 'frontend' as const, title: `StackFoundry ${framework}`,
-    match: { framework, provider: 'native' },
+  {
+    id: 'native-react', kind: 'frontend', title: 'StackFoundry React (Vite)',
+    match: { framework: 'react', provider: 'native' },
+    // verified: the generated-app CI job builds and unit-tests the React app and runs the same browser E2E tests.
+    versions: [{ version: 'stackfoundry', verified: true, source: 'packages/generators/react (P4), CI job generated-app', rules: angularRules }],
+  },
+  {
+    id: 'native-nextjs', kind: 'frontend', title: 'StackFoundry nextjs',
+    match: { framework: 'nextjs', provider: 'native' },
     versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md (ADR 0004)', rules: { '*': planned('P4') } }],
-  })),
+  },
   {
     id: 'crudforge', kind: 'frontend', title: 'CRUDForge (Angular)',
     match: { framework: 'angular', provider: 'crudforge' },

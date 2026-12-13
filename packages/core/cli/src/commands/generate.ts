@@ -46,7 +46,7 @@ export function applyPrepared(p: Prepared, host: Host, version: string, diff: bo
     ...p.loaded.diagnostics.length ? [diagText(p.loaded.diagnostics)] : [],
   ].join('\n');
   return result(0, [
-    `Generated ${where} (${p.loaded.config?.mode === 'fullstack' ? 'NestJS + Angular' : 'NestJS'}, ${PROJECT_LAYOUT_VERSION}): ${fileSummary(plan)}.${applied.changed ? '' : ' Nothing changed.'}${next}${migrate}${backups}`,
+    `Generated ${where} (${p.loaded.config?.mode === 'fullstack' ? `NestJS + ${p.loaded.config.frontend?.framework === 'react' ? 'React' : 'Angular'}` : 'NestJS'}, ${PROJECT_LAYOUT_VERSION}): ${fileSummary(plan)}.${applied.changed ? '' : ' Nothing changed.'}${next}${migrate}${backups}`,
     ...details,
   ].join('\n'), notes);
 }

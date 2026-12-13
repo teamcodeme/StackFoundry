@@ -32,7 +32,7 @@ All baseline phases target the **v1.0** release family (branches `v1.0/<kind>/<t
 | P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | Done (merged to `development`) |
 | P2 | NestJS backend | Secure reference backend generated from the IR | Done (merged to `development`) |
 | P3 | Smart regeneration | Plan/apply, generated vs custom ownership, 3-way merge, reviewed migrations | Done (ADR 0017) |
-| P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | In progress (ADR 0018) |
+| P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | In progress (ADR 0018, 0019) |
 | P5 | Microservices and infrastructure | Polyglot backends via adapters, distributed features, gateway, K8s/Helm | Planned |
 | P6 | Studio and plugins (1.0) | Studio, plugin SDK and hub, conversion tooling; 1.0 release gates | Planned |
 
@@ -168,8 +168,10 @@ PostgreSQL 17 and reruns every generated suite.
 full-stack mode with the native Angular app in the CRUDForge feature structure, built-in sign-in for `jwt`
 (scrypt, lockout, rotating HttpOnly refresh cookie with reuse detection), OIDC/Keycloak with PKCE in the browser,
 account and tenant endpoints, tenant switcher, nginx with a strict nonce-based CSP, and Playwright E2E tests run in
-CI against the real container. Next: CRUDForge provider adapter, React + Vite with a typed SDK, Next.js, then
-policies, schema/database-per-tenant, entity features and Redis.
+CI against the real container. Part 2 ([ADR 0019](adr/0019-react-and-typed-sdk.md)): the typed API SDK in the
+contracts package for every project, and the native React + Vite app on it, with the same security model and E2E
+suite (CI fixture `react-store`). The CRUDForge provider waits on UUID support in CRUDForge (issue #51, P5).
+Next: Next.js, then policies, schema/database-per-tenant, entity features and Redis.
 
 **Exit criteria.**
 - Each frontend target builds and passes E2E tests against the generated backend; one frontend per project.
