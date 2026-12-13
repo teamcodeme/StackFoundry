@@ -164,6 +164,7 @@ export function contractsIndex(m: ProjectModel): string {
     m.frontend ? "export * from './platform/account.contract.generated.js';" : undefined,
     ...m.enums.map(en => `export * from './${m.domain}/${en.kebab}.enum.contract.generated.js';`),
     ...m.entities.map(e => `export * from './${m.domain}/${e.kebab}.contract.generated.js';`),
+    "export * from './sdk/index.generated.js';",
   ));
 }
 

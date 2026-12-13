@@ -35,6 +35,8 @@ const ROOT: readonly LayoutEntry[] = [
   s('.env.example'),
   g('packages/contracts/openapi/openapi.generated.yaml'),
   g('packages/contracts/src/index.generated.ts'),
+  g('packages/contracts/src/sdk/client.generated.ts'),
+  g('packages/contracts/src/sdk/index.generated.ts'),
   g('infrastructure/docker/compose.generated.yaml'),
   c('infrastructure/docker/compose.override.yaml'),
   s('docs/README.md'),
@@ -226,21 +228,62 @@ const ANGULAR_SHARED_TENANCY: readonly LayoutEntry[] = [
   g('apps/web/src/app/core/tenancy/tenant-switcher.component.generated.ts'),
 ];
 
-/** React and Next.js keep their Phase 0 shells until their renderers land (P4 follow-up PRs). */
-const WEB: Readonly<Record<'react' | 'nextjs', readonly LayoutEntry[]>> = {
-  react: [
-    s('apps/web/src/app/routes.tsx'),
-    g('apps/web/src/core/auth/auth-client.generated.ts'),
-    g('apps/web/src/core/security/csp.generated.ts'),
-    c('apps/web/src/shared/.gitkeep'),
-  ],
-  nextjs: [
-    c('apps/web/src/app/layout.tsx'),
-    g('apps/web/src/middleware.generated.ts'),
-    g('apps/web/src/core/auth/auth-client.generated.ts'),
-    c('apps/web/src/shared/.gitkeep'),
-  ],
-};
+/**
+ * Native React (Vite): app/ (router, routes with zones), core/ (config, state, navigation, api, auth, account, tenancy),
+ * layout/, pages/, shared/ (base + ui generated, the rest yours) and features/<domain>/entities/<entity>/.
+ */
+const REACT: readonly LayoutEntry[] = [
+  s('apps/web/index.html'),
+  g('apps/web/vite.config.generated.ts'),
+  c('apps/web/vite.config.ts'),
+  g('apps/web/tsconfig.generated.json'),
+  c('apps/web/tsconfig.json'),
+  c('apps/web/src/main.tsx'),
+  c('apps/web/src/styles.css'),
+  g('apps/web/src/styles/theme.generated.css'),
+  c('apps/web/src/app/app.tsx'),
+  g('apps/web/src/app/router.generated.tsx'),
+  s('apps/web/src/app/routes.tsx'),
+  g('apps/web/src/app/routes.generated.tsx'),
+  g('apps/web/src/core/config/runtime-config.generated.ts'),
+  g('apps/web/src/core/state/store.generated.ts'),
+  g('apps/web/src/core/navigation/navigator.generated.ts'),
+  g('apps/web/src/core/navigation/navigator.generated.spec.ts'),
+  g('apps/web/src/core/api/api.generated.ts'),
+  g('apps/web/src/core/auth/auth-client.generated.ts'),
+  g('apps/web/src/core/auth/require-auth.generated.ts'),
+  g('apps/web/src/core/auth/can.generated.tsx'),
+  g('apps/web/src/core/auth/login-page.generated.tsx'),
+  g('apps/web/src/core/account/account-store.generated.ts'),
+  g('apps/web/src/layout/shell.generated.tsx'),
+  g('apps/web/src/layout/navigation.generated.ts'),
+  g('apps/web/src/pages/home.generated.tsx'),
+  g('apps/web/src/pages/not-found.generated.tsx'),
+  g('apps/web/src/pages/route-error.generated.tsx'),
+  g('apps/web/src/shared/base/list-query.generated.ts'),
+  g('apps/web/src/shared/base/list-query.generated.spec.ts'),
+  g('apps/web/src/shared/base/rules.generated.ts'),
+  g('apps/web/src/shared/base/format.generated.ts'),
+  g('apps/web/src/shared/base/use-async.generated.ts'),
+  g('apps/web/src/shared/base/use-title.generated.ts'),
+  g('apps/web/src/shared/ui/confirm-dialog.generated.tsx'),
+  g('apps/web/src/shared/ui/field.generated.tsx'),
+  g('apps/web/src/shared/ui/pager.generated.tsx'),
+  c('apps/web/src/shared/.gitkeep'),
+];
+
+const REACT_SHARED_TENANCY: readonly LayoutEntry[] = [
+  g('apps/web/src/core/tenancy/tenant-store.generated.ts'),
+  g('apps/web/src/core/tenancy/tenant-switcher.generated.tsx'),
+];
+
+/** Next.js keeps its Phase 0 shell until its renderer lands (P4 follow-up PR). */
+const NEXTJS: readonly LayoutEntry[] = [
+  c('apps/web/src/app/layout.tsx'),
+  g('apps/web/src/middleware.generated.ts'),
+  g('apps/web/src/core/auth/auth-client.generated.ts'),
+  c('apps/web/src/shared/.gitkeep'),
+];
 
 /** Paths a frontend renderer writes (the rest of a full-stack project comes from the backend renderer). */
 export function isFrontendPath(path: string): boolean {
@@ -262,7 +305,8 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   if (selection.mode === 'fullstack') {
     if (delegation !== null) paths.push(s(delegation.configPath), ext(delegation.outputRoot + '/'));
     else if (selection.frontend === 'angular') paths.push(...WEB_COMMON, ...ANGULAR, ...(selection.tenancy === 'shared' ? ANGULAR_SHARED_TENANCY : []));
-    else paths.push(...WEB_COMMON, ...WEB[selection.frontend]);
+    else if (selection.frontend === 'react') paths.push(...WEB_COMMON, ...REACT, ...(selection.tenancy === 'shared' ? REACT_SHARED_TENANCY : []));
+    else paths.push(...WEB_COMMON, ...NEXTJS);
   }
   // StackFoundry's own hardening and DR layer applies to every stack, including external providers.
   paths.push(...SECURITY, ...DISASTER_RECOVERY, ...TESTS, ...STATE, ...CI);

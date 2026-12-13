@@ -51,6 +51,7 @@ export function planEntityLayout(domain: string, entity: string, value: unknown)
   ] : [];
   // Backend providers own their actual paths. Shared TypeScript API client contracts are independent.
   paths.push(g('packages/contracts/src/' + domain, entity + '.contract.generated.ts'));
+  paths.push(g('packages/contracts/src/sdk/' + domain, entity + '.client.generated.ts'));
   // External provider reports its own actual paths. Never invent native Angular files for it.
   if (mode === 'fullstack' && delegation === null) {
     paths.push(

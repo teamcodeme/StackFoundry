@@ -1,12 +1,13 @@
 # Full-stack mode (P4)
 
-`mode: fullstack` generates the NestJS API and a web app from one model. This page covers the native Angular app;
-React and Next.js follow. Decisions: [ADR 0018](../adr/0018-fullstack-angular.md).
+`mode: fullstack` generates the NestJS API and a web app from one model: the native Angular app or the native React
+(Vite) app; Next.js follows. Decisions: [ADR 0018](../adr/0018-fullstack-angular.md) (Angular, sign-in, browser
+security) and [ADR 0019](../adr/0019-react-and-typed-sdk.md) (React, typed SDK).
 
 ```yaml
 mode: fullstack
 frontend:
-  framework: angular
+  framework: angular  # or react
   provider: native
 auth:
   mode: jwt          # built-in sign-in; keycloak or oidc use the identity provider's login (PKCE)
@@ -28,6 +29,33 @@ tenancy:
 | `apps/web/Dockerfile.generated`, `apps/web/nginx/` | generated | nginx-unprivileged, CSP with nonce, security headers, `/api` proxy, runtime config |
 | `tests/generated/e2e/` | generated | Playwright tests against the running stack |
 
+## React (Vite)
+
+`framework: react` keeps the API, nginx container, security model and E2E suite, and changes `apps/web/`:
+
+| Path | Ownership | What |
+| --- | --- | --- |
+| `index.html`, `src/app/routes.tsx` | shared | merged on regeneration (zones for head, imports and custom routes) |
+| `vite.config.generated.ts`, `tsconfig.generated.json` | generated | Vite 8 + React plugin, CSP nonce on tags, `/api` dev proxy, Vitest |
+| `vite.config.ts`, `tsconfig.json`, `src/main.tsx`, `src/app/app.tsx`, `src/styles.css` | custom | yours, scaffolded once |
+| `src/core/` | generated | runtime config, SDK binding (`api.generated.ts`), auth client, `requireAuth` loader, `<Can>`, account, tenancy |
+| `src/layout/`, `src/pages/`, `src/shared/` | generated | shell, navigation, list query, field, pager, confirm dialog |
+| `src/features/<domain>/entities/<entity>/` | generated | same structure as Angular, `.tsx` components, `hooks/use-<entity>` |
+
+## Typed API SDK
+
+Every project (API-only too) gets `packages/contracts/src/sdk/`: an `ApiClient` on `fetch` and one client per
+entity, built from the same contracts as the API. The React app uses it; any other TypeScript caller can too:
+
+```ts
+import { ApiClient, createSdk } from '@react-store/contracts';
+const sdk = createSdk(new ApiClient({ accessToken: () => token }));
+const page = await sdk.products.list({ page: 0, size: 20, sort: 'name,asc', filters: { 'name.contains': 'lamp' } });
+```
+
+It only calls `/api/...` paths, URL-encodes ids, clamps page sizes, raises `ApiError` with the problem+json body,
+and refreshes once on a 401.
+
 ## Run it
 
 ```bash
@@ -35,7 +63,7 @@ npm install && npm run build
 npm run migration:run
 STACKFOUNDRY_USER_PASSWORD='a long passphrase' npm run user:create -w apps/api -- alice ROLE_ADMIN
 npm start                 # API on :3000
-npm run start:web         # Angular dev server on :4200, /api proxied to :3000
+npm run start:web         # Angular or Vite dev server on :4200, /api proxied to :3000
 docker compose -f infrastructure/docker/compose.generated.yaml up -d   # or everything in containers, web on :8080
 ```
 
@@ -53,8 +81,8 @@ With shared tenancy a user works only in tenants they are a member of; add membe
 
 ## Tests
 
-- `npm run test:web`: Vitest unit tests (interceptor origin checks, list query, form validators and mappers).
+- `npm run test:web`: Vitest unit tests (Angular: interceptor origin checks; React: navigation and return URLs; both: list query, form validators and mappers).
 - `npm run test:e2e`: Playwright against a running stack. Environment: `E2E_BASE_URL` (default
   `http://localhost:8080`), `E2E_USERNAME`/`E2E_PASSWORD`, and for shared tenancy with built-in sign-in
   `E2E_ADMIN_USERNAME`/`E2E_ADMIN_PASSWORD` (platform role) so the setup can create the `e2e` tenant membership.
-  Set `E2E_EXPECT_HEADERS=false` against `ng serve`. Raise `RATE_LIMIT_LOGIN_PER_MINUTE` for the API under test.
+  Set `E2E_EXPECT_HEADERS=false` against a dev server. Raise `RATE_LIMIT_LOGIN_PER_MINUTE` for the API under test.

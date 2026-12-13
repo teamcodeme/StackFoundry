@@ -14,6 +14,7 @@ export * from './account/account.js';
 export * from './entity/model-files.js';
 export * from './entity/logic-files.js';
 export * from './contracts/contracts.js';
+export * from './contracts/sdk.js';
 export * from './project/project.js';
 export * from './disaster-recovery/scripts.js';
 export * from './disaster-recovery/docs.js';
