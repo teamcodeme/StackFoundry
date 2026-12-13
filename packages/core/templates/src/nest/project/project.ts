@@ -55,6 +55,7 @@ export function gitignore(m?: ProjectModel): string {
     'disaster-recovery/drills/reports/',
     m?.frontend?.framework === 'angular' ? '# Angular build cache and Playwright results.\n.angular/\ntests/generated/e2e/results/' : undefined,
     m?.frontend?.framework === 'react' ? '# Vite cache and Playwright results.\napps/web/node_modules/.vite/\ntests/generated/e2e/results/' : undefined,
+    m?.frontend?.framework === 'nextjs' ? '# Next.js build output and Playwright results.\napps/web/.next/\napps/web/next-env.d.ts\ntests/generated/e2e/results/' : undefined,
     zone.hash('gitignore'),
   ));
 }
@@ -133,8 +134,8 @@ export function readme(m: ProjectModel): string {
     m.frontend ? lines(
       '## Web app',
       '',
-      `The ${m.frontend.framework === 'react' ? 'React (Vite)' : 'Angular'} app in \`apps/web\` talks to the API on the same origin: \`npm run start:web\` serves it on`,
-      'http://localhost:4200 and proxies `/api` to the API on port 3000. In containers, nginx serves it on port 8080 with a',
+      `The ${({ react: 'React (Vite)', nextjs: 'Next.js' } as Record<string, string>)[m.frontend.framework] ?? 'Angular'} app in \`apps/web\` talks to the API on the same origin: \`npm run start:web\` serves it on`,
+      `http://localhost:4200 and proxies \`/api\` to the API on port 3000. In containers, ${m.frontend.framework === 'nextjs' ? 'the Next.js server' : 'nginx'} serves it on port 8080 with a`,
       'strict Content-Security-Policy and forwards `/api` (`docker compose -f infrastructure/docker/compose.generated.yaml up -d`).',
       m.identity
         ? 'Sign-in is built in: create a user with `STACKFOUNDRY_USER_PASSWORD=... npm run user:create -w apps/api -- alice ROLE_USER`.'
@@ -288,7 +289,7 @@ export function compose(m: ProjectModel): string {
     '      DATABASE_SSL: "${DATABASE_SSL:-false}"',
     '      DATABASE_SSL_EXEMPT_PRIVATE_NETWORK: "${DATABASE_SSL_EXEMPT_PRIVATE_NETWORK:-true}"',
     '      DATABASE_MIGRATIONS_RUN: "false"',
-    m.frontend ? '      # Behind the web container\'s nginx: client addresses (rate limits, audit) come from X-Forwarded-For.\n      TRUST_PROXY: "true"' : undefined,
+    m.frontend ? '      # Behind the web container: client addresses (rate limits, audit) come from X-Forwarded-For.\n      TRUST_PROXY: "true"' : undefined,
     '    depends_on:',
     '      migrate:',
     '        condition: service_completed_successfully',
@@ -308,7 +309,9 @@ export function compose(m: ProjectModel): string {
     '',
     m.frontend ? lines(
       '  web:',
-      `    # nginx-unprivileged: the ${m.frontend.framework === 'react' ? 'React' : 'Angular'} build with a strict CSP; /api is forwarded to the api service (same origin).`,
+      m.frontend.framework === 'nextjs'
+        ? '    # The standalone Next.js server as the node user, with a strict CSP; /api is forwarded to the api service (same origin).'
+        : `    # nginx-unprivileged: the ${m.frontend.framework === 'react' ? 'React' : 'Angular'} build with a strict CSP; /api is forwarded to the api service (same origin).`,
       '    build:',
       '      context: ../..',
       '      dockerfile: apps/web/Dockerfile.generated',
@@ -330,7 +333,7 @@ export function compose(m: ProjectModel): string {
       '    deploy:',
       '      resources:',
       '        limits:',
-      '          memory: 128m',
+      `          memory: ${m.frontend.framework === 'nextjs' ? '256m' : '128m'}`,
       '',
     ) : undefined,
     'volumes:',

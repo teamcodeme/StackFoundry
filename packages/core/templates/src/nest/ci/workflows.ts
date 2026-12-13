@@ -58,7 +58,7 @@ function webSteps(m: ProjectModel, db: string): string {
           STACKFOUNDRY_USER_PASSWORD="$E2E_ADMIN_PASSWORD" npm run user:create -w apps/api -- "$E2E_ADMIN_USERNAME" ${m.tenancy.platformRole}` : ''}` : '';
   return `      - name: Web unit tests
         run: npm run test:web
-      - name: Browser end-to-end tests (nginx + API + PostgreSQL)
+      - name: Browser end-to-end tests (web container + API + PostgreSQL)
 ${m.identity ? '' : "        if: ${{ env.E2E_USERNAME != '' }}\n"}        env:
           NODE_ENV: test
           JWT_SECRET: ${m.auth.mode === 'jwt' ? 'ci-only-secret-0123456789abcdef0123456789abcdef' : "''"}

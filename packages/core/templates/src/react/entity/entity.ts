@@ -255,7 +255,7 @@ export function listTsx(e: EntityModel, m: ProjectModel): string {
   return file(lines(
     header(k, [
       "import { useMemo } from 'react';",
-      "import { Link, useSearchParams } from 'react-router';",
+      `import { Link, useSearchParams } from '${SRC_FROM_COMPONENT}core/navigation/router.generated';`,
       `import { problemMessage } from '${contractsModule(m)}';`,
       canCreate(e) ? `import { Can } from '${SRC_FROM_COMPONENT}core/auth/can.generated';` : undefined,
       `import { type ListState, nextSort, readListState, writeListState } from '${SRC_FROM_COMPONENT}shared/base/list-query.generated';`,
@@ -328,7 +328,7 @@ export function cardTsx(e: EntityModel): string {
   const fmt = formatHelpers(rest);
   return file(lines(
     header(k, [
-      "import { Link } from 'react-router';",
+      `import { Link } from '${SRC_FROM_COMPONENT}core/navigation/router.generated';`,
       fmt.length ? `import { ${fmt.join(', ')} } from '${SRC_FROM_COMPONENT}shared/base/format.generated';` : undefined,
       `import { type ${e.name} } from '${ENTITY_FROM_COMPONENT}models/${k}.model.generated';`,
       `import { ${[...(rest.length ? [`${c}_FIELD_LABELS`] : []), `${c}_LABEL`, `${c}_ROUTE`].join(', ')} } from '${ENTITY_FROM_COMPONENT}constants/${k}.constants.generated';`,
@@ -359,7 +359,7 @@ export function detailTsx(e: EntityModel, m: ProjectModel): string {
   const labelled = new Set(editable(e).map(f => f.name));
   return file(lines(
     header(k, [
-      "import { Link, useNavigate, useParams } from 'react-router';",
+      `import { Link, useNavigate, useParams } from '${SRC_FROM_COMPONENT}core/navigation/router.generated';`,
       `import { problemMessage } from '${contractsModule(m)}';`,
       `import { useTitle } from '${SRC_FROM_COMPONENT}shared/base/use-title.generated';`,
       fmt.length ? `import { ${fmt.join(', ')} } from '${SRC_FROM_COMPONENT}shared/base/format.generated';` : undefined,
@@ -404,7 +404,7 @@ export function actionsTsx(e: EntityModel, m: ProjectModel): string {
   return file(lines(
     header(k, [
       del ? "import { useState } from 'react';" : undefined,
-      "import { Link } from 'react-router';",
+      `import { Link } from '${SRC_FROM_COMPONENT}core/navigation/router.generated';`,
       del ? `import { problemMessage } from '${contractsModule(m)}';` : undefined,
       `import { Can } from '${SRC_FROM_COMPONENT}core/auth/can.generated';`,
       del ? `import { ConfirmDialog } from '${SRC_FROM_COMPONENT}shared/ui/confirm-dialog.generated';` : undefined,
@@ -604,7 +604,7 @@ export function formPageTsx(e: EntityModel, m: ProjectModel): string {
   if (!writes) {
     return file(lines(
       header(k, [
-        "import { Link } from 'react-router';",
+        `import { Link } from '${SRC_FROM_COMPONENT}core/navigation/router.generated';`,
         `import { ${c}_LABEL, ${c}_ROUTE } from '${ENTITY_FROM_COMPONENT}constants/${k}.constants.generated';`,
       ]),
       '',
@@ -623,7 +623,7 @@ export function formPageTsx(e: EntityModel, m: ProjectModel): string {
   return file(lines(
     header(k, [
       "import { type FormEvent, useEffect, useState } from 'react';",
-      "import { Link, useNavigate, useParams } from 'react-router';",
+      `import { Link, useNavigate, useParams } from '${SRC_FROM_COMPONENT}core/navigation/router.generated';`,
       `import { problemMessage } from '${contractsModule(m)}';`,
       `import { useTitle } from '${SRC_FROM_COMPONENT}shared/base/use-title.generated';`,
       `import { ${[`empty${e.name}FormValue`, `to${e.name}FormValue`, ...(canCreate(e) ? [`toCreate${e.name}`] : []), ...(canUpdate(e) ? [`toUpdate${e.name}`] : [])].join(', ')} } from '${ENTITY_FROM_COMPONENT}mappers/${k}.mapper.generated';`,

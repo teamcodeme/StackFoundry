@@ -1,13 +1,14 @@
 # Full-stack mode (P4)
 
-`mode: fullstack` generates the NestJS API and a web app from one model: the native Angular app or the native React
-(Vite) app; Next.js follows. Decisions: [ADR 0018](../adr/0018-fullstack-angular.md) (Angular, sign-in, browser
-security) and [ADR 0019](../adr/0019-react-and-typed-sdk.md) (React, typed SDK).
+`mode: fullstack` generates the NestJS API and a web app from one model: the native Angular app, the native React
+(Vite) app or the native Next.js app. Decisions: [ADR 0018](../adr/0018-fullstack-angular.md) (Angular, sign-in,
+browser security), [ADR 0019](../adr/0019-react-and-typed-sdk.md) (React, typed SDK) and
+[ADR 0020](../adr/0020-nextjs.md) (Next.js).
 
 ```yaml
 mode: fullstack
 frontend:
-  framework: angular  # or react
+  framework: angular  # or react, nextjs
   provider: native
 auth:
   mode: jwt          # built-in sign-in; keycloak or oidc use the identity provider's login (PKCE)
@@ -41,6 +42,24 @@ tenancy:
 | `src/core/` | generated | runtime config, SDK binding (`api.generated.ts`), auth client, `requireAuth` loader, `<Can>`, account, tenancy |
 | `src/layout/`, `src/pages/`, `src/shared/` | generated | shell, navigation, list query, field, pager, confirm dialog |
 | `src/features/<domain>/entities/<entity>/` | generated | same structure as Angular, `.tsx` components, `hooks/use-<entity>` |
+
+## Next.js
+
+`framework: nextjs` uses the React screens on the App Router and serves them with the standalone Next.js server
+instead of nginx. Only these parts differ from React:
+
+| Path | Ownership | What |
+| --- | --- | --- |
+| `next.config.generated.ts`, `tsconfig.generated.json`, `vitest.config.generated.ts` | generated | standalone output, security headers, webpack, unit tests |
+| `next.config.ts`, `tsconfig.json`, `src/app/layout.tsx`, `src/styles.css` | custom | yours, scaffolded once |
+| `src/proxy.ts`, `src/app/**/page.tsx`, `route.ts`, `(app)/layout.tsx`, `error.tsx`, `not-found.tsx` | shared | thin route files, merged on regeneration |
+| `src/core/security/proxy.generated.ts` | generated | per-request CSP nonce, `/api` forwarding to `API_UPSTREAM` |
+| `src/core/auth/auth-gate.generated.tsx`, `src/core/config/start-gate.generated.tsx` | generated | sign-in check, runtime config before the app renders |
+| `src/core/navigation/router.generated.tsx` | generated | the router API the screens use, on `next/navigation` |
+| `src/views/` | generated | start, not-found and error screens (`src/pages/` is reserved by Next.js) |
+
+`npm run start:web` runs `next dev` on :4200; the proxy forwards `/api` to `API_UPSTREAM` (default
+`http://127.0.0.1:3000`). The container runs on :8080 as the `node` user.
 
 ## Typed API SDK
 

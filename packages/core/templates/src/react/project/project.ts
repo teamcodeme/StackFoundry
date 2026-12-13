@@ -217,7 +217,7 @@ export function routesGenerated(m: ProjectModel): string {
   const oidc = m.auth.mode !== 'jwt';
   return file(lines(
     GENERATED_TS,
-    "import type { RouteObject } from 'react-router';",
+    "import { Outlet, type RouteObject } from 'react-router';",
     "import { requireAuth } from '../core/auth/require-auth.generated';",
     "import { LoginPage } from '../core/auth/login-page.generated';",
     "import { Shell } from '../layout/shell.generated';",
@@ -239,7 +239,7 @@ export function routesGenerated(m: ProjectModel): string {
     '    ...custom.public,',
     '    {',
     "      path: '/',",
-    '      element: <Shell />,',
+    '      element: <Shell><Outlet /></Shell>,',
     '      loader: requireAuth,',
     '      errorElement: <RouteError />,',
     '      children: [',

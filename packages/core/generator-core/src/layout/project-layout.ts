@@ -174,11 +174,15 @@ const WEB_COMMON: readonly LayoutEntry[] = [
   s('apps/web/package.json'),
   g('apps/web/Dockerfile.generated'),
   g('apps/web/Dockerfile.generated.dockerignore'),
+  g('tests/generated/e2e/'),
+];
+
+/** Single-page apps (Angular, React) are served by nginx with a per-request CSP nonce and the /api proxy. */
+const WEB_NGINX: readonly LayoutEntry[] = [
   g('apps/web/nginx/default.generated.conf.template'),
   g('apps/web/nginx/security-headers.generated.conf'),
   g('apps/web/nginx/runtime-config.generated.sh'),
   c('apps/web/public/runtime-config.json'),
-  g('tests/generated/e2e/'),
 ];
 
 /**
@@ -249,6 +253,7 @@ const REACT: readonly LayoutEntry[] = [
   g('apps/web/src/core/state/store.generated.ts'),
   g('apps/web/src/core/navigation/navigator.generated.ts'),
   g('apps/web/src/core/navigation/navigator.generated.spec.ts'),
+  g('apps/web/src/core/navigation/router.generated.tsx'),
   g('apps/web/src/core/api/api.generated.ts'),
   g('apps/web/src/core/auth/auth-client.generated.ts'),
   g('apps/web/src/core/auth/require-auth.generated.ts'),
@@ -277,13 +282,49 @@ const REACT_SHARED_TENANCY: readonly LayoutEntry[] = [
   g('apps/web/src/core/tenancy/tenant-switcher.generated.tsx'),
 ];
 
-/** Next.js keeps its Phase 0 shell until its renderer lands (P4 follow-up PR). */
-const NEXTJS: readonly LayoutEntry[] = [
+/**
+ * Next.js (App Router, standalone Node server): the React core/, layout/, pages/, shared/ and features/ code with a
+ * Next router adapter; app/ holds the framework's route files (shared: thin, merged on regeneration), the proxy sets
+ * the per-request CSP nonce and forwards /api. Entity pages under app/(app)/<resource>/ come from planEntityLayout.
+ */
+const NEXTJS_COMMON: readonly LayoutEntry[] = [
+  g('apps/web/next.config.generated.ts'),
+  c('apps/web/next.config.ts'),
+  g('apps/web/tsconfig.generated.json'),
+  c('apps/web/tsconfig.json'),
+  g('apps/web/vitest.config.generated.ts'),
+  c('apps/web/public/.gitkeep'),
+  s('apps/web/src/proxy.ts'),
+  g('apps/web/src/core/security/proxy.generated.ts'),
+  g('apps/web/src/core/security/proxy.generated.spec.ts'),
+  g('apps/web/src/core/config/runtime-config-route.generated.ts'),
+  g('apps/web/src/core/config/start-gate.generated.tsx'),
+  c('apps/web/src/styles.css'),
   c('apps/web/src/app/layout.tsx'),
-  g('apps/web/src/middleware.generated.ts'),
-  g('apps/web/src/core/auth/auth-client.generated.ts'),
-  c('apps/web/src/shared/.gitkeep'),
+  s('apps/web/src/app/not-found.tsx'),
+  s('apps/web/src/app/healthz/route.ts'),
+  s('apps/web/src/app/runtime-config.json/route.ts'),
+  s('apps/web/src/app/login/page.tsx'),
+  s('apps/web/src/app/(app)/layout.tsx'),
+  s('apps/web/src/app/(app)/page.tsx'),
+  s('apps/web/src/app/(app)/error.tsx'),
 ];
+
+/**
+ * The React building blocks a Next.js app reuses: everything React has except Vite, the router and the route loader.
+ * src/pages/ is reserved by Next.js (Pages Router), so the start, not-found and error screens live in src/views/.
+ */
+const NEXTJS_REACT = REACT
+  .filter(entry => !/\/(index\.html|vite\.config|tsconfig|main\.tsx|styles\.css|app\/|core\/auth\/require-auth)/.test(entry.path))
+  .map(entry => ({ ...entry, path: entry.path.replace('apps/web/src/pages/', 'apps/web/src/views/') }));
+
+const NEXTJS: readonly LayoutEntry[] = [
+  ...NEXTJS_COMMON,
+  ...NEXTJS_REACT,
+  g('apps/web/src/core/auth/auth-gate.generated.tsx'),
+];
+
+const NEXTJS_OIDC: readonly LayoutEntry[] = [s('apps/web/src/app/auth/callback/page.tsx')];
 
 /** Paths a frontend renderer writes (the rest of a full-stack project comes from the backend renderer). */
 export function isFrontendPath(path: string): boolean {
@@ -304,9 +345,12 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));
   if (selection.mode === 'fullstack') {
     if (delegation !== null) paths.push(s(delegation.configPath), ext(delegation.outputRoot + '/'));
-    else if (selection.frontend === 'angular') paths.push(...WEB_COMMON, ...ANGULAR, ...(selection.tenancy === 'shared' ? ANGULAR_SHARED_TENANCY : []));
-    else if (selection.frontend === 'react') paths.push(...WEB_COMMON, ...REACT, ...(selection.tenancy === 'shared' ? REACT_SHARED_TENANCY : []));
-    else paths.push(...WEB_COMMON, ...NEXTJS);
+    else if (selection.frontend === 'angular') paths.push(...WEB_COMMON, ...WEB_NGINX, ...ANGULAR, ...(selection.tenancy === 'shared' ? ANGULAR_SHARED_TENANCY : []));
+    else if (selection.frontend === 'react') paths.push(...WEB_COMMON, ...WEB_NGINX, ...REACT, ...(selection.tenancy === 'shared' ? REACT_SHARED_TENANCY : []));
+    else {
+      paths.push(...WEB_COMMON, ...NEXTJS, ...(selection.tenancy === 'shared' ? REACT_SHARED_TENANCY : []));
+      if ((selection.auth ?? 'jwt') !== 'jwt') paths.push(...NEXTJS_OIDC);
+    }
   }
   // StackFoundry's own hardening and DR layer applies to every stack, including external providers.
   paths.push(...SECURITY, ...DISASTER_RECOVERY, ...TESTS, ...STATE, ...CI);

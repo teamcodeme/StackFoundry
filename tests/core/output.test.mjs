@@ -78,11 +78,15 @@ test('write plan: orphans are deleted only when untouched; duplicates throw', ()
     { path: 'scaffold.ts', ownership: 'custom', content: 'y' },
     { path: 'mine.ts', ownership: 'custom', content: 'y' },
     { path: 'shared.md', ownership: 'shared', content: 's' },
+    { path: 'page.tsx', ownership: 'shared', content: 'p' },
+    { path: 'package.json', ownership: 'shared', content: '{}' },
   ], () => undefined, undefined, meta).manifest;
-  const disk = { 'old.generated.ts': 'x', 'edited.generated.ts': 'x!', 'scaffold.ts': 'y', 'mine.ts': 'y mine', 'shared.md': 's' };
+  const disk = { 'old.generated.ts': 'x', 'edited.generated.ts': 'x!', 'scaffold.ts': 'y', 'mine.ts': 'y mine', 'shared.md': 's edited', 'page.tsx': 'p', 'package.json': '{}' };
   const plan = planWrites([{ path: 'new.generated.ts', ownership: 'generated', content: 'z' }], p => disk[p], previous, meta);
   assert.deepEqual(Object.fromEntries(plan.writes.map(w => [w.path, w.action])), {
     'edited.generated.ts': 'conflict', 'mine.ts': 'orphan', 'new.generated.ts': 'create', 'old.generated.ts': 'delete', 'scaffold.ts': 'delete', 'shared.md': 'orphan',
+    // An unedited shared file (exactly its baseline) goes; package.json has no baseline, so it always stays.
+    'page.tsx': 'delete', 'package.json': 'orphan',
   });
   const forced = planWrites([{ path: 'new.generated.ts', ownership: 'generated', content: 'z' }], p => disk[p], previous, meta, { force: true });
   const edited = forced.writes.find(w => w.path === 'edited.generated.ts');

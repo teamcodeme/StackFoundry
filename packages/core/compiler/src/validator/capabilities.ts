@@ -173,9 +173,10 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
     versions: [{ version: 'stackfoundry', verified: true, source: 'packages/generators/react (P4), CI job generated-app', rules: angularRules }],
   },
   {
-    id: 'native-nextjs', kind: 'frontend', title: 'StackFoundry nextjs',
+    id: 'native-nextjs', kind: 'frontend', title: 'StackFoundry Next.js',
     match: { framework: 'nextjs', provider: 'native' },
-    versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md (ADR 0004)', rules: { '*': planned('P4') } }],
+    // verified: the generated-app CI job builds the Next.js app, unit-tests it and runs the same browser E2E tests.
+    versions: [{ version: 'stackfoundry', verified: true, source: 'packages/generators/react (P4, Next.js target), CI job generated-app', rules: angularRules }],
   },
   {
     id: 'crudforge', kind: 'frontend', title: 'CRUDForge (Angular)',

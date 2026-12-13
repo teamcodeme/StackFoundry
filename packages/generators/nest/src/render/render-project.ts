@@ -180,7 +180,7 @@ export function plannedLayout(m: ProjectModel): LayoutEntry[] {
   const selection = selectionOf(m);
   return [
     ...planProjectLayout(selection),
-    ...m.entities.flatMap(e => planEntityLayout(m.domain, e.kebab, selection)),
+    ...m.entities.flatMap(e => planEntityLayout(m.domain, e.kebab, selection, { route: e.resource })),
     ...m.enums.flatMap(en => planEnumLayout(m.domain, en.kebab, selection)),
   ];
 }

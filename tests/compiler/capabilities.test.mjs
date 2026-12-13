@@ -12,16 +12,16 @@ const blog = ok('blog.jdl', fixture('dialects/equivalent/blog.jdl'));
 const showcase = ok('s.gdl', fixture('dialects/gdl/go-duck-showcase.gdl'));
 const codes = report => report.diagnostics.map(d => d.code);
 
-test('only the native NestJS (P2), Angular and React (P4) generators claim support; everything else stays planned', () => {
+test('only the native NestJS (P2), Angular, React and Next.js (P4) generators claim support; everything else stays planned', () => {
   for (const p of PROVIDERS) for (const v of p.versions) {
-    if (['native-nestjs', 'native-angular', 'native-react'].includes(p.id)) continue;
+    if (['native-nestjs', 'native-angular', 'native-react', 'native-nextjs'].includes(p.id)) continue;
     assert.equal(v.verified, false, p.id);
     for (const [key, rule] of Object.entries(v.rules)) assert.notEqual(rule.status, 'supported', `${p.id} ${key}`);
   }
   const nest = PROVIDERS.find(p => p.id === 'native-nestjs').versions[0];
   assert.equal(nest.verified, true);
   assert.match(nest.source, /generated-app/);
-  for (const id of ['native-angular', 'native-react']) {
+  for (const id of ['native-angular', 'native-react', 'native-nextjs']) {
     const web = PROVIDERS.find(p => p.id === id).versions[0];
     assert.equal(web.verified, true, id);
     assert.match(web.source, /generated-app/, id);

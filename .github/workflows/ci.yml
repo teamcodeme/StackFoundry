@@ -39,15 +39,16 @@ jobs:
     # fullstack-store (P4): the same API plus the native Angular app, built-in sign-in and shared tenancy; its web unit
     # tests run, and the browser E2E tests drive the real web container (nginx, strict CSP) in front of the API.
     # react-store (P4): the same with the native React (Vite) app on the typed API SDK; the same E2E suite runs.
+    # next-store (P4): the same screens on Next.js, served by its standalone server (CSP nonce from the proxy).
     # All run point-in-time recovery on a throwaway cluster. The capability registry marks native-nestjs,
-    # native-angular and native-react as verified because of this job.
+    # native-angular, native-react and native-nextjs as verified because of this job.
     name: Generated app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        fixture: [demo-store, tenant-store, fullstack-store, react-store]
+        fixture: [demo-store, tenant-store, fullstack-store, react-store, next-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -105,7 +106,7 @@ jobs:
           npm run migration:run
           npm test
       - name: Web unit tests and browser end-to-end tests (nginx + API + PostgreSQL)
-        if: matrix.fixture == 'fullstack-store' || matrix.fixture == 'react-store'
+        if: contains(fromJSON('["fullstack-store","react-store","next-store"]'), matrix.fixture)
         working-directory: ${{ env.APP_DIR }}
         env:
           JWT_SECRET: ci-only-secret-0123456789abcdef0123456789abcdef
@@ -135,7 +136,7 @@ jobs:
           pkill -f 'apps/api/dist/main.js' || true
           docker rm -f web-e2e
       - name: E2E logs
-        if: failure() && (matrix.fixture == 'fullstack-store' || matrix.fixture == 'react-store')
+        if: failure() && contains(fromJSON('["fullstack-store","react-store","next-store"]'), matrix.fixture)
         run: |
           cat /tmp/api-e2e.log || true
           docker logs web-e2e || true

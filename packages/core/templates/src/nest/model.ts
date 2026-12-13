@@ -32,7 +32,7 @@ export interface ProjectModel {
 }
 
 export interface FrontendModel {
-  readonly framework: 'angular' | 'react';
+  readonly framework: 'angular' | 'react' | 'nextjs';
   readonly provider: 'native';
   /** Origin path the web app is served from; the API stays under /api on the same origin. */
   readonly basePath: '/';
