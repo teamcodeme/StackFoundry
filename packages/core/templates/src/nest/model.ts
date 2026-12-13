@@ -22,6 +22,20 @@ export interface ProjectModel {
   /** Fastify body limit in bytes: 1 MiB, raised to fit the largest declared blob (base64). */
   readonly bodyLimitBytes: number;
   readonly docker: boolean;
+  /** Full-stack mode (P4): the web frontend generated next to the API. Undefined in API-only mode. */
+  readonly frontend?: FrontendModel | undefined;
+  /**
+   * Built-in identity (P4): auth.mode jwt in full-stack mode. The API stores users (scrypt password hashes), issues
+   * short-lived access tokens and rotates refresh tokens held in an HttpOnly cookie. Other modes use the IdP's login.
+   */
+  readonly identity: boolean;
+}
+
+export interface FrontendModel {
+  readonly framework: 'angular';
+  readonly provider: 'native';
+  /** Origin path the web app is served from; the API stays under /api on the same origin. */
+  readonly basePath: '/';
 }
 
 /**

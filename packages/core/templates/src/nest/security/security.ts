@@ -2,7 +2,7 @@ import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
 
 /** apps/api/src/security/decorators.generated.ts */
-export function decorators(): string {
+export function decorators(m: ProjectModel): string {
   return file(`${GENERATED_TS}
 import { SetMetadata } from '@nestjs/common';
 
@@ -21,8 +21,12 @@ export const TENANT_SCOPE = 'stackfoundry:tenant-scope';
  * name an active tenant the caller is a member of. \`global\`: shared reference data; the header is optional.
  * \`none\`: no tenant (health, platform API). Ignored in single-tenant projects.
  */
-export const TenantScope = (scope: 'tenant' | 'global' | 'none'): ClassDecorator => SetMetadata(TENANT_SCOPE, scope);
-`);
+export const TenantScope = (scope: 'tenant' | 'global' | 'none'): ${m.frontend ? 'ClassDecorator & MethodDecorator' : 'ClassDecorator'} => SetMetadata(TENANT_SCOPE, scope);
+${m.frontend ? `
+export const AUTHENTICATED = 'stackfoundry:authenticated';
+/** Any signed-in caller may call this handler (the caller's own account view); no data permission is involved. */
+export const Authenticated = (): MethodDecorator => SetMetadata(AUTHENTICATED, true);
+` : ''}`);
 }
 
 /** apps/api/src/security/auth/token-verifier.generated.ts — access token verification with jose. */
@@ -139,7 +143,7 @@ export function authorizationGuard(m: ProjectModel): string {
 // token only the platform role (${m.tenancy.platformRole}) counts, for the platform API and shared reference data.` : ''}
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { IS_PUBLIC, PERMISSION } from '../decorators.generated.js';
+import { ${m.frontend ? 'AUTHENTICATED, ' : ''}IS_PUBLIC, PERMISSION } from '../decorators.generated.js';
 import { isAllowed } from '../policies/policies.generated.js';
 import { currentContext } from '../../common/request-context/request-context.generated.js';
 import { AuditService } from '../../audit/audit.service.generated.js';
@@ -152,7 +156,8 @@ export class AuthorizationGuard implements CanActivate {
     const targets = [context.getHandler(), context.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets)) return true;
     const permission = this.reflector.get<string | undefined>(PERMISSION, context.getHandler());
-    const principal = currentContext()?.principal;
+    const principal = currentContext()?.principal;${m.frontend ? `
+    if (!permission && principal && this.reflector.get<boolean | undefined>(AUTHENTICATED, context.getHandler()) === true) return true;` : ''}
     if (permission && principal && isAllowed(${shared ? `[...(currentContext()?.tenant?.roles ?? []), ...principal.roles.filter(role => role === ${q(m.tenancy.platformRole)})]` : 'principal.roles'}, permission)) return true;
     await this.audit.security('authorization.denied', 'failure', { permission: permission ?? null });
     throw new ForbiddenException('You do not have permission to perform this action.');

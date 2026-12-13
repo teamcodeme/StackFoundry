@@ -148,6 +148,41 @@ $fn$` });
       indexes: [{ name: 'ix_tenant_member_subject', columns: ['subject'] }],
     });
   }
+  if (m.identity) {
+    // Built-in identity (jwt in full-stack mode): users with scrypt hashes and rotating refresh-token sessions.
+    // Platform tables without row-level security; tenant access still comes from tenant_member (subject = user id).
+    tables.push({
+      key: '@app_user', name: 'app_user', kind: 'platform',
+      columns: [
+        col('id', 'id', 'uuid', true, 'gen_random_uuid()'), col('username', 'username', 'varchar(64)', true), col('password_hash', 'password_hash', 'varchar(255)', true),
+        col('roles', 'roles', 'text[]', true, "'{}'"), col('status', 'status', 'varchar(16)', true, "'active'"), col('failed_logins', 'failed_logins', 'integer', true, '0'),
+        col('locked_until', 'locked_until', 'timestamptz', false), col('last_login_at', 'last_login_at', 'timestamptz', false),
+        col('password_changed_at', 'password_changed_at', 'timestamptz', true, 'now()'), col('created_at', 'created_at', 'timestamptz', true, 'now()'),
+      ],
+      constraints: [
+        { kind: 'pk', name: 'pk_app_user', columns: ['id'], inline: true },
+        { kind: 'unique', name: 'uq_app_user_username', columns: ['username'], inline: true },
+        { kind: 'check', name: 'ck_app_user_username', columns: ['username'], suffix: 'format', check: "{0} ~ '^[a-z0-9][a-z0-9._@-]{2,63}$'", inline: true },
+        { kind: 'check', name: 'ck_app_user_status', columns: ['status'], suffix: 'values', check: "{0} IN ('active', 'disabled')", inline: true },
+        { kind: 'check', name: 'ck_app_user_password_hash', columns: ['password_hash'], suffix: 'format', check: "{0} LIKE 'scrypt$%'", inline: true },
+      ],
+      indexes: [],
+    });
+    tables.push({
+      key: '@app_session', name: 'app_session', kind: 'platform',
+      columns: [
+        col('id', 'id', 'uuid', true), col('user_id', 'user_id', 'uuid', true), col('family_id', 'family_id', 'uuid', true),
+        col('token_hash', 'token_hash', 'char(64)', true), col('expires_at', 'expires_at', 'timestamptz', true),
+        col('revoked_at', 'revoked_at', 'timestamptz', false), col('created_at', 'created_at', 'timestamptz', true, 'now()'),
+      ],
+      constraints: [
+        { kind: 'pk', name: 'pk_app_session', columns: ['id'], inline: true },
+        { kind: 'unique', name: 'uq_app_session_token_hash', columns: ['token_hash'], inline: true },
+        { kind: 'fk', name: 'fk_app_session_user_id', columns: ['user_id'], ref: { table: '@app_user', columns: ['id'] }, onDelete: 'CASCADE', inline: true },
+      ],
+      indexes: [{ name: 'ix_app_session_family_id', columns: ['family_id'] }, { name: 'ix_app_session_user_id', columns: ['user_id'] }],
+    });
+  }
   // Append-only audit log (security.auditLog): rows can be inserted and read, never changed or removed.
   routines.push({ key: 'audit_log_append_only', phase: 'pre', drop: 'DROP FUNCTION IF EXISTS "audit_log_append_only"()', create: `CREATE OR REPLACE FUNCTION "audit_log_append_only"() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN

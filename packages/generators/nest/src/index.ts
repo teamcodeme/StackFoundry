@@ -9,7 +9,7 @@ import { contractSurface, securityPosture } from './regeneration/snapshots.js';
 
 export { buildModel, backupCron, backupInterval, DOMAIN } from './model/build-model.js';
 export type { ModelOptions, ModelResult } from './model/build-model.js';
-export { renderNestProject, plannedLayout } from './render/render-project.js';
+export { renderNestProject, plannedLayout, selectionOf } from './render/render-project.js';
 export { deriveDependencies, importsOf, packageOf } from './dependencies/derive.js';
 export { CATALOG } from './dependencies/catalog.js';
 export { kebab, snake, camel, pascal, plural, singular } from './model/naming.js';
@@ -38,7 +38,7 @@ export interface NestSnapshots {
 }
 
 export type NestGeneration =
-  | { readonly ok: true; readonly files: readonly GeneratedFile[]; readonly snapshots: NestSnapshots; readonly migrations: MigrationPlan; readonly errors: readonly [] }
+  | { readonly ok: true; readonly model: nest.ProjectModel; readonly files: readonly GeneratedFile[]; readonly snapshots: NestSnapshots; readonly migrations: MigrationPlan; readonly errors: readonly [] }
   | { readonly ok: false; readonly errors: readonly string[] };
 
 /**
@@ -79,6 +79,7 @@ export function generateNest(input: SchemaIR, config: ProjectConfig, options: Mo
   }
   return {
     ok: true,
+    model,
     files: renderNestProject(model, migrations.files),
     snapshots: { schema, contract: contractSurface(model), security: securityPosture(model) },
     migrations: { ...migrations.plan, markedForDeletion: pruned.deleted },

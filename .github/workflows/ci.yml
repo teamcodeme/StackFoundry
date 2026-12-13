@@ -36,15 +36,17 @@ jobs:
     # migrate and run the generated project's own tests on PostgreSQL 17. Then regenerate it with a schema change
     # (tests/fixtures/regeneration), apply the planned migration behind a verified backup and test it all again. demo-store: single tenant, built-in JWT. tenant-store: shared database with
     # row-level security, cross-tenant tests, per-tenant restore, and Keycloak auth tested against a real Keycloak.
-    # Both run point-in-time recovery on a throwaway cluster. The capability registry marks native-nestjs as verified
-    # because of this job.
-    name: Generated NestJS app (${{ matrix.fixture }}, PostgreSQL 17)
+    # fullstack-store (P4): the same API plus the native Angular app, built-in sign-in and shared tenancy; its web unit
+    # tests run, and the browser E2E tests drive the real web container (nginx, strict CSP) in front of the API.
+    # All run point-in-time recovery on a throwaway cluster. The capability registry marks native-nestjs and
+    # native-angular as verified because of this job.
+    name: Generated app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        fixture: [demo-store, tenant-store]
+        fixture: [demo-store, tenant-store, fullstack-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -93,7 +95,7 @@ jobs:
         run: |
           npm install --ignore-scripts --no-audit --no-fund
           npm audit --omit=dev --audit-level=high
-          shellcheck -S warning disaster-recovery/*/*.sh infrastructure/docker/*.sh
+          shellcheck -S warning disaster-recovery/*/*.sh infrastructure/docker/*.sh $(ls apps/web/nginx/*.sh 2>/dev/null)
           npm run lint
           npm run build
       - name: Migrate and test
@@ -101,6 +103,41 @@ jobs:
         run: |
           npm run migration:run
           npm test
+      - name: Web unit tests and browser end-to-end tests (nginx + API + PostgreSQL)
+        if: matrix.fixture == 'fullstack-store'
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          JWT_SECRET: ci-only-secret-0123456789abcdef0123456789abcdef
+          E2E_BASE_URL: http://localhost:8080
+          E2E_USERNAME: e2e-user
+          E2E_PASSWORD: Browser-Test-Pass-0123456789
+          E2E_ADMIN_USERNAME: e2e-platform
+          E2E_ADMIN_PASSWORD: Platform-Admin-Pass-0123456789
+        run: |
+          npm run test:web
+          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN CREATE ROLE e2e_app LOGIN PASSWORD 'e2e_app' NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+          GRANT USAGE ON SCHEMA public TO e2e_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO e2e_app;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO e2e_app;
+          SQL
+          STACKFOUNDRY_USER_PASSWORD="$E2E_PASSWORD" npm run user:create -w apps/api -- "$E2E_USERNAME" ROLE_USER
+          STACKFOUNDRY_USER_PASSWORD="$E2E_ADMIN_PASSWORD" npm run user:create -w apps/api -- "$E2E_ADMIN_USERNAME" ROLE_PLATFORM_ADMIN
+          DATABASE_URL=postgres://e2e_app:e2e_app@localhost:5432/app_test DATABASE_MIGRATIONS_RUN=false TRUST_PROXY=true RATE_LIMIT_LOGIN_PER_MINUTE=1000 \
+            nohup node apps/api/dist/main.js > /tmp/api-e2e.log 2>&1 &
+          docker build -f apps/web/Dockerfile.generated -t web-e2e .
+          docker run -d --name web-e2e --network host --read-only --tmpfs /tmp -e API_UPSTREAM=http://127.0.0.1:3000 web-e2e
+          for i in $(seq 1 60); do curl -sf http://localhost:8080/api/health/ready >/dev/null && break; sleep 2; done
+          npm exec -w apps/web -- playwright install --with-deps chromium
+          npm run test:e2e 2>&1 | tee /tmp/e2e.log
+          grep -Eq '[1-9][0-9]* passed' /tmp/e2e.log && ! grep -Eq '[0-9]+ (failed|skipped)' /tmp/e2e.log
+          pkill -f 'apps/api/dist/main.js' || true
+          docker rm -f web-e2e
+      - name: E2E logs
+        if: failure() && matrix.fixture == 'fullstack-store'
+        run: |
+          cat /tmp/api-e2e.log || true
+          docker logs web-e2e || true
       - name: Keycloak integration (real Keycloak 26)
         if: matrix.fixture == 'tenant-store'
         working-directory: ${{ env.APP_DIR }}
@@ -144,5 +181,6 @@ jobs:
         working-directory: ${{ env.APP_DIR }}
         run: |
           npm test
+          if [ -d apps/web ]; then npm run test:web; fi
           npm run test:dr 2>&1 | tee /tmp/dr2.log
           grep -q '^# skipped 0' /tmp/dr2.log

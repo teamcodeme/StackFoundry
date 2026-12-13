@@ -1,5 +1,5 @@
 import type { GeneratedFile, LayoutEntry } from '@teamcodeme/stackfoundry-generator-core';
-import { planEntityLayout, planEnumLayout, planProjectLayout } from '@teamcodeme/stackfoundry-generator-core';
+import { isFrontendPath, planEntityLayout, planEnumLayout, planProjectLayout } from '@teamcodeme/stackfoundry-generator-core';
 import { nest } from '@teamcodeme/stackfoundry-templates';
 import { deriveDependencies } from '../dependencies/derive.js';
 
@@ -8,7 +8,12 @@ type Rendered = Omit<GeneratedFile, 'ownership'>;
 /** Migration files and their index, planned by regeneration/migrations.ts. */
 export type MigrationFiles = readonly GeneratedFile[];
 
-const SELECTION = { mode: 'api' } as const;
+/** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
+export function selectionOf(m: ProjectModel): Record<string, unknown> {
+  return m.frontend
+    ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode }
+    : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode };
+}
 
 /** Every file of the project except package manifests, keyed by path. Templates decide content, this decides paths. */
 function renderSources(m: ProjectModel): Rendered[] {
@@ -20,7 +25,7 @@ function renderSources(m: ProjectModel): Rendered[] {
 
   // Project root, docs and infrastructure
   put('README.md', t.readme(m));
-  put('.gitignore', t.gitignore());
+  put('.gitignore', t.gitignore(m));
   put('.env.example', t.envExample(m));
   put(api + 'Dockerfile.generated.dockerignore', t.apiDockerignore());
   put('docs/README.md', t.docsReadme(m));
@@ -40,7 +45,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(api + 'Dockerfile.generated', t.dockerfile());
   put(api + 'tsconfig.generated.json', t.apiTsconfigGenerated());
   put(api + 'tsconfig.json', t.apiTsconfigCustom());
-  put(api + 'tsconfig.test.generated.json', t.apiTsconfigTest());
+  put(api + 'tsconfig.test.generated.json', t.apiTsconfigTest(m));
   put(api + 'eslint.config.generated.mjs', t.eslintGenerated());
   put(api + 'eslint.config.mjs', t.eslintCustom());
   put(src + 'main.ts', t.mainFile());
@@ -52,7 +57,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'common/query/list-query.generated.ts', t.listQuery());
   put(src + 'common/request-context/request-context.generated.ts', t.requestContext());
   put(src + 'security/security.module.generated.ts', t.securityModule(m));
-  put(src + 'security/decorators.generated.ts', t.decorators());
+  put(src + 'security/decorators.generated.ts', t.decorators(m));
   put(src + 'security/auth/token-verifier.generated.ts', t.tokenVerifier(m));
   put(src + 'security/guards/authentication.guard.generated.ts', t.authenticationGuard());
   put(src + 'security/guards/authorization.guard.generated.ts', t.authorizationGuard(m));
@@ -73,6 +78,20 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'platform/platform.controller.generated.ts', t.platformController(m));
     put(src + 'platform/platform.service.generated.ts', t.platformService());
     put(src + 'platform/dto/platform.dto.generated.ts', t.platformDtos());
+  }
+
+  if (m.frontend) {
+    put(src + 'account/account.controller.generated.ts', t.accountController(m));
+    put(src + 'account/account.module.generated.ts', t.accountModule());
+    put('packages/contracts/src/platform/account.contract.generated.ts', t.accountContract(m));
+  }
+  if (m.identity) {
+    put(src + 'identity/password.generated.ts', t.passwordFile());
+    put(src + 'identity/dto/login.dto.generated.ts', t.loginDto());
+    put(src + 'identity/identity.service.generated.ts', t.identityService());
+    put(src + 'identity/identity.controller.generated.ts', t.identityController(m));
+    put(src + 'identity/identity.module.generated.ts', t.identityModule());
+    put(src + 'identity/manage-users.generated.ts', t.manageUsers());
   }
 
   // Domain enums and entities
@@ -133,6 +152,8 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('tests/generated/security/rate-limit.test.ts', t.rateLimitTest(m));
   put('tests/generated/security/audit-log.test.ts', t.auditTest(m));
   if (m.auth.mode === 'keycloak') put('tests/generated/security/keycloak.integration.test.ts', t.keycloakIntegrationTest(m));
+  if (m.frontend) put('tests/generated/security/account.test.ts', t.accountTest(m));
+  if (m.identity) put('tests/generated/security/identity.test.ts', t.identityTest(m));
   put('tests/generated/disaster-recovery/restore-drill.test.ts', t.drTest(m));
   put('tests/generated/disaster-recovery/point-in-time-recovery.test.ts', t.pointInTimeRecoveryTest(m));
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', t.migrationRollbackTest(m));
@@ -153,15 +174,16 @@ function renderSources(m: ProjectModel): Rendered[] {
 
 /** The layout this project must have: project plan + every entity and enum. */
 export function plannedLayout(m: ProjectModel): LayoutEntry[] {
+  const selection = selectionOf(m);
   return [
-    ...planProjectLayout({ ...SELECTION, tenancy: m.tenancy.mode }),
-    ...m.entities.flatMap(e => planEntityLayout(m.domain, e.kebab, SELECTION)),
-    ...m.enums.flatMap(en => planEnumLayout(m.domain, en.kebab, SELECTION)),
+    ...planProjectLayout(selection),
+    ...m.entities.flatMap(e => planEntityLayout(m.domain, e.kebab, selection)),
+    ...m.enums.flatMap(en => planEnumLayout(m.domain, en.kebab, selection)),
   ];
 }
 
 /**
- * Render the whole NestJS project. Every path is checked against the layout planners: the generator writes exactly
+ * Render the NestJS project (everything but the frontend tree in full-stack mode). Every path is checked against the layout planners: the generator writes exactly
  * what they plan (ADR 0014), with the ownership they plan. A mismatch is a generator bug and throws.
  */
 export function renderNestProject(m: ProjectModel, migrations: MigrationFiles): GeneratedFile[] {
@@ -172,7 +194,8 @@ export function renderNestProject(m: ProjectModel, migrations: MigrationFiles): 
     { path: 'apps/api/package.json', content: nest.apiPackageJson(m, deriveDependencies(sources)) },
   ];
   const rendered = [...manifests, ...sources];
-  const plan = plannedLayout(m);
+  // The frontend renderer writes and checks apps/web/ and tests/generated/e2e/ itself.
+  const plan = plannedLayout(m).filter(p => !isFrontendPath(p.path));
   const exact = new Map(plan.filter(p => !p.path.endsWith('/')).map(p => [p.path, p.ownership]));
   const trees = plan.filter(p => p.path.endsWith('/'));
   const files: GeneratedFile[] = [];
