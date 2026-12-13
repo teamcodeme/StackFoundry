@@ -33,7 +33,7 @@ export function planDetails(p: RegenerationPlan, opts: { readonly files: boolean
   for (const e of m.markedForDeletion ?? []) out.push(`Marked @Delete: ${e} leaves the model; this plan removes its generated files and proposes dropping its table (destructive, needs approval). Remove it from the schema once applied.`);
   if (p.security.length) {
     out.push(`Security and disaster recovery: ${p.security.length} change(s)`);
-    for (const s of p.security) out.push(`  ${s.effect.padEnd(8)} ${s.setting}: ${JSON.stringify(s.from)} -> ${JSON.stringify(s.to)}${s.effect === 'weaker' ? (p.securityAccepted ? '  (accepted by security.acceptReducedSecurity)' : '  (blocked)') : ''}`);
+    for (const s of p.security) out.push(`  ${s.effect.padEnd(8)} ${s.setting}: ${JSON.stringify(s.from)} -> ${JSON.stringify(s.to)}${s.effect !== 'weaker' ? '' : s.approval ? `  (wider access: needs --approve ${s.approval} or --approve access)` : p.securityAccepted ? '  (accepted by security.acceptReducedSecurity)' : '  (blocked)'}`);
   }
   const breaking = p.contract.filter(c => c.breaking);
   if (p.contract.length) {

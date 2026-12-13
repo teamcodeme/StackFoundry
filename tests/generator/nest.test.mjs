@@ -119,6 +119,63 @@ test('model errors are reported, not thrown', () => {
   assert.match(errorsOf('entity A { name String }\nentity AService { x String }').join('\n'), /collides/);
 });
 
+test('access policies from the config are checked at generation time (ADR 0021)', () => {
+  const schema = 'entity Book { title String required, price BigDecimal, isbn String unique, @Version revision Integer }\nentity Shelf { name String }\nrelationship ManyToOne { Shelf{book(title)} to Book }';
+  const pol = body => `security:\n  policies:\n${body}`;
+  assert.deepEqual(errorsOf(schema, pol('    Book:\n      create: [ROLE_EDITOR, ROLE_ADMIN]\n      rows: owner\n      rowsBypass: [ROLE_AUDITOR]\n      fields:\n        price: { read: [ROLE_ADMIN, ROLE_EDITOR], write: [ROLE_ADMIN] }\n')), []);
+  const errors = (body, s = schema, extra = '') => errorsOf(s, extra + pol(body)).join('\n');
+  assert.match(errors('    Nope:\n      read: [ROLE_USER]\n'), /security\.policies\.Nope: there is no entity Nope/);
+  assert.match(errors('    Book:\n      fields:\n        nope: { read: [ROLE_ADMIN] }\n'), /Book has no field nope/);
+  assert.match(errors('    Shelf:\n      fields:\n        book: { read: [ROLE_ADMIN] }\n'), /relationship policies are not supported yet/);
+  assert.match(errors('    Book:\n      fields:\n        price: { read: [ROLE_ADMIN], write: [ROLE_EDITOR] }\n'), /ROLE_EDITOR may write but not read/);
+  assert.match(errors('    Book:\n      create: [ROLE_USER]\n      fields:\n        title: { write: [ROLE_ADMIN] }\n'), /title is required without a default, so everyone who may create Book must be able to write it \(missing: ROLE_USER\)/);
+  assert.match(errors('    Book:\n      fields:\n        isbn: { read: [ROLE_ADMIN] }\n'), /unique field cannot be hidden/);
+  assert.match(errors('    Book:\n      fields:\n        revision: { read: [ROLE_ADMIN] }\n'), /version field/);
+  assert.match(errors('    Book:\n      fields:\n        title: { read: [ROLE_ADMIN] }\n'), /display field of Shelf\.book/);
+  assert.match(errors('    Book:\n      rowsBypass: [ROLE_X]\n'), /only used with rows: owner/);
+  const open = schema + '\nopen Book(read)';
+  assert.match(errors('    Book:\n      read: [ROLE_USER]\n', open), /public by schema \(GDL open\), so it takes no roles/);
+  assert.match(errors('    Book:\n      rows: owner\n', open), /owner rows need a signed-in caller/);
+  assert.match(errors('    Book:\n      fields:\n        price: { read: [ROLE_ADMIN] }\n', open), /read is public, so a field policy could not hide price/);
+  assert.match(errors('    Book:\n      update: [ROLE_USER]\n', 'readOnly Book\n' + schema.replace(/\nrelationship.*$/, '')), /does not expose update/);
+  // Admin boundary: shared reference data is written only with the platform role.
+  const global = '@tenancy(global)\nentity Tag { label String }';
+  assert.match(errors('    Tag:\n      create: [ROLE_ADMIN]\n', global, 'tenancy: { mode: shared }\n'), /only ROLE_PLATFORM_ADMIN may change it/);
+  assert.match(errors('    Tag:\n      rows: owner\n', global, 'tenancy: { mode: shared }\n'), /not available for global/);
+  assert.deepEqual(errorsOf(global, 'tenancy: { mode: shared }\n' + pol('    Tag:\n      read: [ROLE_USER]\n')), []);
+  // The config schema rejects malformed role names before the generator runs.
+  assert.equal(parseConfig('configVersion: 1\nproject: { name: shop }\nsecurity:\n  policies:\n    Book:\n      read: [\'ROLE ADMIN\']\n', 'c.yaml').ok, false);
+  assert.equal(parseConfig('configVersion: 1\nproject: { name: shop }\nsecurity:\n  policies:\n    Book:\n      read: []\n', 'c.yaml').ok, false);
+  assert.equal(parseConfig('configVersion: 1\nproject: { name: shop }\nsecurity:\n  policies:\n    Book:\n      rows: mine\n', 'c.yaml').ok, false);
+});
+
+test('access policies shape the generated code: owner column, redaction, admin API and adversarial suite', () => {
+  const { ir, config: cfg } = demoStore();
+  const r = generateNest(ir, cfg, options);
+  assert.ok(r.ok, r.errors?.join('\n'));
+  const file = path => r.files.find(f => f.path === path)?.content ?? assert.fail(`missing ${path}`);
+  const entities = 'apps/api/src/modules/core/entities/';
+  const policies = file('apps/api/src/security/policies/policies.generated.ts');
+  assert.match(policies, /'product:create': \{ public: false, roles: \['ROLE_ADMIN', 'ROLE_EDITOR'\] \}/);
+  assert.match(policies, /'product-order': \{ rows: 'owner', bypass: \['ROLE_ADMIN'\] \}/);
+  assert.match(policies, /stock: \{ read: \['ROLE_ADMIN', 'ROLE_EDITOR'\], write: \['ROLE_ADMIN'\] \}/);
+  assert.match(policies, /'admin:audit': \{ public: false, roles: \['ROLE_ADMIN'\] \}/);
+  assert.match(file(`${entities}product-order/models/product-order.entity.generated.ts`), /name: 'owner_subject', type: 'varchar', length: 255, nullable: true, update: false/);
+  assert.match(file(`${entities}product-order/repositories/product-order.repository.generated.ts`), /if \(owner !== undefined\) qb\.andWhere\('productOrder\.ownerSubject = :owner', \{ owner \}\);/);
+  const service = file(`${entities}product/services/product.service.generated.ts`);
+  assert.match(service, /redact\(toProductResponse\(entity\), hiddenFields\(POLICY_ENTITY/);
+  assert.match(service, /policy\.fields\.ignored/);
+  assert.match(file(`${entities}product/controllers/product.controller.generated.ts`), /parseListQuery\(query, PRODUCT_LIST_SPEC, hiddenFields\(POLICY_ENTITY, currentRoles\(PRODUCT_PERMISSIONS\.read\)\)\)/);
+  assert.match(file(`${entities}product/dto/product-response.dto.generated.ts`), /stock\?: number \| null;/);
+  assert.doesNotMatch(file(`${entities}customer/services/customer.service.generated.ts`), /redact|currentRowOwner/, 'entities without policies are unchanged');
+  assert.match(file('apps/api/src/security/policies/policies.controller.generated.ts'), /@Controller\('admin\/policies'\)/);
+  assert.match(file('apps/api/src/audit/audit-history.controller.generated.ts'), /@RequirePermission\('admin:audit'\)/);
+  const suite = file('tests/generated/security/policies.test.ts');
+  assert.match(suite, /limits ProductOrder to its owner/);
+  assert.match(suite, /hides Product\.stock from callers without ROLE_ADMIN or ROLE_EDITOR/);
+  assert.match(suite, /simulates exactly what the API enforces/);
+});
+
 test('dependencies come from imports and the version catalog only', () => {
   assert.equal(packageOf('@nestjs/core'), '@nestjs/core');
   assert.equal(packageOf('@nestjs/common/decorators'), '@nestjs/common');

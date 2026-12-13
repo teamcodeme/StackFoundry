@@ -1,8 +1,10 @@
-import type { EntityModel, ProjectModel } from '../model.js';
+import { OWNER_PROPERTY, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
 import { SRC, isBinary, isDateTime, ownerMany, ownerSingle } from './types.js';
 
 const UP = (e: EntityModel) => e.name.toUpperCase();
+const ownedEntity = (m: ProjectModel, name: string) => m.entities.find(x => x.name === name)?.policy.rows === 'owner';
+const targetKebabOf = (m: ProjectModel, name: string) => m.entities.find(x => x.name === name)?.kebab ?? name;
 
 /** mappers/<entity>.mapper.generated.ts — entity <-> wire format. Never exposes inverse relations. */
 export function mapperFile(e: EntityModel): string {
@@ -53,7 +55,8 @@ export function mapperFile(e: EntityModel): string {
 }
 
 /** repositories/<entity>.repository.generated.ts */
-export function repositoryFile(e: EntityModel): string {
+export function repositoryFile(e: EntityModel, m: ProjectModel): string {
+  const owned = e.policy.rows === 'owner';
   const singles = e.relations.filter(ownerSingle);
   const manys = e.relations.filter(ownerMany);
   const joins = [...singles, ...manys].map(r => `      .leftJoinAndSelect(${q(`${e.camel}.${r.name}`)}, ${q(`${e.camel}_${r.name}`)})`);
@@ -72,46 +75,61 @@ export function repositoryFile(e: EntityModel): string {
     `/**`,
     ` * Data access for ${e.name}. Queries use the list whitelist and bound parameters only. Every method takes the`,
     ` * EntityManager of the current unit of work, so it runs in the request's transaction (and tenant, when shared).`,
+    owned ? ` * rows: owner: \`owner\` limits a query to one subject's rows; undefined (a bypass role) means every row.` : undefined,
     ` */`,
     '@Injectable()',
     `export class ${e.name}Repository {`,
-    `  async findPage(manager: EntityManager, query: ListQuery): Promise<[${e.name}[], number]> {`,
+    `  async findPage(manager: EntityManager, query: ListQuery${owned ? ', owner: string | undefined' : ''}): Promise<[${e.name}[], number]> {`,
     `    const qb = manager.getRepository(${e.name}).createQueryBuilder(${q(e.camel)})`,
     ...joins,
     '    ;',
+    owned ? `    if (owner !== undefined) qb.andWhere(${q(`${e.camel}.${OWNER_PROPERTY} = :owner`)}, { owner });` : undefined,
     `    return applyListQuery(qb, ${q(e.camel)}, query).getManyAndCount();`,
     '  }',
     '',
-    `  findById(manager: EntityManager, id: string): Promise<${e.name} | null> {`,
-    `    return manager.getRepository(${e.name}).findOne({ where: { id }${relations.length ? `, relations: { ${relations.join(', ')} }` : ''} });`,
+    `  findById(manager: EntityManager, id: string${owned ? ', owner: string | undefined' : ''}): Promise<${e.name} | null> {`,
+    `    return manager.getRepository(${e.name}).findOne({ where: { id${owned ? `, ...(owner !== undefined ? { ${OWNER_PROPERTY}: owner } : {})` : ''} }${relations.length ? `, relations: { ${relations.join(', ')} }` : ''} });`,
     '  }',
     '',
-    '  /** True when every id exists in the given entity table. */',
-    '  async allExist(manager: EntityManager, target: EntityTarget<ObjectLiteral>, ids: readonly string[]): Promise<boolean> {',
+    '  /** True when every id exists in the given entity table (among `owner`\'s rows when given). */',
+    '  async allExist(manager: EntityManager, target: EntityTarget<ObjectLiteral>, ids: readonly string[], owner?: string): Promise<boolean> {',
     '    if (ids.length === 0) return true;',
     '    const unique = [...new Set(ids)];',
-    '    const count = await manager.getRepository(target).count({ where: { id: In(unique) } });',
+    `    const count = await manager.getRepository(target).count({ where: { id: In(unique), ...(owner !== undefined ? { ${OWNER_PROPERTY}: owner } : {}) } });`,
     '    return count === unique.length;',
     '  }',
-    manys.length ? lines('', ...manys.map(r => `  findManyFor${r.name[0]!.toUpperCase()}${r.name.slice(1)}(manager: EntityManager, ids: readonly string[]): Promise<${r.target}[]> {\n    return manager.getRepository(${r.target}).findBy({ id: In([...new Set(ids)]) });\n  }`)) : undefined,
+    manys.length ? lines('', ...manys.map(r => {
+      const targetOwned = ownedEntity(m, r.target);
+      return `  findManyFor${r.name[0]!.toUpperCase()}${r.name.slice(1)}(manager: EntityManager, ids: readonly string[]${targetOwned ? ', owner: string | undefined' : ''}): Promise<${r.target}[]> {\n    return manager.getRepository(${r.target}).findBy({ id: In([...new Set(ids)])${targetOwned ? `, ...(owner !== undefined ? { ${OWNER_PROPERTY}: owner } : {})` : ''} });\n  }`;
+    })) : undefined,
     '}',
   ).replace(/\n\s+;\n/, ';\n').replace(/(createQueryBuilder\([^)]*\));\n/, '$1;\n'));
 }
 
 /** services/<entity>.service.generated.ts — CRUD use cases with reference checks, optimistic locking and audit. */
-export function serviceFile(e: EntityModel): string {
+export function serviceFile(e: EntityModel, m: ProjectModel): string {
   const singles = e.relations.filter(ownerSingle);
   const manys = e.relations.filter(ownerMany);
   const ver = e.versionField;
+  // Access policies (ADR 0021): row owner, field policies, and owner-limited references to owner-row entities.
+  const owned = e.policy.rows === 'owner';
+  const fieldPolicy = e.fields.some(f => f.access);
+  const refOwner = (target: string) => (ownedEntity(m, target) ? `, currentRowOwner(${q(targetKebabOf(m, target))}, 'read')` : '');
   const refChecks = [
-    ...singles.map(r => `    if (dto.${r.dtoProperty}) await this.requireAll(manager, ${r.target}, [dto.${r.dtoProperty}], ${q(r.dtoProperty!)});`),
-    ...manys.map(r => `    if (dto.${r.dtoProperty} !== undefined) {\n      const found = await this.repository.findManyFor${r.name[0]!.toUpperCase()}${r.name.slice(1)}(manager, dto.${r.dtoProperty});\n      if (found.length !== new Set(dto.${r.dtoProperty}).size) throw new BadRequestException(${q(`${r.dtoProperty} references unknown records.`)});\n      entity.${r.name} = found;\n    }`),
+    ...singles.map(r => `    if (dto.${r.dtoProperty}) await this.requireAll(manager, ${r.target}, [dto.${r.dtoProperty}], ${q(r.dtoProperty!)}${refOwner(r.target)});`),
+    ...manys.map(r => `    if (dto.${r.dtoProperty} !== undefined) {\n      const found = await this.repository.findManyFor${r.name[0]!.toUpperCase()}${r.name.slice(1)}(manager, dto.${r.dtoProperty}${refOwner(r.target)});\n      if (found.length !== new Set(dto.${r.dtoProperty}).size) throw new BadRequestException(${q(`${r.dtoProperty} references unknown records.`)});\n      entity.${r.name} = found;\n    }`),
   ];
   const targets = [...new Set(singles.map(r => r.target))].filter(t => t !== e.name);
   const hasDefaults = e.fields.some(f => f.tsDefault !== undefined && !f.version);
   const writes = e.actions.includes('create');
   // Global entities (shared tenancy) run without a tenant; tenant-owned ones require it (UnitOfWork fails closed).
   const scopeArg = e.scope === 'global' ? ", 'global'" : '';
+  const policyImports = [
+    owned || refChecks.some(c => c.includes('currentRowOwner')) ? 'currentRowOwner' : '',
+    fieldPolicy ? 'currentRoles' : '', fieldPolicy ? 'hiddenFields' : '', fieldPolicy && writes ? 'readOnlyFields' : '', fieldPolicy ? 'redact' : '', fieldPolicy && writes ? 'writable' : '',
+  ].filter(Boolean);
+  const present = fieldPolicy ? 'row => this.present(row)' : `to${e.name}Response`;
+  const ownerArg = (action: string) => (owned ? `, currentRowOwner(POLICY_ENTITY, ${q(action)})` : '');
   return file(lines(
     GENERATED_TS,
     `import { ${[refChecks.length && writes ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
@@ -119,6 +137,8 @@ export function serviceFile(e: EntityModel): string {
     `import { UnitOfWork } from '${SRC}database/unit-of-work.generated.js';`,
     `import { AuditService } from '${SRC}audit/audit.service.generated.js';`,
     `import type { ListQuery, Page } from '${SRC}common/query/list-query.generated.js';`,
+    policyImports.length ? `import { ${policyImports.join(', ')} } from '${SRC}security/policies/policies.generated.js';` : undefined,
+    owned && writes ? `import { currentContext } from '${SRC}common/request-context/request-context.generated.js';` : undefined,
     `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
     ...(writes ? targets : []).map(t => { const k = singles.find(r => r.target === t)!.targetKebab; return `import { ${t} } from '../../${k}/models/${k}.entity.generated.js';`; }),
     `import { ${e.name}Repository } from '../repositories/${e.kebab}.repository.generated.js';`,
@@ -127,7 +147,7 @@ export function serviceFile(e: EntityModel): string {
     writes ? `import ${hasDefaults ? `{ ${UP(e)}_DEFAULTS, type Create${e.name}Dto }` : `type { Create${e.name}Dto }`} from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
     writes ? `import type { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
     `import type { ${e.name}ResponseDto } from '../dto/${e.kebab}-response.dto.generated.js';`,
-    writes ? `import { RESOURCE } from '../constants/${e.kebab}.constants.generated.js';` : undefined,
+    writes || fieldPolicy || owned ? `import { ${[writes ? 'RESOURCE' : '', fieldPolicy || owned ? 'POLICY_ENTITY' : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';` : undefined,
     '',
     `/** Generated ${e.name} use cases. Extend or override them in ${e.kebab}.service.ts, which the controller uses. */`,
     '@Injectable()',
@@ -139,19 +159,28 @@ export function serviceFile(e: EntityModel): string {
     '  ) {}',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${e.name}ResponseDto>> {`,
-    `    const [rows, total] = await this.uow.run(manager => this.repository.findPage(manager, query)${scopeArg});`,
-    `    return { items: rows.map(to${e.name}Response), page: query.page, size: query.size, total };`,
+    `    const [rows, total] = await this.uow.run(manager => this.repository.findPage(manager, query${ownerArg('read')})${scopeArg});`,
+    `    return { items: rows.map(${present}), page: query.page, size: query.size, total };`,
     '  }',
     '',
     `  async findOne(id: string): Promise<${e.name}ResponseDto> {`,
-    `    return to${e.name}Response(await this.uow.run(manager => this.load(id, manager)${scopeArg}));`,
+    `    return ${fieldPolicy ? 'this.present' : `to${e.name}Response`}(await this.uow.run(manager => this.load(id, manager)${scopeArg}));`,
     '  }',
+    fieldPolicy ? lines(
+      '',
+      '  /** The response for the current caller: fields their roles may not see are left out (field policies). */',
+      `  protected present(entity: ${e.name}): ${e.name}ResponseDto {`,
+      `    return redact(to${e.name}Response(entity), hiddenFields(POLICY_ENTITY, currentRoles(\`\${POLICY_ENTITY}:read\`)));`,
+      '  }',
+    ) : undefined,
     e.actions.includes('create') ? lines(
       '',
-      `  async create(dto: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      `  async create(${fieldPolicy ? 'body' : 'dto'}: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      fieldPolicy ? "    const dto = await this.writable(body, 'create');" : undefined,
       `    validate${e.name}(dto, 'create');`,
       '    const id = await this.uow.run(async manager => {',
       `      const entity = apply${e.name}Dto(manager.create(${e.name}${hasDefaults ? `, { ...${UP(e)}_DEFAULTS }` : ''}), dto);`,
+      owned ? `      entity.${OWNER_PROPERTY} = currentContext()?.principal?.subject ?? null;` : undefined,
       '      await this.resolveReferences(manager, entity, dto);',
       `      const saved = await manager.save(${e.name}, entity);`,
       '      return saved.id;',
@@ -161,12 +190,15 @@ export function serviceFile(e: EntityModel): string {
       '  }',
       '',
       `  /** Full replace (PUT): properties missing from the body are cleared or reset to their defaults. */`,
-      `  async replace(id: string, dto: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      `  async replace(id: string, ${fieldPolicy ? 'body' : 'dto'}: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      fieldPolicy ? "    const dto = await this.writable(body, 'update');" : undefined,
       `    validate${e.name}(dto, 'create');`,
       '    await this.uow.run(async manager => {',
-      '      const entity = await this.load(id, manager);',
+      `      const entity = await this.load(id, manager${owned ? ", 'update'" : ''});`,
       `      const cleared = Object.fromEntries(Object.keys(new Create${e.name}DtoShape()).map(k => [k, null]));`,
-      `      apply${e.name}Dto(entity, { ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto } as Create${e.name}Dto);`,
+      fieldPolicy
+        ? `      // Fields the caller may not set keep their stored value: they are neither cleared nor reset to a default.\n      apply${e.name}Dto(entity, redact({ ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto }, readOnlyFields(POLICY_ENTITY, currentRoles(\`\${POLICY_ENTITY}:update\`))) as Create${e.name}Dto);`
+        : `      apply${e.name}Dto(entity, { ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto } as Create${e.name}Dto);`,
       '      await this.resolveReferences(manager, entity, dto);',
       `      await manager.save(${e.name}, entity);`,
       `    }${scopeArg});`,
@@ -176,10 +208,11 @@ export function serviceFile(e: EntityModel): string {
     ) : undefined,
     e.actions.includes('update') ? lines(
       '',
-      `  async update(id: string, dto: Update${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      `  async update(id: string, ${fieldPolicy ? 'body' : 'dto'}: Update${e.name}Dto): Promise<${e.name}ResponseDto> {`,
+      fieldPolicy ? "    const dto = await this.writable(body, 'update');" : undefined,
       `    validate${e.name}(dto, 'update');`,
       '    await this.uow.run(async manager => {',
-      '      const entity = await this.load(id, manager);',
+      `      const entity = await this.load(id, manager${owned ? ", 'update'" : ''});`,
       ver ? `      if (dto.${ver} !== entity.${ver}) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : undefined,
       `      apply${e.name}Dto(entity, dto);`,
       '      await this.resolveReferences(manager, entity, dto);',
@@ -193,15 +226,16 @@ export function serviceFile(e: EntityModel): string {
       '',
       '  async remove(id: string): Promise<void> {',
       '    await this.uow.run(async manager => {',
-      '      const entity = await this.load(id, manager);',
+      `      const entity = await this.load(id, manager${owned ? ", 'delete'" : ''});`,
       `      await manager.remove(${e.name}, entity);`,
       `    }${scopeArg});`,
       "    await this.audit.change('delete', RESOURCE, id);",
       '  }',
     ) : undefined,
     '',
-    `  protected async load(id: string, manager: EntityManager): Promise<${e.name}> {`,
-    '    const entity = await this.repository.findById(manager, id);',
+    owned ? "  /** Loads a record the caller may act on: with rows: owner, another subject's record is not found (404). */" : undefined,
+    `  protected async load(id: string, manager: EntityManager${owned ? ", action: 'read' | 'update' | 'delete' = 'read'" : ''}): Promise<${e.name}> {`,
+    `    const entity = await this.repository.findById(manager, id${owned ? ', currentRowOwner(POLICY_ENTITY, action)' : ''});`,
     `    if (!entity) throw new NotFoundException(${q(`${e.name} not found.`)});`,
     '    return entity;',
     '  }',
@@ -212,8 +246,17 @@ export function serviceFile(e: EntityModel): string {
       '  }',
       singles.length ? lines(
         '',
-        '  private async requireAll(manager: EntityManager, target: EntityTarget<ObjectLiteral>, ids: string[], property: string): Promise<void> {',
-        '    if (!(await this.repository.allExist(manager, target, ids))) throw new BadRequestException(`${property} references an unknown record.`);',
+        '  private async requireAll(manager: EntityManager, target: EntityTarget<ObjectLiteral>, ids: string[], property: string, owner?: string): Promise<void> {',
+        '    if (!(await this.repository.allExist(manager, target, ids, owner))) throw new BadRequestException(`${property} references an unknown record.`);',
+        '  }',
+      ) : undefined,
+      fieldPolicy ? lines(
+        '',
+        '  /** Drops the fields the caller may not set (field policies) and audits the attempt; the stored values are kept. */',
+        `  protected async writable<T extends object>(dto: T, action: 'create' | 'update'): Promise<T> {`,
+        '    const result = writable(dto, readOnlyFields(POLICY_ENTITY, currentRoles(`${POLICY_ENTITY}:${action}`)));',
+        "    if (result.ignored.length) await this.audit.security('policy.fields.ignored', 'failure', { resource: RESOURCE, fields: result.ignored });",
+        '    return result.dto;',
         '  }',
       ) : undefined,
     ) : undefined,
@@ -249,6 +292,7 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
   const P = `${UP(e)}_PERMISSIONS`;
   const guard = (a: string) => e.publicActions.includes(a as never) ? '  @Public()' : `  @RequirePermission(${P}.${a})`;
   const writes = e.actions.includes('create');
+  const fieldPolicy = e.fields.some(f => f.access);
   const resp = [
     "  @api.ApiBadRequestResponse({ description: 'Invalid input' })",
     ...(e.publicActions.length === e.actions.length ? [] : ["  @api.ApiUnauthorizedResponse({ description: 'Missing or invalid token' })", "  @api.ApiForbiddenResponse({ description: 'Not allowed' })"]),
@@ -261,12 +305,13 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
     "import * as api from '@nestjs/swagger';",
     `import { ${security} } from '${SRC}security/decorators.generated.js';`,
     `import { parseListQuery } from '${SRC}common/query/list-query.generated.js';`,
+    fieldPolicy ? `import { currentRoles, hiddenFields } from '${SRC}security/policies/policies.generated.js';` : undefined,
     `import { ${e.name}Service } from '../services/${e.kebab}.service.js';`,
     `import { ${e.name}PageDto, ${e.name}ResponseDto } from '../dto/${e.kebab}-response.dto.generated.js';`,
     writes ? `import { Create${e.name}Dto } from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
     e.actions.includes('update') ? `import { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
     `import { ${e.name}ListQuery } from '../dto/${e.kebab}-query.dto.generated.js';`,
-    `import { ${UP(e)}_LIST_SPEC${e.publicActions.length < e.actions.length ? `, ${P}` : ''} } from '../constants/${e.kebab}.constants.generated.js';`,
+    `import { ${[`${UP(e)}_LIST_SPEC`, e.publicActions.length < e.actions.length ? P : '', fieldPolicy ? 'POLICY_ENTITY' : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';`,
     '',
     `@api.ApiTags(${q(e.name)})`,
     e.publicActions.length === e.actions.length ? undefined : '@api.ApiBearerAuth()',
@@ -283,7 +328,9 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
     `  @api.ApiOkResponse({ type: ${e.name}PageDto })`,
     ...resp,
     `  findAll(@Query() query: Record<string, unknown>): Promise<${e.name}PageDto> {`,
-    `    return this.service.findAll(parseListQuery(query, ${UP(e)}_LIST_SPEC)) as Promise<${e.name}PageDto>;`,
+    fieldPolicy
+      ? `    // Fields hidden from the caller cannot be filtered or sorted on (that would reveal their values).\n    return this.service.findAll(parseListQuery(query, ${UP(e)}_LIST_SPEC, hiddenFields(POLICY_ENTITY, currentRoles(${P}.read)))) as Promise<${e.name}PageDto>;`
+      : `    return this.service.findAll(parseListQuery(query, ${UP(e)}_LIST_SPEC)) as Promise<${e.name}PageDto>;`,
     '  }',
     '',
     "  @Get(':id')",

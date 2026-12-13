@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { diffContract, diffSecurity } from '../../packages/core/generator-core/dist/index.js';
+import { diffAccess, diffContract, diffSecurity } from '../../packages/core/generator-core/dist/index.js';
 
 const posture = (over = {}, dr = {}) => ({
   postureVersion: 1, level: 'high', authMode: 'jwt', tenancy: 'single', encryptionAtRest: true, auditLog: true, rateLimiting: true,
@@ -20,6 +20,34 @@ test('security diff: weaker, stronger and review-only changes', () => {
   assert.deepEqual(effects(diffSecurity(posture({ corsOrigins: ['https://a.example', 'https://b.example'], secretsProvider: 'env' }), posture({ corsOrigins: ['https://a.example'] }, { tier: 'critical', rpoMinutes: 5, standby: 'warm', restoreDrill: 'weekly' }))), {
     corsOrigins: 'stronger', secretsProvider: 'stronger', 'disasterRecovery.tier': 'stronger', 'disasterRecovery.rpoMinutes': 'stronger', 'disasterRecovery.restoreDrill': 'stronger', 'disasterRecovery.standby': 'stronger',
   });
+});
+
+const access = (over = {}) => ({
+  permissions: { 'book:read': ['ROLE_ADMIN', 'ROLE_USER'], 'book:create': ['ROLE_ADMIN'], 'note:read': 'public' },
+  rows: { book: { rows: 'owner', bypass: ['ROLE_ADMIN'] } },
+  fields: { 'book.price': { read: ['ROLE_ADMIN'] }, 'book.title': {} },
+  ...over,
+});
+
+test('access diff: wider grants need approval, narrower ones are stronger, schema changes are left to the contract diff', () => {
+  assert.deepEqual(diffAccess(access(), access()), []);
+  const wider = diffAccess(access(), access({
+    permissions: { 'book:read': ['ROLE_ADMIN', 'ROLE_USER'], 'book:create': ['ROLE_ADMIN', 'ROLE_USER'], 'book:update': ['ROLE_ADMIN'], 'note:read': 'public' },
+    rows: {},
+    fields: { 'book.price': {}, 'book.title': { write: ['ROLE_ADMIN'] }, 'book.isbn': {} },
+  }));
+  assert.deepEqual(wider.map(c => [c.setting, c.effect, c.approval]), [
+    ['access.book:create', 'weaker', 'access:book:create'],
+    ['access.rows.book', 'weaker', 'access:rows.book'],
+    ['access.fields.book.price', 'weaker', 'access:fields.book.price'],
+    ['access.fields.book.title', 'stronger', undefined],
+  ]);
+  const narrower = diffAccess(access(), access({ permissions: { 'book:read': ['ROLE_ADMIN'], 'book:create': ['ROLE_ADMIN'], 'note:read': ['ROLE_USER'] } }));
+  assert.deepEqual(narrower.map(c => [c.setting, c.effect]), [['access.book:read', 'stronger'], ['access.note:read', 'stronger']]);
+  const opened = diffAccess(access(), access({ permissions: { 'book:read': 'public', 'book:create': ['ROLE_ADMIN'], 'note:read': 'public' } }));
+  assert.deepEqual(opened.map(c => [c.setting, c.effect]), [['access.book:read', 'weaker']]);
+  // Postures written before P4 have no access section: nothing to compare.
+  assert.deepEqual(diffSecurity(posture(), { ...posture(), access: access() }), []);
 });
 
 const resource = (over = {}) => ({ path: '/books', operations: ['list', 'get', 'create', 'update', 'delete'], request: { title: { type: 'string', required: true }, pages: { type: 'integer', required: false } }, response: { id: { type: 'uuid', required: true }, title: { type: 'string', required: true }, pages: { type: 'integer', required: false } }, filters: ['title.equals', 'pages.gt'], ...over });

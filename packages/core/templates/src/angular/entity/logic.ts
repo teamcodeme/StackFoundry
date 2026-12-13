@@ -28,12 +28,15 @@ function formType(f: FieldModel): string {
 /** Entity response -> form value expression. */
 function toForm(f: FieldModel): string {
   const v = `e.${f.name}`;
+  // A field under a read policy is missing from the response for callers who may not see it.
+  const hideable = f.access?.read !== undefined;
   switch (controlOf(f)) {
     case 'datetime': return `toLocalInput(${v})`;
     case 'json': return `${v} === null || ${v} === undefined ? null : JSON.stringify(${v}, null, 2)`;
-    case 'list': return `${v} === null ? null : ${v}.join('\\n')`;
+    case 'list': return hideable ? `${v} === null || ${v} === undefined ? null : ${v}.join('\\n')` : `${v} === null ? null : ${v}.join('\\n')`;
     case 'enum-list': return `[...(${v} ?? [])]`;
-    default: return v;
+    case 'checkbox': return hideable ? `${v} ?? false` : v;
+    default: return hideable ? `${v} ?? null` : v;
   }
 }
 
@@ -259,7 +262,7 @@ export function mapperFile(e: EntityModel): string {
     '',
     `export function to${e.name}FormValue(e: ${e.name}): ${e.name}FormValue {`,
     '  return {',
-    ...editable(e).flatMap(f => [`    ${f.name}: ${toForm(f)},`, ...(f.kind === 'imageBlob' ? [`    ${f.name}ContentType: e.${f.name}ContentType,`] : [])]),
+    ...editable(e).flatMap(f => [`    ${f.name}: ${toForm(f)},`, ...(f.kind === 'imageBlob' ? [`    ${f.name}ContentType: e.${f.name}ContentType${f.access?.read ? " ?? null" : ""},`] : [])]),
     ...references(e).map((r: RelationModel) => (isMany(r) ? `    ${r.dtoProperty}: e.${r.name}.map(x => x.id),` : `    ${r.dtoProperty}: e.${r.name}?.id ?? null,`)),
     '  };',
     '}',

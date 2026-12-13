@@ -12,6 +12,8 @@ import {
 } from '../view.js';
 
 const canCreate = (e: EntityModel) => e.actions.includes('create');
+/** Entities with field policies (ADR 0021): their screens follow GET /api/account's field access. */
+const policed = (e: EntityModel) => e.fields.some(f => f.access);
 const canUpdate = (e: EntityModel) => e.actions.includes('update');
 const canDelete = (e: EntityModel) => e.actions.includes('delete');
 const enumsOf = (e: EntityModel) => [...new Set(editable(e).filter(f => f.enumName).map(f => f.enumName!))].sort();
@@ -571,18 +573,23 @@ export function formTsx(e: EntityModel, m: ProjectModel): string {
     '',
     `export interface ${e.name}FormProps {`,
     `  readonly value: ${e.name}FormValue;`,
+    policed(e) ? '  /** Field policies: fields not shown at all, and fields shown but not editable. */\n  readonly hidden?: readonly string[];\n  readonly readOnly?: readonly string[];' : undefined,
     '  /** Messages to show, per field (only for fields the user touched, or after Save). */',
     `  readonly errors: Partial<Record<keyof ${e.name}FormValue, string>>;`,
     `  readonly onChange: <K extends keyof ${e.name}FormValue>(field: K, value: ${e.name}FormValue[K]) => void;`,
     ...refs.map(r => `  readonly ${r.name}Options: readonly ReferenceOption[];`),
     '}',
     '',
-    `export function ${e.name}Form({ value, errors, onChange${refs.map(r => `, ${r.name}Options`).join('')} }: ${e.name}FormProps) {`,
+    `export function ${e.name}Form({ value, errors, onChange${policed(e) ? ', hidden = [], readOnly = []' : ''}${refs.map(r => `, ${r.name}Options`).join('')} }: ${e.name}FormProps) {`,
     '  return (',
     '    <div className="sf-form">',
     ...editable(e).map(f => {
       const h = hint(f);
-      return `      <Field id="${k}-${f.name}" label={${c}_FIELD_LABELS.${f.name}} error={errors.${f.name}${f.kind === 'imageBlob' ? ` ?? errors.${f.name}ContentType` : ''}}${h ? ` hint=${JSON.stringify(h)}` : ''}${wide(f) ? ' wide' : ''}${controlOf(f) === 'checkbox' ? ' check' : ''}>{a11y => ${control(e, f)}}</Field>`;
+      const field = `<Field id="${k}-${f.name}" label={${c}_FIELD_LABELS.${f.name}} error={errors.${f.name}${f.kind === 'imageBlob' ? ` ?? errors.${f.name}ContentType` : ''}}${h ? ` hint=${JSON.stringify(h)}` : ''}${wide(f) ? ' wide' : ''}${controlOf(f) === 'checkbox' ? ' check' : ''}>{a11y => ${control(e, f)}}</Field>`;
+      // A field policy hides the field, or shows it disabled (a disabled fieldset disables every control inside).
+      return f.access
+        ? `      {!hidden.includes(${q(f.name)}) && <fieldset className="sf-contents" disabled={readOnly.includes(${q(f.name)})}>${field}</fieldset>}`
+        : `      ${field}`;
     }),
     ...refs.map(r => `      <Field id="${k}-${r.dtoProperty}" label={${c}_FIELD_LABELS.${r.dtoProperty}} error={errors.${r.dtoProperty}}${isMany(r) ? ' wide hint="Hold Ctrl or Cmd to pick several"' : ''}>{a11y => ${relationControl(r)}}</Field>`),
     '    </div>',
@@ -598,9 +605,10 @@ export function formPageTsx(e: EntityModel, m: ProjectModel): string {
   const writes = canCreate(e) || canUpdate(e);
   const targets = [...new Set(refs.map(r => r.target))].sort();
   const optionLabel = (r: RelationModel) => (r.displayField && r.displayField !== 'id' ? `String(x.${r.displayField} ?? x.id)` : 'x.id');
+  const wrap = (x: string) => (policed(e) ? `allowed(${x})` : x);
   const body = (kind: 'create' | 'update') => kind === 'create'
-    ? `${e.camel}Extensions.beforeCreate?.(toCreate${e.name}(value)) ?? toCreate${e.name}(value)`
-    : `${e.camel}Extensions.beforeUpdate?.(toUpdate${e.name}(value${e.versionField ? ', version' : ''})) ?? toUpdate${e.name}(value${e.versionField ? ', version' : ''})`;
+    ? wrap(`${e.camel}Extensions.beforeCreate?.(toCreate${e.name}(value)) ?? toCreate${e.name}(value)`)
+    : wrap(`${e.camel}Extensions.beforeUpdate?.(toUpdate${e.name}(value${e.versionField ? ', version' : ''})) ?? toUpdate${e.name}(value${e.versionField ? ', version' : ''})`);
   if (!writes) {
     return file(lines(
       header(k, [
@@ -623,6 +631,7 @@ export function formPageTsx(e: EntityModel, m: ProjectModel): string {
   return file(lines(
     header(k, [
       "import { type FormEvent, useEffect, useState } from 'react';",
+      policed(e) ? `import { useFieldAccess } from '${SRC_FROM_COMPONENT}core/auth/can.generated';` : undefined,
       `import { Link, useNavigate, useParams } from '${SRC_FROM_COMPONENT}core/navigation/router.generated';`,
       `import { problemMessage } from '${contractsModule(m)}';`,
       `import { useTitle } from '${SRC_FROM_COMPONENT}shared/base/use-title.generated';`,
@@ -668,7 +677,9 @@ export function formPageTsx(e: EntityModel, m: ProjectModel): string {
     '    return () => controller.abort();',
     '  }, [id]);',
     '',
-    `  const errors = validate${e.name}(value);`,
+    policed(e)
+      ? `  // Field policies: hidden and read-only fields are neither validated nor sent (the API would ignore them).\n  const access = useFieldAccess(${q(e.kebab)});\n  const skipped = new Set<string>([...access.hidden, ...access.readOnly]);\n  const errors = Object.fromEntries(Object.entries(validate${e.name}(value)).filter(([field]) => !skipped.has(field)));\n  const allowed = <T extends object>(body: T): T => Object.fromEntries(Object.entries(body).filter(([field]) => !skipped.has(field))) as T;`
+      : `  const errors = validate${e.name}(value);`,
     `  const shown = Object.fromEntries(Object.entries(errors).filter(([field]) => submitted || touched.has(field as keyof ${e.name}FormValue)));`,
     `  const change = <K extends keyof ${e.name}FormValue>(field: K, next: ${e.name}FormValue[K]) => {`,
     '    setValue(v => ({ ...v, [field]: next }));',
@@ -701,7 +712,7 @@ export function formPageTsx(e: EntityModel, m: ProjectModel): string {
     `      <h1>{id ? 'Edit' : 'New'} {${c}_LABEL.toLowerCase()}</h1>`,
     '      {loading && <div className="sf-loading" role="progressbar" aria-label="Loading" />}',
     '      <form onSubmit={event => void save(event)} noValidate>',
-    `        <${e.name}Form value={value} errors={shown} onChange={change}${refs.map(r => ` ${r.name}Options={${r.name}Options}`).join('')} />`,
+    `        <${e.name}Form value={value} errors={shown} onChange={change}${policed(e) ? ' hidden={access.hidden} readOnly={access.readOnly}' : ''}${refs.map(r => ` ${r.name}Options={${r.name}Options}`).join('')} />`,
     '        {error && <p className="sf-error" role="alert">{error}</p>}',
     '        <div className="sf-actions">',
     '          <button className="sf-button primary" type="submit" disabled={saving || loading}>Save</button>',

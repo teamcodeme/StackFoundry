@@ -132,6 +132,12 @@ export interface FieldModel {
   readonly examples: readonly string[];
   /** OpenAPI schema (JSON-compatible). */
   readonly openapi: Readonly<Record<string, unknown>>;
+  /**
+   * Field policy (ADR 0021): roles that may see (`read`) and set (`write`) the field. Undefined = everyone who may
+   * read or write the entity. Callers without a read role never receive the field and cannot filter or sort by it;
+   * writes from callers without a write role are ignored (the stored value is kept) and audited.
+   */
+  readonly access?: { readonly read?: readonly string[] | undefined; readonly write?: readonly string[] | undefined } | undefined;
 }
 
 export type FilterOp = 'equals' | 'notEquals' | 'in' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'specified';
@@ -182,4 +188,21 @@ export interface EntityModel {
   readonly dir: string;
   /** Contract tests are generated as skipped when no valid example could be derived; this says why. */
   readonly exampleBlocker?: string | undefined;
+  /** Access policy (ADR 0021): RBAC roles per action and the ABAC row policy. */
+  readonly policy: EntityPolicyModel;
 }
+
+/**
+ * Who may do what with an entity. `roles` holds the roles granted each exposed action (public actions need none).
+ * `rows: owner` records the creator's subject in an `owner_subject` column and limits every query, load and
+ * reference check to the caller's own rows, except for `rowsBypass` roles.
+ */
+export interface EntityPolicyModel {
+  readonly roles: Readonly<Partial<Record<CrudAction, readonly string[]>>>;
+  readonly rows: 'all' | 'owner';
+  readonly rowsBypass: readonly string[];
+}
+
+/** Column and property that hold the creator's subject for `rows: owner`. */
+export const OWNER_COLUMN = 'owner_subject';
+export const OWNER_PROPERTY = 'ownerSubject';

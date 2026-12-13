@@ -2,6 +2,7 @@ import { recoveryTargets, durationMinutes, type ProjectConfig, type SchemaIR } f
 import { LAYOUT_VERSION, PROJECT_LAYOUT_VERSION } from '@teamcodeme/stackfoundry-generator-core';
 import type { nest } from '@teamcodeme/stackfoundry-templates';
 import { FieldError, mapField } from './fields.js';
+import { checkPolicyReferences, entityPolicy } from './policies.js';
 import { ENTITY_CLASS_SUFFIXES, RESERVED_FIELD_NAMES, RESERVED_TABLE_NAMES, RESERVED_TYPE_NAMES, camel, kebab, plural, singular, snake } from './naming.js';
 
 type ProjectModel = nest.ProjectModel;
@@ -11,6 +12,7 @@ type CrudAction = nest.CrudAction;
 
 export const DOMAIN = 'core';
 const MAX_PAGE_SIZE = 100;
+const PLATFORM_ROLE = 'ROLE_PLATFORM_ADMIN';
 
 export interface ModelResult {
   readonly model?: ProjectModel;
@@ -132,6 +134,15 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     }
     const readOnly = e.features.readOnly === true;
     const actions: CrudAction[] = readOnly ? ['read'] : ['read', 'create', 'update', 'delete'];
+    const publicActions = [...e.publicActions].filter(a => actions.includes(a)).sort((a, b) => actions.indexOf(a) - actions.indexOf(b));
+    const access = entityPolicy(
+      { name: e.name, scope: scopeOf(e.name), actions, publicActions, fields, relations },
+      config.security.policies?.[e.name], { shared, platformRole: PLATFORM_ROLE }, errors,
+    );
+    if (access.policy.rows === 'owner') {
+      claim('ownerSubject', 'the row owner (rows: owner)');
+      if (columns.has('owner_subject')) errors.push(`${e.name}: column 'owner_subject' is reserved for the row owner (rows: owner)`);
+    }
     const versionField = fields.find(f => f.version)?.name;
     const table = e.tableName ?? snake(e.name);
     if (RESERVED_TABLE_NAMES.has(table)) errors.push(`${e.name}: table '${table}' is reserved for generated platform tables; rename the entity or set a table name`);
@@ -146,9 +157,10 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       table,
       doc: e.doc,
       readOnly,
-      publicActions: [...e.publicActions].filter(a => actions.includes(a)).sort((a, b) => actions.indexOf(a) - actions.indexOf(b)),
+      publicActions,
       actions,
-      fields,
+      fields: [...access.fields],
+      policy: access.policy,
       relations: relations.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
       versionField,
       pagination: e.features.pagination ?? 'pagination',
@@ -177,6 +189,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     return reason;
   };
   const finalEntities = entities.map(e => ({ ...e, exampleBlocker: blocker(e.name) }));
+  checkPolicyReferences(finalEntities, config.security.policies, errors);
 
   const largest = Math.max(0, ...finalEntities.flatMap(e => e.fields.map(f => (f.kind === 'blob' || f.kind === 'imageBlob' ? Math.ceil((f.maxBytes ?? 1_048_576) / 3) * 4 : f.kind === 'json' ? (f.maxBytes ?? 65_536) : 0))));
   const sec = config.security;
@@ -192,7 +205,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     generator: { name: 'stackfoundry', version: options.generatorVersion, layoutVersion: PROJECT_LAYOUT_VERSION, entityLayoutVersion: LAYOUT_VERSION },
     domain: DOMAIN,
     auth: { mode: config.auth.mode as nest.AuthMode },
-    tenancy: { mode: shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: 'ROLE_PLATFORM_ADMIN' },
+    tenancy: { mode: shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: PLATFORM_ROLE },
     security: {
       level: sec.level,
       encryptionAtRest: sec.encryptionAtRest,

@@ -140,11 +140,11 @@ export function authorizationGuard(m: ProjectModel): string {
 // Global guard: deny by default. A non-public handler must declare a permission, and the caller must hold a role
 // that grants it (security/policies/policies.generated.ts merged with policy-extensions.ts).${shared ? `
 // Shared tenancy: roles come from the caller's membership in the selected tenant (tenant_member.roles). From the
-// token only the platform role (${m.tenancy.platformRole}) counts, for the platform API and shared reference data.` : ''}
+// token only the platform role (${m.tenancy.platformRole}) counts, and platform permissions take nothing else.` : ''}
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ${m.frontend ? 'AUTHENTICATED, ' : ''}IS_PUBLIC, PERMISSION } from '../decorators.generated.js';
-import { isAllowed } from '../policies/policies.generated.js';
+import { currentRoles, isAllowed } from '../policies/policies.generated.js';
 import { currentContext } from '../../common/request-context/request-context.generated.js';
 import { AuditService } from '../../audit/audit.service.generated.js';
 
@@ -158,7 +158,7 @@ export class AuthorizationGuard implements CanActivate {
     const permission = this.reflector.get<string | undefined>(PERMISSION, context.getHandler());
     const principal = currentContext()?.principal;${m.frontend ? `
     if (!permission && principal && this.reflector.get<boolean | undefined>(AUTHENTICATED, context.getHandler()) === true) return true;` : ''}
-    if (permission && principal && isAllowed(${shared ? `[...(currentContext()?.tenant?.roles ?? []), ...principal.roles.filter(role => role === ${q(m.tenancy.platformRole)})]` : 'principal.roles'}, permission)) return true;
+    if (permission && principal && isAllowed(currentRoles(permission), permission)) return true;
     await this.audit.security('authorization.denied', 'failure', { permission: permission ?? null });
     throw new ForbiddenException('You do not have permission to perform this action.');
   }
@@ -166,43 +166,180 @@ export class AuthorizationGuard implements CanActivate {
 `);
 }
 
-/** apps/api/src/security/policies/policies.generated.ts — permissions per entity action from the IR. */
+/** Admin permissions: the policy and audit APIs under /api/admin (ADR 0021). Never public. */
+export const ADMIN_PERMISSIONS = ['admin:audit', 'admin:policies'] as const;
+
+/** apps/api/src/security/policies/policies.generated.ts — RBAC, row and field policies from the IR and config. */
 export function policies(m: ProjectModel): string {
+  const shared = m.tenancy.mode === 'shared';
   const rows = m.entities.flatMap(e => e.actions.map(a => {
-    const perm = `${e.kebab}:${a}`;
     const isPublic = e.publicActions.includes(a);
-    const platform = m.tenancy.mode === 'shared' && e.scope === 'global';
-    const roles = platform
-      ? (a === 'read' ? ['ROLE_USER', 'ROLE_ADMIN', m.tenancy.platformRole] : [m.tenancy.platformRole])
-      : a === 'read' ? ['ROLE_USER', 'ROLE_ADMIN'] : ['ROLE_ADMIN'];
-    return `  ${q(perm)}: { public: ${isPublic}, roles: [${roles.map(q).join(', ')}] },`;
+    return `  ${q(`${e.kebab}:${a}`)}: { public: ${isPublic}, roles: [${(e.policy.roles[a] ?? []).map(q).join(', ')}] },`;
   }));
-  if (m.tenancy.mode === 'shared') {
-    rows.push(`  'platform:tenants': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
-  }
+  // Admin boundary: tenant administrators manage their own tenant; the platform API needs the platform role.
+  rows.push(...ADMIN_PERMISSIONS.map(p => `  ${q(p)}: { public: false, roles: ['ROLE_ADMIN'] },`));
+  if (shared) rows.push(`  'platform:tenants': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
+  const platformPermissions = shared
+    ? ['platform:tenants', ...m.entities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
+    : [];
+  const rowPolicies = m.entities.filter(e => e.policy.rows === 'owner')
+    .map(e => `  ${q(e.kebab)}: { rows: 'owner', bypass: [${e.policy.rowsBypass.map(q).join(', ')}] },`);
+  const fieldPolicies = m.entities.filter(e => e.fields.some(f => f.access)).map(e => lines(
+    `  ${q(e.kebab)}: {`,
+    ...e.fields.filter(f => f.access).flatMap(f => {
+      const body = [f.access!.read ? `read: [${f.access!.read.map(q).join(', ')}]` : '', f.access!.write ? `write: [${f.access!.write.map(q).join(', ')}]` : ''].filter(Boolean).join(', ');
+      // An image's content type travels with it.
+      return [f.name, ...(f.kind === 'imageBlob' ? [`${f.name}ContentType`] : [])].map(name => `    ${name}: { ${body} },`);
+    }),
+    '  },',
+  ));
   return file(`${GENERATED_TS}
-// Default policy: authenticated users may read, administrators may write. GDL \`open\` actions are public.${m.tenancy.mode === 'shared' ? `
-// Shared tenancy: ROLE_USER/ROLE_ADMIN are tenant roles (membership); shared reference data and the platform API
-// are written only with the platform role ${m.tenancy.platformRole} from the token.` : ''}
-// Change grants in policy-extensions.ts (yours); this file is regenerated from the schema.
+// Access policies (ADR 0021), regenerated from the schema and security.policies in stackfoundry.config.yaml.
+// Deny by default: a permission without an entry, or a caller without a granting role, is refused. GDL \`open\`
+// actions are public. Change grants in policy-extensions.ts (yours) or in the config.${shared ? `
+// Shared tenancy: ROLE_USER/ROLE_ADMIN are tenant roles (membership). Platform permissions (the platform API and
+// writes to shared reference data) are granted only by the platform role ${m.tenancy.platformRole} from the token,
+// whatever an extension says: the admin boundary is not configurable.` : ''}
 import { POLICY_EXTENSIONS } from './policy-extensions.js';
+import { currentContext } from '../../common/request-context/request-context.generated.js';
 
 export interface PermissionPolicy {
   readonly public: boolean;
   readonly roles: readonly string[];
 }
 
+/** ABAC row policy: \`owner\` limits callers to the records they created, unless they hold a bypass role. */
+export interface RowPolicy {
+  readonly rows: 'owner';
+  readonly bypass: readonly string[];
+}
+
+/** Who may see (read) and set (write) a field. Absent = everyone allowed the entity action. */
+export interface FieldPolicy {
+  readonly read?: readonly string[];
+  readonly write?: readonly string[];
+}
+
 export const GENERATED_POLICIES: Readonly<Record<string, PermissionPolicy>> = {
 ${rows.join('\n')}
 };
 
+/** Permissions that only the platform role from the token can grant (admin boundary). */
+export const PLATFORM_PERMISSIONS: ReadonlySet<string> = new Set([${platformPermissions.map(q).join(', ')}]);
+const PLATFORM_ROLE = ${shared ? q(m.tenancy.platformRole) : 'undefined as string | undefined'};
+
+/** Row policies per entity (kebab name). Entities without an entry: every permitted caller sees every row. */
+export const ROW_POLICIES: Readonly<Record<string, RowPolicy>> = {${rowPolicies.length ? `\n${rowPolicies.join('\n')}\n` : ''}};
+
+/** Field policies per entity (kebab name) and field. */
+export const FIELD_POLICIES: Readonly<Record<string, Readonly<Record<string, FieldPolicy>>>> = {${fieldPolicies.length ? `\n${fieldPolicies.join('\n')}\n` : ''}};
+
 /** Effective policies: extensions replace the generated entry for the same permission. */
 export const POLICIES: Readonly<Record<string, PermissionPolicy>> = Object.freeze({ ...GENERATED_POLICIES, ...POLICY_EXTENSIONS });
 
+const own = (o: object, key: string): boolean => Object.prototype.hasOwnProperty.call(o, key);
+const holds = (roles: readonly string[], granted: readonly string[] | undefined): boolean => granted === undefined || granted.some(role => roles.includes(role));
+
+/** True when one of \`roles\` grants \`permission\`. Exact, case-sensitive role names; unknown permissions are denied. */
 export function isAllowed(roles: readonly string[], permission: string): boolean {
-  const policy = Object.prototype.hasOwnProperty.call(POLICIES, permission) ? POLICIES[permission] : undefined;
-  if (!policy) return false;
-  return policy.roles.some(role => roles.includes(role));
+  const policy = own(POLICIES, permission) ? POLICIES[permission] : undefined;
+  if (!policy || !Array.isArray(policy.roles)) return false;
+  return policy.roles.some(role => typeof role === 'string' && role.length > 0 && roles.includes(role));
+}
+
+/**
+ * The roles that count for \`permission\`.${shared ? ` Shared tenancy: membership roles in the selected tenant plus the
+ * platform role from the token; platform permissions count the platform role from the token only.` : ' Single tenant: the token roles.'}
+ */
+export function effectiveRoles(permission: string, tokenRoles: readonly string[], tenantRoles: readonly string[] = []): string[] {
+${shared ? `  const platform = tokenRoles.filter(role => role === PLATFORM_ROLE);
+  return PLATFORM_PERMISSIONS.has(permission) ? platform : [...new Set([...tenantRoles, ...platform])];` : `  void permission;
+  void tenantRoles;
+  void PLATFORM_ROLE;
+  return [...tokenRoles];`}
+}
+
+/** effectiveRoles for the caller of the current request (empty without a signed-in caller). */
+export function currentRoles(permission: string): string[] {
+  const ctx = currentContext();
+  if (!ctx?.principal) return [];
+  return effectiveRoles(permission, ctx.principal.roles${shared ? ', ctx.tenant?.roles ?? []' : ''});
+}
+
+/**
+ * Row scope for an entity: undefined = all rows; otherwise the subject whose rows the caller may see and change.
+ * Without a subject the result matches no row (fail closed).
+ */
+export function rowOwner(entity: string, roles: readonly string[], subject: string | undefined): string | undefined {
+  const policy = own(ROW_POLICIES, entity) ? ROW_POLICIES[entity] : undefined;
+  if (!policy) return undefined;
+  if (policy.bypass.some(role => roles.includes(role))) return undefined;
+  return subject ?? '';
+}
+
+/** rowOwner for the caller of the current request and the entity's \`action\` permission. */
+export function currentRowOwner(entity: string, action: 'read' | 'create' | 'update' | 'delete'): string | undefined {
+  return rowOwner(entity, currentRoles(\`\${entity}:\${action}\`), currentContext()?.principal?.subject);
+}
+
+/** Fields of \`entity\` the caller may not see. They are left out of responses and cannot be filtered or sorted on. */
+export function hiddenFields(entity: string, roles: readonly string[]): string[] {
+  const fields = own(FIELD_POLICIES, entity) ? FIELD_POLICIES[entity]! : {};
+  return Object.keys(fields).filter(name => !holds(roles, fields[name]!.read)).sort();
+}
+
+/** Fields of \`entity\` the caller may not set. Values sent for them are ignored and the stored value is kept. */
+export function readOnlyFields(entity: string, roles: readonly string[]): string[] {
+  const fields = own(FIELD_POLICIES, entity) ? FIELD_POLICIES[entity]! : {};
+  return Object.keys(fields).filter(name => !holds(roles, fields[name]!.write)).sort();
+}
+
+/** A copy of \`value\` without the fields in \`hidden\`. */
+export function redact<T extends object>(value: T, hidden: readonly string[]): T {
+  if (hidden.length === 0) return value;
+  const copy = { ...value } as Record<string, unknown>;
+  for (const name of hidden) delete copy[name];
+  return copy as T;
+}
+
+/** Splits a request body into what the caller may set and the names of the fields that were dropped. */
+export function writable<T extends object>(dto: T, readOnly: readonly string[]): { readonly dto: T; readonly ignored: string[] } {
+  const ignored = readOnly.filter(name => own(dto, name) && (dto as Record<string, unknown>)[name] !== undefined);
+  return { dto: ignored.length ? redact(dto, ignored) : dto, ignored };
+}
+
+export interface PolicyDecision {
+  readonly permission: string;
+  readonly allowed: boolean;
+  /** public: open by schema; granted: a role grants it; denied: no role grants it; unknown: no such permission. */
+  readonly reason: 'public' | 'granted' | 'denied' | 'unknown';
+  /** Roles that grant the permission (any one is enough). */
+  readonly requiredAnyOf: string[];
+  /** The caller's roles that granted it. */
+  readonly grantedBy: string[];
+  /** For entity permissions: the row scope and the field policies that would apply. */
+  readonly rows?: 'all' | 'own';
+  readonly hiddenFields?: string[];
+  readonly readOnlyFields?: string[];
+}
+
+/**
+ * Policy simulation (DuckGuard parity): what the API would decide for a caller with these roles. Uses exactly the
+ * functions the guard and the services use, so the answer cannot drift from enforcement.
+ */
+export function simulate(permission: string, tokenRoles: readonly string[], tenantRoles: readonly string[] = []): PolicyDecision {
+  const policy = own(POLICIES, permission) ? POLICIES[permission] : undefined;
+  const roles = effectiveRoles(permission, tokenRoles, tenantRoles);
+  const entity = permission.includes(':') ? permission.slice(0, permission.indexOf(':')) : '';
+  const scoped = entity.length > 0 && own(GENERATED_POLICIES, \`\${entity}:read\`)
+    ? { rows: rowOwner(entity, roles, 'caller') === undefined ? 'all' as const : 'own' as const, hiddenFields: hiddenFields(entity, roles), readOnlyFields: readOnlyFields(entity, roles) }
+    : {};
+  if (!policy) return { permission, allowed: false, reason: 'unknown', requiredAnyOf: [], grantedBy: [] };
+  const grantedBy = policy.roles.filter(role => roles.includes(role)).sort();
+  // Public access comes from the schema (the controller's @Public()), never from an extension's flag.
+  if (own(GENERATED_POLICIES, permission) && GENERATED_POLICIES[permission]!.public) return { permission, allowed: true, reason: 'public', requiredAnyOf: [...policy.roles], grantedBy, ...scoped };
+  const allowed = isAllowed(roles, permission);
+  return { permission, allowed, reason: allowed ? 'granted' : 'denied', requiredAnyOf: [...policy.roles].sort(), grantedBy, ...scoped };
 }
 `);
 }
@@ -212,7 +349,8 @@ export function policyExtensions(): string {
   return file(`${SCAFFOLD_TS}
 // Override or add permission policies here. An entry replaces the generated policy with the same key, for example:
 //   'post:create': { public: false, roles: ['ROLE_EDITOR', 'ROLE_ADMIN'] },
-// Public access is decided by the schema (GDL \`open\`), not here: the \`public\` flag is informational.
+// Prefer security.policies in stackfoundry.config.yaml for entity actions: it is checked at generation time and
+// shows up in every regeneration plan. Public access is decided by the schema (GDL \`open\`), not here.
 import type { PermissionPolicy } from './policies.generated.js';
 
 export const POLICY_EXTENSIONS: Readonly<Record<string, PermissionPolicy>> = {};
@@ -233,6 +371,7 @@ export function securityModule(m: ProjectModel): string {
     "import { TokenVerifier } from './auth/token-verifier.generated.js';",
     "import { AuthenticationGuard } from './guards/authentication.guard.generated.js';",
     "import { AuthorizationGuard } from './guards/authorization.guard.generated.js';",
+    "import { PoliciesController } from './policies/policies.controller.generated.js';",
     shared && "import { TenantGuard } from '../tenancy/tenant.guard.generated.js';",
     '',
     rl && 'const config = loadConfig();\n',
@@ -244,6 +383,7 @@ export function securityModule(m: ProjectModel): string {
       skipIf: () => !config.rateLimit.enabled,
     }),
   ],` : '  imports: [],',
+    '  controllers: [PoliciesController],',
     '  providers: [',
     '    TokenVerifier,',
     rl && '    { provide: APP_GUARD, useClass: ThrottlerGuard },',

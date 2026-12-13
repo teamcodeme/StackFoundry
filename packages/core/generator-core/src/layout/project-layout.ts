@@ -140,6 +140,8 @@ const NEST_API: readonly LayoutEntry[] = [
   g('apps/api/src/security/guards/authorization.guard.generated.ts'),
   g('apps/api/src/security/policies/policies.generated.ts'),
   c('apps/api/src/security/policies/policy-extensions.ts'),
+  g('apps/api/src/security/policies/policies.controller.generated.ts'),
+  g('apps/api/src/audit/audit-history.controller.generated.ts'),
   g('apps/api/src/audit/audit.module.generated.ts'),
   g('apps/api/src/audit/audit.service.generated.ts'),
   g('apps/api/src/audit/audit-log.entity.generated.ts'),

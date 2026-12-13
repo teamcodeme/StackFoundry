@@ -25,7 +25,7 @@ export const CONFIG_IN_PROJECT = 'config/stackfoundry.config.yaml';
 export interface Approval {
   readonly id: string;
   readonly kind: string;
-  readonly category: 'destructive' | 'breaking-api' | 'layout-move';
+  readonly category: 'destructive' | 'breaking-api' | 'layout-move' | 'access';
   readonly message: string;
   readonly approved: boolean;
 }
@@ -133,8 +133,10 @@ export function planRegeneration(input: PlanInput): RegenerationPlan {
     need({ id: `layout-move:${previous.manifest.layoutVersion}`, kind: 'layout-move', category: 'layout-move', message: `project layout moves from ${previous.manifest.layoutVersion} to ${PROJECT_LAYOUT_VERSION}; review the file moves in this plan` });
   }
 
+  // Wider access (ADR 0021) is a reviewed decision: it needs --approve access (or the change's own id).
+  for (const s of security.filter(x => x.effect === 'weaker' && x.approval)) need({ id: s.approval!, kind: 'access-widened', category: 'access', message: `${s.setting}: ${JSON.stringify(s.from)} -> ${JSON.stringify(s.to)}` });
   const errors = [...previous.errors, ...generated.migrations.errors];
-  const weaker = security.filter(s => s.effect === 'weaker');
+  const weaker = security.filter(s => s.effect === 'weaker' && !s.approval);
   if (weaker.length && !securityAccepted) {
     errors.push(`this change weakens security (${weaker.map(s => s.setting).join(', ')}); StackFoundry never lowers a security setting silently: revert it, or accept it explicitly with security.acceptReducedSecurity: true in the config`);
   }

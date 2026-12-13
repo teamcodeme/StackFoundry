@@ -45,6 +45,28 @@ export const DR_TIERS = Object.freeze({
   basic: { rpo: '24h', rto: '24h' },
 } as const);
 
+/** A role name as it appears in tokens or tenant memberships (ROLE_EDITOR, editor, app:auditor). */
+const roleName = z.string().regex(/^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/, 'expected a role name such as ROLE_EDITOR');
+const roleList = z.array(roleName).min(1).max(32);
+
+/**
+ * Access policy for one entity (ADR 0021). Every key is optional; what is left out keeps the generated default
+ * (read: ROLE_USER and ROLE_ADMIN, writes: ROLE_ADMIN). The generator checks entity, field and role references.
+ */
+export const EntityPolicyConfigSchema = z.strictObject({
+  /** RBAC: roles that may perform the action. Replaces the default roles for that action. */
+  read: roleList.optional(),
+  create: roleList.optional(),
+  update: roleList.optional(),
+  delete: roleList.optional(),
+  /** ABAC row policy. `owner`: callers see and change only the records they created; `rowsBypass` roles see all. */
+  rows: z.enum(['all', 'owner']).optional(),
+  /** Roles that are not limited by the row policy (default ROLE_ADMIN). */
+  rowsBypass: z.array(roleName).max(32).optional(),
+  /** Field policies: who may see (read) and set (write) a field. Others never receive it, and their writes to it are ignored. */
+  fields: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.strictObject({ read: roleList.optional(), write: roleList.optional() })).optional(),
+});
+
 /**
  * High security is the default for every generated application (ADR 0013). Weakening any control needs
  * `level: standard` and an explicit `acceptReducedSecurity: true`, so it is always a visible, reviewed decision.
@@ -61,6 +83,8 @@ export const SecurityConfigSchema = z.strictObject({
   }).default({ provider: 'env' }),
   /** Explicit browser origins allowed by CORS; wildcards are refused. Empty = same origin only. */
   cors: z.strictObject({ origins: z.array(z.url({ protocol: /^https?$/ })).default([]) }).default({ origins: [] }),
+  /** Access policies per entity name (ADR 0021). Deny by default still holds: policies only name who is allowed. */
+  policies: z.record(z.string().regex(/^[A-Z][A-Za-z0-9_]{0,63}$/, 'expected an entity name'), EntityPolicyConfigSchema).optional(),
 });
 
 /**

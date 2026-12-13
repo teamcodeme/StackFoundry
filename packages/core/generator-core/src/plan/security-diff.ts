@@ -28,6 +28,15 @@ export interface SecurityPosture {
     readonly restoreDrill: string;
     readonly standby: string;
   };
+  /** Access policies (ADR 0021). Absent in snapshots written before P4; then nothing is compared. */
+  readonly access?: AccessPosture;
+}
+
+/** Grants per permission (\`public\` for GDL open actions), row policies per entity and field policies per entity.field. */
+export interface AccessPosture {
+  readonly permissions: Readonly<Record<string, readonly string[] | 'public'>>;
+  readonly rows: Readonly<Record<string, { readonly rows: 'owner'; readonly bypass: readonly string[] }>>;
+  readonly fields: Readonly<Record<string, { readonly read?: readonly string[]; readonly write?: readonly string[] }>>;
 }
 
 /** weaker: lowers protection. stronger: raises it. changed: neither, but security-relevant and worth a review. */
@@ -38,6 +47,11 @@ export interface SecurityChange {
   readonly from: unknown;
   readonly to: unknown;
   readonly effect: SecurityEffect;
+  /**
+   * Access changes: a wider grant is not blocked like a weaker setting, it needs this explicit approval
+   * (\`--approve <id>\`, or \`--approve access\` for all of them) because granting access is a normal, reviewed decision.
+   */
+  readonly approval?: string;
 }
 
 type Rule = (from: never, to: never) => SecurityEffect;
@@ -86,6 +100,41 @@ export function diffSecurity(before: SecurityPosture | undefined, after: Securit
     if (equal(from, to)) continue;
     const effect = from === undefined || to === undefined ? 'changed' : (rule as (a: unknown, b: unknown) => SecurityEffect)(from, to);
     out.push({ setting, from, to, effect });
+  }
+  if (before.access && after.access) out.push(...diffAccess(before.access, after.access));
+  return out;
+}
+
+const added = (from: readonly string[] | undefined, to: readonly string[] | undefined): boolean => (to ?? []).some(r => !(from ?? []).includes(r));
+
+/**
+ * Access changes between two generations. Wider (a role gains a permission, an action becomes public, rows or a
+ * field lose a restriction) is \`weaker\` and needs approval; narrower is \`stronger\`. Permissions that appear or
+ * disappear with an entity are left to the API contract diff.
+ */
+export function diffAccess(before: AccessPosture, after: AccessPosture): SecurityChange[] {
+  const out: SecurityChange[] = [];
+  const push = (setting: string, from: unknown, to: unknown, wider: boolean) => out.push({ setting, from, to, effect: wider ? 'weaker' : 'stronger', ...(wider ? { approval: setting.replace(/^access\./, 'access:') } : {}) });
+  for (const key of Object.keys(after.permissions).sort()) {
+    if (!Object.prototype.hasOwnProperty.call(before.permissions, key)) continue;
+    const from = before.permissions[key]!; const to = after.permissions[key]!;
+    if (equal(from, to)) continue;
+    const wider = from !== 'public' && (to === 'public' || added(from, to));
+    push(`access.${key}`, from, to, wider);
+  }
+  for (const key of [...new Set([...Object.keys(before.rows), ...Object.keys(after.rows)])].sort()) {
+    const from = before.rows[key]; const to = after.rows[key];
+    if (equal(from, to)) continue;
+    if (!Object.prototype.hasOwnProperty.call(after.permissions, `${key}:read`)) continue;
+    push(`access.rows.${key}`, from ?? 'all', to ?? 'all', from !== undefined && (to === undefined || added(from.bypass, to.bypass)));
+  }
+  // Every field is listed ({} = no restriction): a field that appears or disappears is a schema change, not a policy one.
+  for (const key of Object.keys(after.fields).sort()) {
+    if (!Object.prototype.hasOwnProperty.call(before.fields, key)) continue;
+    const from = before.fields[key]!; const to = after.fields[key]!;
+    if (equal(from, to)) continue;
+    const loosened = (k: 'read' | 'write') => from[k] !== undefined && (to[k] === undefined || added(from[k], to[k]));
+    push(`access.fields.${key}`, from, to, loosened('read') || loosened('write'));
   }
   return out;
 }

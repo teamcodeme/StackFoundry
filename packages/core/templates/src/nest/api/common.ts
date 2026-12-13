@@ -177,7 +177,11 @@ function convert(value: string, spec: FilterSpec, name: string): unknown {
   return bad(\`Invalid value for '\${name}'.\`);
 }
 
-export function parseListQuery(raw: Readonly<Record<string, unknown>>, spec: ListSpec): ListQuery {
+/**
+ * \`hidden\`: fields the caller may not see (field policies, ADR 0021). Filtering or sorting on them is refused exactly
+ * like an unknown field, so the answer reveals nothing about their values.
+ */
+export function parseListQuery(raw: Readonly<Record<string, unknown>>, spec: ListSpec, hidden: readonly string[] = []): ListQuery {
   let page = 0;
   let size = Math.min(20, spec.maxPageSize);
   const sort: { column: string; direction: 'ASC' | 'DESC' }[] = [];
@@ -201,8 +205,9 @@ export function parseListQuery(raw: Readonly<Record<string, unknown>>, spec: Lis
       for (const item of values) {
         const v = single(item, name);
         const [field, dir = 'asc', ...rest] = v.split(',');
-        const column = field !== undefined ? spec.sortable[field] : undefined;
-        if (!column || rest.length || (dir !== 'asc' && dir !== 'desc')) bad(\`Cannot sort by '\${v}'.\`);
+        // Own keys only: 'constructor' or '__proto__' must not reach the prototype.
+        const column = field !== undefined && Object.prototype.hasOwnProperty.call(spec.sortable, field) ? spec.sortable[field] : undefined;
+        if (!column || hidden.includes(field!) || rest.length || (dir !== 'asc' && dir !== 'desc')) bad(\`Cannot sort by '\${v}'.\`);
         sort.push({ column, direction: dir === 'asc' ? 'ASC' : 'DESC' });
       }
       continue;
@@ -211,7 +216,7 @@ export function parseListQuery(raw: Readonly<Record<string, unknown>>, spec: Lis
     const field = dot > 0 ? name.slice(0, dot) : '';
     const op = (dot > 0 ? name.slice(dot + 1) : '') as FilterOp;
     const filter = Object.prototype.hasOwnProperty.call(spec.filters, field) ? spec.filters[field] : undefined;
-    if (!filter || !filter.ops.includes(op)) bad(\`Unknown query parameter '\${name}'.\`);
+    if (!filter || hidden.includes(field) || !filter.ops.includes(op)) bad(\`Unknown query parameter '\${name}'.\`);
     const v = single(rawValue, name);
     if (op === 'specified') {
       if (v !== 'true' && v !== 'false') bad(\`Parameter '\${name}' must be true or false.\`);

@@ -20,7 +20,7 @@ export function baseline(m: ProjectModel): string {
     abuse: { rateLimiting: s.rateLimiting, requestsPerMinute: s.rateLimiting ? s.rateLimitPerMinute : null },
     data: { encryptionAtRest: s.encryptionAtRest ? 'encrypted storage volumes and encrypted backups (age)' : 'off (accepted reduction)', databaseRole: 'least privilege: the api role cannot change the schema', primaryKeys: 'random UUIDs (no enumeration)' },
     secrets: { provider: s.secretsProvider, inRepository: false, inImages: false },
-    audit: { enabled: s.auditLog, table: 'audit_log', appendOnly: true, events: ['data.create', 'data.update', 'data.delete', 'authentication.missing', 'authentication.invalid', 'authorization.denied'] },
+    audit: { enabled: s.auditLog, table: 'audit_log', appendOnly: true, events: ['data.create', 'data.update', 'data.delete', 'authentication.missing', 'authentication.invalid', 'authorization.denied', 'policy.fields.ignored', 'policy.simulated', 'audit.read'] },
     errors: { format: 'application/problem+json', stackTraces: false },
     containers: { user: 'node (non-root)', readOnlyRootFilesystem: true, capabilities: 'all dropped', noNewPrivileges: true },
     supplyChain: { lockfile: 'commit package-lock.json', audit: 'npm audit --audit-level=high in CI' },
@@ -28,17 +28,35 @@ export function baseline(m: ProjectModel): string {
   })}`);
 }
 
-/** security/policies/access-policies.generated.yaml */
+/** security/policies/access-policies.generated.yaml — the RBAC/ABAC matrix enforced by policies.generated.ts. */
 export function accessPolicies(m: ProjectModel): string {
+  const shared = m.tenancy.mode === 'shared';
   const permissions: Record<string, unknown> = {};
   for (const e of m.entities) {
     for (const a of e.actions) {
       permissions[`${e.kebab}:${a}`] = e.publicActions.includes(a)
         ? { public: true, endpoints: endpoints(e.resource, a) }
-        : { public: false, roles: a === 'read' ? ['ROLE_USER', 'ROLE_ADMIN'] : ['ROLE_ADMIN'], endpoints: endpoints(e.resource, a) };
+        : { public: false, roles: [...(e.policy.roles[a] ?? [])], endpoints: endpoints(e.resource, a) };
     }
   }
-  return file(`${GENERATED_HASH}\n# Endpoint permissions derived from the schema. Anything not listed is denied. Override grants in\n# apps/api/src/security/policies/policy-extensions.ts; document custom policies in security/policies/custom/.\n${yaml({ default: 'deny', permissions })}`);
+  permissions['admin:policies'] = { public: false, roles: ['ROLE_ADMIN'], endpoints: ['GET /api/admin/policies', 'POST /api/admin/policies/simulate'] };
+  permissions['admin:audit'] = { public: false, roles: ['ROLE_ADMIN'], endpoints: ['GET /api/admin/audit'] };
+  if (shared) permissions['platform:tenants'] = { public: false, roles: [m.tenancy.platformRole], endpoints: ['/api/platform/tenants'] };
+  const rows: Record<string, unknown> = {};
+  for (const e of m.entities.filter(x => x.policy.rows === 'owner')) rows[e.kebab] = { rows: 'owner', column: 'owner_subject', bypass: [...e.policy.rowsBypass] };
+  const fields: Record<string, unknown> = {};
+  for (const e of m.entities.filter(x => x.fields.some(f => f.access))) {
+    const entry: Record<string, unknown> = {};
+    for (const f of e.fields.filter(x => x.access)) entry[f.name] = { ...(f.access!.read ? { read: [...f.access!.read] } : {}), ...(f.access!.write ? { write: [...f.access!.write] } : {}) };
+    fields[e.kebab] = entry;
+  }
+  return file(`${GENERATED_HASH}\n# Access policies (ADR 0021) from the schema and security.policies in config/stackfoundry.config.yaml.\n# Anything not listed is denied. Extra grants go in apps/api/src/security/policies/policy-extensions.ts; document\n# custom policies in security/policies/custom/. Check a role set with POST /api/admin/policies/simulate.\n${yaml({
+    default: 'deny',
+    ...(shared ? { adminBoundary: { platformRole: m.tenancy.platformRole, note: 'platform permissions are granted only by the platform role in the token, never by tenant membership or extensions' } } : {}),
+    permissions,
+    rows,
+    fields,
+  })}`);
 }
 
 function endpoints(resource: string, action: string): string[] {
@@ -64,6 +82,8 @@ export function securityMd(m: ProjectModel): string {
     '## What is on by default',
     '',
     `- Every endpoint needs a valid bearer token (${m.auth.mode}) unless the schema marks the action \`open\`; authorization is deny by default.`,
+    '- Role grants per action, owner-only rows and field visibility come from the schema and `security.policies` (ADR 0021);',
+    '  administrators can read the matrix, simulate a role set and search the audit history under `/api/admin`.',
     '- Input is validated from the schema; unknown properties and query parameters are rejected; list sizes are capped.',
     '- Security headers (CSP, HSTS, no-referrer), strict CORS, body size limits' + (m.security.rateLimiting ? ', rate limiting' : '') + '.',
     m.security.auditLog ? '- Append-only audit log of data changes and security events.' : '- Audit logging is off (accepted reduction).',

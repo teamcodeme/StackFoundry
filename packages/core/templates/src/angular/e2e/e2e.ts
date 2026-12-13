@@ -285,7 +285,9 @@ function fill(f: FieldModel): string | undefined {
 /** The first entity the UI can create and delete with example values only (no required references or files). */
 export function roundTripEntity(m: ProjectModel): EntityModel | undefined {
   NATIVE_SELECT = m.frontend?.framework !== 'angular';
-  return m.entities.find(e => e.scope === 'tenant'
+  // Entities with field policies first, so the round trip also checks that the screens hide and lock fields.
+  const ordered = [...m.entities].sort((a, b) => Number(!a.fields.some(f => f.access)) - Number(!b.fields.some(f => f.access)));
+  return ordered.find(e => e.scope === 'tenant'
     && e.actions.includes('create') && e.actions.includes('delete')
     && !references(e).some(r => r.required)
     && editable(e).filter(f => f.required && !(controlOf(f) === 'checkbox')).every(f => fill(f)));
@@ -295,7 +297,14 @@ export function roundTripEntity(m: ProjectModel): EntityModel | undefined {
 export function entitiesE2e(m: ProjectModel): string {
   const e = roundTripEntity(m);
   const shared = m.tenancy.mode === 'shared';
-  const fields = e ? editable(e).filter(f => f.required || (f.kind === 'string' && fill(f))) : [];
+  // Field policies (ADR 0021): the E2E user is a tenant ROLE_ADMIN with built-in identity; with another identity
+  // provider their roles are unknown, so fields under a policy are left alone.
+  const known = m.identity && shared;
+  const canRead = (f: FieldModel) => !f.access?.read || f.access.read.includes('ROLE_ADMIN');
+  const canWrite = (f: FieldModel) => canRead(f) && (!f.access?.write || f.access.write.includes('ROLE_ADMIN'));
+  const hiddenFields = e && known ? editable(e).filter(f => f.access && !canRead(f)) : [];
+  const lockedFields = e && known ? editable(e).filter(f => f.access && canRead(f) && !canWrite(f)) : [];
+  const fields = e ? editable(e).filter(f => (f.required || (f.kind === 'string' && fill(f))) && (f.access ? known && canWrite(f) : true)) : [];
   const marker = e ? fields.find(f => f.kind === 'string' && f.unique === false && fill(f)) : undefined;
   return file(lines(
     GENERATED_TS,
@@ -320,6 +329,8 @@ export function entitiesE2e(m: ProjectModel): string {
       '    const violations = await watchCsp(page);',
       `    await signIn(page, ${q('/' + e.resource)});`,
       `    await page.goto(${q('/' + e.resource + '/new')});`,
+      ...hiddenFields.map(f => `    await expect(page.getByLabel(${q(humanize(f.name))}, { exact: true }), 'hidden by a field policy').toHaveCount(0);`),
+      ...lockedFields.map(f => `    await expect(page.getByLabel(${q(humanize(f.name))}, { exact: true }), 'read-only by a field policy').toBeDisabled();`),
       ...fields.map(f => fill(f)).filter((x): x is string => x !== undefined && x !== ''),
       "    await page.getByRole('button', { name: 'Save' }).click();",
       `    await expect(page).toHaveURL(/\\/${e.resource}\\/[0-9a-f-]{36}$/);`,

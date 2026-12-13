@@ -27,7 +27,9 @@ const manyRef = (m: ProjectModel, e: EntityModel): RelationModel | undefined => 
 
 /** tests/generated/tenancy/tenant-isolation.test.ts — the REST surface never crosses tenants. */
 export function tenantIsolationTest(m: ProjectModel): string {
-  const e = tenantEntities(m).find(full) ?? tenantEntities(m)[0];
+  // Probe: an entity ROLE_USER reads without row limits, if there is one (fixtures insert rows without an owner).
+  const plain = (x: EntityModel) => x.policy.rows === 'all' && (x.policy.roles.read ?? []).includes('ROLE_USER');
+  const e = tenantEntities(m).find(x => full(x) && plain(x)) ?? tenantEntities(m).find(full) ?? tenantEntities(m)[0];
   if (!e) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('tenant isolation', () => {", "  it.skip('no tenant-owned entity with a valid example', () => {});", '});'));
   const base = `/api/${e.resource}`;
   const refEntity = tenantEntities(m).find(x => x.actions.includes('create') && (ownerRef(m, x) || manyRef(m, x)));
@@ -148,7 +150,7 @@ export function tenantIsolationTest(m: ProjectModel): string {
       '',
       "  it('records the tenant in the audit log', async () => {",
       "    const subject = 'audit-' + randomUUID();",
-      `    const res = await t.request('POST', '${base}', { token: await t.token(['ROLE_ADMIN'], { sub: subject }), body: await ${e.camel}Body(t.dataSource) });`,
+      `    const res = await t.request('POST', '${base}', { token: await t.admin({ sub: subject }), body: await ${e.camel}Body(t.dataSource) });`,
       '    assert.equal(res.status, 201, JSON.stringify(res.body));',
       "    const rows = await t.dataSource.query('SELECT tenant_id FROM audit_log WHERE actor = $1', [subject]);",
       '    assert.deepEqual(rows, [{ tenant_id: tenantA }]);',
