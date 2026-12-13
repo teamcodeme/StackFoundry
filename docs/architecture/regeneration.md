@@ -32,7 +32,7 @@ bash disaster-recovery/migrations/safe-migrate.generated.sh   # verified backup,
 | Ownership | On regeneration |
 |---|---|
 | generated | rewritten; an edit is a conflict; removed from the model and untouched → deleted |
-| shared | 3-way merged with the baseline; zone bodies always kept; same lines changed on both sides → conflict |
+| shared | 3-way merged with the baseline; zone bodies always kept; same lines changed on both sides → conflict; no longer generated and still exactly its baseline → deleted, otherwise kept and reported |
 | custom | created once, never changed; an untouched scaffold of a removed entity is deleted, an edited one is kept and reported |
 | immutable (migrations) | reproduced byte for byte; any edit or deletion blocks the plan, even with `--force` |
 | state (`.stackfoundry/`) | rewritten by StackFoundry; commit `manifest.json`, `snapshots/`, `baselines/`, `changelog/` |

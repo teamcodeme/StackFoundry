@@ -70,6 +70,79 @@ export function loginUrl(returnTo: string = window.location.pathname + window.lo
 `);
 }
 
+/**
+ * core/navigation/router.generated.tsx — the few router APIs the screens use (Link, NavLink, useNavigate, useParams,
+ * useSearchParams), so the same components run on React Router (Vite) and on the Next.js App Router.
+ */
+export function routerAdapterFile(framework: 'react' | 'nextjs'): string {
+  if (framework === 'react') {
+    return file(`${GENERATED_TS}
+// The router the screens use: React Router. The Next.js target generates the same API on next/navigation.
+export { Link, NavLink, useNavigate, useParams, useSearchParams } from 'react-router';
+`);
+  }
+  return file(`${GENERATED_TS}
+// The router API the screens use (the React Router subset), implemented on the Next.js App Router.
+'use client';
+import NextLink from 'next/link';
+import { useParams as useRouteParams, usePathname, useRouter, useSearchParams as useQuery } from 'next/navigation';
+import { type AnchorHTMLAttributes, type ReactNode, useCallback, useMemo } from 'react';
+
+type LinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> & {
+  readonly to: string;
+  readonly replace?: boolean;
+  /** Full page load instead of client-side navigation. */
+  readonly reloadDocument?: boolean;
+  readonly children?: ReactNode;
+};
+
+export function Link({ to, replace, reloadDocument, ...rest }: LinkProps) {
+  if (reloadDocument) return <a href={to} {...rest} />;
+  return <NextLink href={to} replace={replace ?? false} {...rest} />;
+}
+
+/** A link that is marked (class "active", aria-current) while its page or a page below it is shown. */
+export function NavLink({ to, end, className, ...rest }: LinkProps & { readonly end?: boolean }) {
+  const here = usePathname() ?? '/';
+  const active = here === to || (!end && to !== '/' && here.startsWith(to + '/'));
+  const classes = [className, active ? 'active' : undefined].filter(Boolean).join(' ');
+  return <Link to={to} aria-current={active ? 'page' : undefined} {...(classes ? { className: classes } : {})} {...rest} />;
+}
+
+export interface NavigateOptions {
+  readonly replace?: boolean;
+}
+
+export function useNavigate(): (to: string, options?: NavigateOptions) => void {
+  const router = useRouter();
+  return useCallback((to: string, options?: NavigateOptions) => {
+    if (options?.replace) router.replace(to); else router.push(to);
+  }, [router]);
+}
+
+/** Route parameters as strings (catch-all segments are joined). */
+export function useParams(): Readonly<Record<string, string | undefined>> {
+  const params = useRouteParams();
+  return useMemo(() => Object.fromEntries(Object.entries(params ?? {}).map(([key, value]) => [key, Array.isArray(value) ? value.join('/') : value])), [params]);
+}
+
+/** The query string and a setter that navigates to the same page with a new one. */
+export function useSearchParams(): [URLSearchParams, (next: URLSearchParams, options?: NavigateOptions) => void] {
+  const query = useQuery();
+  const pathname = usePathname();
+  const router = useRouter();
+  const params = useMemo(() => new URLSearchParams(query?.toString() ?? ''), [query]);
+  const set = useCallback((next: URLSearchParams, options?: NavigateOptions) => {
+    const search = next.toString();
+    const base = pathname ?? '/';
+    const to = search ? base + '?' + search : base;
+    if (options?.replace) router.replace(to); else router.push(to);
+  }, [pathname, router]);
+  return [params, set];
+}
+`);
+}
+
 /** core/api/api.generated.ts */
 export function apiFile(m: ProjectModel): string {
   const shared = m.tenancy.mode === 'shared';
@@ -350,7 +423,7 @@ export function loginPage(m: ProjectModel): string {
     return file(`${GENERATED_TS}
 // Sign-in page for ${m.auth.mode}: sends the user to the identity provider, and finishes the sign-in on /auth/callback.
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from '../navigation/router.generated';
 import { safeReturnUrl } from '../navigation/navigator.generated';
 import { useTitle } from '../../shared/base/use-title.generated';
 import { auth } from './auth-client.generated';
@@ -399,7 +472,7 @@ export function LoginPage({ callback = false }: { readonly callback?: boolean })
   return file(`${GENERATED_TS}
 // Sign-in page for the built-in identity. Errors are generic on purpose: they never say whether a user exists.
 import { type FormEvent, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from '../navigation/router.generated';
 import { problemMessage } from '${contractsModule(m)}';
 import { safeReturnUrl } from '../navigation/navigator.generated';
 import { useTitle } from '../../shared/base/use-title.generated';
@@ -547,7 +620,7 @@ export const tenants = new TenantStore();
 /** core/tenancy/tenant-switcher.generated.tsx (shared tenancy) */
 export function tenantSwitcher(): string {
   return file(`${GENERATED_TS}
-import { useNavigate } from 'react-router';
+import { useNavigate } from '../navigation/router.generated';
 import { account } from '../account/account-store.generated';
 import { useStore } from '../state/store.generated';
 import { tenants } from './tenant-store.generated';

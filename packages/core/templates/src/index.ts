@@ -2,3 +2,4 @@
 export * as nest from './nest/index.js';
 export * as angular from './angular/index.js';
 export * as react from './react/index.js';
+export * as nextjs from './nextjs/index.js';

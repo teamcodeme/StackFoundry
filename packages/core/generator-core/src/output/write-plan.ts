@@ -188,6 +188,8 @@ export function planWrites(
     if (entry.ownership === 'custom' && entry.scaffolded && entry.sha256 === sha256(current)) writes.push({ ...base, action: 'delete', reason: 'unedited scaffold' });
     else if (entry.ownership === 'custom') writes.push({ ...base, action: 'orphan', reason: 'you edited it, so StackFoundry leaves it in place; remove it once it is no longer needed (it may import deleted generated files)' });
     else if (entry.immutable) writes.push({ ...base, action: 'orphan', reason: 'immutable file is no longer generated; kept' });
+    // A shared file exactly as generated (its baseline) holds nothing of yours either, like a Next.js page of a removed entity.
+    else if (entry.ownership === 'shared' && entry.baseline !== undefined && entry.baseline === sha256(current)) writes.push({ ...base, action: 'delete', reason: 'unedited shared file' });
     else if (entry.ownership === 'shared') writes.push({ ...base, action: 'orphan', reason: 'shared file may hold your edits; kept' });
     else if (entry.sha256 === sha256(current)) writes.push({ ...base, action: 'delete' });
     else if (force) writes.push({ ...base, action: 'delete', overwritten: current });

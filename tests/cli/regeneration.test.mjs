@@ -127,6 +127,8 @@ test('regeneration: removing an entity deletes its untouched files and keeps you
   assert.equal(r.exitCode, 0, r.stderr);
   assert.ok(!existsSync(at(dir, 'apps/api/src/modules/core/entities/country/models/country.entity.generated.ts')));
   assert.ok(!existsSync(at(dir, 'apps/api/src/modules/core/entities/country/country.module.ts')), 'untouched scaffold goes too');
+  assert.ok(!existsSync(at(dir, 'apps/api/src/modules/core/entities/country/models')), 'directories left empty go too');
+  assert.ok(existsSync(at(dir, 'apps/api/src/modules/core/entities/country/services')), 'a directory with your file stays');
   assert.match(read(dir, service), /my business rule/);
   assert.match(r.stderr, /Left in place: apps\/api\/src\/modules\/core\/entities\/country\/services\/country\.service\.ts \(you edited it/);
 }));

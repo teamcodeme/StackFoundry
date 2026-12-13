@@ -12,7 +12,7 @@ export interface WebDependencies {
 }
 
 /** Runtime: what apps/web/src imports outside specs. Dev: specs, config, E2E tests and the build/test toolchain. */
-export function deriveWebDependencies(sources: readonly Source[]): WebDependencies {
+export function deriveWebDependencies(sources: readonly Source[], target: 'react' | 'nextjs' = 'react'): WebDependencies {
   const runtime = new Set<string>();
   const dev = new Set<string>();
   for (const s of sources) {
@@ -20,6 +20,7 @@ export function deriveWebDependencies(sources: readonly Source[]): WebDependenci
     const isRuntime = s.path.startsWith('apps/web/src/') && !/\.spec\.tsx?$/.test(s.path);
     for (const pkg of importsOf(s.content)) {
       if (pkg.startsWith('@') && pkg.endsWith('/contracts')) continue; // the project's own contracts (alias)
+      if (pkg.startsWith('@/')) continue; // '@/…' is the app's own src/ (Next.js path alias)
       (isRuntime ? runtime : dev).add(pkg);
     }
   }
@@ -27,7 +28,7 @@ export function deriveWebDependencies(sources: readonly Source[]): WebDependenci
     changed = false;
     for (const pkg of [...runtime]) for (const extra of WEB_IMPLIED.runtime[pkg] ?? []) if (!runtime.has(extra)) { runtime.add(extra); changed = true; }
   }
-  for (const pkg of WEB_IMPLIED.dev) dev.add(pkg);
+  for (const pkg of WEB_IMPLIED.dev[target]) dev.add(pkg);
   for (const pkg of runtime) dev.delete(pkg);
   const unknown = [...runtime, ...dev].filter(p => !(p in WEB_CATALOG));
   if (unknown.length) throw new Error(`generated web code imports packages missing from the version catalog: ${unknown.sort().join(', ')}`);

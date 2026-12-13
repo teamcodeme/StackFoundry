@@ -10,7 +10,8 @@ export function shellTsx(m: ProjectModel): string {
   const shared = m.tenancy.mode === 'shared';
   return file(lines(
     GENERATED_TS,
-    "import { Link, NavLink, Outlet, useNavigate } from 'react-router';",
+    "import type { ReactNode } from 'react';",
+    "import { Link, NavLink, useNavigate } from '../core/navigation/router.generated';",
     "import { account } from '../core/account/account-store.generated';",
     "import { auth } from '../core/auth/auth-client.generated';",
     "import { useStore } from '../core/state/store.generated';",
@@ -20,7 +21,8 @@ export function shellTsx(m: ProjectModel): string {
     '',
     `const TITLE = ${JSON.stringify(m.title)};`,
     '',
-    'export function Shell() {',
+    '/** The signed-in frame: toolbar, navigation and the current page (children). */',
+    'export function Shell({ children }: { readonly children: ReactNode }) {',
     '  const me = useStore(account.current);',
     '  const navigate = useNavigate();',
     '  const items = NAVIGATION.filter(item => me?.permissions.includes(item.permission));',
@@ -49,7 +51,7 @@ export function shellTsx(m: ProjectModel): string {
     '          </nav>',
     '        )}',
     '        <div className="sf-main" id="main">',
-    '          <Outlet />',
+    '          {children}',
     '        </div>',
     '      </div>',
     '    </div>',
@@ -61,7 +63,7 @@ export function shellTsx(m: ProjectModel): string {
 /** pages/home.generated.tsx */
 export function homeTsx(): string {
   return file(`${GENERATED_TS}
-import { Link } from 'react-router';
+import { Link } from '../core/navigation/router.generated';
 import { account } from '../core/account/account-store.generated';
 import { useStore } from '../core/state/store.generated';
 import { NAVIGATION } from '../layout/navigation.generated';
@@ -86,7 +88,7 @@ export function HomePage() {
 /** pages/not-found.generated.tsx */
 export function notFoundTsx(): string {
   return file(`${GENERATED_TS}
-import { Link } from 'react-router';
+import { Link } from '../core/navigation/router.generated';
 import { useTitle } from '../shared/base/use-title.generated';
 
 export function NotFoundPage() {

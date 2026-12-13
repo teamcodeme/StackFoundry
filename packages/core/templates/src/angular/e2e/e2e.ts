@@ -93,7 +93,7 @@ export function e2eSupport(m: ProjectModel): string {
   const jwt = m.auth.mode === 'jwt';
   return file(lines(
     GENERATED_TS,
-    "import { expect, type Page } from '@playwright/test';",
+    "import { expect, type Locator, type Page } from '@playwright/test';",
     '',
     'export function credentials(): { username: string; password: string } {',
     "  const username = process.env['E2E_USERNAME'];",
@@ -103,6 +103,11 @@ export function e2eSupport(m: ProjectModel): string {
     '}',
     '',
     "export const expectHeaders = process.env['E2E_EXPECT_HEADERS'] !== 'false';",
+    '',
+    "/** The app's alerts (Next.js adds its own empty route announcer with role=alert; it is not one of them). */",
+    'export function alerts(page: Page): Locator {',
+    "  return page.getByRole('alert').and(page.locator(':not(#__next-route-announcer__)'));",
+    '}',
     '',
     '/** Collects Content-Security-Policy violations reported in the page. */',
     'export async function watchCsp(page: Page): Promise<string[]> {',
@@ -147,7 +152,7 @@ export function authE2e(m: ProjectModel): string {
   return file(lines(
     GENERATED_TS,
     "import { expect, test } from '@playwright/test';",
-    "import { credentials, signIn, watchCsp } from './support.generated';",
+    `import { ${jwt ? 'alerts, ' : ''}credentials, signIn, watchCsp } from './support.generated';`,
     '',
     "test.describe('authentication', () => {",
     "  test('protected pages send anonymous users to the login page', async ({ page }) => {",
@@ -189,7 +194,7 @@ export function authE2e(m: ProjectModel): string {
       "    await page.getByLabel('Username', { exact: true }).fill(credentials().username);",
       "    await page.getByLabel('Password', { exact: true }).fill('not-the-password-123');",
       "    await page.getByRole('button', { name: 'Sign in' }).click();",
-      "    await expect(page.getByRole('alert')).toContainText(/invalid username or password/i);",
+      "    await expect(alerts(page)).toContainText(/invalid username or password/i);",
       '  });',
     ) : undefined,
     '',
@@ -295,7 +300,7 @@ export function entitiesE2e(m: ProjectModel): string {
   return file(lines(
     GENERATED_TS,
     "import { expect, test } from '@playwright/test';",
-    "import { signIn, watchCsp } from './support.generated';",
+    "import { alerts, signIn, watchCsp } from './support.generated';",
     '',
     "test.describe('generated screens', () => {",
     "  test('every entity list renders for a signed-in user', async ({ page }) => {",
@@ -305,7 +310,7 @@ export function entitiesE2e(m: ProjectModel): string {
     ...m.entities.map(x => lines(
       `    await page.goto(${q('/' + x.resource)});`,
       `    await expect(page.getByRole('heading', { level: 1, name: ${q(humanize(x.resource))} })).toBeVisible();`,
-      "    await expect(page.getByRole('alert')).toHaveCount(0);",
+      "    await expect(alerts(page)).toHaveCount(0);",
     )),
     '    expect(violations).toEqual([]);',
     '  });',

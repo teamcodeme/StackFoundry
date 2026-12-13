@@ -19,14 +19,21 @@ function checkSegment(value: string): void {
   }
 }
 
+/** Per-entity planning options. `route` is the entity's URL segment (Next.js pages live under it); default: entity. */
+export interface EntityLayoutOptions {
+  readonly route?: string;
+}
+
 /** Pure path contract, not a file writer. Domain/module and entity names are normalized upstream. */
-export function planEntityLayout(domain: string, entity: string, value: unknown): readonly LayoutEntry[] {
+export function planEntityLayout(domain: string, entity: string, value: unknown, options: EntityLayoutOptions = {}): readonly LayoutEntry[] {
   const selection = validateSelection(value);
   const delegation = delegateFrontend(selection);
   const backend = planBackend(selection.backend);
   const { mode, frontend } = selection;
   checkSegment(domain);
   checkSegment(entity);
+  const route = options.route ?? entity;
+  checkSegment(route);
   if (mode !== 'api' && mode !== 'fullstack') throw new Error('Invalid generation mode');
   const api = 'apps/api/src/modules/' + domain + '/entities/' + entity;
   const web = (frontend === 'angular' ? 'apps/web/src/app/features/' : 'apps/web/src/features/') + domain + '/entities/' + entity;
@@ -90,6 +97,12 @@ export function planEntityLayout(domain: string, entity: string, value: unknown)
         c(web, 'custom/' + entity + '-extensions.tsx'),
         g(web, 'testing/' + entity + '.generated.spec.tsx'),
       );
+    }
+    if (frontend === 'nextjs') {
+      // App Router route files: thin pages that render the feature's components (shared: merged on regeneration).
+      const pages = 'apps/web/src/app/(app)/' + route;
+      const s = (file: string): LayoutEntry => ({ path: pages + '/' + file, ownership: 'shared' });
+      paths.push(s('page.tsx'), s('new/page.tsx'), s('[id]/page.tsx'), s('[id]/edit/page.tsx'));
     }
   }
   return paths;

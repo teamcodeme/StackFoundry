@@ -39,13 +39,20 @@ test('Angular uses feature-local component triples and form service', () => {
 });
 test('React and Next.js use TSX components and separate routing conventions', () => {
   for (const frontend of ['react','nextjs']) {
-    const paths = plan(full(frontend)).map(x => x.path).filter(p => p.startsWith('apps/web/'));
+    const paths = plan(full(frontend)).map(x => x.path).filter(p => p.startsWith('apps/web/src/features/'));
     assert(paths.every(p => p.startsWith('apps/web/src/features/finance/entities/invoice/')));
     assert(paths.some(p => p.endsWith('invoice-list.generated.tsx')));
     assert(paths.some(p => p.endsWith('use-invoice.generated.ts')));
     assert(paths.every(p => !p.endsWith('.html') && !p.endsWith('.scss')));
     assert(paths.some(p => p.endsWith(frontend === 'react' ? 'invoice.routes.generated.tsx' : 'invoice.routes.generated.ts')));
   }
+});
+test('Next.js gets App Router pages under the entity route, shared so your edits survive regeneration', () => {
+  const pages = planEntityLayout('finance', 'invoice', full('nextjs'), { route: 'invoices' }).filter(x => x.path.startsWith('apps/web/src/app/'));
+  assert.deepEqual(pages.map(x => x.path), ['page.tsx', 'new/page.tsx', '[id]/page.tsx', '[id]/edit/page.tsx'].map(f => 'apps/web/src/app/(app)/invoices/' + f));
+  assert(pages.every(x => x.ownership === 'shared'));
+  assert.equal(planEntityLayout('finance', 'invoice', full('react'), { route: 'invoices' }).filter(x => x.path.startsWith('apps/web/src/app/')).length, 0);
+  assert.throws(() => planEntityLayout('finance', 'invoice', full('nextjs'), { route: '../x' }));
 });
 test('rejects missing, conflicting and unknown selection', () => {
   for (const selection of [{mode:'fullstack'},full('vue'),{mode:'api',frontend:'angular'},{mode:'unknown'}]) {

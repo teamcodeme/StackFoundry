@@ -69,7 +69,9 @@ test('API-only has no frontend; each native frontend has its own app shell', () 
   assert(paths(api).every(p => !p.startsWith('apps/web')));
   assert(paths(full('angular')).includes('apps/web/src/app/app.routes.ts'));
   assert(paths(full('react')).includes('apps/web/src/app/routes.tsx'));
-  assert(paths(full('nextjs')).includes('apps/web/src/middleware.generated.ts'));
+  assert(paths(full('nextjs')).includes('apps/web/src/proxy.ts'));
+  assert(paths(full('nextjs')).includes('apps/web/src/views/home.generated.tsx'), 'src/pages is the Next.js Pages Router');
+  assert(!paths(full('nextjs')).some(p => p.startsWith('apps/web/src/pages/') || p.startsWith('apps/web/nginx/')));
   for (const frontend of FRONTEND_TARGETS) assert.equal(owner(full(frontend), 'apps/web/Dockerfile.generated'), 'generated');
 });
 

@@ -4,7 +4,7 @@ export * from './selection/backend.js';
 export { FRONTEND_TARGETS, planFrontendDelegation } from './selection/frontend.js';
 export type { AngularProvider, FrontendDelegation, FrontendTarget, GenerationMode, GenerationSelection, TenancySelection } from './selection/frontend.js';
 export { LAYOUT_VERSION, planEntityLayout, planEnumLayout } from './layout/entity-layout.js';
-export type { LayoutEntry, Ownership } from './layout/entity-layout.js';
+export type { EntityLayoutOptions, LayoutEntry, Ownership } from './layout/entity-layout.js';
 export { PROJECT_LAYOUT_VERSION, MERGE_ZONE_MARKERS, isFrontendPath, planProjectLayout } from './layout/project-layout.js';
 export { readZones, mergeZones, stripZones } from './output/merge-zones.js';
 export { mergePackageJson } from './output/package-json.js';
