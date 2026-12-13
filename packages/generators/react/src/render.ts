@@ -20,7 +20,7 @@ function renderSources(m: ProjectModel, target: Target): Rendered[] {
   const put = (path: string, content: string, executable = false) => out.push({ path, content, ...(executable ? { executable } : {}) });
   const web = 'apps/web/';
   const src = 'apps/web/src/';
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   t.useReactProject(m);
 
   if (next) {

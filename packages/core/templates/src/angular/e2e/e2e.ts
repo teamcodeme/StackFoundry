@@ -45,7 +45,7 @@ export function playwrightConfig(): string {
  * (E2E_ADMIN_USERNAME / E2E_ADMIN_PASSWORD) through the platform API. Otherwise it does nothing.
  */
 export function e2eGlobalSetup(m: ProjectModel): string {
-  if (!(m.identity && m.tenancy.mode === 'shared')) {
+  if (!(m.identity && m.tenancy.mode !== 'single')) {
     return file(lines(GENERATED_TS, '// Nothing to prepare: users and tenants come from your identity provider.', 'export default async function globalSetup(): Promise<void> {}'));
   }
   return file(lines(
@@ -296,7 +296,7 @@ export function roundTripEntity(m: ProjectModel): EntityModel | undefined {
 /** tests/generated/e2e/entities.e2e.spec.ts */
 export function entitiesE2e(m: ProjectModel): string {
   const e = roundTripEntity(m);
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   // Field policies (ADR 0021): the E2E user is a tenant ROLE_ADMIN with built-in identity; with another identity
   // provider their roles are unknown, so fields under a policy are left alone.
   const known = m.identity && shared;

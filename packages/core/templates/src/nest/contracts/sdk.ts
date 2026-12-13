@@ -224,7 +224,7 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
 
 /** packages/contracts/src/sdk/index.generated.ts — createSdk(api) gives one typed client per resource. */
 export function sdkIndex(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const account = m.frontend !== undefined;
   const platform = [
     account ? 'ACCOUNT_PATH' : undefined, account && shared ? 'ACCOUNT_TENANTS_PATH' : undefined,

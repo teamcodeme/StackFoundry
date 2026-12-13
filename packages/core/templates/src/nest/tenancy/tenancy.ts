@@ -2,9 +2,9 @@ import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, file, q } from '../shared/code.js';
 
 /**
- * Shared-database tenancy (tenancy.mode: shared): tenant registry, membership, the tenant guard and the platform API.
- * Isolation itself is enforced by PostgreSQL row-level security (see the initial migration and the unit of work);
- * this code decides which tenant a request may act for.
+ * Multi-tenancy (tenancy.mode shared or schema): tenant registry, membership, the tenant guard and the platform API.
+ * Isolation itself is enforced by PostgreSQL: row-level security (shared) or one schema per tenant (schema), see the
+ * migrations and the unit of work. This code decides which tenant a request may act for.
  */
 
 /** apps/api/src/tenancy/tenant.entity.generated.ts */
@@ -184,10 +184,11 @@ export class MemberResponseDto {
 }
 
 /** apps/api/src/platform/platform.service.generated.ts */
-export function platformService(): string {
+export function platformService(m?: ProjectModel): string {
+  const schema = m?.tenancy.mode === 'schema';
   return file(`${GENERATED_TS}
 // Tenant lifecycle and membership. Tenants are never deleted here: offboarding (export, per-tenant restore, purge)
-// is a reviewed procedure (P4). Every change is audited.
+// is a reviewed procedure. Every change is audited.${schema ? ' Schema tenancy: creating a tenant also creates its schema.' : ''}
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
@@ -212,7 +213,13 @@ export class PlatformService {
   }
 
   async createTenant(dto: CreateTenantDto): Promise<TenantResponseDto> {
-    const saved = await this.dataSource.getRepository(Tenant).save(this.dataSource.getRepository(Tenant).create({ slug: dto.slug, name: dto.name, status: 'active' }));
+${schema ? `    // Registry row and schema in one transaction: a failure leaves neither, so retrying is safe. The database
+    // function creates the schema with the current tenant tables; this role needs no DDL rights of its own.
+    const saved = await this.dataSource.transaction(async manager => {
+      const tenant = await manager.getRepository(Tenant).save(manager.getRepository(Tenant).create({ slug: dto.slug, name: dto.name, status: 'active' }));
+      await manager.query('SELECT provision_tenant_schema($1)', [tenant.id]);
+      return tenant;
+    });` : `    const saved = await this.dataSource.getRepository(Tenant).save(this.dataSource.getRepository(Tenant).create({ slug: dto.slug, name: dto.name, status: 'active' }));`}
     await this.audit.change('create', 'tenant', saved.id);
     return this.getTenant(saved.id);
   }

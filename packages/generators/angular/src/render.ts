@@ -13,7 +13,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   const put = (path: string, content: string, executable = false) => out.push({ path, content, ...(executable ? { executable } : {}) });
   const web = 'apps/web/';
   const app = 'apps/web/src/app/';
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   t.useEntities(m);
 
   // Tooling, serving and runtime config

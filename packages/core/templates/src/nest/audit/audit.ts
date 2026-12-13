@@ -18,7 +18,7 @@ export class AuditLogEntry {
   @Column({ name: 'request_id', type: 'varchar', length: 128, nullable: true })
   requestId!: string | null;
 
-${m.tenancy.mode === 'shared' ? `  @Column({ name: 'tenant_id', type: 'uuid', nullable: true })
+${m.tenancy.mode !== 'single' ? `  @Column({ name: 'tenant_id', type: 'uuid', nullable: true })
   tenantId!: string | null;
 
 ` : ''}  @Column({ type: 'varchar', length: 255, nullable: true })
@@ -78,9 +78,9 @@ export class AuditService {
     const ctx = currentContext();
     try {
       await this.dataSource.query(
-${m.tenancy.mode === 'shared' ? `        'INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details, tenant_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+${m.tenancy.mode !== 'single' ? `        'INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details, tenant_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
         [ctx?.requestId ?? null, ctx?.principal?.subject ?? null,` : `        'INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-        [ctx?.requestId ?? null, ctx?.principal?.subject ?? null,`} ctx?.ip ?? null, entry.action, entry.resource, entry.resourceId, entry.outcome, entry.details === null ? null : JSON.stringify(entry.details)${m.tenancy.mode === 'shared' ? ', ctx?.tenant?.id ?? null' : ''}],
+        [ctx?.requestId ?? null, ctx?.principal?.subject ?? null,`} ctx?.ip ?? null, entry.action, entry.resource, entry.resourceId, entry.outcome, entry.details === null ? null : JSON.stringify(entry.details)${m.tenancy.mode !== 'single' ? ', ctx?.tenant?.id ?? null' : ''}],
       );
     } catch {
       // Losing an audit record must be visible: log it (without the payload) and let monitoring alert.

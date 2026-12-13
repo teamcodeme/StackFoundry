@@ -8,7 +8,7 @@ import { GENERATED_TS, file, lines } from '../shared/code.js';
 
 /** apps/api/src/security/policies/policies.controller.generated.ts */
 export function policiesController(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '// GET /api/admin/policies: the effective policies. POST /api/admin/policies/simulate: what the API would decide',
@@ -93,7 +93,7 @@ export function policiesController(m: ProjectModel): string {
 
 /** apps/api/src/audit/audit-history.controller.generated.ts */
 export function auditHistoryController(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '// GET /api/admin/audit: the append-only audit trail, newest first, with typed filters and bound parameters only.',

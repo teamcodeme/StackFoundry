@@ -102,7 +102,9 @@ test('every project requires the security baseline and a disaster recovery plan'
   assert.equal(r.findings.find(f => f.capability === 'security.auditLog').status, 'supported');
   assert.equal(r.findings.find(f => f.capability === 'dr.tenantRestore').status, 'supported');
   const schema = checkCapabilities(blog, config('tenancy: { mode: schema }\n'));
-  assert.equal(schema.findings.find(f => f.capability === 'tenancy.schema').phase, 'P4');
+  assert.equal(schema.findings.find(f => f.capability === 'tenancy.schema').status, 'supported');
+  const database = checkCapabilities(blog, config('tenancy: { mode: database }\n'));
+  assert.equal(database.findings.find(f => f.capability === 'tenancy.database').phase, 'P4');
   const goDuck = checkCapabilities(showcase, config('backend: { language: golang, framework: gin-kratos, provider: go-duck }\nauth: { mode: keycloak }\ntenancy: { mode: database, federation: true }\npersistence: { document: mongodb }\nintegrations: { search: elasticsearch }\ndisasterRecovery: { tier: critical, standby: hot }\n'));
   assert.deepEqual(goDuck.diagnostics, []);
   assert.match(goDuck.findings.find(f => f.capability === 'dr.standby.hot').note, /StackFoundry backup\/restore layer/);

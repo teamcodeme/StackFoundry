@@ -16,17 +16,22 @@ export function adminRoles(m: ProjectModel): string[] {
   return [...roles].sort();
 }
 
+/** Entity and join tables of the entities that match, sorted. */
+const tablesOf = (m: ProjectModel, pick: (e: EntityModel) => boolean): string[] =>
+  [...m.entities.filter(pick).map(e => e.table), ...m.entities.filter(pick).flatMap(e => e.relations.filter(r => r.joinTable).map(r => r.joinTable!.name))].sort();
+
 /** tests/generated/support/test-app.ts — boots the real app against PostgreSQL with a test token issuer. */
 export function testApp(m: ProjectModel): string {
   const mode = m.auth.mode;
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
+  const perSchema = m.tenancy.mode === 'schema';
   const testRole = m.name.replace(/-/g, '_') + '_rls_test';
   const rolesClaim = mode === 'keycloak' ? '{ realm_access: { roles } }' : '{ roles }';
   return file(`${GENERATED_TS}
 // Boots the generated API in-process (Fastify inject, no network port) against the PostgreSQL in DATABASE_URL,
 // with a throwaway token issuer for the ${mode} auth profile. Each test file runs in its own process.${shared ? `
-// Shared tenancy: migrations run as the DATABASE_URL owner, then the API connects as a separate login role without
-// BYPASSRLS (${testRole}, created here; DATABASE_URL needs CREATEROLE), so row-level security is really enforced.
+// ${perSchema ? 'Schema' : 'Shared'} tenancy: migrations run as the DATABASE_URL owner, then the API connects as a separate login role without
+// BYPASSRLS (${testRole}, created here; DATABASE_URL needs CREATEROLE), so ${perSchema ? 'it owns no schema and creates tenant schemas only through\n// provision_tenant_schema()' : 'row-level security is really enforced'}.
 // Every token is made a member of a fresh test tenant unless told otherwise, and requests carry its ${m.tenancy.header}.` : ''}
 import 'reflect-metadata';
 import { ${shared ? 'createHash, ' : ''}randomBytes, randomUUID } from 'node:crypto';
@@ -75,7 +80,9 @@ export interface TestApp {
 /** Roles that together reach everything the entity policies grant (the platform role excluded). */
 const ADMIN_ROLES: readonly string[] = ${JSON.stringify(adminRoles(m)).replace(/"/g, "'").replace(/,/g, ', ')};
 
-const ENTITY_TABLES = ${JSON.stringify([...m.entities.map(e => e.table), ...m.entities.flatMap(e => e.relations.filter(r => r.joinTable).map(r => r.joinTable!.name))].sort())};
+const ENTITY_TABLES = ${JSON.stringify(tablesOf(m, () => true))};${perSchema ? `
+/** Schema tenancy: tables that live in every tenant schema (the others are in public). */
+const TENANT_TABLES: ReadonlySet<string> = new Set(${JSON.stringify(tablesOf(m, e => e.scope === 'tenant'))});` : ''}
 
 export async function startTestApp(env: Record<string, string> = {}): Promise<TestApp> {
   if (!process.env['DATABASE_URL']) throw new Error('DATABASE_URL must point at a disposable test database');
@@ -115,7 +122,11 @@ ${shared ? `  // Owner connection: run migrations, create the RLS-bound login ro
   await dataSource.query(\`ALTER ROLE "${testRole}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '\${password}'\`);
   await dataSource.query('GRANT USAGE ON SCHEMA public TO "${testRole}"');
   await dataSource.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${testRole}"');
-  await dataSource.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${testRole}"');
+  await dataSource.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${testRole}"');${perSchema ? `
+  // Tenant schemas are created by the owner (provision_tenant_schema is SECURITY DEFINER): the API role gets data
+  // rights on them through default privileges, as infrastructure/docker/postgres-init does for "app".
+  await dataSource.query('ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO "${testRole}"');
+  await dataSource.query('ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${testRole}"');` : ''}
   const appUrl = new URL(adminUrl);
   appUrl.username = '${testRole}';
   appUrl.password = password;
@@ -130,7 +141,8 @@ ${shared ? `  // Owner connection: run migrations, create the RLS-bound login ro
   ${shared ? 'const appDataSource' : 'const dataSource'} = app.get(DataSourceClass);
 ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js');
   const createTenant = async (status: 'active' | 'suspended' = 'active'): Promise<string> => {
-    const rows: { id: string }[] = await dataSource.query('INSERT INTO tenant (slug, name, status) VALUES ($1, $2, $3) RETURNING id', ['t-' + randomUUID().slice(0, 18), 'Test tenant', status]);
+    const rows: { id: string }[] = await dataSource.query('INSERT INTO tenant (slug, name, status) VALUES ($1, $2, $3) RETURNING id', ['t-' + randomUUID().slice(0, 18), 'Test tenant', status]);${perSchema ? `
+    await dataSource.query('SELECT provision_tenant_schema($1)', [rows[0]!.id]);` : ''}
     return rows[0]!.id;
   };
   const tenantId = await createTenant();
@@ -176,7 +188,10 @@ ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js
     adminRoles: ADMIN_ROLES,
     user: () => ctx.token(['ROLE_USER']),
     reset: async () => {
-      if (ENTITY_TABLES.length) await dataSource.query(\`TRUNCATE \${ENTITY_TABLES.map(t => '"' + t + '"').join(', ')} CASCADE\`);
+${perSchema ? `      // Global tables in public and the default tenant's tables (other test tenants are created fresh).
+      const schema = 't_' + tenantId.replace(/-/g, '');
+      const tables = ENTITY_TABLES.map(t => (TENANT_TABLES.has(t) ? '"' + schema + '".' : 'public.') + '"' + t + '"');
+      if (tables.length) await dataSource.query(\`TRUNCATE \${tables.join(', ')} CASCADE\`);` : `      if (ENTITY_TABLES.length) await dataSource.query(\`TRUNCATE \${ENTITY_TABLES.map(t => '"' + t + '"').join(', ')} CASCADE\`);`}
     },
     close: async () => {
       await app.close();${shared ? `
@@ -222,7 +237,7 @@ export function fixtures(m: ProjectModel): string {
       '',
       `export async function insert${e.name}(ds: DataSource, n = next()): Promise<${e.name}> {`,
       `  const body = await ${e.camel}Body(ds, n);`,
-      ...(m.tenancy.mode === 'shared' ? [
+      ...(m.tenancy.mode !== 'single' ? [
         `  return inTenant(ds, manager => manager.getRepository(${e.name}).save(apply${e.name}Dto(manager.getRepository(${e.name}).create(), body as never)));`,
       ] : [
         `  const entity = apply${e.name}Dto(ds.getRepository(${e.name}).create(), body as never);`,
@@ -234,11 +249,11 @@ export function fixtures(m: ProjectModel): string {
   return file(lines(
     GENERATED_TS,
     "import { randomUUID } from 'node:crypto';",
-    `import type { DataSource${m.tenancy.mode === 'shared' ? ', EntityManager' : ''} } from 'typeorm';`,
+    `import type { DataSource${m.tenancy.mode !== 'single' ? ', EntityManager' : ''} } from 'typeorm';`,
     ...imports,
     '',
-    m.tenancy.mode === 'shared' ? lines(
-      '/** Tenant that fixtures insert into (the tenant_id column defaults to the transaction tenant). */',
+    m.tenancy.mode !== 'single' ? lines(
+      m.tenancy.mode === 'schema' ? '/** Tenant that fixtures insert into (its schema is the transaction search_path). */' : '/** Tenant that fixtures insert into (the tenant_id column defaults to the transaction tenant). */',
       'let fixtureTenant: string | undefined;',
       'export function setFixtureTenant(id: string | undefined): void {',
       '  fixtureTenant = id;',
@@ -246,7 +261,9 @@ export function fixtures(m: ProjectModel): string {
       '',
       'async function inTenant<T>(ds: DataSource, work: (manager: EntityManager) => Promise<T>): Promise<T> {',
       '  return ds.transaction(async manager => {',
-      "    if (fixtureTenant) await manager.query(\"SELECT set_config('app.tenant_id', $1, true)\", [fixtureTenant]);",
+      m.tenancy.mode === 'schema'
+        ? "    if (fixtureTenant) await manager.query(\"SELECT set_config('search_path', $1, true)\", ['\"t_' + fixtureTenant.replace(/-/g, '') + '\", public']);"
+        : "    if (fixtureTenant) await manager.query(\"SELECT set_config('app.tenant_id', $1, true)\", [fixtureTenant]);",
       '    return work(manager);',
       '  });',
       '}',

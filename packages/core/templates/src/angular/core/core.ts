@@ -231,7 +231,7 @@ export function safeReturnUrl(url: string): string {
 
 /** core/auth/auth.interceptor.generated.ts */
 export function authInterceptor(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const jwt = m.auth.mode === 'jwt';
   return file(lines(
     GENERATED_TS,
@@ -308,7 +308,7 @@ describe('isApiRequest (where the bearer token may go)', () => {
 
 /** core/auth/auth.guard.generated.ts */
 export function authGuard(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '// Keeps signed-out users on the sign-in page. A convenience, not security: the API authorises every request.',
@@ -502,7 +502,7 @@ export function loginHtml(m: ProjectModel): string {
 
 /** core/account/account.service.generated.ts */
 export function accountService(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '// The signed-in caller and the permissions the API grants them' + (shared ? ' in the selected tenant' : '') + '. Display hints only.',

@@ -1,11 +1,14 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file } from '../shared/code.js';
 import { pgName } from '../database/schema.js';
+import { TENANT_DDL_LOCK } from '../database/schema-diff.js';
 
 /** Tables a restore must bring back (entity tables, join tables, audit log, migration history). */
 export function expectedTables(m: ProjectModel): string[] {
   const t = new Set<string>(['audit_log', 'migrations']);
   for (const e of m.entities) {
+    // Schema tenancy: tenant tables live in the tenant schemas, not in public (the drill checks those separately).
+    if (m.tenancy.mode === 'schema' && e.scope === 'tenant') continue;
     t.add(pgName(e.table));
     for (const r of e.relations) if (r.joinTable) t.add(pgName(r.joinTable.name));
   }
@@ -245,7 +248,9 @@ done
 migrations="$("$PSQL" "$scratch_url" -AtX -c 'SELECT count(*) FROM migrations' 2>/dev/null || echo 0)"
 [ "$migrations" -ge 1 ] || failures+=("no migration history")
 trigger="$("$PSQL" "$scratch_url" -AtX -c "SELECT count(*) FROM pg_trigger WHERE tgname = 'audit_log_no_change'")"
-[ "$trigger" = 1 ] || failures+=("audit log protection trigger missing")
+[ "$trigger" = 1 ] || failures+=("audit log protection trigger missing")${m.tenancy.mode === 'schema' ? `
+orphans="$("$PSQL" "$scratch_url" -AtX -c "SELECT count(*) FROM tenant t LEFT JOIN pg_namespace n ON n.nspname = t.schema_name WHERE n.oid IS NULL")"
+[ "$orphans" = 0 ] || failures+=("$orphans tenant(s) without their schema")` : ''}
 expected_counts="$(sed -n 's/.*"rowCounts":\\({[^}]*}\\).*/\\1/p' "$meta")"
 if [ -n "$expected_counts" ] && [ "$expected_counts" != "{}" ] && [ "$expected_counts" != "null" ]; then
   mismatch="$("$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -c "SELECT string_agg(key, ',') FROM json_each_text('$expected_counts'::json) e WHERE (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I', e.key), false, true, '')))[1]::text::bigint <> e.value::bigint")"
@@ -367,7 +372,7 @@ ${cyclic ? '  echo "SET LOCAL session_replication_role = replica;"\n' : ''}  for
   echo "INSERT INTO tenant SELECT * FROM restore_tenant ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, status = EXCLUDED.status;"
   echo "\\copy tenant_member FROM '$work/tenant_member.copy'"
   for table in ${all.join(' ')}; do echo "\\copy \\"$table\\" FROM '$work/$table.copy'"; done
-  echo "INSERT INTO audit_log (action, resource, resource_id, outcome, details${m.tenancy.mode === 'shared' ? ', tenant_id' : ''}) VALUES ('dr.tenant_restore', 'tenant', '$tenant', 'success', json_build_object('backup', '$(basename "$backup")')${m.tenancy.mode === 'shared' ? ", '$tenant'" : ''});"
+  echo "INSERT INTO audit_log (action, resource, resource_id, outcome, details${m.tenancy.mode !== 'single' ? ', tenant_id' : ''}) VALUES ('dr.tenant_restore', 'tenant', '$tenant', 'success', json_build_object('backup', '$(basename "$backup")')${m.tenancy.mode !== 'single' ? ", '$tenant'" : ''});"
   echo "COMMIT;"
 } > "$work/load.sql"
 "$PSQL" "$target" -X -q -f "$work/load.sql"
@@ -379,6 +384,94 @@ for table in ${all.join(' ')}; do
     -c "SELECT count(*) FROM \\"$table\\" WHERE tenant_id = '$tenant'" -c "COMMIT" | grep -E '^[0-9]+$' | tail -n 1)"
   [ "$want" = "$got" ] || die "$table: expected $want rows for the tenant, found $got"
 done
+log "tenant $tenant restored from $(basename "$backup") in $(( $(date +%s) - started ))s"
+`);
+}
+
+/** disaster-recovery/restore/restore-tenant.generated.sh (schema tenancy) — swap in one tenant's schema from a backup. */
+export function restoreTenantSchemaScript(m: ProjectModel): string {
+  return file(`${header(`Restore ONE tenant of ${m.name} (schema tenancy) from a logical backup; every other tenant stays exactly as it is.`)}
+# Usage: restore-tenant.generated.sh <backup.age> <tenant-id> <target-database-url>
+# Env:   BACKUP_AGE_IDENTITY  age private key file
+#        RESTORE_CONFIRM      must equal <tenant-id> (the tenant's current data is replaced)
+# How:   the backup is restored into a scratch database on the target server (needs CREATEDB). There the tenant's
+#        schema is renamed to a staging name and copied to the target; then, in ONE transaction on the target and
+#        under the tenant DDL lock, the tenant's current schema is dropped and the staging schema takes its name, and
+#        its registry row and members are put back. Shared reference data in public is not changed: rows that point at
+#        reference data that no longer exists make the copy fail, and nothing is changed. Run it as the schema owner
+#        (the role that runs migrations): default privileges then give the API role access, as for a new tenant.
+[ $# -eq 3 ] || die "usage: $0 <backup.age> <tenant-id> <target-database-url>"
+backup="$1"; tenant="$2"; target="$3"
+: "\${BACKUP_AGE_IDENTITY:?BACKUP_AGE_IDENTITY (age private key file) is required}"
+printf '%s' "$tenant" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || die "tenant id must be a lowercase uuid"
+[ "\${RESTORE_CONFIRM:-}" = "$tenant" ] || die "set RESTORE_CONFIRM=$tenant to replace this tenant's data"
+need age
+need sha256sum
+need "$PG_DUMP"
+need "$PG_RESTORE"
+need "$PSQL"
+[ -f "$backup" ] || die "backup not found: $backup"
+meta="\${backup%.age}.json"
+if [ -f "$meta" ]; then
+  expected="$(sed -n 's/.*"sha256":"\\([0-9a-f]*\\)".*/\\1/p' "$meta")"
+  [ "$expected" = "$(sha256sum "$backup" | cut -d' ' -f1)" ] || die "checksum mismatch: the backup is corrupt or was tampered with"
+  grep -q '"mode":"logical"' "$meta" || die "tenant restore needs a logical backup"
+fi
+hex="$(printf '%s' "$tenant" | tr -d -)"
+schema="t_$hex"
+staging="r_$hex"
+scratch="tenant_restore_$(date -u +%Y%m%d%H%M%S)_$$"
+scratch_url="$(printf '%s' "$target" | sed -E "s#/[^/?]+(\\?|$)#/$scratch\\1#")"
+work="$(mktemp -d)"
+cleanup() {
+  "$PSQL" "$target" -AtX -q -c "DROP SCHEMA IF EXISTS \\"$staging\\" CASCADE" >/dev/null 2>&1 || true
+  "$PSQL" "$target" -AtX -q -c "DROP DATABASE IF EXISTS \\"$scratch\\"" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+started=$(date +%s)
+age --decrypt --identity "$BACKUP_AGE_IDENTITY" --output "$work/payload" "$backup"
+"$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \\"$scratch\\""
+"$PG_RESTORE" --dbname="$scratch_url" --no-owner --no-privileges --single-transaction --exit-on-error "$work/payload"
+
+# Same schema version on both sides, or the swapped-in tables would not match the code.
+schema_of() { "$PSQL" "$1" -AtX -v ON_ERROR_STOP=1 -c "SELECT string_agg(name, ',' ORDER BY timestamp) FROM migrations"; }
+[ "$(schema_of "$scratch_url")" = "$(schema_of "$target")" ] || die "the backup was taken at another schema version; restore it with restore-database first"
+exists="$("$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tenant t JOIN pg_namespace n ON n.nspname = t.schema_name WHERE t.id = '$tenant'")"
+[ "$exists" = 1 ] || die "tenant $tenant (with its schema) is not in this backup"
+
+# Stage: rename the tenant's schema in the scratch copy and load it into the target under the staging name.
+"$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "ALTER SCHEMA \\"$schema\\" RENAME TO \\"$staging\\""
+"$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT id, slug, name, status, created_at FROM tenant WHERE id = '$tenant') TO '$work/tenant.copy'"
+"$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT * FROM tenant_member WHERE tenant_id = '$tenant') TO '$work/tenant_member.copy'"
+"$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -c "SELECT c.relname || '=' || (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = '$staging' AND c.relkind = 'r' ORDER BY 1" > "$work/counts"
+"$PG_DUMP" --dbname="$scratch_url" --schema="$staging" --no-owner --no-privileges --format=custom --file="$work/tenant.dump"
+"$PSQL" "$target" -AtX -q -c "DROP SCHEMA IF EXISTS \\"$staging\\" CASCADE" >/dev/null
+"$PG_RESTORE" --dbname="$target" --no-owner --no-privileges --single-transaction --exit-on-error "$work/tenant.dump"
+
+# Swap in one transaction: the old schema goes, the staging schema takes its name; registry row and members back.
+{
+  echo "\\set ON_ERROR_STOP 1"
+  echo "BEGIN;"
+  echo "SELECT ${TENANT_DDL_LOCK};"
+  echo "CREATE TEMP TABLE restore_tenant (id uuid, slug varchar(63), name varchar(200), status varchar(16), created_at timestamptz) ON COMMIT DROP;"
+  echo "\\copy restore_tenant FROM '$work/tenant.copy'"
+  echo "INSERT INTO tenant (id, slug, name, status, created_at) SELECT id, slug, name, status, created_at FROM restore_tenant ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, status = EXCLUDED.status;"
+  echo "DELETE FROM tenant_member WHERE tenant_id = '$tenant';"
+  echo "\\copy tenant_member FROM '$work/tenant_member.copy'"
+  echo "DROP SCHEMA IF EXISTS \\"$schema\\" CASCADE;"
+  echo "ALTER SCHEMA \\"$staging\\" RENAME TO \\"$schema\\";"
+  echo "INSERT INTO audit_log (action, resource, resource_id, outcome, details, tenant_id) VALUES ('dr.tenant_restore', 'tenant', '$tenant', 'success', json_build_object('backup', '$(basename "$backup")'), '$tenant');"
+  echo "COMMIT;"
+} > "$work/swap.sql"
+"$PSQL" "$target" -X -q -f "$work/swap.sql"
+
+# Verify: every table of the tenant's schema holds exactly the backed-up row count.
+while IFS='=' read -r table want; do
+  [ -n "$table" ] || continue
+  got="$("$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM \\"$schema\\".\\"$table\\"")"
+  [ "$want" = "$got" ] || die "$table: expected $want rows for the tenant, found $got"
+done < "$work/counts"
 log "tenant $tenant restored from $(basename "$backup") in $(( $(date +%s) - started ))s"
 `);
 }

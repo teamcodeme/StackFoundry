@@ -89,10 +89,10 @@ test('generate: json output, --out and the capability gate', () => {
     assert.equal(cli(dir, 'generate', '--out', out).exitCode, 0);
     assert.ok(existsSync(join(out, 'apps/api/src/main.ts')));
 
-    writeFileSync(at(dir, 'config/stackfoundry.config.yaml'), read(dir, 'config/stackfoundry.config.yaml') + 'tenancy:\n  mode: schema\n');
+    writeFileSync(at(dir, 'config/stackfoundry.config.yaml'), read(dir, 'config/stackfoundry.config.yaml') + 'tenancy:\n  mode: database\n');
     const gated = cli(dir, 'generate');
     assert.equal(gated.exitCode, 1);
-    assert.match(gated.stderr, /tenancy\.schema/);
+    assert.match(gated.stderr, /tenancy\.database/);
     assert.equal(cli(dir, 'generate', '--no-config', 'jdl').exitCode, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });

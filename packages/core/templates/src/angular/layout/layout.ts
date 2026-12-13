@@ -24,7 +24,7 @@ export function navigation(m: ProjectModel): string {
 
 /** layout/shell.component.generated.ts */
 export function shellComponent(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     "import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';",
@@ -65,7 +65,7 @@ export function shellComponent(m: ProjectModel): string {
 }
 
 export function shellHtml(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     HTML_HEADER,
     '<a class="skip-link" href="#main">Skip to content</a>',

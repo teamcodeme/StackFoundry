@@ -41,10 +41,12 @@ export interface FrontendModel {
 /**
  * `single`: one tenant, no tenant column. `shared`: one database, a `tenant_id` column on every tenant-owned table,
  * PostgreSQL row-level security keyed on the transaction setting `app.tenant_id` (fail closed when unset).
+ * `schema` (ADR 0022): one PostgreSQL schema per tenant holding its tenant-owned tables; the unit of work points the
+ * transaction's search_path at it (fail closed when unset: the tables do not exist in `public`).
  */
 export interface TenancyModel {
-  readonly mode: 'single' | 'shared';
-  /** Request header that selects the tenant (shared mode). */
+  readonly mode: 'single' | 'shared' | 'schema';
+  /** Request header that selects the tenant (multi-tenant modes). */
   readonly header: string;
   /** Token role for the platform API (tenants, members) and for writing global entities. */
   readonly platformRole: string;
@@ -206,3 +208,6 @@ export interface EntityPolicyModel {
 /** Column and property that hold the creator's subject for `rows: owner`. */
 export const OWNER_COLUMN = 'owner_subject';
 export const OWNER_PROPERTY = 'ownerSubject';
+
+/** A tenant registry, membership, the tenant guard and the platform API (every mode but `single`). */
+export const multiTenant = (m: Pick<ProjectModel, 'tenancy'>): boolean => m.tenancy.mode !== 'single';

@@ -135,7 +135,7 @@ export class AuthenticationGuard implements CanActivate {
 
 /** apps/api/src/security/guards/authorization.guard.generated.ts */
 export function authorizationGuard(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(`${GENERATED_TS}
 // Global guard: deny by default. A non-public handler must declare a permission, and the caller must hold a role
 // that grants it (security/policies/policies.generated.ts merged with policy-extensions.ts).${shared ? `
@@ -171,7 +171,7 @@ export const ADMIN_PERMISSIONS = ['admin:audit', 'admin:policies'] as const;
 
 /** apps/api/src/security/policies/policies.generated.ts — RBAC, row and field policies from the IR and config. */
 export function policies(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const rows = m.entities.flatMap(e => e.actions.map(a => {
     const isPublic = e.publicActions.includes(a);
     return `  ${q(`${e.kebab}:${a}`)}: { public: ${isPublic}, roles: [${(e.policy.roles[a] ?? []).map(q).join(', ')}] },`;
@@ -360,7 +360,7 @@ export const POLICY_EXTENSIONS: Readonly<Record<string, PermissionPolicy>> = {};
 /** apps/api/src/security/security.module.generated.ts */
 export function securityModule(m: ProjectModel): string {
   const rl = m.security.rateLimiting;
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '// Registers the global guards in order: ' + (rl ? 'rate limit, ' : '') + 'authentication, ' + (shared ? 'tenant, ' : '') + 'authorization (deny by default).',

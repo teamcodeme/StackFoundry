@@ -46,8 +46,8 @@ function schemas(m: ProjectModel): Record<string, unknown> {
   }
   if (m.frontend) {
     const names = { type: 'array', items: { type: 'string' } };
-    out['Account'] = { type: 'object', required: ['subject', 'username', 'roles', 'permissions', 'fields', ...(m.tenancy.mode === 'shared' ? ['tenantId'] : [])], properties: { subject: { type: 'string' }, username: { type: 'string', nullable: true }, roles: names, ...(m.tenancy.mode === 'shared' ? { tenantId: { type: 'string', format: 'uuid', nullable: true } } : {}), permissions: names, fields: { type: 'object', description: 'Per entity: fields hidden from the caller and fields they may not set (field policies)', additionalProperties: { type: 'object', required: ['hidden', 'readOnly'], properties: { hidden: names, readOnly: names } } } } };
-    if (m.tenancy.mode === 'shared') out['TenantMembership'] = { type: 'object', required: ['id', 'slug', 'name', 'roles'], properties: { id: { type: 'string', format: 'uuid' }, slug: { type: 'string' }, name: { type: 'string' }, roles: { type: 'array', items: { type: 'string' } } } };
+    out['Account'] = { type: 'object', required: ['subject', 'username', 'roles', 'permissions', 'fields', ...(m.tenancy.mode !== 'single' ? ['tenantId'] : [])], properties: { subject: { type: 'string' }, username: { type: 'string', nullable: true }, roles: names, ...(m.tenancy.mode !== 'single' ? { tenantId: { type: 'string', format: 'uuid', nullable: true } } : {}), permissions: names, fields: { type: 'object', description: 'Per entity: fields hidden from the caller and fields they may not set (field policies)', additionalProperties: { type: 'object', required: ['hidden', 'readOnly'], properties: { hidden: names, readOnly: names } } } } };
+    if (m.tenancy.mode !== 'single') out['TenantMembership'] = { type: 'object', required: ['id', 'slug', 'name', 'roles'], properties: { id: { type: 'string', format: 'uuid' }, slug: { type: 'string' }, name: { type: 'string' }, roles: { type: 'array', items: { type: 'string' } } } };
   }
   if (m.identity) {
     out['LoginRequest'] = { type: 'object', additionalProperties: false, required: ['username', 'password'], properties: { username: { type: 'string', minLength: 1, maxLength: 64 }, password: { type: 'string', minLength: 1, maxLength: 256, format: 'password' } } };
@@ -59,7 +59,7 @@ function schemas(m: ProjectModel): Record<string, unknown> {
     rows: { type: 'object', additionalProperties: { type: 'object', required: ['rows', 'bypass'], properties: { rows: { type: 'string', enum: ['owner'] }, bypass: strings } } },
     fields: { type: 'object', additionalProperties: { type: 'object', additionalProperties: { type: 'object', properties: { read: strings, write: strings } } } },
   } };
-  out['SimulatePolicy'] = { type: 'object', additionalProperties: false, required: ['roles'], properties: { roles: { ...strings, maxItems: 50 }, ...(m.tenancy.mode === 'shared' ? { tenantRoles: { ...strings, maxItems: 50 } } : {}), permissions: { ...strings, maxItems: 200 } } };
+  out['SimulatePolicy'] = { type: 'object', additionalProperties: false, required: ['roles'], properties: { roles: { ...strings, maxItems: 50 }, ...(m.tenancy.mode !== 'single' ? { tenantRoles: { ...strings, maxItems: 50 } } : {}), permissions: { ...strings, maxItems: 200 } } };
   out['PolicyDecision'] = { type: 'object', required: ['permission', 'allowed', 'reason', 'requiredAnyOf', 'grantedBy'], properties: {
     permission: { type: 'string' }, allowed: { type: 'boolean' }, reason: { type: 'string', enum: ['public', 'granted', 'denied', 'unknown'] }, requiredAnyOf: strings, grantedBy: strings,
     rows: { type: 'string', enum: ['all', 'own'] }, hiddenFields: strings, readOnlyFields: strings,
@@ -106,7 +106,7 @@ export function openapi(m: ProjectModel): string {
   }
   if (m.frontend) {
     paths['/api/account'] = { get: { tags: ['Account'], operationId: 'getAccount', responses: { '200': { description: 'The signed-in caller and their permissions', content: json('Account') }, '401': problem('Missing or invalid token') } } };
-    if (m.tenancy.mode === 'shared') paths['/api/account/tenants'] = { get: { tags: ['Account'], operationId: 'listMyTenants', responses: { '200': { description: 'Active tenants the caller belongs to', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/TenantMembership' } } } } }, '401': problem('Missing or invalid token') } } };
+    if (m.tenancy.mode !== 'single') paths['/api/account/tenants'] = { get: { tags: ['Account'], operationId: 'listMyTenants', responses: { '200': { description: 'Active tenants the caller belongs to', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/TenantMembership' } } } } }, '401': problem('Missing or invalid token') } } };
   }
   if (m.identity) {
     const cookie = 'Sets the refresh token in the HttpOnly sf_refresh cookie (Path=/api/auth, Secure, SameSite=Strict).';
@@ -117,7 +117,7 @@ export function openapi(m: ProjectModel): string {
   }
   paths['/api/health/live'] = { get: { tags: ['Health'], operationId: 'live', security: [], responses: { '200': { description: 'Up' } } } };
   // Admin API (ADR 0021): policies, policy simulation and the audit history.
-  const tenantParam = m.tenancy.mode === 'shared' ? [{ name: m.tenancy.header, in: 'header', required: true, schema: { type: 'string', format: 'uuid' } }] : [];
+  const tenantParam = m.tenancy.mode !== 'single' ? [{ name: m.tenancy.header, in: 'header', required: true, schema: { type: 'string', format: 'uuid' } }] : [];
   const q = (name: string, schema: Record<string, unknown>) => ({ name, in: 'query', required: false, schema });
   paths['/api/admin/policies'] = { get: { tags: ['Admin'], operationId: 'listPolicies', parameters: tenantParam, responses: { '200': { description: 'Effective policies', content: json('PolicyMatrix') }, '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
   paths['/api/admin/policies/simulate'] = { post: { tags: ['Admin'], operationId: 'simulatePolicies', parameters: tenantParam, requestBody: { required: true, content: json('SimulatePolicy') }, responses: { '200': { description: 'One decision per permission', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/PolicyDecision' } } } } }, '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
@@ -215,7 +215,7 @@ export function contractsTsconfig(): string {
 
 /** packages/contracts/src/platform/account.contract.generated.ts — account, tenant membership and login types (full-stack mode). */
 export function accountContract(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '',
