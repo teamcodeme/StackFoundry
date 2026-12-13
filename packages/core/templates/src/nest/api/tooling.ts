@@ -18,12 +18,14 @@ export function apiPackageJson(m: ProjectModel, deps: PackageManifest): string {
     type: 'module',
     engines: { node: '>=22.14.0' },
     scripts: {
-      build: 'tsc -p tsconfig.json',
+      // Output folders are emptied first: after a regeneration removes or renames a file, its stale compiled copy
+      // must not be started or tested.
+      build: "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
       start: 'node dist/main.js',
       'migration:run': 'node dist/database/migrate.generated.js',
       lint: 'eslint .',
       typecheck: 'tsc -p tsconfig.json --noEmit',
-      'test:build': 'tsc -p tsconfig.test.generated.json',
+      'test:build': "node -e \"require('node:fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.generated.json",
       'test:unit': 'npm run test:build && node --test "dist-test/apps/api/src/**/*.spec.js"',
       'test:contract': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/contract/**/*.test.js"',
       'test:security': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/security/**/*.test.js"',

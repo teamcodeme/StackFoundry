@@ -8,7 +8,7 @@
   "apps/api/Dockerfile.generated.dockerignore": "generated 9d1baff553bf9d6853e37d1d695b51d8a3f6901e0d2bf7f2126992aedbccf48c",
   "apps/api/eslint.config.generated.mjs": "generated af57fde7c0e19c0c22b7916f3c5022d924a39dfeec48ad18ff09513656d70907",
   "apps/api/eslint.config.mjs": "custom cea16ace743c9963efaa0c44bcdf50eee0f180023f47ccc5f7180b57abf3a90e",
-  "apps/api/package.json": "shared 6c33de9cdb22c872d95320578455347a727376ceca4cb254664a12f47884d857",
+  "apps/api/package.json": "shared 7830354dd5d1f48873ebf8b58d1b33f96a46356abdabc66dcc7045a647c2e536",
   "apps/api/src/app.module.generated.ts": "generated 8413d3248bc68241a3bf2525f3b3154f898a5d4457f931e314e5e6d401feaf3b",
   "apps/api/src/app.module.ts": "custom 502f4dc314bf23923a64137679c5ed9cb536e9eb06cc1a4dc95797d5cb6cd2a9",
   "apps/api/src/audit/audit-log.entity.generated.ts": "generated 51edb2c3b5077d6ea595c06f9aabe33495f4f82994fe4844597c2041d1bd01d4",
