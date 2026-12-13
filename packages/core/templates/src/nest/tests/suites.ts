@@ -18,7 +18,14 @@ const same = (f: FieldModel, a: string, b: string) => (f.kind === 'instant' || f
       : `assert.deepEqual(${a}, ${b})`;
 
 /** tests/generated/contract/<entity>.contract.test.ts */
-export function contractTest(e: EntityModel): string {
+export function contractTest(e: EntityModel, m: ProjectModel): string {
+  // Shared reference data (global entities) is written with the platform role and no tenant header.
+  const platform = m.tenancy.mode === 'shared' && e.scope === 'global';
+  const out = contractTestBody(e);
+  return platform ? out.replace("admin = await t.admin();", 'admin = await t.platformAdmin();').replace(/\{ token: admin/g, '{ token: admin, tenant: null') : out;
+}
+
+function contractTestBody(e: EntityModel): string {
   const title = q(`${e.name} API contract`);
   const base = `/api/${e.resource}`;
   if (e.exampleBlocker) {
@@ -135,7 +142,8 @@ export function accessControlTest(m: ProjectModel): string {
     if (e.actions.includes('delete')) eps.push(['DELETE', `${base}/\${id}`, 'delete']);
     for (const [method, path, action] of eps) {
       const isPublic = e.publicActions.includes(action as never);
-      cases.push(`  { entity: ${q(e.name)}, method: ${q(method)}, path: (id: string) => \`${path}\`, action: ${q(action)}, public: ${isPublic}, write: ${action !== 'read'} },`);
+      const platform = m.tenancy.mode === 'shared' && e.scope === 'global' && action !== 'read';
+      cases.push(`  { entity: ${q(e.name)}, method: ${q(method)}, path: (id: string) => \`${path}\`, action: ${q(action)}, public: ${isPublic}, write: ${action !== 'read'}${m.tenancy.mode === 'shared' ? `, platform: ${platform}` : ''} },`);
     }
   }
   return file(lines(
@@ -175,7 +183,12 @@ export function accessControlTest(m: ProjectModel): string {
     '      const url = ep.path(randomUUID());',
     '      assert.equal((await t.request(ep.method, url, { body, token: await t.token([]) })).status, 403);',
     '      if (ep.write) assert.equal((await t.request(ep.method, url, { body, token: await t.user() })).status, 403);',
-    '      const allowed = await t.request(ep.method, url, { body, token: ep.write ? await t.admin() : await t.user() });',
+    m.tenancy.mode === 'shared' ? lines(
+      '      if (ep.platform) assert.equal((await t.request(ep.method, url, { body, token: await t.admin() })).status, 403, \'tenant admins cannot write shared reference data\');',
+      '      const allowed = ep.platform',
+      '        ? await t.request(ep.method, url, { body, token: await t.platformAdmin(), tenant: null })',
+      '        : await t.request(ep.method, url, { body, token: ep.write ? await t.admin() : await t.user() });',
+    ) : '      const allowed = await t.request(ep.method, url, { body, token: ep.write ? await t.admin() : await t.user() });',
     '      assert.ok(allowed.status !== 401 && allowed.status !== 403, `expected access, got ${allowed.status}`);',
     '    });',
     '  }',

@@ -32,19 +32,25 @@ jobs:
       - run: npm run check
 
   generated-app:
-    # Proves the NestJS generator (P2): generate the demo-store fixture, then install, lint, build, migrate and run the
-    # generated project's own tests (contract, access control, hardening, audit) and its restore drill on PostgreSQL 17.
-    # The capability registry marks native-nestjs as verified because of this job.
-    name: Generated NestJS app (PostgreSQL 17)
+    # Proves the NestJS generator (P2): generate each fixture, then install, lint, build, migrate and run the generated
+    # project's own tests on PostgreSQL 17. demo-store: single tenant, built-in JWT. tenant-store: shared database with
+    # row-level security, cross-tenant tests, per-tenant restore, and Keycloak auth tested against a real Keycloak.
+    # Both run point-in-time recovery on a throwaway cluster. The capability registry marks native-nestjs as verified
+    # because of this job.
+    name: Generated NestJS app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [demo-store, tenant-store]
     services:
       postgres:
         image: postgres:17-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: demo_store_test
+          POSTGRES_DB: app_test
         ports:
           - 5432:5432
         options: >-
@@ -53,9 +59,9 @@ jobs:
           --health-timeout 3s
           --health-retries 20
     env:
-      APP_DIR: /tmp/demo-store
+      APP_DIR: /tmp/${{ matrix.fixture }}
       NODE_ENV: test
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/demo_store_test
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
       DATABASE_SSL: 'false'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified v4 ref
@@ -67,15 +73,17 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
-      - name: Generate demo-store
+      - name: Generate ${{ matrix.fixture }}
         run: |
-          cp -R tests/fixtures/generator/demo-store "$APP_DIR"
+          cp -R "tests/fixtures/generator/${{ matrix.fixture }}" "$APP_DIR"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
-      - name: PostgreSQL 17 client and age
+      - name: PostgreSQL 17 tools, age and shellcheck
         run: |
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y --no-install-recommends postgresql-client-17 age shellcheck
+          echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
+          sudo apt-get install -y --no-install-recommends postgresql-17 age shellcheck
+          echo "PG_BIN=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
           echo "PG_DUMP=/usr/lib/postgresql/17/bin/pg_dump" >> "$GITHUB_ENV"
           echo "PG_RESTORE=/usr/lib/postgresql/17/bin/pg_restore" >> "$GITHUB_ENV"
           echo "PSQL=/usr/lib/postgresql/17/bin/psql" >> "$GITHUB_ENV"
@@ -92,4 +100,20 @@ jobs:
         run: |
           npm run migration:run
           npm test
-          npm run test:dr
+      - name: Keycloak integration (real Keycloak 26)
+        if: matrix.fixture == 'tenant-store'
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          KEYCLOAK_TEST_URL: http://localhost:8080
+        run: |
+          docker run -d --name keycloak -p 8080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:26.4 start-dev
+          for i in $(seq 1 60); do curl -sf "$KEYCLOAK_TEST_URL/realms/master" >/dev/null && break; sleep 3; done
+          npm run test:keycloak 2>&1 | tee /tmp/keycloak.log
+          # The suite skips itself without a server; here it must really run.
+          grep -Eq '^# pass [1-9]' /tmp/keycloak.log && grep -q '^# skipped 0' /tmp/keycloak.log
+      - name: Disaster recovery (backup/restore drill, point-in-time recovery, tenant restore)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm run test:dr 2>&1 | tee /tmp/dr.log
+          # Every DR test must really run in CI, not skip for missing tools.
+          grep -q '^# skipped 0' /tmp/dr.log

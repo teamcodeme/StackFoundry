@@ -61,8 +61,7 @@ export function repositoryFile(e: EntityModel): string {
   return file(lines(
     GENERATED_TS,
     "import { Injectable } from '@nestjs/common';",
-    "import { InjectRepository } from '@nestjs/typeorm';",
-    "import { In, type EntityManager, type EntityTarget, type ObjectLiteral, type Repository } from 'typeorm';",
+    "import { In, type EntityManager, type EntityTarget, type ObjectLiteral } from 'typeorm';",
     `import { applyListQuery, type ListQuery } from '${SRC}common/query/list-query.generated.js';`,
     `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
     ...[...new Set(manys.map(r => r.target))].filter(t => t !== e.name).map(t => {
@@ -70,19 +69,20 @@ export function repositoryFile(e: EntityModel): string {
       return `import { ${t} } from '../../${k}/models/${k}.entity.generated.js';`;
     }),
     '',
-    `/** Data access for ${e.name}. Queries use the list whitelist and bound parameters only. */`,
+    `/**`,
+    ` * Data access for ${e.name}. Queries use the list whitelist and bound parameters only. Every method takes the`,
+    ` * EntityManager of the current unit of work, so it runs in the request's transaction (and tenant, when shared).`,
+    ` */`,
     '@Injectable()',
     `export class ${e.name}Repository {`,
-    `  constructor(@InjectRepository(${e.name}) readonly orm: Repository<${e.name}>) {}`,
-    '',
-    `  async findPage(query: ListQuery): Promise<[${e.name}[], number]> {`,
-    `    const qb = this.orm.createQueryBuilder(${q(e.camel)})`,
+    `  async findPage(manager: EntityManager, query: ListQuery): Promise<[${e.name}[], number]> {`,
+    `    const qb = manager.getRepository(${e.name}).createQueryBuilder(${q(e.camel)})`,
     ...joins,
     '    ;',
     `    return applyListQuery(qb, ${q(e.camel)}, query).getManyAndCount();`,
     '  }',
     '',
-    `  findById(id: string, manager: EntityManager = this.orm.manager): Promise<${e.name} | null> {`,
+    `  findById(manager: EntityManager, id: string): Promise<${e.name} | null> {`,
     `    return manager.getRepository(${e.name}).findOne({ where: { id }${relations.length ? `, relations: { ${relations.join(', ')} }` : ''} });`,
     '  }',
     '',
@@ -110,11 +110,13 @@ export function serviceFile(e: EntityModel): string {
   const targets = [...new Set(singles.map(r => r.target))].filter(t => t !== e.name);
   const hasDefaults = e.fields.some(f => f.tsDefault !== undefined && !f.version);
   const writes = e.actions.includes('create');
+  // Global entities (shared tenancy) run without a tenant; tenant-owned ones require it (UnitOfWork fails closed).
+  const scopeArg = e.scope === 'global' ? ", 'global'" : '';
   return file(lines(
     GENERATED_TS,
     `import { ${[refChecks.length && writes ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
-    "import { InjectDataSource } from '@nestjs/typeorm';",
-    `import type { DataSource, EntityManager${singles.length && writes ? ', EntityTarget, ObjectLiteral' : ''} } from 'typeorm';`,
+    `import type { EntityManager${singles.length && writes ? ', EntityTarget, ObjectLiteral' : ''} } from 'typeorm';`,
+    `import { UnitOfWork } from '${SRC}database/unit-of-work.generated.js';`,
     `import { AuditService } from '${SRC}audit/audit.service.generated.js';`,
     `import type { ListQuery, Page } from '${SRC}common/query/list-query.generated.js';`,
     `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
@@ -133,27 +135,27 @@ export function serviceFile(e: EntityModel): string {
     '  constructor(',
     `    protected readonly repository: ${e.name}Repository,`,
     '    protected readonly audit: AuditService,',
-    '    @InjectDataSource() protected readonly dataSource: DataSource,',
+    '    protected readonly uow: UnitOfWork,',
     '  ) {}',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${e.name}ResponseDto>> {`,
-    '    const [rows, total] = await this.repository.findPage(query);',
+    `    const [rows, total] = await this.uow.run(manager => this.repository.findPage(manager, query)${scopeArg});`,
     `    return { items: rows.map(to${e.name}Response), page: query.page, size: query.size, total };`,
     '  }',
     '',
     `  async findOne(id: string): Promise<${e.name}ResponseDto> {`,
-    `    return to${e.name}Response(await this.load(id));`,
+    `    return to${e.name}Response(await this.uow.run(manager => this.load(id, manager)${scopeArg}));`,
     '  }',
     e.actions.includes('create') ? lines(
       '',
       `  async create(dto: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
       `    validate${e.name}(dto, 'create');`,
-      '    const id = await this.dataSource.transaction(async manager => {',
+      '    const id = await this.uow.run(async manager => {',
       `      const entity = apply${e.name}Dto(manager.create(${e.name}${hasDefaults ? `, { ...${UP(e)}_DEFAULTS }` : ''}), dto);`,
       '      await this.resolveReferences(manager, entity, dto);',
       `      const saved = await manager.save(${e.name}, entity);`,
       '      return saved.id;',
-      '    });',
+      `    }${scopeArg});`,
       "    await this.audit.change('create', RESOURCE, id);",
       '    return this.findOne(id);',
       '  }',
@@ -161,13 +163,13 @@ export function serviceFile(e: EntityModel): string {
       `  /** Full replace (PUT): properties missing from the body are cleared or reset to their defaults. */`,
       `  async replace(id: string, dto: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
       `    validate${e.name}(dto, 'create');`,
-      '    await this.dataSource.transaction(async manager => {',
+      '    await this.uow.run(async manager => {',
       '      const entity = await this.load(id, manager);',
       `      const cleared = Object.fromEntries(Object.keys(new Create${e.name}DtoShape()).map(k => [k, null]));`,
       `      apply${e.name}Dto(entity, { ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto } as Create${e.name}Dto);`,
       '      await this.resolveReferences(manager, entity, dto);',
       `      await manager.save(${e.name}, entity);`,
-      '    });',
+      `    }${scopeArg});`,
       "    await this.audit.change('update', RESOURCE, id);",
       '    return this.findOne(id);',
       '  }',
@@ -176,13 +178,13 @@ export function serviceFile(e: EntityModel): string {
       '',
       `  async update(id: string, dto: Update${e.name}Dto): Promise<${e.name}ResponseDto> {`,
       `    validate${e.name}(dto, 'update');`,
-      '    await this.dataSource.transaction(async manager => {',
+      '    await this.uow.run(async manager => {',
       '      const entity = await this.load(id, manager);',
       ver ? `      if (dto.${ver} !== entity.${ver}) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : undefined,
       `      apply${e.name}Dto(entity, dto);`,
       '      await this.resolveReferences(manager, entity, dto);',
       `      await manager.save(${e.name}, entity);`,
-      '    });',
+      `    }${scopeArg});`,
       "    await this.audit.change('update', RESOURCE, id);",
       '    return this.findOne(id);',
       '  }',
@@ -190,16 +192,16 @@ export function serviceFile(e: EntityModel): string {
     e.actions.includes('delete') ? lines(
       '',
       '  async remove(id: string): Promise<void> {',
-      '    await this.dataSource.transaction(async manager => {',
+      '    await this.uow.run(async manager => {',
       '      const entity = await this.load(id, manager);',
       `      await manager.remove(${e.name}, entity);`,
-      '    });',
+      `    }${scopeArg});`,
       "    await this.audit.change('delete', RESOURCE, id);",
       '  }',
     ) : undefined,
     '',
-    `  protected async load(id: string, manager?: EntityManager): Promise<${e.name}> {`,
-    '    const entity = await this.repository.findById(id, manager);',
+    `  protected async load(id: string, manager: EntityManager): Promise<${e.name}> {`,
+    '    const entity = await this.repository.findById(manager, id);',
     `    if (!entity) throw new NotFoundException(${q(`${e.name} not found.`)});`,
     '    return entity;',
     '  }',
@@ -242,7 +244,8 @@ export class ${e.name}Service extends ${e.name}GeneratedService {}
 }
 
 /** controllers/<entity>.controller.generated.ts — REST endpoints, each with an explicit permission. */
-export function controllerFile(e: EntityModel): string {
+export function controllerFile(e: EntityModel, m: ProjectModel): string {
+  const shared = m.tenancy.mode === 'shared';
   const P = `${UP(e)}_PERMISSIONS`;
   const guard = (a: string) => e.publicActions.includes(a as never) ? '  @Public()' : `  @RequirePermission(${P}.${a})`;
   const writes = e.actions.includes('create');
@@ -251,7 +254,7 @@ export function controllerFile(e: EntityModel): string {
     ...(e.publicActions.length === e.actions.length ? [] : ["  @api.ApiUnauthorizedResponse({ description: 'Missing or invalid token' })", "  @api.ApiForbiddenResponse({ description: 'Not allowed' })"]),
   ];
   const idPipe = "@Param('id', new ParseUUIDPipe()) id: string";
-  const security = [e.publicActions.length ? 'Public' : '', e.publicActions.length < e.actions.length ? 'RequirePermission' : ''].filter(Boolean).join(', ');
+  const security = [e.publicActions.length ? 'Public' : '', e.publicActions.length < e.actions.length ? 'RequirePermission' : '', shared && e.scope === 'global' ? 'TenantScope' : ''].filter(Boolean).join(', ');
   return file(lines(
     GENERATED_TS,
     `import { ${[writes || e.actions.includes('update') ? 'Body' : '', 'Controller', e.actions.includes('delete') ? 'Delete' : '', 'Get', e.actions.includes('delete') ? 'HttpCode' : '', 'Param', 'ParseUUIDPipe', e.actions.includes('update') ? 'Patch' : '', writes ? 'Post' : '', writes ? 'Put' : '', 'Query'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
@@ -267,6 +270,9 @@ export function controllerFile(e: EntityModel): string {
     '',
     `@api.ApiTags(${q(e.name)})`,
     e.publicActions.length === e.actions.length ? undefined : '@api.ApiBearerAuth()',
+    shared ? (e.scope === 'global'
+      ? `@api.ApiHeader({ name: ${q(m.tenancy.header)}, required: false, description: 'Tenant id; optional for shared reference data' })\n@TenantScope('global')`
+      : `@api.ApiHeader({ name: ${q(m.tenancy.header)}, required: true, description: 'Tenant id (a tenant you are a member of)' })`) : undefined,
     `@Controller(${q(e.resource)})`,
     `export class ${e.name}Controller {`,
     `  constructor(private readonly service: ${e.name}Service) {}`,
@@ -345,11 +351,12 @@ import { ${e.name} } from './models/${e.kebab}.entity.generated.js';
 import { ${e.name}Repository } from './repositories/${e.kebab}.repository.generated.js';
 import { ${e.name}Service } from './services/${e.kebab}.service.js';
 import { ${e.name}Controller } from './controllers/${e.kebab}.controller.generated.js';
+import { UnitOfWork } from '../../../../database/unit-of-work.generated.js';
 
 @Module({
   imports: [TypeOrmModule.forFeature([${e.name}])],
   controllers: [${e.name}Controller],
-  providers: [${e.name}Repository, ${e.name}Service],
+  providers: [${e.name}Repository, ${e.name}Service, UnitOfWork],
   exports: [${e.name}Repository, ${e.name}Service],
 })
 export class ${e.name}GeneratedModule {}

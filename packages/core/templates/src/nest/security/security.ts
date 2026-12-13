@@ -14,6 +14,14 @@ export const Public = (): MethodDecorator & ClassDecorator => SetMetadata(IS_PUB
 
 /** The permission a handler needs. Handlers without one are denied (deny by default). */
 export const RequirePermission = (permission: string): MethodDecorator => SetMetadata(PERMISSION, permission);
+
+export const TENANT_SCOPE = 'stackfoundry:tenant-scope';
+/**
+ * Shared tenancy: which tenant a controller needs. \`tenant\` (the default, also when absent): the X-Tenant-ID header must
+ * name an active tenant the caller is a member of. \`global\`: shared reference data; the header is optional.
+ * \`none\`: no tenant (health, platform API). Ignored in single-tenant projects.
+ */
+export const TenantScope = (scope: 'tenant' | 'global' | 'none'): ClassDecorator => SetMetadata(TENANT_SCOPE, scope);
 `);
 }
 
@@ -55,7 +63,7 @@ export class InvalidTokenError extends Error {}
 @Injectable()
 export class TokenVerifier {
   private readonly config: AppConfig = loadConfig();
-  private readonly jwks: JWTVerifyGetKey | undefined = ${jwks};
+  private readonly jwks: JWTVerifyGetKey${mode === 'jwt' ? ' | undefined' : ''} = ${jwks};
 ${mode === 'jwt' ? '  private readonly secret = this.config.auth.secret ? new TextEncoder().encode(this.config.auth.secret) : undefined;\n' : ''}
   async verify(token: string): Promise<Principal> {
     if (token.length > 8192 || token.split('.').length !== 3) throw new InvalidTokenError('malformed token');
@@ -122,10 +130,13 @@ export class AuthenticationGuard implements CanActivate {
 }
 
 /** apps/api/src/security/guards/authorization.guard.generated.ts */
-export function authorizationGuard(): string {
+export function authorizationGuard(m: ProjectModel): string {
+  const shared = m.tenancy.mode === 'shared';
   return file(`${GENERATED_TS}
 // Global guard: deny by default. A non-public handler must declare a permission, and the caller must hold a role
-// that grants it (security/policies/policies.generated.ts merged with policy-extensions.ts).
+// that grants it (security/policies/policies.generated.ts merged with policy-extensions.ts).${shared ? `
+// Shared tenancy: roles come from the caller's membership in the selected tenant (tenant_member.roles). From the
+// token only the platform role (${m.tenancy.platformRole}) counts, for the platform API and shared reference data.` : ''}
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC, PERMISSION } from '../decorators.generated.js';
@@ -142,7 +153,7 @@ export class AuthorizationGuard implements CanActivate {
     if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets)) return true;
     const permission = this.reflector.get<string | undefined>(PERMISSION, context.getHandler());
     const principal = currentContext()?.principal;
-    if (permission && principal && isAllowed(principal.roles, permission)) return true;
+    if (permission && principal && isAllowed(${shared ? `[...(currentContext()?.tenant?.roles ?? []), ...principal.roles.filter(role => role === ${q(m.tenancy.platformRole)})]` : 'principal.roles'}, permission)) return true;
     await this.audit.security('authorization.denied', 'failure', { permission: permission ?? null });
     throw new ForbiddenException('You do not have permission to perform this action.');
   }
@@ -155,11 +166,19 @@ export function policies(m: ProjectModel): string {
   const rows = m.entities.flatMap(e => e.actions.map(a => {
     const perm = `${e.kebab}:${a}`;
     const isPublic = e.publicActions.includes(a);
-    const roles = a === 'read' ? ['ROLE_USER', 'ROLE_ADMIN'] : ['ROLE_ADMIN'];
+    const platform = m.tenancy.mode === 'shared' && e.scope === 'global';
+    const roles = platform
+      ? (a === 'read' ? ['ROLE_USER', 'ROLE_ADMIN', m.tenancy.platformRole] : [m.tenancy.platformRole])
+      : a === 'read' ? ['ROLE_USER', 'ROLE_ADMIN'] : ['ROLE_ADMIN'];
     return `  ${q(perm)}: { public: ${isPublic}, roles: [${roles.map(q).join(', ')}] },`;
   }));
+  if (m.tenancy.mode === 'shared') {
+    rows.push(`  'platform:tenants': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
+  }
   return file(`${GENERATED_TS}
-// Default policy: authenticated users may read, administrators may write. GDL \`open\` actions are public.
+// Default policy: authenticated users may read, administrators may write. GDL \`open\` actions are public.${m.tenancy.mode === 'shared' ? `
+// Shared tenancy: ROLE_USER/ROLE_ADMIN are tenant roles (membership); shared reference data and the platform API
+// are written only with the platform role ${m.tenancy.platformRole} from the token.` : ''}
 // Change grants in policy-extensions.ts (yours); this file is regenerated from the schema.
 import { POLICY_EXTENSIONS } from './policy-extensions.js';
 
@@ -198,9 +217,10 @@ export const POLICY_EXTENSIONS: Readonly<Record<string, PermissionPolicy>> = {};
 /** apps/api/src/security/security.module.generated.ts */
 export function securityModule(m: ProjectModel): string {
   const rl = m.security.rateLimiting;
+  const shared = m.tenancy.mode === 'shared';
   return file(lines(
     GENERATED_TS,
-    '// Registers the global guards in order: ' + (rl ? 'rate limit, ' : '') + 'authentication, authorization (deny by default).',
+    '// Registers the global guards in order: ' + (rl ? 'rate limit, ' : '') + 'authentication, ' + (shared ? 'tenant, ' : '') + 'authorization (deny by default).',
     "import { Global, Module } from '@nestjs/common';",
     "import { APP_GUARD } from '@nestjs/core';",
     rl && "import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';",
@@ -208,6 +228,7 @@ export function securityModule(m: ProjectModel): string {
     "import { TokenVerifier } from './auth/token-verifier.generated.js';",
     "import { AuthenticationGuard } from './guards/authentication.guard.generated.js';",
     "import { AuthorizationGuard } from './guards/authorization.guard.generated.js';",
+    shared && "import { TenantGuard } from '../tenancy/tenant.guard.generated.js';",
     '',
     rl && 'const config = loadConfig();\n',
     '@Global()',
@@ -222,6 +243,7 @@ export function securityModule(m: ProjectModel): string {
     '    TokenVerifier,',
     rl && '    { provide: APP_GUARD, useClass: ThrottlerGuard },',
     '    { provide: APP_GUARD, useClass: AuthenticationGuard },',
+    shared && '    { provide: APP_GUARD, useClass: TenantGuard },',
     '    { provide: APP_GUARD, useClass: AuthorizationGuard },',
     '  ],',
     '  exports: [TokenVerifier],',

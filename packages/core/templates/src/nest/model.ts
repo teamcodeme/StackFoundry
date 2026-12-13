@@ -14,6 +14,7 @@ export interface ProjectModel {
   readonly generator: { readonly name: string; readonly version: string; readonly layoutVersion: string; readonly entityLayoutVersion: string };
   readonly domain: string;
   readonly auth: { readonly mode: AuthMode };
+  readonly tenancy: TenancyModel;
   readonly security: SecurityModel;
   readonly dr: DisasterRecoveryModel;
   readonly enums: readonly EnumModel[];
@@ -21,6 +22,18 @@ export interface ProjectModel {
   /** Fastify body limit in bytes: 1 MiB, raised to fit the largest declared blob (base64). */
   readonly bodyLimitBytes: number;
   readonly docker: boolean;
+}
+
+/**
+ * `single`: one tenant, no tenant column. `shared`: one database, a `tenant_id` column on every tenant-owned table,
+ * PostgreSQL row-level security keyed on the transaction setting `app.tenant_id` (fail closed when unset).
+ */
+export interface TenancyModel {
+  readonly mode: 'single' | 'shared';
+  /** Request header that selects the tenant (shared mode). */
+  readonly header: string;
+  /** Token role for the platform API (tenants, members) and for writing global entities. */
+  readonly platformRole: string;
 }
 
 export interface SecurityModel {
@@ -137,6 +150,8 @@ export interface EntityModel {
   readonly name: string;
   readonly kebab: string;
   readonly camel: string;
+  /** `tenant`: rows belong to one tenant (RLS in shared mode). `global`: shared reference data, platform-managed. */
+  readonly scope: 'tenant' | 'global';
   /** REST resource path segment (kebab plural). */
   readonly resource: string;
   readonly table: string;

@@ -2,7 +2,7 @@ import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, file } from '../shared/code.js';
 
 /** apps/api/src/audit/audit-log.entity.generated.ts */
-export function auditEntity(): string {
+export function auditEntity(m: ProjectModel): string {
   return file(`${GENERATED_TS}
 // Append-only audit trail. The migration adds a trigger that rejects UPDATE and DELETE on this table.
 import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
@@ -18,7 +18,10 @@ export class AuditLogEntry {
   @Column({ name: 'request_id', type: 'varchar', length: 128, nullable: true })
   requestId!: string | null;
 
-  @Column({ type: 'varchar', length: 255, nullable: true })
+${m.tenancy.mode === 'shared' ? `  @Column({ name: 'tenant_id', type: 'uuid', nullable: true })
+  tenantId!: string | null;
+
+` : ''}  @Column({ type: 'varchar', length: 255, nullable: true })
   actor!: string | null;
 
   @Column({ type: 'varchar', length: 64, nullable: true })
@@ -75,8 +78,9 @@ export class AuditService {
     const ctx = currentContext();
     try {
       await this.dataSource.query(
-        'INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-        [ctx?.requestId ?? null, ctx?.principal?.subject ?? null, ctx?.ip ?? null, entry.action, entry.resource, entry.resourceId, entry.outcome, entry.details === null ? null : JSON.stringify(entry.details)],
+${m.tenancy.mode === 'shared' ? `        'INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details, tenant_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+        [ctx?.requestId ?? null, ctx?.principal?.subject ?? null,` : `        'INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+        [ctx?.requestId ?? null, ctx?.principal?.subject ?? null,`} ctx?.ip ?? null, entry.action, entry.resource, entry.resourceId, entry.outcome, entry.details === null ? null : JSON.stringify(entry.details)${m.tenancy.mode === 'shared' ? ', ctx?.tenant?.id ?? null' : ''}],
       );
     } catch {
       // Losing an audit record must be visible: log it (without the payload) and let monitoring alert.

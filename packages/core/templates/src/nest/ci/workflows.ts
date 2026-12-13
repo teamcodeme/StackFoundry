@@ -23,13 +23,27 @@ const postgres = (db: string) => `    services:
           --health-timeout 3s
           --health-retries 20`;
 
-const pgClient = `      - name: PostgreSQL 17 client and age
+// PostgreSQL 17 server tools (initdb, pg_ctl, pg_basebackup) for the point-in-time recovery test, plus the client
+// tools and age for backups. No cluster is created: the database under test is the service container.
+const pgTools = `      - name: PostgreSQL 17 tools and age
         run: |
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y --no-install-recommends postgresql-client-17 age
+          echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
+          sudo apt-get install -y --no-install-recommends postgresql-17 age
+          echo "PG_BIN=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
           echo "PG_DUMP=/usr/lib/postgresql/17/bin/pg_dump" >> "$GITHUB_ENV"
           echo "PG_RESTORE=/usr/lib/postgresql/17/bin/pg_restore" >> "$GITHUB_ENV"
           echo "PSQL=/usr/lib/postgresql/17/bin/psql" >> "$GITHUB_ENV"`;
+
+/** Starts a disposable Keycloak for the integration test (service containers cannot pass start-dev). */
+export const KEYCLOAK_IMAGE = 'quay.io/keycloak/keycloak:26.4';
+const keycloak = `      - name: Keycloak integration (real server)
+        env:
+          KEYCLOAK_TEST_URL: http://localhost:8080
+        run: |
+          docker run -d --name keycloak -p 8080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin ${KEYCLOAK_IMAGE} start-dev
+          for i in $(seq 1 60); do curl -sf "$KEYCLOAK_TEST_URL/realms/master" >/dev/null && break; sleep 3; done
+          npm run test:keycloak`;
 
 /** .github/workflows/ci.generated.yml — lint, build and every generated test against real PostgreSQL. */
 export function ciWorkflow(m: ProjectModel): string {
@@ -64,10 +78,10 @@ ${postgres(db)}
 ${install}
       - run: npm run lint
       - run: npm run build
-      - name: Unit, API contract and security tests (real PostgreSQL)
+      - name: Unit, API contract${m.tenancy.mode === 'shared' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
         run: npm test
-${pgClient}
-      - name: Disaster recovery (encrypted backup, restore, RPO/RTO)
+${m.auth.mode === 'keycloak' ? keycloak + '\n' : ''}${pgTools}
+      - name: Disaster recovery (encrypted backup, restore${m.dr.pointInTimeRecovery ? ', point-in-time recovery' : ''}${m.tenancy.mode === 'shared' ? ', tenant restore' : ''}, RPO/RTO)
         run: npm run test:dr
 `);
 }
@@ -135,7 +149,7 @@ ${postgres(db)}
         with:
           node-version: 22
 ${install}
-${pgClient}
+${pgTools}
       - run: npm run build && npm run migration:run
       - name: Restore drill
         run: npm run test:dr

@@ -107,6 +107,7 @@ export function threatModel(m: ProjectModel): string {
     '| Information disclosure | Deny-by-default permissions, no internals in errors, random ids | |',
     '| Denial of service | Rate limits, body limits, capped page sizes, statement timeout | |',
     '| Elevation of privilege | Per-action permissions, least-privilege database role | |',
+    m.tenancy.mode === 'shared' ? `| Cross-tenant access | Row-level security (FORCE) on every tenant table, fail-closed tenant setting per transaction, \`${m.tenancy.header}\` checked against tenant membership, tenant-scoped foreign keys and unique keys; adversarial tests in \`tests/generated/tenancy/\` | |` : undefined,
   ));
 }
 

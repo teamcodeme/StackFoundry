@@ -103,3 +103,17 @@ test('invalid selections are rejected like the entity planner', () => {
     assert.throws(() => planProjectLayout(selection));
   }
 });
+
+test('shared tenancy adds the tenancy, platform and tenant-restore paths; single tenancy does not', () => {
+  const shared = paths({ mode: 'api', tenancy: 'shared' });
+  const single = paths({ mode: 'api', tenancy: 'single' });
+  assert.deepEqual(single, paths(api));
+  for (const p of ['apps/api/src/tenancy/tenant.guard.generated.ts', 'apps/api/src/platform/platform.controller.generated.ts',
+    'tests/generated/tenancy/', 'disaster-recovery/restore/restore-tenant.generated.sh', 'disaster-recovery/runbooks/tenant-restore.md']) {
+    assert.ok(shared.includes(p), p);
+    assert.ok(!single.includes(p), p);
+  }
+  assert.equal(owner({ mode: 'api', tenancy: 'shared' }, 'disaster-recovery/runbooks/tenant-restore.md'), 'shared');
+  assert.ok(single.includes('apps/api/src/database/unit-of-work.generated.ts'));
+  assert.throws(() => planProjectLayout({ mode: 'api', tenancy: 'schema' }), /tenancy/);
+});

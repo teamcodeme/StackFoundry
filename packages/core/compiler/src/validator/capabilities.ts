@@ -52,7 +52,7 @@ const nestRules: Record<string, CapabilityRule> = {
   'feature.readOnly': SUPPORTED, 'feature.filterable': SUPPORTED, 'feature.pagination': SUPPORTED,
   'feature.skipClient': notApplicable('API-only generation has no client'), 'feature.skipServer': planned('P4', 'client-only entities'),
   'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P4', 'server sessions'),
-  'tenancy.single': SUPPORTED, 'tenancy.shared': planned('P2', 'shared database with row-level security (next P2 increment)'),
+  'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED,
   'deployment.docker': SUPPORTED,
   'mode.fullstack': planned('P4'),
   'storage.document': planned('P5', 'MongoDB and hybrid persistence'),
@@ -64,7 +64,7 @@ const nestRules: Record<string, CapabilityRule> = {
   'api.graphql': planned('P5'), 'api.grpc': planned('P5'), 'deployment.kubernetes': planned('P5'),
   'feature.audited': planned('P4'), 'feature.softDelete': planned('P4'), 'feature.draftable': planned('P4'),
   'feature.trackViews': planned('P4'), 'feature.archiveStatus': planned('P4'), 'feature.activeStatus': planned('P4'),
-  'feature.markedForDeletion': planned('P3', 'reviewed removal plan'), 'entity.tenancy': planned('P2', 'with tenancy.shared'),
+  'feature.markedForDeletion': planned('P3', 'reviewed removal plan'), 'entity.tenancy': SUPPORTED,
   'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
   // Security baseline and PostgreSQL backup/restore ship with the first backend (P2); see docs/roadmap.md.
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
@@ -72,7 +72,7 @@ const nestRules: Record<string, CapabilityRule> = {
   'security.secrets.*': planned('P5', 'external secret stores'), 'security.secrets.kubernetes': planned('P5'),
   'dr.backup.postgresql': SUPPORTED, 'dr.pointInTimeRecovery': SUPPORTED, 'dr.offsite': SUPPORTED, 'dr.immutable': SUPPORTED,
   'dr.restore': SUPPORTED, 'dr.restoreDrill': SUPPORTED, 'dr.runbooks': SUPPORTED,
-  'dr.backup.mongodb': planned('P5'), 'dr.standby.*': planned('P5'), 'dr.tenantRestore': planned('P4'),
+  'dr.backup.mongodb': planned('P5'), 'dr.standby.*': planned('P5'), 'dr.tenantRestore': SUPPORTED,
 };
 
 /** For external providers StackFoundry wraps the generated service with its own security and DR layer. */

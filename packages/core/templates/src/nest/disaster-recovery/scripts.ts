@@ -23,6 +23,7 @@ BACKUP_DIR="\${BACKUP_DIR:-$DR_DIR/backups}"
 PG_DUMP="\${PG_DUMP:-pg_dump}"
 PG_RESTORE="\${PG_RESTORE:-pg_restore}"
 PSQL="\${PSQL:-psql}"
+PG_BASEBACKUP="\${PG_BASEBACKUP:-pg_basebackup}"
 log() { printf '%s %s\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required"; }
@@ -57,9 +58,9 @@ case "$MODE" in
     "$PG_DUMP" --dbname="$DATABASE_URL" --format=custom --compress=6 --no-owner --no-privileges --file="$work/payload"
     ;;
   base)
-    need pg_basebackup
+    need "$PG_BASEBACKUP"
     log "pg_basebackup -> $name"
-    pg_basebackup --dbname="$DATABASE_URL" --pgdata="$work/base" --format=tar --gzip --wal-method=stream --checkpoint=fast
+    "$PG_BASEBACKUP" --dbname="$DATABASE_URL" --pgdata="$work/base" --format=tar --gzip --wal-method=stream --checkpoint=fast
     tar -C "$work/base" -cf "$work/payload" .
     ;;
   *) die "BACKUP_MODE must be logical or base" ;;
@@ -264,5 +265,107 @@ PROM
 cat "$report"
 [ "$status" = passed ] || die "restore drill failed: \${failures[*]}"
 log "restore drill passed: RPO \${backup_age}s/\${RPO_SECONDS}s, RTO \${restore_seconds}s/\${RTO_SECONDS}s"
+`);
+}
+
+/**
+ * Tenant-owned tables in an order that satisfies their foreign keys (parents first), and whether a cycle forced the
+ * fallback (session_replication_role = replica, which needs a superuser-like role).
+ */
+export function tenantRestoreOrder(m: ProjectModel): { tables: string[]; joins: string[]; cyclic: boolean } {
+  const owned = m.entities.filter(e => e.scope === 'tenant');
+  const deps = new Map(owned.map(e => [e.name, new Set(e.relations
+    .filter(r => r.joinColumn && r.target !== e.name && owned.some(x => x.name === r.target))
+    .map(r => r.target))]));
+  const order: string[] = [];
+  let cyclic = owned.some(e => e.relations.some(r => r.joinColumn && r.target === e.name));
+  const left = new Set(owned.map(e => e.name));
+  while (left.size) {
+    const ready = [...left].filter(n => [...deps.get(n)!].every(d => !left.has(d))).sort();
+    if (!ready.length) { cyclic = true; order.push(...[...left].sort()); break; }
+    for (const n of ready) { order.push(n); left.delete(n); }
+  }
+  const table = (name: string) => pgName(owned.find(e => e.name === name)!.table);
+  return { tables: order.map(table), joins: owned.flatMap(e => e.relations.filter(r => r.joinTable).map(r => pgName(r.joinTable!.name))).sort(), cyclic };
+}
+
+/** disaster-recovery/restore/restore-tenant.generated.sh — bring back one tenant without touching the others. */
+export function restoreTenantScript(m: ProjectModel): string {
+  const { tables, joins, cyclic } = tenantRestoreOrder(m);
+  const all = [...tables, ...joins];
+  return file(`${header(`Restore ONE tenant of ${m.name} from a logical backup; every other tenant stays exactly as it is.`)}
+# Usage: restore-tenant.generated.sh <backup.age> <tenant-id> <target-database-url>
+# Env:   BACKUP_AGE_IDENTITY  age private key file
+#        RESTORE_CONFIRM      must equal <tenant-id> (the tenant's current rows are replaced)
+# How:   the backup is restored into a scratch database on the target server (needs CREATEDB), the tenant's rows are
+#        copied out table by table, and in ONE transaction on the target the tenant's current rows are deleted and
+#        the backed-up rows inserted (parents first). Shared reference data is not changed: rows that point at
+#        reference data that no longer exists make the transaction fail, and nothing is changed.
+# Order: ${all.join(', ') || '(no tenant tables)'}${cyclic ? '\n# The foreign keys form a cycle, so the load runs with session_replication_role = replica (needs a superuser-like\n# role): foreign keys are not re-checked during the load; the rows come from one consistent backup.' : ''}
+[ $# -eq 3 ] || die "usage: $0 <backup.age> <tenant-id> <target-database-url>"
+backup="$1"; tenant="$2"; target="$3"
+: "\${BACKUP_AGE_IDENTITY:?BACKUP_AGE_IDENTITY (age private key file) is required}"
+printf '%s' "$tenant" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || die "tenant id must be a lowercase uuid"
+[ "\${RESTORE_CONFIRM:-}" = "$tenant" ] || die "set RESTORE_CONFIRM=$tenant to replace this tenant's data"
+need age
+need sha256sum
+need "$PG_RESTORE"
+need "$PSQL"
+[ -f "$backup" ] || die "backup not found: $backup"
+meta="\${backup%.age}.json"
+if [ -f "$meta" ]; then
+  expected="$(sed -n 's/.*"sha256":"\\([0-9a-f]*\\)".*/\\1/p' "$meta")"
+  [ "$expected" = "$(sha256sum "$backup" | cut -d' ' -f1)" ] || die "checksum mismatch: the backup is corrupt or was tampered with"
+  grep -q '"mode":"logical"' "$meta" || die "tenant restore needs a logical backup"
+fi
+scratch="tenant_restore_$(date -u +%Y%m%d%H%M%S)_$$"
+scratch_url="$(printf '%s' "$target" | sed -E "s#/[^/?]+(\\?|$)#/$scratch\\1#")"
+work="$(mktemp -d)"
+cleanup() { "$PSQL" "$target" -AtX -q -c "DROP DATABASE IF EXISTS \\"$scratch\\"" >/dev/null 2>&1 || true; rm -rf "$work"; }
+trap cleanup EXIT
+started=$(date +%s)
+age --decrypt --identity "$BACKUP_AGE_IDENTITY" --output "$work/payload" "$backup"
+"$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \\"$scratch\\""
+"$PG_RESTORE" --dbname="$scratch_url" --no-owner --no-privileges --single-transaction --exit-on-error "$work/payload"
+
+# Same schema on both sides, or the column-by-column copy would be wrong.
+schema_of() { "$PSQL" "$1" -AtX -v ON_ERROR_STOP=1 -c "SELECT string_agg(name, ',' ORDER BY timestamp) FROM migrations"; }
+[ "$(schema_of "$scratch_url")" = "$(schema_of "$target")" ] || die "the backup was taken at another schema version; restore it with restore-database first"
+exists="$("$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tenant WHERE id = '$tenant'")"
+[ "$exists" = 1 ] || die "tenant $tenant is not in this backup"
+
+# Copy the tenant's rows out of the scratch database (superuser or BYPASSRLS, or the tenant setting, sees them).
+"$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT * FROM tenant WHERE id = '$tenant') TO '$work/tenant.copy'"
+"$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT * FROM tenant_member WHERE tenant_id = '$tenant') TO '$work/tenant_member.copy'"
+for table in ${all.join(' ')}; do
+  "$PSQL" "$scratch_url" -AtX -q -v ON_ERROR_STOP=1 -c "BEGIN" -c "SELECT set_config('app.tenant_id', '$tenant', true)" \\
+    -c "\\copy (SELECT * FROM \\"$table\\" WHERE tenant_id = '$tenant') TO '$work/$table.copy'" -c "COMMIT" >/dev/null
+done
+
+# Replace the tenant's rows on the target in one transaction.
+{
+  echo "\\set ON_ERROR_STOP 1"
+  echo "BEGIN;"
+  echo "SELECT set_config('app.tenant_id', '$tenant', true);"
+${cyclic ? '  echo "SET LOCAL session_replication_role = replica;"\n' : ''}  for table in ${[...all].reverse().join(' ')}; do echo "DELETE FROM \\"$table\\" WHERE tenant_id = '$tenant';"; done
+  echo "DELETE FROM tenant_member WHERE tenant_id = '$tenant';"
+  echo "CREATE TEMP TABLE restore_tenant (LIKE tenant) ON COMMIT DROP;"
+  echo "\\copy restore_tenant FROM '$work/tenant.copy'"
+  echo "INSERT INTO tenant SELECT * FROM restore_tenant ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, status = EXCLUDED.status;"
+  echo "\\copy tenant_member FROM '$work/tenant_member.copy'"
+  for table in ${all.join(' ')}; do echo "\\copy \\"$table\\" FROM '$work/$table.copy'"; done
+  echo "INSERT INTO audit_log (action, resource, resource_id, outcome, details${m.tenancy.mode === 'shared' ? ', tenant_id' : ''}) VALUES ('dr.tenant_restore', 'tenant', '$tenant', 'success', json_build_object('backup', '$(basename "$backup")')${m.tenancy.mode === 'shared' ? ", '$tenant'" : ''});"
+  echo "COMMIT;"
+} > "$work/load.sql"
+"$PSQL" "$target" -X -q -f "$work/load.sql"
+
+# Verify: the target now holds exactly the backed-up row count for this tenant in every table.
+for table in ${all.join(' ')}; do
+  want="$(wc -l < "$work/$table.copy" | tr -d ' ')"
+  got="$("$PSQL" "$target" -AtX -q -v ON_ERROR_STOP=1 -c "BEGIN" -c "SELECT set_config('app.tenant_id', '$tenant', true)" \\
+    -c "SELECT count(*) FROM \\"$table\\" WHERE tenant_id = '$tenant'" -c "COMMIT" | grep -E '^[0-9]+$' | tail -n 1)"
+  [ "$want" = "$got" ] || die "$table: expected $want rows for the tenant, found $got"
+done
+log "tenant $tenant restored from $(basename "$backup") in $(( $(date +%s) - started ))s"
 `);
 }

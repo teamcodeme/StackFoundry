@@ -30,7 +30,7 @@ All baseline phases target the **v1.0** release family (branches `v1.0/<kind>/<t
 |---|---|---|---|
 | P0 | Foundation | Private monorepo, CLI shell, selection contracts, CI, legacy preserved | Done (merged to `development`; release PR to `main` awaiting owner review) |
 | P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | Done (merged to `development`) |
-| P2 | NestJS backend | Secure reference backend generated from the IR | In progress (single-tenant generator, security baseline and DR in review; shared/RLS tenancy next) |
+| P2 | NestJS backend | Secure reference backend generated from the IR | In review (generator, security baseline and DR merged; shared/RLS tenancy, PITR and Keycloak tests in review) |
 | P3 | Smart regeneration | Plan/apply, generated vs custom ownership, 3-way merge, reviewed migrations | Planned |
 | P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | Planned |
 | P5 | Microservices and infrastructure | Polyglot backends via adapters, distributed features, gateway, K8s/Helm | Planned |
@@ -111,10 +111,12 @@ Docker Compose; native JWT and Keycloak/OIDC authentication (ADR 0008); single-t
 with fail-closed tenant context; generated `apps/api` layout (ADR 0003) inside the `stackfoundry-project-v1` project
 layout (ADR 0014), rendering exactly what `planProjectLayout` and `planEntityLayout` plan. API-only mode.
 
-**Status.** First PR ([ADR 0015](adr/0015-phase-2-nest-generator.md), [NestJS generator](architecture/nest-generator.md)):
+**Status.** First PR, merged ([ADR 0015](adr/0015-phase-2-nest-generator.md), [NestJS generator](architecture/nest-generator.md)):
 `stackfoundry generate` for API-only, single-tenant projects with JWT/Keycloak/OIDC verification, the full security
-baseline and DR plan, golden tests and the `generated-app` CI job. Still open: shared-database/RLS tenancy with
-adversarial tests, PITR restore in CI, Keycloak/OIDC integration tests against a real identity provider.
+baseline and DR plan, golden tests and the `generated-app` CI job. Second PR ([ADR 0016](adr/0016-shared-tenancy-pitr-keycloak.md)):
+shared-database tenancy with row-level security and adversarial cross-tenant tests, a platform tenants API,
+single-tenant restore, point-in-time recovery tested in CI on a throwaway PostgreSQL 17 cluster, and Keycloak
+integration tests against a real Keycloak 26. With it every P2 exit criterion is covered in CI.
 
 **Exit criteria.**
 - Generated project for the fixture schemas builds, lints and passes generated unit, API contract and database tests
