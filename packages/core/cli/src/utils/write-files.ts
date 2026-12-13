@@ -2,7 +2,7 @@
  * The only code that writes generated projects to disk. It enforces what the pure planners cannot: every path stays
  * inside the project root, no symlink is followed, and each file is replaced atomically (temp file + rename).
  */
-import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
@@ -74,6 +74,30 @@ export class ProjectFs {
       renameSync(tmp, full);
     } catch (e) {
       rmSync(tmp, { force: true });
+      throw e;
+    }
+  }
+
+  /** Delete one regular file (never a directory, never through a symlink). Missing files are ignored. */
+  remove(path: string): void {
+    const full = this.resolve(path);
+    try {
+      if (!lstatSync(full).isFile()) throw new UnsafePathError(`'${path}' is not a regular file`);
+      unlinkSync(full);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
+  }
+
+  /** Names of the regular files directly inside a project directory (empty when it does not exist). */
+  list(dir: string): string[] {
+    const full = this.resolve(dir);
+    try {
+      const st = lstatSync(full);
+      if (!st.isDirectory()) return [];
+      return readdirSync(full, { withFileTypes: true }).filter(d => d.isFile()).map(d => d.name).sort();
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw e;
     }
   }

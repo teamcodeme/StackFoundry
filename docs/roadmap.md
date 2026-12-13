@@ -30,8 +30,8 @@ All baseline phases target the **v1.0** release family (branches `v1.0/<kind>/<t
 |---|---|---|---|
 | P0 | Foundation | Private monorepo, CLI shell, selection contracts, CI, legacy preserved | Done (merged to `development`; release PR to `main` awaiting owner review) |
 | P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | Done (merged to `development`) |
-| P2 | NestJS backend | Secure reference backend generated from the IR | In review (generator, security baseline and DR merged; shared/RLS tenancy, PITR and Keycloak tests in review) |
-| P3 | Smart regeneration | Plan/apply, generated vs custom ownership, 3-way merge, reviewed migrations | Planned |
+| P2 | NestJS backend | Secure reference backend generated from the IR | Done (merged to `development`) |
+| P3 | Smart regeneration | Plan/apply, generated vs custom ownership, 3-way merge, reviewed migrations | In review (ADR 0017) |
 | P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | Planned |
 | P5 | Microservices and infrastructure | Polyglot backends via adapters, distributed features, gateway, K8s/Helm | Planned |
 | P6 | Studio and plugins (1.0) | Studio, plugin SDK and hub, conversion tooling; 1.0 release gates | Planned |
@@ -135,6 +135,15 @@ integration tests against a real Keycloak 26. With it every P2 exit criterion is
 split; 3-way merge for shared files instead of go-duck's whole-file skip; rename identity so renames are not
 drop+add; migration planning from IR diffs, with destructive changes (drop column/table, type narrowing,
 `@Delete`) requiring explicit approval; contract compatibility checks between versions.
+
+**Status.** In review ([ADR 0017](adr/0017-smart-regeneration.md), [smart regeneration](architecture/regeneration.md)):
+`plan`/`apply` with saved, fingerprinted plans; snapshots of IR, schema, API contract, security posture and
+migration history; 3-way merge of shared files against content-addressed baselines; removal of untouched files;
+immutable migrations planned from schema diffs with safe / may-fail / destructive steps and declared renames;
+approvals for destructive and breaking changes; security diff that refuses weakening without
+`acceptReducedSecurity`; generated `safe-migrate` (verified backup, revert on failure), rollback script, runbook and
+rollback tests; `@Delete` as a reviewed removal plan. CI regenerates both fixtures with a schema change on
+PostgreSQL 17 and reruns every generated suite.
 
 **Exit criteria.**
 - Property tests: regenerate(old → new) preserves every custom edit outside generated regions, or reports a conflict.

@@ -18,12 +18,14 @@ export function apiPackageJson(m: ProjectModel, deps: PackageManifest): string {
     type: 'module',
     engines: { node: '>=22.14.0' },
     scripts: {
-      build: 'tsc -p tsconfig.json',
+      // Output folders are emptied first: after a regeneration removes or renames a file, its stale compiled copy
+      // must not be started or tested.
+      build: "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
       start: 'node dist/main.js',
       'migration:run': 'node dist/database/migrate.generated.js',
       lint: 'eslint .',
       typecheck: 'tsc -p tsconfig.json --noEmit',
-      'test:build': 'tsc -p tsconfig.test.generated.json',
+      'test:build': "node -e \"require('node:fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.generated.json",
       'test:unit': 'npm run test:build && node --test "dist-test/apps/api/src/**/*.spec.js"',
       'test:contract': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/contract/**/*.test.js"',
       'test:security': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/security/**/*.test.js"',
@@ -116,16 +118,39 @@ export default [...generated];
 `);
 }
 
-/** database/migrate.generated.ts — runs pending migrations (used by deployments and the DR restore drill). */
+/**
+ * database/migrate.generated.ts — runs pending migrations (deployments, the DR restore drill, safe-migrate).
+ *   (no argument)  apply every pending migration, each in its own transaction
+ *   --status       print {"applied":n,"pending":n,"names":[…pending]} as JSON
+ *   --revert <n>   run down() of the last n applied migrations, newest first
+ */
 export function migrateScript(): string {
   return file(`${GENERATED_TS}
 import 'reflect-metadata';
 import dataSource from './data-source.generated.js';
 
+const [command, value] = process.argv.slice(2);
+// Never apply migrations as a side effect of connecting: --status must not change the schema (safe-migrate reads
+// it before taking the pre-migration backup).
+dataSource.setOptions({ migrationsRun: false });
 await dataSource.initialize();
 try {
-  const applied = await dataSource.runMigrations({ transaction: 'each' });
-  console.log(\`Applied \${applied.length} migration(s).\`);
+  if (command === '--status') {
+    const executed = await dataSource.query('SELECT name FROM migrations').catch(() => [] as { name: string }[]) as { name: string }[];
+    const done = new Set(executed.map(r => r.name));
+    const pending = dataSource.migrations.map(m => m.name ?? m.constructor.name).filter(n => !done.has(n));
+    console.log(JSON.stringify({ applied: done.size, pending: pending.length, names: pending }));
+  } else if (command === '--revert') {
+    const count = Number(value);
+    if (!Number.isInteger(count) || count < 1) throw new Error('--revert needs a positive number of migrations');
+    for (let i = 0; i < count; i++) await dataSource.undoLastMigration({ transaction: 'each' });
+    console.log(\`Reverted \${count} migration(s).\`);
+  } else if (command === undefined) {
+    const applied = await dataSource.runMigrations({ transaction: 'each' });
+    console.log(\`Applied \${applied.length} migration(s).\`);
+  } else {
+    throw new Error(\`unknown option \${command}; use --status or --revert <n>\`);
+  }
 } finally {
   await dataSource.destroy();
 }

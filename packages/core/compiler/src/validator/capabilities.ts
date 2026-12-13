@@ -64,7 +64,7 @@ const nestRules: Record<string, CapabilityRule> = {
   'api.graphql': planned('P5'), 'api.grpc': planned('P5'), 'deployment.kubernetes': planned('P5'),
   'feature.audited': planned('P4'), 'feature.softDelete': planned('P4'), 'feature.draftable': planned('P4'),
   'feature.trackViews': planned('P4'), 'feature.archiveStatus': planned('P4'), 'feature.activeStatus': planned('P4'),
-  'feature.markedForDeletion': planned('P3', 'reviewed removal plan'), 'entity.tenancy': SUPPORTED,
+  'feature.markedForDeletion': SUPPORTED, 'entity.tenancy': SUPPORTED,
   'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
   // Security baseline and PostgreSQL backup/restore ship with the first backend (P2); see docs/roadmap.md.
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,

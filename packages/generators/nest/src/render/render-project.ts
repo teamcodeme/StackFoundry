@@ -5,6 +5,8 @@ import { deriveDependencies } from '../dependencies/derive.js';
 
 type ProjectModel = nest.ProjectModel;
 type Rendered = Omit<GeneratedFile, 'ownership'>;
+/** Migration files and their index, planned by regeneration/migrations.ts. */
+export type MigrationFiles = readonly GeneratedFile[];
 
 const SELECTION = { mode: 'api' } as const;
 
@@ -62,8 +64,6 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'database/data-source.generated.ts', t.dataSource(m));
   put(src + 'database/migrate.generated.ts', t.migrateScript());
   put(src + 'database/unit-of-work.generated.ts', t.unitOfWork(m));
-  put(src + 'database/migrations/index.generated.ts', t.migrationsIndex());
-  put(src + 'database/migrations/0001-initial-schema.generated.ts', t.initialMigration(m));
   put(src + 'health/health.controller.generated.ts', t.healthController());
   put(src + 'health/health.module.generated.ts', t.healthModule());
   if (m.tenancy.mode === 'shared') {
@@ -115,6 +115,9 @@ function renderSources(m: ProjectModel): Rendered[] {
     put('disaster-recovery/runbooks/tenant-restore.md', t.tenantRestoreRunbook(m));
   }
   put('disaster-recovery/drills/restore-drill.generated.sh', t.restoreDrillScript(m), true);
+  put('disaster-recovery/migrations/safe-migrate.generated.sh', t.safeMigrateScript(m), true);
+  put('disaster-recovery/migrations/rollback-migration.generated.sh', t.rollbackMigrationScript(m), true);
+  put('disaster-recovery/runbooks/migration-rollback.md', t.migrationRollbackRunbook(m));
   put('disaster-recovery/runbooks/backup-verification.md', t.backupVerificationRunbook(m));
   put('disaster-recovery/runbooks/full-restore.md', t.fullRestoreRunbook(m));
   put('disaster-recovery/runbooks/region-loss.md', t.regionLossRunbook(m));
@@ -132,6 +135,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.auth.mode === 'keycloak') put('tests/generated/security/keycloak.integration.test.ts', t.keycloakIntegrationTest(m));
   put('tests/generated/disaster-recovery/restore-drill.test.ts', t.drTest(m));
   put('tests/generated/disaster-recovery/point-in-time-recovery.test.ts', t.pointInTimeRecoveryTest(m));
+  put('tests/generated/disaster-recovery/migration-rollback.test.ts', t.migrationRollbackTest(m));
   if (m.tenancy.mode === 'shared') {
     put('tests/generated/tenancy/tenant-isolation.test.ts', t.tenantIsolationTest(m));
     put('tests/generated/tenancy/row-level-security.test.ts', t.rowLevelSecurityTest(m));
@@ -160,8 +164,8 @@ export function plannedLayout(m: ProjectModel): LayoutEntry[] {
  * Render the whole NestJS project. Every path is checked against the layout planners: the generator writes exactly
  * what they plan (ADR 0014), with the ownership they plan. A mismatch is a generator bug and throws.
  */
-export function renderNestProject(m: ProjectModel): GeneratedFile[] {
-  const sources = renderSources(m);
+export function renderNestProject(m: ProjectModel, migrations: MigrationFiles): GeneratedFile[] {
+  const sources = [...renderSources(m), ...migrations.map(({ ownership: _o, ...f }) => f)];
   const manifests: Rendered[] = [
     { path: 'package.json', content: nest.rootPackageJson(m) },
     { path: 'packages/contracts/package.json', content: nest.contractsPackageJson(m) },

@@ -5,6 +5,9 @@ stackfoundry validate [schema...] [--config file | --no-config] [--format human|
 stackfoundry inspect  [schema...] [--config file | --no-config] [--format json|human] [--canonical]
 stackfoundry convert  <schema...> --to jdl|gdl [--out file] [--allow-loss]
 stackfoundry generate [schema...] [--config file] [--out dir] [--dry-run] [--force] [--format human|json]
+                      [--rename Old=New | Entity.old=new]... [--approve id|kind|destructive|breaking-api]... [--diff]
+stackfoundry plan     [same options as generate] [--save plan.json]
+stackfoundry apply    [same options as generate] [--plan plan.json]
 stackfoundry --help | --version
 ```
 
@@ -23,6 +26,24 @@ Generation runs only when every capability the schema and config need is support
   Move the change into a custom file or zone, or pass `--force` (your own files are still never touched).
 - `--dry-run` prints the plan without writing; `--format json` prints every planned write and conflict.
 - Regenerating an unchanged schema writes nothing ("Nothing changed.").
+
+## plan and apply (P3)
+
+Regeneration is planned ([smart regeneration](../architecture/regeneration.md)). `plan` shows what `generate`
+would do: file writes (shared files 3-way merged with your edits), the database migration planned from the schema
+diff with each step's safety class, API contract changes and security/DR changes, and what blocks the plan.
+`plan --save plan.json` keeps it; `apply --plan plan.json` applies it only if nothing changed since.
+
+- `--approve <id>` (or a kind such as `drop-column`, or `destructive` / `breaking-api` for a whole group) is needed
+  for destructive migration steps and breaking API changes. Approvals go to `.stackfoundry/changelog/`.
+- `--rename Old=New`, `--rename Entity.old=new` declare renames, so data is kept (`ALTER … RENAME`).
+- A change that weakens security or disaster recovery is refused unless the config sets
+  `security.acceptReducedSecurity: true`.
+- `--diff` shows the conflicting lines of shared files.
+- `plan` exits 1 when conflicts or errors block it (missing approvals alone exit 0); `apply` exits 1 whenever the
+  plan is blocked or stale.
+- New migrations are immutable files in `apps/api/src/database/migrations/`; apply them with
+  `disaster-recovery/migrations/safe-migrate.generated.sh` (verified backup first).
 Diagnostics go to stderr as `file:line:col severity CODE: message`; results go to stdout. Codes are listed in
 [ir.md](../language/ir.md#diagnostics).
 

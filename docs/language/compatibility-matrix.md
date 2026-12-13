@@ -65,7 +65,7 @@ diagnostic · **warn** accepted, ignored, warning `NK4101` · go-duck column: be
 | `@SoftDelete` / `softDelete` directive | ext | ✔ | ✔ | `features.softDelete` |
 | `@ArchiveStatus` / `archived` directive | ext | ✔ | ✔ | `features.archiveStatus` |
 | `@ActiveStatus` / `@IsActive` | ext | ✔ | ✔ | `features.activeStatus` |
-| `@Delete` | ext | ✔ | ✔ (purges files) | `features.markedForDeletion` (review in P3) |
+| `@Delete` | ext | ✔ | ✔ (purges files) | `features.markedForDeletion`: reviewed removal plan with approval (P3) |
 | `open Entity(actions)` | ext `@open(read)` | ✔ | ✔ (unknown actions ignored) | `publicActions` |
 | `open Entity(none)` | ext | ✔ | ✔ | `publicActions: []` |
 | `@tenancy(tenant\|global\|system)` | ext | ext | ✖ | `tenancy` |

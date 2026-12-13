@@ -1,0 +1,1 @@
+--approve drop-column:Product.weight --approve breaking-api

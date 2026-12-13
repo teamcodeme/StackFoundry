@@ -60,6 +60,9 @@ const DISASTER_RECOVERY: readonly LayoutEntry[] = [
   g('disaster-recovery/restore/restore-full.generated.sh'),
   g('disaster-recovery/restore/restore-database.generated.sh'),
   g('disaster-recovery/drills/restore-drill.generated.sh'),
+  g('disaster-recovery/migrations/safe-migrate.generated.sh'),
+  g('disaster-recovery/migrations/rollback-migration.generated.sh'),
+  s('disaster-recovery/runbooks/migration-rollback.md'),
   s('disaster-recovery/runbooks/backup-verification.md'),
   s('disaster-recovery/runbooks/full-restore.md'),
   s('disaster-recovery/runbooks/region-loss.md'),
@@ -81,6 +84,7 @@ const STATE: readonly LayoutEntry[] = [
   st('.stackfoundry/snapshots/'),
   st('.stackfoundry/baselines/'),
   st('.stackfoundry/changelog/'),
+  st('.stackfoundry/backups/'),
   st('.stackfoundry/logs/'),
 ];
 

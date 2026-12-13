@@ -32,8 +32,9 @@ jobs:
       - run: npm run check
 
   generated-app:
-    # Proves the NestJS generator (P2): generate each fixture, then install, lint, build, migrate and run the generated
-    # project's own tests on PostgreSQL 17. demo-store: single tenant, built-in JWT. tenant-store: shared database with
+    # Proves the NestJS generator (P2) and smart regeneration (P3): generate each fixture, then install, lint, build,
+    # migrate and run the generated project's own tests on PostgreSQL 17. Then regenerate it with a schema change
+    # (tests/fixtures/regeneration), apply the planned migration behind a verified backup and test it all again. demo-store: single tenant, built-in JWT. tenant-store: shared database with
     # row-level security, cross-tenant tests, per-tenant restore, and Keycloak auth tested against a real Keycloak.
     # Both run point-in-time recovery on a throwaway cluster. The capability registry marks native-nestjs as verified
     # because of this job.
@@ -117,3 +118,31 @@ jobs:
           npm run test:dr 2>&1 | tee /tmp/dr.log
           # Every DR test must really run in CI, not skip for missing tools.
           grep -q '^# skipped 0' /tmp/dr.log
+      - name: Data preservation of planned migrations (StackFoundry, PostgreSQL 17)
+        env:
+          STACKFOUNDRY_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: |
+          node --test tests/integration/migrations.pg.test.mjs 2>&1 | tee /tmp/pg.log
+          grep -Eq '^# pass [1-9]' /tmp/pg.log && grep -q '^# skipped 0' /tmp/pg.log
+      - name: Regenerate with a schema change (P3) and migrate behind a verified backup
+        run: |
+          cp "tests/fixtures/regeneration/${{ matrix.fixture }}/store.jdl" "$APP_DIR/jdl/store.jdl"
+          # shellcheck disable=SC2046 # one flag per word
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" $(cat "tests/fixtures/regeneration/${{ matrix.fixture }}/flags")
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
+          cd "$APP_DIR"
+          npm run lint
+          npm run build
+          age-keygen -o /tmp/migrate-key.txt
+          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE migrate_verify'
+          BACKUP_DIR=/tmp/migrate-backups BACKUP_REQUIRE_OFFSITE=false BACKUP_AGE_IDENTITY=/tmp/migrate-key.txt \
+            BACKUP_AGE_RECIPIENT="$(sed -n 's/^# public key: //p' /tmp/migrate-key.txt)" \
+            MIGRATION_VERIFY_DATABASE_URL="postgres://postgres:postgres@localhost:5432/migrate_verify" \
+            bash disaster-recovery/migrations/safe-migrate.generated.sh 2>&1 | tee /tmp/migrate.log
+          grep -q 'backup verified by restore' /tmp/migrate.log && grep -q 'Applied 1 migration' /tmp/migrate.log
+      - name: Test the regenerated project (API, security, tenancy, DR and migration rollback)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm test
+          npm run test:dr 2>&1 | tee /tmp/dr2.log
+          grep -q '^# skipped 0' /tmp/dr2.log

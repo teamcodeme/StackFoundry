@@ -43,6 +43,8 @@ export function gitignore(): string {
     '*.pem',
     '*.key',
     '.stackfoundry/logs/',
+    '# Your versions of files overwritten by `stackfoundry generate --force` (local recovery copies).',
+    '.stackfoundry/backups/',
     'disaster-recovery/backups/',
     'disaster-recovery/drills/reports/',
     zone.hash('gitignore'),

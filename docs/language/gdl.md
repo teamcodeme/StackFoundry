@@ -83,7 +83,7 @@ Entity annotations go before or after the entity name and are case-insensitive.
 | `@Embed` | `embedded: true` (cannot be `open`) |
 | `@Searchable` `@Federated` `@Audited` `@Draftable` `@SoftDelete` `@TrackViews` `@ArchiveStatus` | matching `features` flag |
 | `@ActiveStatus`, `@IsActive` | `features.activeStatus` |
-| `@Delete` | `features.markedForDeletion` (P3 turns it into a reviewed removal plan, never an automatic purge) |
+| `@Delete` | `features.markedForDeletion`: the entity is left out of the generated model, so the next plan removes it as a reviewed, approved removal plan (never an automatic purge) |
 | `@tenancy(tenant \| global \| system)` | `tenancy` (StackFoundry extension, ADR 0006; default `inherit`) |
 | JDL settings (`@dto(mapstruct)`, `@paginate(...)`, ...) | as in [jdl.md](jdl.md) (StackFoundry extension) |
 | field `@Version` | `version: true`; integer or long fields only |

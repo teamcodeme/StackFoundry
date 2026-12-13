@@ -1,0 +1,234 @@
+/**
+ * The relational schema a project needs, as data (P3). The initial migration and every later migration are both
+ * rendered from it: the initial one is the diff from an empty schema, a later one the diff between the schema
+ * snapshot of the previous generation (.stackfoundry/snapshots/schema.json) and this one. One pipeline, no copies.
+ *
+ * Objects carry a stable `key` (model names, not SQL names) and a `name` (the SQL identifier). Constraint and index
+ * definitions refer to columns by key, so a renamed table or column is matched with its old self and becomes a
+ * RENAME, not a drop and an add.
+ */
+import { createHash } from 'node:crypto';
+import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
+
+/** PostgreSQL identifiers are limited to 63 bytes: long names keep a readable prefix plus a stable hash. */
+export function pgName(name: string): string {
+  if (name.length <= 63) return name;
+  return name.slice(0, 54) + '_' + createHash('sha256').update(name).digest('hex').slice(0, 8);
+}
+
+export const SCHEMA_SNAPSHOT_VERSION = 1;
+
+export interface DbColumn {
+  readonly key: string;
+  readonly name: string;
+  /** SQL type; enum columns use `enum:<enum key>` and render with the enum's current name. */
+  readonly type: string;
+  readonly notNull: boolean;
+  readonly default?: string | undefined;
+}
+
+export interface DbConstraint {
+  readonly kind: 'pk' | 'unique' | 'check' | 'fk';
+  readonly name: string;
+  /** Column keys of this table. */
+  readonly columns: readonly string[];
+  /** Tells apart several checks on the same column (min, max, min_length…). */
+  readonly suffix?: string | undefined;
+  /** CHECK expression with {0}, {1}… standing for `columns`. */
+  readonly check?: string | undefined;
+  readonly ref?: { readonly table: string; readonly columns: readonly string[] } | undefined;
+  /** ON DELETE action, may use {0}… for `columns` (`SET NULL ({1})`). */
+  readonly onDelete?: string | undefined;
+  /** Part of CREATE TABLE (the referenced table always exists first); otherwise added after every table exists. */
+  readonly inline: boolean;
+}
+
+export interface DbIndex {
+  readonly name: string;
+  readonly columns: readonly string[];
+}
+
+export interface DbTable {
+  readonly key: string;
+  readonly name: string;
+  readonly kind: 'platform' | 'entity' | 'join';
+  readonly columns: readonly DbColumn[];
+  readonly constraints: readonly DbConstraint[];
+  readonly indexes: readonly DbIndex[];
+  /** Shared tenancy: row-level security policy name (ENABLE + FORCE + policy on tenant_id). */
+  readonly rlsPolicy?: string | undefined;
+}
+
+export interface DbEnum {
+  readonly key: string;
+  readonly name: string;
+  readonly values: readonly string[];
+}
+
+/** Functions and triggers. `pre` objects are created before tables, `post` after. */
+export interface DbRoutine {
+  readonly key: string;
+  readonly phase: 'pre' | 'post';
+  readonly create: string;
+  readonly drop: string;
+}
+
+export interface DbSchema {
+  readonly schemaVersion: typeof SCHEMA_SNAPSHOT_VERSION;
+  readonly tenancy: 'single' | 'shared';
+  readonly routines: readonly DbRoutine[];
+  readonly enums: readonly DbEnum[];
+  readonly tables: readonly DbTable[];
+}
+
+export const EMPTY_SCHEMA: DbSchema = { schemaVersion: SCHEMA_SNAPSHOT_VERSION, tenancy: 'single', routines: [], enums: [], tables: [] };
+
+export const constraintKey = (c: Pick<DbConstraint, 'kind' | 'columns' | 'suffix'>): string => `${c.kind}:${c.columns.join(',')}${c.suffix ? `:${c.suffix}` : ''}`;
+export const indexKey = (i: Pick<DbIndex, 'columns'>): string => `ix:${i.columns.join(',')}`;
+
+const col = (key: string, name: string, type: string, notNull: boolean, def?: string): DbColumn => ({ key, name: pgName(name), type, notNull, ...(def !== undefined ? { default: def } : {}) });
+
+function fieldColumns(f: FieldModel): DbColumn[] {
+  const type = f.kind === 'enum' ? `enum:${f.enumName}` : f.version ? 'integer' : f.dbType;
+  const out = [col(f.name, f.column, type, f.required || f.version, f.sqlDefault)];
+  if (f.kind === 'imageBlob') out.push(col(`${f.name}#contentType`, f.column + '_content_type', 'varchar(100)', false));
+  return out;
+}
+
+function fieldChecks(e: EntityModel): DbConstraint[] {
+  const out: DbConstraint[] = [];
+  const check = (f: FieldModel, suffix: string, expr: string) =>
+    out.push({ kind: 'check', name: pgName(`ck_${e.table}_${f.column}_${suffix}`), columns: [f.name], suffix, check: expr, inline: true });
+  for (const f of e.fields) {
+    const num = ['integer', 'long', 'float', 'double', 'decimal'].includes(f.kind);
+    if (num && f.min !== undefined) check(f, 'min', `{0} >= ${f.min}`);
+    if (num && f.max !== undefined) check(f, 'max', `{0} <= ${f.max}`);
+    if ((f.kind === 'string' || f.kind === 'text') && f.minLength !== undefined && f.minLength > 0) check(f, 'min_length', `char_length({0}) >= ${f.minLength}`);
+    if (f.kind === 'text' && f.maxLength !== undefined) check(f, 'max_length', `char_length({0}) <= ${f.maxLength}`);
+    if ((f.kind === 'blob' || f.kind === 'imageBlob') && f.maxBytes !== undefined) check(f, 'max_bytes', `octet_length({0}) <= ${f.maxBytes}`);
+  }
+  return out;
+}
+
+const TENANT_TABLE = '@tenant';
+
+/** The schema the model needs. Pure and deterministic. */
+export function schemaOf(m: ProjectModel): DbSchema {
+  const shared = m.tenancy.mode === 'shared';
+  const tenantOwned = (e: EntityModel) => shared && e.scope === 'tenant';
+  const routines: DbRoutine[] = [];
+  const tables: DbTable[] = [];
+  const tenantCol = () => col('tenant_id', 'tenant_id', 'uuid', true, '"current_tenant_id"()');
+  const tenantFk = (table: string): DbConstraint => ({ kind: 'fk', name: pgName(`fk_${table}_tenant_id`), columns: ['tenant_id'], ref: { table: TENANT_TABLE, columns: ['id'] }, onDelete: 'RESTRICT', inline: true });
+  if (shared) {
+    // The tenant of the current transaction (SET LOCAL by the unit of work). NULL when unset: policies then match no
+    // row and the NOT NULL tenant columns reject inserts, so a missing tenant context fails closed.
+    routines.push({ key: 'current_tenant_id', phase: 'pre', drop: 'DROP FUNCTION IF EXISTS "current_tenant_id"()', create: `CREATE OR REPLACE FUNCTION "current_tenant_id"() RETURNS uuid LANGUAGE sql STABLE AS $fn$
+  SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid
+$fn$` });
+    // Tenant registry and membership (platform tables, no RLS: the tenant guard reads them before a tenant is set).
+    tables.push({
+      key: TENANT_TABLE, name: 'tenant', kind: 'platform',
+      columns: [col('id', 'id', 'uuid', true, 'gen_random_uuid()'), col('slug', 'slug', 'varchar(63)', true), col('name', 'name', 'varchar(200)', true), col('status', 'status', 'varchar(16)', true, "'active'"), col('created_at', 'created_at', 'timestamptz', true, 'now()')],
+      constraints: [
+        { kind: 'pk', name: 'pk_tenant', columns: ['id'], inline: true },
+        { kind: 'unique', name: 'uq_tenant_slug', columns: ['slug'], inline: true },
+        { kind: 'check', name: 'ck_tenant_slug', columns: ['slug'], suffix: 'format', check: "{0} ~ '^[a-z0-9][a-z0-9-]{1,62}$'", inline: true },
+        { kind: 'check', name: 'ck_tenant_status', columns: ['status'], suffix: 'values', check: "{0} IN ('active', 'suspended')", inline: true },
+      ],
+      indexes: [],
+    });
+    tables.push({
+      key: '@tenant_member', name: 'tenant_member', kind: 'platform',
+      columns: [col('tenant_id', 'tenant_id', 'uuid', true), col('subject', 'subject', 'varchar(255)', true), col('roles', 'roles', 'text[]', true, "'{}'"), col('created_at', 'created_at', 'timestamptz', true, 'now()')],
+      constraints: [
+        { kind: 'pk', name: 'pk_tenant_member', columns: ['tenant_id', 'subject'], inline: true },
+        { kind: 'fk', name: 'fk_tenant_member_tenant_id', columns: ['tenant_id'], ref: { table: TENANT_TABLE, columns: ['id'] }, onDelete: 'CASCADE', inline: true },
+      ],
+      indexes: [{ name: 'ix_tenant_member_subject', columns: ['subject'] }],
+    });
+  }
+  // Append-only audit log (security.auditLog): rows can be inserted and read, never changed or removed.
+  routines.push({ key: 'audit_log_append_only', phase: 'pre', drop: 'DROP FUNCTION IF EXISTS "audit_log_append_only"()', create: `CREATE OR REPLACE FUNCTION "audit_log_append_only"() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  RAISE EXCEPTION 'audit_log is append-only';
+END
+$fn$` });
+  routines.push({ key: 'audit_log_no_change', phase: 'post', drop: 'DROP TRIGGER IF EXISTS "audit_log_no_change" ON "audit_log"', create: 'CREATE TRIGGER "audit_log_no_change" BEFORE UPDATE OR DELETE ON "audit_log" FOR EACH ROW EXECUTE FUNCTION "audit_log_append_only"()' });
+  routines.push({ key: 'audit_log_no_truncate', phase: 'post', drop: 'DROP TRIGGER IF EXISTS "audit_log_no_truncate" ON "audit_log"', create: 'CREATE TRIGGER "audit_log_no_truncate" BEFORE TRUNCATE ON "audit_log" FOR EACH STATEMENT EXECUTE FUNCTION "audit_log_append_only"()' });
+
+  const enums: DbEnum[] = m.enums.map(en => ({ key: en.name, name: pgName(en.dbName), values: en.values.map(v => v.name) }));
+  const joins: DbTable[] = [];
+  for (const e of m.entities) {
+    const owned = tenantOwned(e);
+    const columns: DbColumn[] = [col('id', 'id', 'uuid', true, 'gen_random_uuid()'), ...(owned ? [tenantCol()] : []), ...e.fields.flatMap(fieldColumns)];
+    const scoped = (key: string) => (owned ? ['tenant_id', key] : [key]);
+    const constraints: DbConstraint[] = [{ kind: 'pk', name: pgName(`pk_${e.table}`), columns: ['id'], inline: true }];
+    // In shared tenancy uniqueness is per tenant, and (tenant_id, id) is the target of tenant-scoped foreign keys.
+    if (owned) constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_tenant_id_id`), columns: ['tenant_id', 'id'], inline: true }, tenantFk(e.table));
+    for (const f of e.fields.filter(x => x.unique)) constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_${f.column}`), columns: scoped(f.name), inline: true });
+    const indexes: DbIndex[] = [];
+    for (const r of e.relations) {
+      if (!r.joinColumn) continue;
+      columns.push(col(r.name, r.joinColumn, 'uuid', r.required));
+      if (r.side === 'one-to-one-owner') constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_${r.joinColumn}`), columns: scoped(r.name), inline: true });
+    }
+    constraints.push(...fieldChecks(e));
+    for (const r of e.relations) {
+      const target = m.entities.find(x => x.name === r.target)!;
+      // A tenant-owned row may only reference rows of its own tenant: the foreign key includes tenant_id.
+      const sameTenant = owned && tenantOwned(target);
+      if (r.joinColumn) {
+        const onDelete = r.required ? 'RESTRICT' : sameTenant ? 'SET NULL ({1})' : 'SET NULL';
+        constraints.push(sameTenant
+          ? { kind: 'fk', name: pgName(`fk_${e.table}_${r.joinColumn}`), columns: ['tenant_id', r.name], ref: { table: target.name, columns: ['tenant_id', 'id'] }, onDelete, inline: false }
+          : { kind: 'fk', name: pgName(`fk_${e.table}_${r.joinColumn}`), columns: [r.name], ref: { table: target.name, columns: ['id'] }, onDelete, inline: false });
+        if (r.side === 'many-to-one') indexes.push({ name: pgName(`ix_${e.table}_${r.joinColumn}`), columns: [r.name] });
+      }
+      if (r.joinTable) {
+        const jt = r.joinTable;
+        const owner = `${r.name}#owner`; const other = `${r.name}#target`;
+        joins.push({
+          key: `${e.name}.${r.name}`, name: pgName(jt.name), kind: 'join',
+          columns: [...(owned ? [tenantCol()] : []), col(owner, jt.ownerColumn, 'uuid', true), col(other, jt.targetColumn, 'uuid', true)],
+          constraints: [
+            { kind: 'pk', name: pgName(`pk_${jt.name}`), columns: [owner, other], inline: true },
+            owned
+              ? { kind: 'fk', name: pgName(`fk_${jt.name}_${jt.ownerColumn}`), columns: ['tenant_id', owner], ref: { table: e.name, columns: ['tenant_id', 'id'] }, onDelete: 'CASCADE', inline: true }
+              : { kind: 'fk', name: pgName(`fk_${jt.name}_${jt.ownerColumn}`), columns: [owner], ref: { table: e.name, columns: ['id'] }, onDelete: 'CASCADE', inline: true },
+            sameTenant
+              ? { kind: 'fk', name: pgName(`fk_${jt.name}_${jt.targetColumn}`), columns: ['tenant_id', other], ref: { table: target.name, columns: ['tenant_id', 'id'] }, onDelete: 'CASCADE', inline: true }
+              : { kind: 'fk', name: pgName(`fk_${jt.name}_${jt.targetColumn}`), columns: [other], ref: { table: target.name, columns: ['id'] }, onDelete: 'CASCADE', inline: true },
+          ],
+          indexes: [{ name: pgName(`ix_${jt.name}_${jt.targetColumn}`), columns: [other] }],
+          ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${jt.name}`) } : {}),
+        });
+      }
+    }
+    tables.push({ key: e.name, name: pgName(e.table), kind: 'entity', columns, constraints, indexes, ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${e.table}`) } : {}) });
+  }
+  tables.push(...joins);
+  tables.push({
+    key: '@audit_log', name: 'audit_log', kind: 'platform',
+    columns: [
+      col('id', 'id', 'bigint GENERATED ALWAYS AS IDENTITY', false),
+      col('occurred_at', 'occurred_at', 'timestamptz', true, 'now()'),
+      col('request_id', 'request_id', 'varchar(128)', false),
+      ...(shared ? [col('tenant_id', 'tenant_id', 'uuid', false)] : []),
+      col('actor', 'actor', 'varchar(255)', false),
+      col('ip', 'ip', 'varchar(64)', false),
+      col('action', 'action', 'varchar(64)', true),
+      col('resource', 'resource', 'varchar(128)', false),
+      col('resource_id', 'resource_id', 'varchar(128)', false),
+      col('outcome', 'outcome', 'varchar(16)', true),
+      col('details', 'details', 'jsonb', false),
+    ],
+    constraints: [{ kind: 'pk', name: 'pk_audit_log', columns: ['id'], inline: true }],
+    indexes: [{ name: 'ix_audit_log_occurred_at', columns: ['occurred_at'] }],
+  });
+  return { schemaVersion: SCHEMA_SNAPSHOT_VERSION, tenancy: shared ? 'shared' : 'single', routines, enums, tables };
+}
+
+export function isDbSchema(v: unknown): v is DbSchema {
+  return typeof v === 'object' && v !== null && (v as { schemaVersion?: unknown }).schemaVersion === SCHEMA_SNAPSHOT_VERSION && Array.isArray((v as DbSchema).tables);
+}

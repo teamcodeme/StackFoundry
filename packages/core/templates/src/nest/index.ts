@@ -21,3 +21,5 @@ export * from './tests/suites.js';
 export * from './tests/tenancy-suites.js';
 export * from './tests/dr-suites.js';
 export * from './tests/keycloak-suite.js';
+export * from './database/schema.js';
+export * from './database/schema-diff.js';
