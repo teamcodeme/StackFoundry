@@ -58,6 +58,7 @@ export function drPlan(m: ProjectModel): string {
     '| Lost server or volume | [restore-full](restore/restore-full.generated.sh) (point in time) + [full restore runbook](runbooks/full-restore.md) |',
     '| Region or cluster loss | [region loss runbook](runbooks/region-loss.md) |',
     '| Ransomware or malicious change | [ransomware runbook](runbooks/ransomware-response.md) |',
+    '| A schema migration went wrong | [rollback-migration](migrations/rollback-migration.generated.sh) + [migration rollback runbook](runbooks/migration-rollback.md) |',
     m.tenancy.mode === 'shared' ? '| One tenant\'s data damaged | [restore-tenant](restore/restore-tenant.generated.sh) + [tenant restore runbook](runbooks/tenant-restore.md); other tenants are untouched |' : undefined,
     '',
     '## Drills',
@@ -158,4 +159,27 @@ export function tenantRestoreRunbook(m: ProjectModel): string {
     '5. Verify with the tenant: row counts the script printed, the newest records, and a `dr.tenant_restore` entry in `audit_log`.',
     '6. Reactivate the tenant (`{"status":"active"}`), then record what was lost between the backup and the incident.',
   ], 'tenant-restore-notes');
+}
+
+export function migrationRollbackRunbook(m: ProjectModel): string {
+  return runbook('schema migration rollback', m, [
+    'Schema changes are planned by StackFoundry (`stackfoundry plan`) and applied only through',
+    '[safe-migrate](../migrations/safe-migrate.generated.sh): it takes an encrypted backup, verifies it by restoring it',
+    'into a scratch database (`MIGRATION_VERIFY_DATABASE_URL`), and only then runs the pending migrations, each in',
+    'its own transaction. A failing migration leaves no partial change; by default the migrations that run applied',
+    'are reverted (`MIGRATION_ON_FAILURE=revert`). The pre-migration backup is kept next to a `.migration.json` report.',
+    '',
+    '1. Stop writes if the failure affects users (scale the API to zero).',
+    '2. Look at the report in `disaster-recovery/backups/*.migration.json` and the migration header in',
+    '   `apps/api/src/database/migrations/`: each step is listed with its safety class; `down()` cannot bring back data',
+    '   removed by a destructive step (the header says which).',
+    '3. No data was lost (safe and may-fail steps): `bash disaster-recovery/migrations/rollback-migration.generated.sh revert <n>`',
+    '   runs `down()` of the last n migrations. Every `down()` is tested by `tests/generated/disaster-recovery/migration-rollback.test.ts`.',
+    '4. Data was lost or `down()` failed: restore the pre-migration backup:',
+    '   `BACKUP_AGE_IDENTITY=key.txt RESTORE_CONFIRM=<db> bash disaster-recovery/migrations/rollback-migration.generated.sh restore <backup.age>`.',
+    '   Writes made after the backup are lost; with point-in-time recovery use [full restore](full-restore.md) to a moment just before the migration instead.',
+    '5. Deploy the previous application version, start it, watch error rates.',
+    '6. Fix the model, run `stackfoundry plan` again and review the new migration before applying it.',
+    '7. Record what happened in the local notes below.',
+  ], 'migration-rollback-notes');
 }

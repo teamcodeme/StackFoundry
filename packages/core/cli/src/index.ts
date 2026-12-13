@@ -1,6 +1,8 @@
+import { apply } from './commands/apply.js';
 import { convert } from './commands/convert.js';
 import { generate } from './commands/generate.js';
 import { inspect } from './commands/inspect.js';
+import { plan } from './commands/plan.js';
 import { validate } from './commands/validate.js';
 import { UnsafePathError } from './utils/write-files.js';
 import { UsageError, result, usage, type CommandResult, type Host } from './utils/result.js';
@@ -15,6 +17,9 @@ export const HELP = [
   '  stackfoundry inspect  [schema...] [--config file] [--format json|human] [--canonical]',
   '  stackfoundry convert  <schema> --to jdl|gdl [--out file] [--allow-loss]',
   '  stackfoundry generate [schema...] [--config file] [--out dir] [--dry-run] [--force] [--format human|json]',
+  '                        [--rename Old=New | Entity.old=new]... [--approve id|kind|destructive|breaking-api]... [--diff]',
+  '  stackfoundry plan     [schema...] [same options as generate] [--save plan.json]',
+  '  stackfoundry apply    [schema...] [same options as generate] [--plan plan.json]',
   '  stackfoundry --help | --version',
   '',
   'Schemas are .jdl or .gdl files or directories. Without schema arguments, the files listed in',
@@ -24,6 +29,12 @@ export const HELP = [
   'generate writes a NestJS API project (stackfoundry-project-v1 layout). Files named *.generated.* are rewritten,',
   'your files are never overwritten, shared files keep their stackfoundry-custom zones. If you edited a generated',
   'file, nothing is written until you move the change or pass --force. --dry-run shows the plan only.',
+  '',
+  'Regeneration is planned: shared files are 3-way merged with your edits (baselines in .stackfoundry/baselines/),',
+  'removed entities lose their unedited generated files, and a schema change becomes a new, immutable database',
+  'migration. Destructive steps (drop column/table, narrowing, removed enum values) and breaking API changes need',
+  '--approve. A change that weakens security is refused unless the config sets security.acceptReducedSecurity.',
+  'plan --save + apply --plan refuses to apply a plan that is no longer current. Renames are declared with --rename.',
   'Every project is checked for its security baseline and disaster recovery plan (backups, RPO/RTO, drills).',
   '',
   'Exit codes: 0 success, 1 the schema or config has errors (or generation conflicts), 2 usage error.',
@@ -39,6 +50,8 @@ export function run(args: readonly string[], version: string, host: Host = { cwd
       case 'inspect': return inspect(rest, host);
       case 'convert': return convert(rest, host);
       case 'generate': return generate(rest, host, version);
+      case 'plan': return plan(rest, host, version);
+      case 'apply': return apply(rest, host, version);
       default: return usage(`Unsupported command '${command}'.`);
     }
   } catch (e) {

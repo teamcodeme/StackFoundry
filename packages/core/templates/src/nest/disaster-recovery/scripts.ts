@@ -1,6 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file } from '../shared/code.js';
-import { pgName } from '../api/migrations.js';
+import { pgName } from '../database/schema.js';
 
 /** Tables a restore must bring back (entity tables, join tables, audit log, migration history). */
 export function expectedTables(m: ProjectModel): string[] {
@@ -29,9 +29,18 @@ die() { log "ERROR: $*"; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required"; }
 `;
 
+/**
+ * Row counts of the project's tables that exist, as one JSON object (bash-safe: no double quotes or backslashes).
+ * Tables are looked up by name, so a backup taken before a migration (previous schema) works too.
+ */
+export function rowCountSql(m: ProjectModel): string {
+  const names = [...new Set([...m.entities.map(e => pgName(e.table)), 'audit_log'])].sort();
+  return "SELECT COALESCE(json_object_agg(c.relname, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.relname), false, true, '')))[1]::text::bigint ORDER BY c.relname), '{}') " +
+    `FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace WHERE ns.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname IN (${names.map(n => `'${n}'`).join(', ')})`;
+}
+
 /** disaster-recovery/backup/backup.generated.sh */
 export function backupScript(m: ProjectModel): string {
-  const tables = m.entities.map(e => pgName(e.table));
   return file(`${header(`Encrypted backup of the ${m.name} database (disaster recovery tier ${m.dr.tier}, RPO ${m.dr.rpo}).`)}
 # Usage: backup.generated.sh            logical backup (pg_dump custom format), the default
 #        BACKUP_MODE=base backup.generated.sh   physical base backup for point-in-time recovery (with archived WAL)
@@ -68,8 +77,12 @@ esac
 
 counts="{}"
 if [ "$MODE" = logical ]; then
+  need "$PG_RESTORE"
   need "$PSQL"
-  counts="$("$PSQL" "$DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -c "SELECT json_object_agg(t, n) FROM (${tables.length ? tables.map(t => `SELECT '${t}' AS t, count(*) AS n FROM \\"${t}\\"`).join(' UNION ALL ') : "SELECT 'audit_log' AS t, count(*) AS n FROM \\\"audit_log\\\""}) s")"
+  # The archive must be readable before it is encrypted and kept: a backup nobody can restore is no backup.
+  "$PG_RESTORE" --list "$work/payload" >/dev/null || die "pg_dump wrote an unreadable archive"
+  # Row counts of the tables that exist (a pre-migration backup runs against the previous schema).
+  counts="$("$PSQL" "$DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -c "${rowCountSql(m)}")"
 fi
 
 age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$BACKUP_DIR/$name.age" "$work/payload"
@@ -367,5 +380,120 @@ for table in ${all.join(' ')}; do
   [ "$want" = "$got" ] || die "$table: expected $want rows for the tenant, found $got"
 done
 log "tenant $tenant restored from $(basename "$backup") in $(( $(date +%s) - started ))s"
+`);
+}
+
+/**
+ * disaster-recovery/migrations/safe-migrate.generated.sh — the only supported way to apply schema migrations in an
+ * environment that holds data: encrypted backup, verified by a restore into a scratch database, then the migrations,
+ * and on failure the migrations of this run are reverted (or the backup restored, if you ask for it).
+ */
+export function safeMigrateScript(m: ProjectModel): string {
+  return file(`${header(`Apply pending migrations to the ${m.name} database behind a verified backup (P3, ADR 0017).`)}
+# Usage: safe-migrate.generated.sh
+# Env:   DATABASE_URL (schema owner), BACKUP_AGE_RECIPIENT (age public key), BACKUP_AGE_IDENTITY (age private key file)
+#        MIGRATION_VERIFY_DATABASE_URL  empty scratch database: the backup is restored there and checked before
+#                                       anything changes (required unless MIGRATION_VERIFY=checksum)
+#        MIGRATION_VERIFY=restore|checksum   restore (default) or checksum-only verification (not for production)
+#        MIGRATION_ON_FAILURE=revert|restore|none   revert (default) runs down() of the migrations this run applied;
+#                                       restore puts the verified backup back (RESTORE_CONFIRM=<db name> required)
+#        MIGRATE_CMD  command that applies migrations (default: node <project>/apps/api/dist/database/migrate.generated.js)
+: "\${DATABASE_URL:?DATABASE_URL is required}"
+: "\${BACKUP_AGE_RECIPIENT:?BACKUP_AGE_RECIPIENT (age public key) is required}"
+ROOT="$(cd "$DR_DIR/.." && pwd)"
+MIGRATE_CMD="\${MIGRATE_CMD:-node $ROOT/apps/api/dist/database/migrate.generated.js}"
+VERIFY="\${MIGRATION_VERIFY:-restore}"
+ON_FAILURE="\${MIGRATION_ON_FAILURE:-revert}"
+case "$VERIFY" in restore|checksum) ;; *) die "MIGRATION_VERIFY must be restore or checksum" ;; esac
+case "$ON_FAILURE" in revert|restore|none) ;; *) die "MIGRATION_ON_FAILURE must be revert, restore or none" ;; esac
+need sha256sum
+need "$PSQL"
+# shellcheck disable=SC2086 # MIGRATE_CMD is a command line
+status() { $MIGRATE_CMD --status; }
+json_num() { sed -n "s/.*\\"$1\\":\\([0-9]*\\).*/\\1/p"; }
+
+before="$(status)" || die "cannot read the migration status (is the API built? npm run build)"
+pending="$(printf '%s' "$before" | json_num pending)"
+applied_before="$(printf '%s' "$before" | json_num applied)"
+if [ "\${pending:-0}" -eq 0 ]; then log "no pending migrations"; exit 0; fi
+log "$pending pending migration(s): $(printf '%s' "$before" | sed -n 's/.*"names":\\[\\(.*\\)\\].*/\\1/p')"
+
+# 1. Encrypted backup of the current database.
+backup="$(BACKUP_MODE=logical bash "$DR_DIR/backup/backup.generated.sh" | tail -n 1)"
+[ -f "$backup" ] || die "backup failed; nothing was migrated"
+meta="\${backup%.age}.json"
+expected="$(sed -n 's/.*"sha256":"\\([0-9a-f]*\\)".*/\\1/p' "$meta")"
+[ "$expected" = "$(sha256sum "$backup" | cut -d' ' -f1)" ] || die "backup checksum mismatch; nothing was migrated"
+
+# 2. Verify it: restore into the scratch database and compare row counts with the source.
+if [ "$VERIFY" = restore ]; then
+  : "\${MIGRATION_VERIFY_DATABASE_URL:?MIGRATION_VERIFY_DATABASE_URL (empty scratch database) is required to verify the backup; MIGRATION_VERIFY=checksum skips it (not for production)}"
+  : "\${BACKUP_AGE_IDENTITY:?BACKUP_AGE_IDENTITY is required to verify the backup by restoring it}"
+  [ "$MIGRATION_VERIFY_DATABASE_URL" != "$DATABASE_URL" ] || die "MIGRATION_VERIFY_DATABASE_URL must not be the database being migrated"
+  RESTORE_CONFIRM="$("$PSQL" "$MIGRATION_VERIFY_DATABASE_URL" -AtX -c 'SELECT current_database()')" bash "$DR_DIR/restore/restore-database.generated.sh" "$backup" "$MIGRATION_VERIFY_DATABASE_URL"
+  source_counts="$(sed -n 's/.*"rowCounts":\\({[^}]*}\\).*/\\1/p' "$meta")"
+  restored_counts="$("$PSQL" "$MIGRATION_VERIFY_DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -c "${rowCountSql(m)}")"
+  [ "$(printf '%s' "$source_counts" | tr -d ' ')" = "$(printf '%s' "$restored_counts" | tr -d ' ')" ] || die "backup verification failed: restored row counts $restored_counts differ from $source_counts; nothing was migrated"
+  log "backup verified by restore: $backup"
+else
+  log "WARNING: backup verified by checksum only (MIGRATION_VERIFY=checksum)"
+fi
+
+# 3. Migrate. Each migration runs in its own transaction: a failing one leaves no partial change behind.
+report="\${backup%.age}.migration.json"
+started=$(date +%s)
+# shellcheck disable=SC2086
+if $MIGRATE_CMD; then
+  after_status="$(status)"
+  cat > "$report" <<JSON
+{"outcome":"applied","backup":"$(basename "$backup")","verification":"$VERIFY","appliedBefore":$applied_before,"appliedAfter":$(printf '%s' "$after_status" | json_num applied),"seconds":$(( $(date +%s) - started ))}
+JSON
+  log "migrated; pre-migration backup kept at $backup"
+  exit 0
+fi
+
+log "ERROR: migration failed"
+now="$(printf '%s' "$(status)" | json_num applied)"
+ran=$(( \${now:-$applied_before} - applied_before ))
+case "$ON_FAILURE" in
+  revert)
+    if [ "$ran" -gt 0 ]; then
+      log "reverting the $ran migration(s) this run applied"
+      # shellcheck disable=SC2086
+      $MIGRATE_CMD --revert "$ran" || log "ERROR: revert failed; restore the backup: disaster-recovery/runbooks/migration-rollback.md"
+    fi ;;
+  restore)
+    log "restoring the verified pre-migration backup"
+    bash "$DR_DIR/restore/restore-database.generated.sh" "$backup" "$DATABASE_URL" ;;
+  none) ;;
+esac
+cat > "$report" <<JSON
+{"outcome":"failed","backup":"$(basename "$backup")","verification":"$VERIFY","appliedBefore":$applied_before,"appliedByThisRun":$ran,"onFailure":"$ON_FAILURE"}
+JSON
+die "migration failed (on failure: $ON_FAILURE); backup kept at $backup"
+`);
+}
+
+/** disaster-recovery/migrations/rollback-migration.generated.sh — undo applied migrations, or go back to a backup. */
+export function rollbackMigrationScript(m: ProjectModel): string {
+  return file(`${header(`Roll back schema migrations of the ${m.name} database.`)}
+# Usage: rollback-migration.generated.sh revert <n>          run down() of the last n migrations (keeps data the
+#                                                           down() can keep; see each migration's header)
+#        rollback-migration.generated.sh restore <backup.age>  restore a pre-migration backup (all writes since are lost)
+# Env:   DATABASE_URL; for restore also BACKUP_AGE_IDENTITY and RESTORE_CONFIRM=<database name>
+: "\${DATABASE_URL:?DATABASE_URL is required}"
+ROOT="$(cd "$DR_DIR/.." && pwd)"
+MIGRATE_CMD="\${MIGRATE_CMD:-node $ROOT/apps/api/dist/database/migrate.generated.js}"
+[ $# -eq 2 ] || die "usage: $0 revert <n> | restore <backup.age>"
+case "$1" in
+  revert)
+    [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "revert needs a positive number"
+    # shellcheck disable=SC2086
+    $MIGRATE_CMD --revert "$2" ;;
+  restore)
+    bash "$DR_DIR/restore/restore-database.generated.sh" "$2" "$DATABASE_URL" ;;
+  *) die "usage: $0 revert <n> | restore <backup.age>" ;;
+esac
+log "rollback ($1) finished"
 `);
 }

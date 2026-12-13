@@ -52,12 +52,13 @@ my-app/
 │   ├── backup/{backup-policy.generated.yaml,backup.generated.sh}
 │   ├── restore/{restore-full,restore-database}.generated.sh  (+ restore-tenant when multi-tenant)
 │   ├── drills/restore-drill.generated.sh scheduled restore into an isolated env, measures RPO/RTO
-│   └── runbooks/{backup-verification,full-restore,region-loss,ransomware-response,incident-communication}.md
+│   ├── migrations/{safe-migrate,rollback-migration}.generated.sh   verified backup before every migration (P3)
+│   └── runbooks/{backup-verification,full-restore,region-loss,ransomware-response,incident-communication,migration-rollback}.md
 ├── docs/{README.md,architecture.generated.md}
 ├── tests/
 │   ├── generated/{contract,security,disaster-recovery}/   rewritten on every run
 │   └── custom/                           never touched by the generator
-├── .stackfoundry/                        state: manifest.json, snapshots/, baselines/, changelog/, logs/ (git-ignored)
+├── .stackfoundry/                        state: manifest.json, snapshots/, baselines/, changelog/ (commit these); backups/, logs/ (git-ignored)
 ├── .github/workflows/{ci,security,dr-drill}.generated.yml
 ├── .env.example  .gitignore  README.md   shared
 ```
@@ -73,7 +74,7 @@ per-entity files. Tests prove the two never collide.
 | `custom` | Scaffolded once (`main.ts`, `app.module.ts`, `*.service.ts`, `custom/`, `tests/custom/`), then developer-owned and never overwritten. |
 | `shared` | Generated with `stackfoundry-custom-start` / `stackfoundry-custom-end` zones (`README.md`, `dr-plan.md`, runbooks, route registration with `stackfoundry-routes-start` / `-end`, `package.json`). Regeneration rewrites outside the zones and keeps inside them through the 3-way merge (P3). |
 | `external-provider` | A delegated tool (CRUDForge, GO-DUCK, JHipster) owns the whole tree; StackFoundry plans no files inside it. |
-| `state` | `.stackfoundry/` bookkeeping. |
+| `state` | `.stackfoundry/` bookkeeping: manifest, snapshots (IR, schema, API contract, security posture, migration history), 3-way merge baselines, changelog of applied plans ([smart regeneration](regeneration.md)). |
 
 The suffix is a convention, not proof: ownership is recorded per file in `.stackfoundry/manifest.json` with hashes.
 

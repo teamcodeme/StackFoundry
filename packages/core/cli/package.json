@@ -27,7 +27,9 @@
   },
   "devDependencies": {
     "@teamcodeme/stackfoundry-compiler": "0.0.0",
+    "@teamcodeme/stackfoundry-generator-core": "0.0.0",
     "@teamcodeme/stackfoundry-generator-nest": "0.0.0",
+    "@teamcodeme/stackfoundry-templates": "0.0.0",
     "@types/node": "22.20.8",
     "esbuild": "0.28.2"
   }
