@@ -287,3 +287,71 @@ describe('migration rollback (${m.name})', () => {
 });
 `);
 }
+
+/** tests/generated/disaster-recovery/tenant-export.test.ts — one tenant's export holds its rows and nobody else's. */
+export function tenantExportTest(m: ProjectModel): string {
+  const e = leafEntity(m);
+  if (!e) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('tenant export', () => {", "  it.skip('no tenant-owned leaf entity with a valid example to probe with', () => {});", '});'));
+  return file(`${GENERATED_TS}
+// Exports ONE tenant with export-tenant.generated.sh, decrypts the archive and checks that it holds exactly that
+// tenant's rows, its members and a manifest with matching counts. Needs age, tar and psql.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { after, describe, it } from 'node:test';
+import { startTestApp, type TestApp } from '../support/test-app.js';
+import { insert${e.name}, setFixtureTenant } from '../support/fixtures.generated.js';
+
+const adminUrl = process.env['DATABASE_URL'] ?? '';
+const dr = join(resolve(process.cwd(), '../..'), 'disaster-recovery');
+const has = (cmd: string) => spawnSync('bash', ['-c', \`command -v "\${cmd}"\`]).status === 0;
+const ready = !!adminUrl && ['age', 'age-keygen', 'tar', process.env['PSQL'] ?? 'psql'].every(has);
+
+describe('tenant export', () => {
+  const work = mkdtempSync(join(tmpdir(), 'tenant-export-'));
+  let t: TestApp | undefined;
+  after(async () => { await t?.close(); rmSync(work, { recursive: true, force: true }); });
+
+  it('exports one tenant as encrypted JSON Lines, without other tenants\\' rows', { skip: ready ? false : 'needs age, tar, psql and DATABASE_URL' }, async () => {
+    t = await startTestApp();
+    await t.reset();
+    const a = t.tenantId;
+    const b = await t.createTenant();
+    const a1 = await insert${e.name}(t.dataSource);
+    const a2 = await insert${e.name}(t.dataSource);
+    setFixtureTenant(b);
+    const b1 = await insert${e.name}(t.dataSource);
+    setFixtureTenant(a);
+    await t.token(['ROLE_USER'], { sub: 'export-member-' + a.slice(0, 8) });
+
+    const key = join(work, 'key.txt');
+    execFileSync('age-keygen', ['-o', key], { stdio: 'ignore' });
+    const recipient = readFileSync(key, 'utf8').split('\\n').find(l => l.startsWith('# public key: '))!.slice('# public key: '.length).trim();
+    const refused = spawnSync('bash', [join(dr, 'export/export-tenant.generated.sh'), a, adminUrl], { env: { ...process.env, EXPORT_DIR: join(work, 'out') }, encoding: 'utf8' });
+    assert.notEqual(refused.status, 0, 'an export is always encrypted');
+    const run = spawnSync('bash', [join(dr, 'export/export-tenant.generated.sh'), a, adminUrl], {
+      env: { ...process.env, EXPORT_DIR: join(work, 'out'), EXPORT_AGE_RECIPIENT: recipient }, encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const archive = run.stdout.trim().split('\\n').pop()!;
+    const manifest = JSON.parse(readFileSync(archive.replace(/\\.tar\\.age$/, '.json'), 'utf8'));
+    assert.equal(manifest.tenant, a);
+    assert.equal(manifest.sha256, execFileSync('sha256sum', [archive], { encoding: 'utf8' }).split(' ')[0]);
+
+    const plain = join(work, 'plain');
+    execFileSync('bash', ['-c', 'mkdir -p "$2" && age --decrypt --identity "$1" "$3" | tar -C "$2" -xf -', '_', key, plain, archive]);
+    const rows = (table: string) => readFileSync(join(plain, table + '.jsonl'), 'utf8').split('\\n').filter(Boolean).map(l => JSON.parse(l) as { id: string });
+    const ids = rows(${q(e.table)}).map(r => String(r.id)).sort();
+    assert.deepEqual(ids, [a1.id, a2.id].map(String).sort(), 'exactly the tenant\\'s rows');
+    assert.ok(!ids.includes(String(b1.id)), 'no row of another tenant');
+    assert.equal(manifest.rowCounts[${q(e.table)}], 2);
+    assert.equal(JSON.parse(readFileSync(join(plain, 'tenant.json'), 'utf8')).id, a);
+    assert.ok(readFileSync(join(plain, 'members.jsonl'), 'utf8').includes('export-member-'));
+    const audit = await t.dataSource.query("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_export' ORDER BY id DESC LIMIT 1");
+    assert.deepEqual(audit, [{ tenant_id: a }]);
+  });
+});
+`);
+}

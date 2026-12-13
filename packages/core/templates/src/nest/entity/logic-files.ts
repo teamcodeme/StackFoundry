@@ -122,6 +122,8 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   const targets = [...new Set(singles.map(r => r.target))].filter(t => t !== e.name);
   const hasDefaults = e.fields.some(f => f.tsDefault !== undefined && !f.version);
   const writes = e.actions.includes('create');
+  // Tenant quotas (platform API): checked on create for tenant-owned entities of multi-tenant projects.
+  const quota = writes && m.tenancy.mode !== 'single' && e.scope === 'tenant';
   // Global entities (shared tenancy) run without a tenant; tenant-owned ones require it (UnitOfWork fails closed).
   const scopeArg = e.scope === 'global' ? ", 'global'" : '';
   const policyImports = [
@@ -139,6 +141,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     `import type { ListQuery, Page } from '${SRC}common/query/list-query.generated.js';`,
     policyImports.length ? `import { ${policyImports.join(', ')} } from '${SRC}security/policies/policies.generated.js';` : undefined,
     owned && writes ? `import { currentContext } from '${SRC}common/request-context/request-context.generated.js';` : undefined,
+    quota ? `import { enforceQuota } from '${SRC}tenancy/quotas.generated.js';` : undefined,
     `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
     ...(writes ? targets : []).map(t => { const k = singles.find(r => r.target === t)!.targetKebab; return `import { ${t} } from '../../${k}/models/${k}.entity.generated.js';`; }),
     `import { ${e.name}Repository } from '../repositories/${e.kebab}.repository.generated.js';`,
@@ -182,6 +185,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       `      const entity = apply${e.name}Dto(manager.create(${e.name}${hasDefaults ? `, { ...${UP(e)}_DEFAULTS }` : ''}), dto);`,
       owned ? `      entity.${OWNER_PROPERTY} = currentContext()?.principal?.subject ?? null;` : undefined,
       '      await this.resolveReferences(manager, entity, dto);',
+      quota ? `      await enforceQuota(manager, RESOURCE, ${e.name});` : undefined,
       `      const saved = await manager.save(${e.name}, entity);`,
       '      return saved.id;',
       `    }${scopeArg});`,

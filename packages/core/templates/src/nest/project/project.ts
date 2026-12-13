@@ -52,6 +52,7 @@ export function gitignore(m?: ProjectModel): string {
     '# Your versions of files overwritten by `stackfoundry generate --force` (local recovery copies).',
     '.stackfoundry/backups/',
     'disaster-recovery/backups/',
+    'disaster-recovery/exports/',
     'disaster-recovery/drills/reports/',
     m?.frontend?.framework === 'angular' ? '# Angular build cache and Playwright results.\n.angular/\ntests/generated/e2e/results/' : undefined,
     m?.frontend?.framework === 'react' ? '# Vite cache and Playwright results.\napps/web/node_modules/.vite/\ntests/generated/e2e/results/' : undefined,

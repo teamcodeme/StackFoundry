@@ -167,6 +167,19 @@ export function tenantRestoreRunbook(m: ProjectModel): string {
   ], 'tenant-restore-notes');
 }
 
+/** disaster-recovery/runbooks/tenant-export.md (multi-tenant) */
+export function tenantExportRunbook(m: ProjectModel): string {
+  return runbook('tenant data export', m, [
+    'Use it for a tenant\'s data-portability request or before offboarding a tenant. The export holds only that tenant\'s data.',
+    '',
+    '1. Confirm the request with the tenant owner and get the age public key the archive should be encrypted to (theirs, or your offboarding key).',
+    '2. As the schema owner: `EXPORT_AGE_RECIPIENT=age1... bash disaster-recovery/export/export-tenant.generated.sh <tenant-id> <database-url>`. It writes `<project>-tenant-<id>-<time>.tar.age` and a `.json` manifest (row counts, sha256) to `disaster-recovery/exports/` (git-ignored) and records `dr.tenant_export` in the audit log.',
+    '3. Inside the archive: `tenant.json` (registry entry), `members.jsonl`, and one `<table>.jsonl` per tenant table, one JSON object per row. Binary columns are hex (`\\\\x…`).',
+    '4. Hand it over through an approved channel together with the sha256 from the manifest; never send the decryption key with it.',
+    '5. Offboarding: only after the tenant confirms receipt, suspend the tenant (`PATCH /api/platform/tenants/<id>` with `{"status":"suspended"}`); deleting its data is a separate, reviewed procedure.',
+  ], 'tenant-export-notes');
+}
+
 export function migrationRollbackRunbook(m: ProjectModel): string {
   return runbook('schema migration rollback', m, [
     'Schema changes are planned by StackFoundry (`stackfoundry plan`) and applied only through',

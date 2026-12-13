@@ -143,6 +143,8 @@ $fn$` });
       key: TENANT_TABLE, name: 'tenant', kind: 'platform',
       columns: [
         col('id', 'id', 'uuid', true, 'gen_random_uuid()'), col('slug', 'slug', 'varchar(63)', true), col('name', 'name', 'varchar(200)', true), col('status', 'status', 'varchar(16)', true, "'active'"), col('created_at', 'created_at', 'timestamptz', true, 'now()'),
+        // Quotas (P4): most records per tenant-owned resource, set through the platform API; {} = no limits.
+        col('quotas', 'quotas', 'jsonb', true, "'{}'::jsonb"),
         ...(perSchema ? [col('schema_name', 'schema_name', "varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED", false)] : []),
         // Database tenancy: the tenant's database, and the migration its database is at (the tenant migrator sets it).
         ...(perDatabase ? [col('database_name', 'database_name', "varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED", false), col('schema_version', 'schema_version', 'integer', true, '0')] : []),

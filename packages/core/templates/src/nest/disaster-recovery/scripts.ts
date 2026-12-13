@@ -648,6 +648,69 @@ log "tenant $tenant restored from $(basename "$backup") in $(( $(date +%s) - sta
 }
 
 /**
+ * disaster-recovery/export/export-tenant.generated.sh — one tenant's data as an encrypted, checksummed archive of
+ * JSON Lines (one file per tenant table), for data portability and offboarding. Works in every multi-tenant mode.
+ */
+export function exportTenantScript(m: ProjectModel): string {
+  const { tables, joins } = tenantRestoreOrder(m);
+  const all = [...tables, ...joins];
+  const mode = m.tenancy.mode;
+  // How to read one table of the tenant: RLS context + tenant_id (shared), its schema (schema), its database (database).
+  const query = mode === 'schema'
+    ? `SELECT row_to_json(x) FROM \\"$schema\\".\\"$table\\" x`
+    : mode === 'database'
+      ? `SELECT row_to_json(x) FROM \\"$table\\" x`
+      : `SELECT row_to_json(x) FROM \\"$table\\" x WHERE x.tenant_id = '$tenant'`;
+  return file(`${header(`Export ONE tenant of ${m.name} (${mode} tenancy): its data as encrypted JSON Lines, nothing of other tenants.`)}
+# Usage: export-tenant.generated.sh <tenant-id> <database-url>
+# Env:   EXPORT_AGE_RECIPIENT  age public key the archive is encrypted to (the tenant's, or your offboarding key)
+#        EXPORT_DIR            where the archive goes (default disaster-recovery/exports, git-ignored)
+# Output: <project>-tenant-<id>-<time>.tar.age (tenant.json, members.jsonl, one <table>.jsonl per tenant table) and a
+#         .json manifest with row counts and the archive's sha256. The export is recorded in the audit log.
+#         Run it as the schema owner${mode === 'shared' ? ' (row-level security limits every read to the tenant as well)' : ''}.
+# Tables: ${all.join(', ') || '(no tenant tables)'}
+[ $# -eq 2 ] || die "usage: $0 <tenant-id> <database-url>"
+tenant="$1"; target="$2"
+: "\${EXPORT_AGE_RECIPIENT:?EXPORT_AGE_RECIPIENT (age public key) is required: exports are always encrypted}"
+printf '%s' "$tenant" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || die "tenant id must be a lowercase uuid"
+need age
+need tar
+need sha256sum
+need "$PSQL"
+EXPORT_DIR="\${EXPORT_DIR:-$DR_DIR/exports}"
+mkdir -p "$EXPORT_DIR"
+[ "$("$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tenant WHERE id = '$tenant'")" = 1 ] || die "tenant $tenant is not in the registry"
+hex="$(printf '%s' "$tenant" | tr -d -)"${mode === 'schema' ? `
+schema="t_$hex"` : ''}${mode === 'database' ? `
+source_url="$(db_url "$target" "t_$hex")"` : `
+source_url="$target"`}
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+name="${m.name}-tenant-$hex-$stamp"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/export"
+"$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT row_to_json(x) FROM (SELECT id, slug, name, status, created_at FROM tenant WHERE id = '$tenant') x" > "$work/export/tenant.json"
+"$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT row_to_json(x) FROM (SELECT subject, roles, created_at FROM tenant_member WHERE tenant_id = '$tenant' ORDER BY subject) x" > "$work/export/members.jsonl"
+counts=""
+for table in ${all.join(' ')}; do
+  # One statement per table: a consistent snapshot of it.${mode === 'shared' ? ' The session tenant makes row-level security apply too.' : ''}
+  ${mode === 'shared' ? `PGOPTIONS="-c app.tenant_id=$tenant" ` : ''}"$PSQL" "$source_url" -AtX -v ON_ERROR_STOP=1 -c "${query}" > "$work/export/$table.jsonl"
+  n="$(wc -l < "$work/export/$table.jsonl" | tr -d ' ')"
+  counts="\${counts:+$counts,}\\"$table\\":$n"
+done
+tar -C "$work/export" -cf "$work/payload" .
+age --encrypt --recipient "$EXPORT_AGE_RECIPIENT" --output "$EXPORT_DIR/$name.tar.age" "$work/payload"
+sum="$(sha256sum "$EXPORT_DIR/$name.tar.age" | cut -d' ' -f1)"
+cat > "$EXPORT_DIR/$name.json" <<JSON
+{"name":"$name","tenant":"$tenant","createdAt":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","encryption":"age","sha256":"$sum","rowCounts":{$counts}}
+JSON
+"$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -q -c "INSERT INTO audit_log (action, resource, resource_id, outcome, details, tenant_id) VALUES ('dr.tenant_export', 'tenant', '$tenant', 'success', json_build_object('export', '$name', 'sha256', '$sum'), '$tenant')"
+log "tenant $tenant exported: $EXPORT_DIR/$name.tar.age"
+echo "$EXPORT_DIR/$name.tar.age"
+`);
+}
+
+/**
  * disaster-recovery/migrations/safe-migrate.generated.sh — the only supported way to apply schema migrations in an
  * environment that holds data: encrypted backup, verified by a restore into a scratch database, then the migrations,
  * and on failure the migrations of this run are reverted (or the backup restored, if you ask for it).
