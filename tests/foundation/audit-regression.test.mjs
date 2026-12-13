@@ -17,7 +17,7 @@ test('public registries cannot be altered by consumers',()=>{
 test('unknown config fields and inherited/accessor selections fail rather than downgrade',()=>{
   const getter = {mode:'api',get auth(){throw new Error('getter invoked')}};
   for(const invalid of [null,[],new Date(),{mode:'api',authentification:'keycloak'},
-    {mode:'api',tenancy:'database'},{mode:'api',features:['audit']},
+    {mode:'api',tenancy:'hybrid'},{mode:'api',features:['audit']},
     Object.create({mode:'api'}),getter,{mode:'api',[Symbol('x')]:true},
     {mode:'fullstack',frontend:'angular',backend:{...DEFAULT_BACKEND,tenancy:'shared'}},
     {mode:'fullstack',frontend:'angular',auth:'none'}]) {

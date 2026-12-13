@@ -179,7 +179,9 @@ describe('tenant restore', () => {
     assert.equal(restore.status, 0, restore.stderr);
 
     const ids = async (tenant: string) => {
-${m.tenancy.mode === 'schema'
+${m.tenancy.mode === 'database'
+    ? `      const rows: { id: unknown }[] = await (await t!.tenantDataSource(tenant, { fresh: true })).query('SELECT id FROM "${e.table}"');`
+    : m.tenancy.mode === 'schema'
     ? `      const rows: { id: unknown }[] = await t!.dataSource.query(\`SELECT id FROM "t_\${tenant.replace(/-/g, '')}"."${e.table}"\`);`
     : `      const rows: { id: unknown }[] = await t!.dataSource.query(${q(`SELECT id FROM "${e.table}" WHERE tenant_id = $1`)}, [tenant]);`}
       return rows.map(r => String(r.id)).sort();

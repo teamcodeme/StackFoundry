@@ -15,7 +15,7 @@ function config(extra = '') {
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
   return r.config;
 }
-/** Loads a generator fixture: demo-store (single tenant, JWT), tenant-store (shared tenancy, Keycloak) or schema-store (schema per tenant, JWT). */
+/** Loads a generator fixture: demo-store (single tenant, JWT), tenant-store (shared tenancy, Keycloak) schema-store (schema per tenant, JWT) or db-store (database per tenant, JWT). */
 function fixture(name) {
   const base = new URL(`../fixtures/generator/${name}/`, import.meta.url);
   const parsed = parseConfig(read('config/stackfoundry.config.yaml', base), 'stackfoundry.config.yaml');
@@ -26,7 +26,7 @@ function fixture(name) {
 const demoStore = () => fixture('demo-store');
 const errorsOf = (schema, extra = '') => buildModel(ok('m.jdl', schema), config(extra), options).errors;
 
-for (const name of ['demo-store', 'tenant-store', 'schema-store']) {
+for (const name of ['demo-store', 'tenant-store', 'schema-store', 'db-store']) {
   test(`${name} output matches the golden file list and hashes`, () => {
     const goldenFile = new URL(`../fixtures/golden/nest/${name}.files.json`, import.meta.url);
     const { ir, config: cfg } = fixture(name);
@@ -97,7 +97,38 @@ test('schema tenancy (ADR 0022): search_path per transaction, provisioning, plac
   assert.ok(!shared.some(f => f.path === 'apps/api/src/database/tenant-schemas.generated.ts' || /provision_tenant_schema/.test(f.content)));
 });
 
-for (const [name, selection] of [['demo-store', { mode: 'api' }], ['tenant-store', { mode: 'api', tenancy: 'shared' }], ['schema-store', { mode: 'api', tenancy: 'schema' }]]) test(`${name}: every generated file is in the planned stackfoundry-project-v1 layout`, () => {
+test('database tenancy (ADR 0023): tenant connection cache, tenant migrator, provisioner, tenant database backups and restore', () => {
+  const { ir, config: cfg } = fixture('db-store');
+  const r = generateNest(ir, cfg, options);
+  assert.ok(r.ok, r.errors?.join('\n'));
+  const content = path => { const f = r.files.find(x => x.path === path); assert.ok(f, path); return f.content; };
+  const paths = new Set(r.files.map(f => f.path));
+  const uow = content('apps/api/src/database/unit-of-work.generated.ts');
+  assert.match(uow, /\(await this\.tenants\.get\(tenantId\)\)\.transaction\(work\)/);
+  assert.doesNotMatch(uow, /search_path|app\.tenant_id/);
+  const migration = content('apps/api/src/database/migrations/0001-initial-schema.generated.ts');
+  assert.match(migration, /static readonly tenantUp/);
+  assert.doesNotMatch(migration, /ROW LEVEL SECURITY|provision_tenant_schema|inTenantSchemas/);
+  // Tenant tables are created only by the tenant migrator, never in the control database.
+  const up = migration.slice(migration.indexOf('async up('));
+  assert.doesNotMatch(up, /CREATE TABLE "customer"/);
+  assert.match(migration.slice(0, migration.indexOf('async up(')), /CREATE TABLE "customer"/);
+  assert.match(content('apps/api/src/tenancy/tenant.guard.generated.ts'), /schema_version !== TENANT_SCHEMA_VERSION/);
+  assert.match(content('apps/api/src/platform/platform.service.generated.ts'), /status: 'provisioning'/);
+  assert.match(content('apps/api/src/database/tenant-migrator.generated.ts'), /REVOKE ALL ON DATABASE/);
+  assert.match(content('apps/api/src/database/migrate.generated.ts'), /tenants\.migrate\(\)/);
+  assert.match(content('infrastructure/docker/compose.generated.yaml'), /tenant-provisioner:/);
+  assert.match(content('disaster-recovery/backup/backup.generated.sh'), /bundle\/tenants/);
+  assert.match(content('disaster-recovery/restore/restore-tenant.generated.sh'), /ALTER DATABASE \\"\$staging\\" RENAME TO \\"\$db\\"/);
+  assert.match(content('disaster-recovery/migrations/safe-migrate.generated.sh'), /RESTORE_TENANT_PREFIX="\$verify_prefix"/);
+  assert.ok(paths.has('tests/generated/tenancy/tenant-databases.test.ts') && !paths.has('tests/generated/tenancy/tenant-schemas.test.ts') && !paths.has('tests/generated/tenancy/row-level-security.test.ts'));
+  assert.match(content('apps/api/package.json'), /"tenants:migrate"/);
+  // Other modes get none of it.
+  const schema = generateNest(fixture('schema-store').ir, fixture('schema-store').config, options).files;
+  assert.ok(!schema.some(f => f.path === 'apps/api/src/database/tenant-databases.generated.ts' || /tenantUp|RESTORE_TENANT_PREFIX/.test(f.content)));
+});
+
+for (const [name, selection] of [['demo-store', { mode: 'api' }], ['tenant-store', { mode: 'api', tenancy: 'shared' }], ['schema-store', { mode: 'api', tenancy: 'schema' }], ['db-store', { mode: 'api', tenancy: 'database' }]]) test(`${name}: every generated file is in the planned stackfoundry-project-v1 layout`, () => {
   const { ir, config: cfg } = fixture(name);
   const files = generateNest(ir, cfg, options).files;
   const planned = new Map(planProjectLayout(selection).map(e => [e.path, e.ownership]));
@@ -133,7 +164,12 @@ test('model errors are reported, not thrown', () => {
   assert.match(errorsOf('entity A { name String }', 'mode: fullstack\nfrontend: { framework: angular, provider: crudforge }\n').join('\n'), /crudforge is not available yet.*#51/);
   assert.deepEqual(errorsOf('entity A { name String }', 'mode: fullstack\nfrontend: { framework: angular, provider: native }\n'), []);
   assert.match(errorsOf('entity A { name String }', 'auth: { mode: local }\n')[0], /local .* P4/);
-  assert.match(errorsOf('entity A { name String }', 'tenancy: { mode: database }\n')[0], /tenancy.mode database .*P4/);
+  assert.deepEqual(errorsOf('entity A { name String }', 'tenancy: { mode: database }\n'), []);
+  assert.match(errorsOf('entity A { name String }', 'tenancy: { mode: hybrid }\n')[0], /tenancy.mode hybrid .*P5/);
+  // Database tenancy: no relationship or enum may span the control and tenant databases.
+  assert.match(errorsOf('@tenancy(global)\nentity G { name String }\nentity T { name String }\nrelationship ManyToOne { T{g} to G }', 'tenancy: { mode: database }\n').join('\n'), /different databases/);
+  assert.deepEqual(errorsOf('@tenancy(global)\nentity G { name String }\nentity T { name String }\nrelationship ManyToOne { T{g} to G }', 'tenancy: { mode: shared }\n'), []);
+  assert.match(errorsOf('enum E { A, B }\n@tenancy(global)\nentity G { e E }\nentity T { e E }', 'tenancy: { mode: database }\n').join('\n'), /enum E: .*different databases/);
   assert.match(errorsOf('entity A { name String }', 'tenancy: { mode: shared, federation: true }\n').join('\n'), /federation .*P5/);
   assert.deepEqual(errorsOf('entity A { name String }', 'tenancy: { mode: shared }\n'), []);
   assert.match(errorsOf('@tenancy(global)\nentity G { name String }\nentity T { name String }\nrelationship ManyToOne { G{t} to T }', 'tenancy: { mode: shared }\n').join('\n'), /global .*tenant/i);

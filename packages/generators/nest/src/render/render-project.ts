@@ -72,18 +72,23 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'audit/audit.service.generated.ts', t.auditService(m));
   put(src + 'audit/audit-log.entity.generated.ts', t.auditEntity(m));
   put(src + 'database/data-source.generated.ts', t.dataSource(m));
-  put(src + 'database/migrate.generated.ts', t.migrateScript());
+  put(src + 'database/migrate.generated.ts', t.migrateScript(m));
   put(src + 'database/unit-of-work.generated.ts', t.unitOfWork(m));
   if (m.tenancy.mode === 'schema') put(src + 'database/tenant-schemas.generated.ts', t.tenantSchemasHelper());
+  if (m.tenancy.mode === 'database') {
+    put(src + 'database/tenant-databases.generated.ts', t.tenantDatabasesRuntime(m));
+    put(src + 'database/tenant-migrator.generated.ts', t.tenantMigrator(m));
+    put(src + 'database/tenants.generated.ts', t.tenantsCli());
+  }
   put(src + 'health/health.controller.generated.ts', t.healthController());
   put(src + 'health/health.module.generated.ts', t.healthModule());
   if (m.tenancy.mode !== 'single') {
-    put(src + 'tenancy/tenant.entity.generated.ts', t.tenantEntities());
+    put(src + 'tenancy/tenant.entity.generated.ts', t.tenantEntities(m));
     put(src + 'tenancy/tenant.guard.generated.ts', t.tenantGuard(m));
     put(src + 'tenancy/tenancy.module.generated.ts', t.tenancyModule());
     put(src + 'platform/platform.controller.generated.ts', t.platformController(m));
     put(src + 'platform/platform.service.generated.ts', t.platformService(m));
-    put(src + 'platform/dto/platform.dto.generated.ts', t.platformDtos());
+    put(src + 'platform/dto/platform.dto.generated.ts', t.platformDtos(m));
   }
 
   if (m.frontend) {
@@ -136,7 +141,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('disaster-recovery/restore/restore-full.generated.sh', t.restoreFullScript(m), true);
   put('disaster-recovery/restore/restore-database.generated.sh', t.restoreDatabaseScript(m), true);
   if (m.tenancy.mode !== 'single') {
-    put('disaster-recovery/restore/restore-tenant.generated.sh', m.tenancy.mode === 'schema' ? t.restoreTenantSchemaScript(m) : t.restoreTenantScript(m), true);
+    put('disaster-recovery/restore/restore-tenant.generated.sh', m.tenancy.mode === 'schema' ? t.restoreTenantSchemaScript(m) : m.tenancy.mode === 'database' ? t.restoreTenantDatabaseScript(m) : t.restoreTenantScript(m), true);
     put('disaster-recovery/runbooks/tenant-restore.md', t.tenantRestoreRunbook(m));
   }
   put('disaster-recovery/drills/restore-drill.generated.sh', t.restoreDrillScript(m), true);
@@ -167,6 +172,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.tenancy.mode !== 'single') {
     put('tests/generated/tenancy/tenant-isolation.test.ts', t.tenantIsolationTest(m));
     if (m.tenancy.mode === 'schema') put('tests/generated/tenancy/tenant-schemas.test.ts', t.tenantSchemasTest(m));
+    else if (m.tenancy.mode === 'database') put('tests/generated/tenancy/tenant-databases.test.ts', t.tenantDatabasesTest(m));
     else put('tests/generated/tenancy/row-level-security.test.ts', t.rowLevelSecurityTest(m));
     put('tests/generated/tenancy/platform-api.test.ts', t.platformApiTest(m));
     put('tests/generated/disaster-recovery/tenant-restore.test.ts', t.tenantRestoreTest(m));

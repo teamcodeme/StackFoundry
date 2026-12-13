@@ -117,6 +117,13 @@ const NEST_SHARED_TENANCY: readonly LayoutEntry[] = [
 /** Schema tenancy (ADR 0022): migrations change every tenant schema through this helper. */
 const NEST_SCHEMA_TENANCY: readonly LayoutEntry[] = [g('apps/api/src/database/tenant-schemas.generated.ts')];
 
+/** Database tenancy (ADR 0023): tenant connection cache, tenant migrator and its operator CLI. */
+const NEST_DATABASE_TENANCY: readonly LayoutEntry[] = [
+  g('apps/api/src/database/tenant-databases.generated.ts'),
+  g('apps/api/src/database/tenant-migrator.generated.ts'),
+  g('apps/api/src/database/tenants.generated.ts'),
+];
+
 const NEST_API: readonly LayoutEntry[] = [
   s('package.json'),
   g('apps/api/Dockerfile.generated.dockerignore'),
@@ -346,7 +353,7 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   // Native NestJS is the only backend with a designed renderer layout. External providers own apps/api; other
   // native targets keep their documented framework idioms and get paths once their renderer is designed.
   if (backend.ownership === 'native-layout') {
-    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []));
+    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' ? NEST_DATABASE_TENANCY : []));
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));
   }
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));

@@ -8,12 +8,13 @@ import { GENERATED_TS, file, q } from '../shared/code.js';
  */
 
 /** apps/api/src/tenancy/tenant.entity.generated.ts */
-export function tenantEntities(): string {
+export function tenantEntities(m?: ProjectModel): string {
+  const perDatabase = m?.tenancy.mode === 'database';
   return file(`${GENERATED_TS}
 // Tenant registry and membership. Platform tables: no row-level security, written only through the platform API.
 import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
 
-export type TenantStatus = 'active' | 'suspended';
+export type TenantStatus = ${perDatabase ? "'provisioning' | 'active' | 'suspended' | 'failed'" : "'active' | 'suspended'"};
 
 @Entity({ name: 'tenant' })
 export class Tenant {
@@ -57,13 +58,13 @@ export function tenantGuard(m: ProjectModel): string {
 // Global guard after authentication, before authorization. Resolves the tenant named by the ${m.tenancy.header} header
 // against the registry and the caller's membership; the id is a selector, never proof of access. Unknown tenants,
 // suspended tenants and non-members get the same 403, so tenant ids cannot be probed.
-import { BadRequestException, type CanActivate, type ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, type CanActivate, type ExecutionContext, ForbiddenException, Injectable${m.tenancy.mode === 'database' ? ', ServiceUnavailableException' : ''} } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { IS_PUBLIC, TENANT_SCOPE } from '../security/decorators.generated.js';
 import { currentContext } from '../common/request-context/request-context.generated.js';
-import { AuditService } from '../audit/audit.service.generated.js';
+import { AuditService } from '../audit/audit.service.generated.js';${m.tenancy.mode === 'database' ? "\nimport { TENANT_SCHEMA_VERSION } from '../database/tenant-databases.generated.js';" : ''}
 
 export const TENANT_HEADER = ${q(m.tenancy.header.toLowerCase())};
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -90,8 +91,8 @@ export class TenantGuard implements CanActivate {
     const ctx = currentContext();
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets) === true;
     const subject = ctx?.principal?.subject ?? null;
-    const rows: { status: string; roles: string[] | null }[] = await this.dataSource.query(
-      'SELECT t.status, m.roles FROM tenant t LEFT JOIN tenant_member m ON m.tenant_id = t.id AND m.subject = $2 WHERE t.id = $1',
+    const rows: { status: string; roles: string[] | null${m.tenancy.mode === 'database' ? '; schema_version: number' : ''} }[] = await this.dataSource.query(
+      'SELECT t.status, ${m.tenancy.mode === 'database' ? 't.schema_version, ' : ''}m.roles FROM tenant t LEFT JOIN tenant_member m ON m.tenant_id = t.id AND m.subject = $2 WHERE t.id = $1',
       [tenantId, subject],
     );
     const row = rows[0];
@@ -100,7 +101,9 @@ export class TenantGuard implements CanActivate {
     if (!allowed) {
       await this.audit.security('tenant.denied', 'failure', { tenant: tenantId });
       throw new ForbiddenException('You are not a member of an active tenant with this id.');
-    }
+    }${m.tenancy.mode === 'database' ? `
+    // Database tenancy: a tenant database that is behind (or ahead of) this build's migrations is not used.
+    if (row.schema_version !== TENANT_SCHEMA_VERSION) throw new ServiceUnavailableException('This tenant is being upgraded. Try again shortly.');` : ''}
     ctx.tenant = { id: tenantId, roles: isPublic && !subject ? [] : [...(row.roles ?? [])] };
     return true;
   }
@@ -125,7 +128,8 @@ export class TenancyModule {}
 }
 
 /** apps/api/src/platform/dto/platform.dto.generated.ts */
-export function platformDtos(): string {
+export function platformDtos(m?: ProjectModel): string {
+  const statuses = m?.tenancy.mode === 'database' ? "'provisioning' | 'active' | 'suspended' | 'failed'" : "'active' | 'suspended'";
   return file(`${GENERATED_TS}
 import * as api from '@nestjs/swagger';
 import * as v from 'class-validator';
@@ -171,7 +175,7 @@ export class TenantResponseDto {
   @api.ApiProperty({ format: 'uuid' }) id!: string;
   @api.ApiProperty() slug!: string;
   @api.ApiProperty() name!: string;
-  @api.ApiProperty({ enum: ['active', 'suspended'] }) status!: 'active' | 'suspended';
+  @api.ApiProperty({ enum: [${statuses.replace(/ \| /g, ', ')}] }) status!: ${statuses};
   @api.ApiProperty({ format: 'date-time' }) createdAt!: string;
 }
 
@@ -186,13 +190,16 @@ export class MemberResponseDto {
 /** apps/api/src/platform/platform.service.generated.ts */
 export function platformService(m?: ProjectModel): string {
   const schema = m?.tenancy.mode === 'schema';
+  const perDatabase = m?.tenancy.mode === 'database';
   return file(`${GENERATED_TS}
 // Tenant lifecycle and membership. Tenants are never deleted here: offboarding (export, per-tenant restore, purge)
-// is a reviewed procedure. Every change is audited.${schema ? ' Schema tenancy: creating a tenant also creates its schema.' : ''}
-import { Injectable, NotFoundException } from '@nestjs/common';
+// is a reviewed procedure. Every change is audited.${schema ? ' Schema tenancy: creating a tenant also creates its schema.' : ''}${perDatabase ? `
+// Database tenancy: a new tenant starts as provisioning; the tenant provisioner (owner credentials, not this API)
+// creates its database and activates it. With DATABASE_MIGRATIONS_RUN (development) the API does it right away.` : ''}
+import { ${perDatabase ? 'ConflictException, ' : ''}Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
-import { AuditService } from '../audit/audit.service.generated.js';
+import { AuditService } from '../audit/audit.service.generated.js';${perDatabase ? "\nimport { loadDatabaseConfig } from '../config/configuration.generated.js';" : ''}
 import { Tenant, TenantMember } from '../tenancy/tenant.entity.generated.js';
 import type { CreateTenantDto, MemberResponseDto, PutMemberDto, TenantResponseDto, UpdateTenantDto } from './dto/platform.dto.generated.js';
 
@@ -219,13 +226,20 @@ ${schema ? `    // Registry row and schema in one transaction: a failure leaves 
       const tenant = await manager.getRepository(Tenant).save(manager.getRepository(Tenant).create({ slug: dto.slug, name: dto.name, status: 'active' }));
       await manager.query('SELECT provision_tenant_schema($1)', [tenant.id]);
       return tenant;
-    });` : `    const saved = await this.dataSource.getRepository(Tenant).save(this.dataSource.getRepository(Tenant).create({ slug: dto.slug, name: dto.name, status: 'active' }));`}
-    await this.audit.change('create', 'tenant', saved.id);
+    });` : `    const saved = await this.dataSource.getRepository(Tenant).save(this.dataSource.getRepository(Tenant).create({ slug: dto.slug, name: dto.name, status: ${perDatabase ? "'provisioning'" : "'active'"} }));`}
+    await this.audit.change('create', 'tenant', saved.id);${perDatabase ? `
+    if (loadDatabaseConfig().migrationsRun) {
+      const { TenantMigrator } = await import('../database/tenant-migrator.generated.js');
+      const migrator = await TenantMigrator.open();
+      try { await migrator.provision(saved.id); } finally { await migrator.close(); }
+    }` : ''}
     return this.getTenant(saved.id);
   }
 
   async updateTenant(id: string, dto: UpdateTenantDto): Promise<TenantResponseDto> {
-    const tenant = await this.load(id);
+    const tenant = await this.load(id);${perDatabase ? `
+    // Only the tenant migrator activates a tenant: its database must exist and be at this build's version.
+    if (dto.status !== undefined && (tenant.status === 'provisioning' || tenant.status === 'failed')) throw new ConflictException('The tenant database is not provisioned yet.');` : ''}
     if (dto.name !== undefined) tenant.name = dto.name;
     if (dto.status !== undefined) tenant.status = dto.status;
     await this.dataSource.getRepository(Tenant).save(tenant);

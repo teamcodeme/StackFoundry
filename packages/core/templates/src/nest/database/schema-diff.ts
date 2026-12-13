@@ -25,7 +25,10 @@ export interface MigrationStep {
   readonly down: readonly string[];
   /** Why `down` cannot bring the data back (restore the pre-migration backup instead). */
   readonly lossy?: string | undefined;
-  /** Schema tenancy: the SQL runs once in every tenant schema (search_path set to it), not once in `public`. */
+  /**
+   * `tenant`: the SQL runs in every tenant schema (schema tenancy, search_path set to it) or every tenant database
+   * (database tenancy, by the tenant migrator), not in `public` of the main database.
+   */
   readonly scope?: 'tenant' | undefined;
 }
 
@@ -192,6 +195,17 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
   const step = (phase: number, s: Omit<MigrationStep, 'kind'> & { kind?: string }) => steps.push({ phase, kind: s.kind ?? s.id.slice(0, s.id.indexOf(':')), ...s });
   /** A step on a table: in schema tenancy, tenant tables are changed in every tenant schema. */
   const tstep = (t: DbTable, phase: number, s: Omit<MigrationStep, 'kind'> & { kind?: string }) => step(phase, t.placement === 'tenant' ? { ...s, scope: 'tenant' } : s);
+  // Database tenancy: an enum type exists in the database of the tables that use it (never both, see the model).
+  const perDatabase = after.tenancy === 'database';
+  const tenantEnum = (view: View, key: string) => view.schema.tables.some(t => t.placement === 'tenant' && t.columns.some(c => c.type === `enum:${key}`));
+  const estep = (key: string, phase: number, s: Omit<MigrationStep, 'kind'> & { kind?: string }) =>
+    step(phase, perDatabase && (tenantEnum(A, key) || tenantEnum(B, key)) ? { ...s, scope: 'tenant' } : s);
+  if (perDatabase) {
+    for (const en of after.enums) {
+      const usedBefore = B.enums.has(en.key) && B.schema.tables.some(t => t.columns.some(c => c.type === `enum:${en.key}`));
+      if (usedBefore && tenantEnum(A, en.key) !== tenantEnum(B, en.key)) errors.push(`enum ${en.key} moves between the main database and the tenant databases: copying its type and values needs a reviewed migration (not generated)`);
+    }
+  }
   for (const now of after.tables) {
     const was = B.tables.get(now.key);
     if (was && was.placement !== now.placement) errors.push(`${display(now.key)} moves ${now.placement === 'tenant' ? 'from public into every tenant schema' : 'out of the tenant schemas into public'}: moving rows between placements needs a reviewed data migration (not generated)`);
@@ -230,23 +244,23 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
   };
   for (const en of after.enums) {
     const old = B.enums.get(en.key);
-    if (!old) { step(1, { id: `create-enum:${en.key}`, safety: 'safe', summary: `create enum ${en.key}`, up: [`CREATE TYPE ${q(en.name)} AS ENUM (${en.values.map(lit).join(', ')})`], down: [`DROP TYPE ${q(en.name)}`] }); continue; }
-    if (old.name !== en.name) step(1, { id: `rename-enum:${en.key}`, safety: 'safe', summary: `rename enum type ${old.name} to ${en.name}`, up: [`ALTER TYPE ${q(old.name)} RENAME TO ${q(en.name)}`], down: [`ALTER TYPE ${q(en.name)} RENAME TO ${q(old.name)}`] });
+    if (!old) { estep(en.key, 1, { id: `create-enum:${en.key}`, safety: 'safe', summary: `create enum ${en.key}`, up: [`CREATE TYPE ${q(en.name)} AS ENUM (${en.values.map(lit).join(', ')})`], down: [`DROP TYPE ${q(en.name)}`] }); continue; }
+    if (old.name !== en.name) estep(en.key, 1, { id: `rename-enum:${en.key}`, safety: 'safe', summary: `rename enum type ${old.name} to ${en.name}`, up: [`ALTER TYPE ${q(old.name)} RENAME TO ${q(en.name)}`], down: [`ALTER TYPE ${q(en.name)} RENAME TO ${q(old.name)}`] });
     const removed = old.values.filter(v => !en.values.includes(v));
     const appended = en.values.slice(0, old.values.length).every((v, i) => v === old.values[i]);
     if (!removed.length && appended) {
       for (const v of en.values.slice(old.values.length)) {
-        step(1, { id: `add-enum-value:${en.key}.${v}`, safety: 'safe', summary: `add value ${v} to enum ${en.key}`, up: [`ALTER TYPE ${q(en.name)} ADD VALUE ${lit(v)}`], down: enumSwap({ ...en, values: old.values }, old.values, B) });
+        estep(en.key, 1, { id: `add-enum-value:${en.key}.${v}`, safety: 'safe', summary: `add value ${v} to enum ${en.key}`, up: [`ALTER TYPE ${q(en.name)} ADD VALUE ${lit(v)}`], down: enumSwap({ ...en, values: old.values }, old.values, B) });
       }
     } else if (removed.length) {
-      step(13, { id: `drop-enum-value:${en.key}.${removed.join(',')}`, kind: 'drop-enum-value', safety: 'destructive', summary: `remove value(s) ${removed.join(', ')} from enum ${en.key} (fails if rows still use them)`, up: enumSwap(en, en.values, A), down: enumSwap(en, old.values, A) });
+      estep(en.key, 13, { id: `drop-enum-value:${en.key}.${removed.join(',')}`, kind: 'drop-enum-value', safety: 'destructive', summary: `remove value(s) ${removed.join(', ')} from enum ${en.key} (fails if rows still use them)`, up: enumSwap(en, en.values, A), down: enumSwap(en, old.values, A) });
     } else {
-      step(13, { id: `reorder-enum:${en.key}`, safety: 'safe', summary: `reorder or insert values of enum ${en.key}`, up: enumSwap(en, en.values, A), down: enumSwap(en, old.values, A) });
+      estep(en.key, 13, { id: `reorder-enum:${en.key}`, safety: 'safe', summary: `reorder or insert values of enum ${en.key}`, up: enumSwap(en, en.values, A), down: enumSwap(en, old.values, A) });
     }
   }
   for (const old of B.schema.enums) {
     if (A.enums.has(old.key)) continue;
-    step(13, { id: `drop-enum:${old.key}`, safety: 'safe', summary: `drop enum ${old.key} (no column uses it any more)`, up: [`DROP TYPE ${q(old.name)}`], down: [`CREATE TYPE ${q(old.name)} AS ENUM (${old.values.map(lit).join(', ')})`] });
+    estep(old.key, 13, { id: `drop-enum:${old.key}`, safety: 'safe', summary: `drop enum ${old.key} (no column uses it any more)`, up: [`DROP TYPE ${q(old.name)}`], down: [`CREATE TYPE ${q(old.name)} AS ENUM (${old.values.map(lit).join(', ')})`] });
   }
 
   // Tables
@@ -394,7 +408,7 @@ export const TENANT_DDL_LOCK = "pg_advisory_xact_lock(hashtext('stackfoundry:ten
  */
 export function schemaOf(m: ProjectModel): DbSchema {
   const base = baseSchemaOf(m);
-  if (base.tenancy !== 'schema') return base;
+  if (base.tenancy !== 'schema') return base; // database tenancy: tenant databases are built by the tenant migrator
   const control: DbSchema = { ...base, tables: base.tables.filter(t => t.placement !== 'tenant') };
   const diff = diffSchemas(control, base);
   if (diff.errors.length || diff.steps.some(x => x.scope !== 'tenant')) throw new Error(`tenant schema DDL: ${diff.errors.join('; ') || 'unexpected shared step'}`);

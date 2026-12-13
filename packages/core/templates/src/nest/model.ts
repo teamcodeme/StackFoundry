@@ -43,9 +43,11 @@ export interface FrontendModel {
  * PostgreSQL row-level security keyed on the transaction setting `app.tenant_id` (fail closed when unset).
  * `schema` (ADR 0022): one PostgreSQL schema per tenant holding its tenant-owned tables; the unit of work points the
  * transaction's search_path at it (fail closed when unset: the tables do not exist in `public`).
+ * `database` (ADR 0023): one PostgreSQL database per tenant; the control database keeps the registry, identity, audit
+ * log and global entities, and the unit of work runs tenant work on the tenant's own connection pool.
  */
 export interface TenancyModel {
-  readonly mode: 'single' | 'shared' | 'schema';
+  readonly mode: 'single' | 'shared' | 'schema' | 'database';
   /** Request header that selects the tenant (multi-tenant modes). */
   readonly header: string;
   /** Token role for the platform API (tenants, members) and for writing global entities. */

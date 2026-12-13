@@ -11,6 +11,7 @@ export * from './security/security.js';
 export * from './security/docs.js';
 export * from './security/admin.js';
 export * from './tenancy/tenancy.js';
+export * from './tenancy/tenant-databases.js';
 export * from './identity/identity.js';
 export * from './account/account.js';
 export * from './entity/model-files.js';

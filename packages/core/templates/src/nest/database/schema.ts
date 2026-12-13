@@ -57,7 +57,7 @@ export interface DbTable {
   readonly indexes: readonly DbIndex[];
   /** Shared tenancy: row-level security policy name (ENABLE + FORCE + policy on tenant_id). */
   readonly rlsPolicy?: string | undefined;
-  /** Schema tenancy: `tenant` tables exist once per tenant schema, the others once in `public`. */
+  /** Schema/database tenancy: `tenant` tables exist once per tenant schema or database, the others once in `public`. */
   readonly placement?: 'tenant' | undefined;
 }
 
@@ -77,7 +77,7 @@ export interface DbRoutine {
 
 export interface DbSchema {
   readonly schemaVersion: typeof SCHEMA_SNAPSHOT_VERSION;
-  readonly tenancy: 'single' | 'shared' | 'schema';
+  readonly tenancy: 'single' | 'shared' | 'schema' | 'database';
   readonly routines: readonly DbRoutine[];
   readonly enums: readonly DbEnum[];
   readonly tables: readonly DbTable[];
@@ -122,8 +122,9 @@ export function baseSchemaOf(m: ProjectModel): DbSchema {
   const shared = m.tenancy.mode === 'shared';
   const multi = m.tenancy.mode !== 'single';
   const perSchema = m.tenancy.mode === 'schema';
+  const perDatabase = m.tenancy.mode === 'database';
   const tenantOwned = (e: EntityModel) => shared && e.scope === 'tenant';
-  const placed = (e: EntityModel): { placement?: 'tenant' } => (perSchema && e.scope === 'tenant' ? { placement: 'tenant' } : {});
+  const placed = (e: EntityModel): { placement?: 'tenant' } => ((perSchema || perDatabase) && e.scope === 'tenant' ? { placement: 'tenant' } : {});
   const routines: DbRoutine[] = [];
   const tables: DbTable[] = [];
   const tenantCol = () => col('tenant_id', 'tenant_id', 'uuid', true, '"current_tenant_id"()');
@@ -143,12 +144,14 @@ $fn$` });
       columns: [
         col('id', 'id', 'uuid', true, 'gen_random_uuid()'), col('slug', 'slug', 'varchar(63)', true), col('name', 'name', 'varchar(200)', true), col('status', 'status', 'varchar(16)', true, "'active'"), col('created_at', 'created_at', 'timestamptz', true, 'now()'),
         ...(perSchema ? [col('schema_name', 'schema_name', "varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED", false)] : []),
+        // Database tenancy: the tenant's database, and the migration its database is at (the tenant migrator sets it).
+        ...(perDatabase ? [col('database_name', 'database_name', "varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED", false), col('schema_version', 'schema_version', 'integer', true, '0')] : []),
       ],
       constraints: [
         { kind: 'pk', name: 'pk_tenant', columns: ['id'], inline: true },
         { kind: 'unique', name: 'uq_tenant_slug', columns: ['slug'], inline: true },
         { kind: 'check', name: 'ck_tenant_slug', columns: ['slug'], suffix: 'format', check: "{0} ~ '^[a-z0-9][a-z0-9-]{1,62}$'", inline: true },
-        { kind: 'check', name: 'ck_tenant_status', columns: ['status'], suffix: 'values', check: "{0} IN ('active', 'suspended')", inline: true },
+        { kind: 'check', name: 'ck_tenant_status', columns: ['status'], suffix: 'values', check: perDatabase ? "{0} IN ('provisioning', 'active', 'suspended', 'failed')" : "{0} IN ('active', 'suspended')", inline: true },
       ],
       indexes: [],
     });

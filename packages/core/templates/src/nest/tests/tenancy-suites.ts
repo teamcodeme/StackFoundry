@@ -16,6 +16,8 @@ const header = (what: string) => lines(
   "import { startTestApp, type TestApp } from '../support/test-app.js';",
 );
 
+const placementLabel = (m: ProjectModel) => m.tenancy.mode === 'schema' ? 'schema per tenant' : m.tenancy.mode === 'database' ? 'database per tenant' : 'row-level security';
+
 /** Tenant-owned entities with fixtures; entities whose reads are not public come first (they make better probes). */
 const tenantEntities = (m: ProjectModel) => m.entities.filter(e => e.scope === 'tenant' && !e.exampleBlocker)
   .sort((a, b) => Number(a.publicActions.length > 0) - Number(b.publicActions.length > 0));
@@ -41,10 +43,10 @@ export function tenantIsolationTest(m: ProjectModel): string {
   if (refEntity) { imports.add(`${refEntity.camel}Body`); imports.add(`insert${(single ?? many)!.target}`); }
   if (publicEntity) imports.add(`insert${publicEntity.name}`);
   return file(lines(
-    header(`Tenant isolation over REST (${m.tenancy.header}, ${m.tenancy.mode === 'schema' ? 'schema per tenant' : 'row-level security'}), using ${e.name} as the probe.`),
+    header(`Tenant isolation over REST (${m.tenancy.header}, ${placementLabel(m)}), using ${e.name} as the probe.`),
     `import { ${[...imports].sort().join(', ')} } from '../support/fixtures.generated.js';`,
     '',
-    `describe('tenant isolation (${m.tenancy.mode === 'schema' ? 'schema per tenant' : 'shared database, row-level security'})', () => {`,
+    `describe('tenant isolation (${m.tenancy.mode === 'shared' ? 'shared database, row-level security' : placementLabel(m)})', () => {`,
     '  let t: TestApp;',
     '  let tenantA: string;',
     '  let tenantB: string;',
@@ -85,7 +87,10 @@ export function tenantIsolationTest(m: ProjectModel): string {
     e.actions.includes('create') ? `    assert.equal((await t.request('PUT', \`${base}/\${rowB.id}\`, { token: admin, body: await ${e.camel}Body(t.dataSource) })).status, 404);` : undefined,
     e.actions.includes('update') ? `    assert.equal((await t.request('PATCH', \`${base}/\${rowB.id}\`, { token: admin, body: ${e.versionField ? `{ ${e.versionField}: 1 }` : '{}'} })).status, 404);` : undefined,
     e.actions.includes('delete') ? `    assert.equal((await t.request('DELETE', \`${base}/\${rowB.id}\`, { token: admin })).status, 404);` : undefined,
-    ...(m.tenancy.mode === 'schema' ? [
+    ...(m.tenancy.mode === 'database' ? [
+      `    const still = await (await t.tenantDataSource(tenantB)).query('SELECT id FROM ${q(e.table).replace(/'/g, '"')} WHERE id = $1', [rowB.id]);`,
+      '    assert.deepEqual(still.map((r: { id: string }) => r.id), [rowB.id]);',
+    ] : m.tenancy.mode === 'schema' ? [
       `    const still = await t.dataSource.query(\`SELECT id FROM "t_\${tenantB.replace(/-/g, '')}".${q(e.table).replace(/'/g, '"')} WHERE id = $1\`, [rowB.id]);`,
       '    assert.deepEqual(still.map((r: { id: string }) => r.id), [rowB.id]);',
     ] : [
@@ -276,7 +281,12 @@ export function platformApiTest(m: ProjectModel): string {
     "    const slug = 'acme-' + randomUUID().slice(0, 8);",
     "    const created = await call('POST', '/api/platform/tenants', platform, { slug, name: 'Acme' });",
     '    assert.equal(created.status, 201, JSON.stringify(created.body));',
-    "    assert.equal(created.body.status, 'active');",
+    ...(m.tenancy.mode === 'database' ? [
+      "    assert.equal(created.body.status, 'provisioning', 'the tenant provisioner creates the database, not the API');",
+      "    assert.equal((await call('PATCH', `/api/platform/tenants/${created.body.id}`, platform, { status: 'active' })).status, 409, 'cannot activate before provisioning');",
+      '    await t.provisionTenants();',
+      "    assert.equal((await call('GET', `/api/platform/tenants/${created.body.id}`, platform)).body.status, 'active');",
+    ] : ["    assert.equal(created.body.status, 'active');"]),
     "    assert.equal((await call('POST', '/api/platform/tenants', platform, { slug, name: 'Again' })).status, 409);",
     "    assert.equal((await call('POST', '/api/platform/tenants', platform, { slug: 'Bad Slug!', name: 'x' })).status, 400);",
     "    assert.equal((await call('GET', `/api/platform/tenants/${created.body.id}`, platform)).body.slug, slug);",
@@ -290,6 +300,7 @@ export function platformApiTest(m: ProjectModel): string {
     '',
     "  it('manages members, and membership and status decide access', async () => {",
     "    const tenant = (await call('POST', '/api/platform/tenants', platform, { slug: 'm-' + randomUUID().slice(0, 8), name: 'Members' })).body.id as string;",
+    m.tenancy.mode === 'database' ? '    await t.provisionTenants();' : undefined,
     "    const subject = 'person-' + randomUUID();",
     "    const token = await t.token(['ROLE_USER'], { sub: subject, member: false });",
     probe ? `    assert.equal((await t.request('GET', '${probe}', { token, tenant })).status, 403, 'not a member yet');` : undefined,
@@ -393,6 +404,100 @@ export function tenantSchemasTest(m: ProjectModel): string {
     "    const res = await t.request('GET', `/api/platform/tenants/${t.tenantId}`, { token: platform, tenant: null });",
     '    assert.equal(res.status, 200);',
     "    assert.ok(!JSON.stringify(res.body).includes(schemaOf(t.tenantId)), 'physical placement stays private');",
+    '  });',
+    '});',
+  ));
+}
+
+/** tests/generated/tenancy/tenant-databases.test.ts (database tenancy) — placement checks against PostgreSQL itself. */
+export function tenantDatabasesTest(m: ProjectModel): string {
+  const tenantTables = [...m.entities.filter(e => e.scope === 'tenant').map(e => e.table),
+    ...m.entities.filter(e => e.scope === 'tenant').flatMap(e => e.relations.filter(r => r.joinTable).map(r => r.joinTable!.name))].sort();
+  const e = tenantEntities(m)[0];
+  const probe = e && (e.policy.roles.read ?? []).length ? e : undefined;
+  return file(lines(
+    header('Database-per-tenant placement checks against PostgreSQL itself, and the tenant migrator.'),
+    e ? `import { insert${e.name}, setFixtureTenant } from '../support/fixtures.generated.js';` : undefined,
+    '',
+    `const TENANT_TABLES: readonly string[] = ${JSON.stringify(tenantTables)};`,
+    "const databaseOf = (tenant: string): string => 't_' + tenant.replace(/-/g, '');",
+    '',
+    "describe('tenant databases', () => {",
+    '  let t: TestApp;',
+    '  before(async () => { t = await startTestApp(); await t.reset(); });',
+    '  after(async () => t.close());',
+    '',
+    "  it('gives every tenant its own database with exactly the tenant tables, and keeps them out of the control database', async () => {",
+    '    const b = await t.createTenant();',
+    '    for (const tenant of [t.tenantId, b]) {',
+    "      const [row] = await t.dataSource.query('SELECT database_name, status, schema_version FROM tenant WHERE id = $1', [tenant]);",
+    "      assert.equal(row.database_name, databaseOf(tenant));",
+    "      assert.equal(row.status, 'active');",
+    '      const db = await t.tenantDataSource(tenant);',
+    "      const tables: { relname: string }[] = await db.query(\"SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> 'stackfoundry_tenant_migrations' ORDER BY 1\");",
+    '      assert.deepEqual(tables.map(r => r.relname), [...TENANT_TABLES]);',
+    "      const [{ n }] = await db.query('SELECT count(*)::int AS n FROM stackfoundry_tenant_migrations');",
+    '      assert.equal(n, row.schema_version, \'the registry records the version of the tenant database\');',
+    '    }',
+    "    const leaked = await t.dataSource.query(\"SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname = ANY($1)\", [TENANT_TABLES]);",
+    "    assert.deepEqual(leaked, [], 'tenant tables must not exist in the control database');",
+    '  });',
+    '',
+    "  it('runs the API as a role that owns no database and cannot create one', async () => {",
+    "    const [role] = await t.appDataSource.query('SELECT rolsuper, rolbypassrls, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user');",
+    '    assert.deepEqual(role, { rolsuper: false, rolbypassrls: false, rolcreatedb: false, rolcreaterole: false });',
+    "    const owned = await t.appDataSource.query(\"SELECT datname FROM pg_database WHERE datdba = (SELECT oid FROM pg_roles WHERE rolname = current_user)\");",
+    "    assert.deepEqual(owned, [], 'the API role must not own databases');",
+    "    await assert.rejects(t.appDataSource.query(`CREATE DATABASE \"${databaseOf(randomUUID())}\"`), /permission denied/);",
+    '  });',
+    '',
+    "  it('lets nobody but the API role and the owner connect to a tenant database', async () => {",
+    "    const [acl] = await t.dataSource.query('SELECT datacl::text AS acl FROM pg_database WHERE datname = $1', [databaseOf(t.tenantId)]);",
+    "    assert.ok(acl.acl && !/(^|[{,])=[^,}]*c/.test(acl.acl), `PUBLIC must not have CONNECT: ${acl.acl}`);",
+    '  });',
+    e ? lines(
+      '',
+      "  it('keeps each tenant\\'s rows in its own database', async () => {",
+      '    const tenantB = await t.createTenant();',
+      `    const a = await insert${e.name}(t.dataSource);`,
+      '    setFixtureTenant(tenantB);',
+      `    const b = await insert${e.name}(t.dataSource);`,
+      '    setFixtureTenant(t.tenantId);',
+      `    const table = ${q(e.table)};`,
+      "    const inA: { id: string }[] = await (await t.tenantDataSource(t.tenantId)).query(`SELECT id FROM \"${table}\" WHERE id = ANY($1)`, [[a.id, b.id]]);",
+      "    const inB: { id: string }[] = await (await t.tenantDataSource(tenantB)).query(`SELECT id FROM \"${table}\" WHERE id = ANY($1)`, [[a.id, b.id]]);",
+      '    assert.deepEqual([inA.map(r => r.id), inB.map(r => r.id)], [[a.id], [b.id]]);',
+      '  });',
+    ) : undefined,
+    probe ? lines(
+      '',
+      "  it('refuses a tenant whose database is not at this build\\'s version (503), and serves it again once migrated', async () => {",
+      '    const token = await t.admin();',
+      `    assert.equal((await t.request('GET', '/api/${probe.resource}', { token })).status, 200);`,
+      "    await t.dataSource.query('UPDATE tenant SET schema_version = schema_version - 1 WHERE id = $1', [t.tenantId]);",
+      `    assert.equal((await t.request('GET', '/api/${probe.resource}', { token })).status, 503);`,
+      '    await t.provisionTenants();',
+      `    assert.equal((await t.request('GET', '/api/${probe.resource}', { token })).status, 200);`,
+      '  });',
+    ) : undefined,
+    '',
+    "  it('never activates a tenant whose database was not provisioned', async () => {",
+    "    const [row] = await t.dataSource.query(\"INSERT INTO tenant (slug, name, status) VALUES ($1, 'Waiting', 'provisioning') RETURNING id\", ['w-' + randomUUID().slice(0, 8)]);",
+    '    const platform = await t.platformAdmin();',
+    "    const res = await t.request('PATCH', `/api/platform/tenants/${row.id}`, { token: platform, tenant: null, body: { status: 'active' } });",
+    '    assert.equal(res.status, 409);',
+    "    const token = await t.token(['ROLE_USER'], { member: row.id });",
+    probe ? `    assert.equal((await t.request('GET', '/api/${probe.resource}', { token, tenant: row.id })).status, 403, 'a provisioning tenant is not active');` : "    assert.ok(token);",
+    '    await t.provisionTenants();',
+    "    const [after] = await t.dataSource.query('SELECT status FROM tenant WHERE id = $1', [row.id]);",
+    "    assert.equal(after.status, 'active');",
+    '  });',
+    '',
+    "  it('never shows database names in the platform API', async () => {",
+    '    const platform = await t.platformAdmin();',
+    "    const res = await t.request('GET', `/api/platform/tenants/${t.tenantId}`, { token: platform, tenant: null });",
+    '    assert.equal(res.status, 200);',
+    "    assert.ok(!JSON.stringify(res.body).includes(databaseOf(t.tenantId)), 'physical placement stays private');",
     '  });',
     '});',
   ));
