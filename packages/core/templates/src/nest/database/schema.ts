@@ -8,7 +8,7 @@
  * RENAME, not a drop and an add.
  */
 import { createHash } from 'node:crypto';
-import { OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
+import { AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS, OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
 
 /** PostgreSQL identifiers are limited to 63 bytes: long names keep a readable prefix plus a stable hash. */
 export function pgName(name: string): string {
@@ -46,6 +46,10 @@ export interface DbConstraint {
 export interface DbIndex {
   readonly name: string;
   readonly columns: readonly string[];
+  /** A unique index (used instead of a UNIQUE constraint when uniqueness has a condition). */
+  readonly unique?: boolean | undefined;
+  /** Partial index predicate in SQL (fixed column names only, e.g. `"deleted_at" IS NULL`). */
+  readonly where?: string | undefined;
 }
 
 export interface DbTable {
@@ -86,7 +90,7 @@ export interface DbSchema {
 export const EMPTY_SCHEMA: DbSchema = { schemaVersion: SCHEMA_SNAPSHOT_VERSION, tenancy: 'single', routines: [], enums: [], tables: [] };
 
 export const constraintKey = (c: Pick<DbConstraint, 'kind' | 'columns' | 'suffix'>): string => `${c.kind}:${c.columns.join(',')}${c.suffix ? `:${c.suffix}` : ''}`;
-export const indexKey = (i: Pick<DbIndex, 'columns'>): string => `ix:${i.columns.join(',')}`;
+export const indexKey = (i: Pick<DbIndex, 'columns' | 'unique' | 'where'>): string => `ix:${i.columns.join(',')}${i.unique ? ':unique' : ''}${i.where ? `:${i.where}` : ''}`;
 
 const col = (key: string, name: string, type: string, notNull: boolean, def?: string): DbColumn => ({ key, name: pgName(name), type, notNull, ...(def !== undefined ? { default: def } : {}) });
 
@@ -220,8 +224,31 @@ $fn$` });
     const constraints: DbConstraint[] = [{ kind: 'pk', name: pgName(`pk_${e.table}`), columns: ['id'], inline: true }];
     // In shared tenancy uniqueness is per tenant, and (tenant_id, id) is the target of tenant-scoped foreign keys.
     if (owned) constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_tenant_id_id`), columns: ['tenant_id', 'id'], inline: true }, tenantFk(e.table));
-    for (const f of e.fields.filter(x => x.unique)) constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_${f.column}`), columns: scoped(f.name), inline: true });
     const indexes: DbIndex[] = [];
+    // Soft-deleted rows and drafts (ADR 0025) do not hold unique values: uniqueness is a partial unique index over the
+    // live, published rows, so a draft can copy its original and a deleted value can be used again.
+    const live = [...(e.features.softDelete ? [`"${DELETED_COLUMN}" IS NULL`] : []), ...(e.features.draftable ? [`NOT "${DRAFT_COLUMNS.isDraft}"`] : [])].join(' AND ');
+    const unique = (column: string, key: string) => live
+      ? indexes.push({ name: pgName(`uq_${e.table}_${column}`), columns: scoped(key), unique: true, where: live })
+      : constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_${column}`), columns: scoped(key), inline: true });
+    for (const f of e.fields.filter(x => x.unique)) unique(f.column, f.name);
+    if (e.features.audited) {
+      // Stamped by the service from the caller's subject; the dates default to now() for rows inserted elsewhere.
+      for (const c of AUDIT_COLUMNS) columns.push(c.property.endsWith('By') ? col(c.property, c.column, 'varchar(255)', false) : col(c.property, c.column, 'timestamptz', true, 'now()'));
+    }
+    if (e.features.softDelete) {
+      columns.push(col('deletedAt', DELETED_COLUMN, 'timestamptz', false));
+      indexes.push({ name: pgName(`ix_${e.table}_${DELETED_COLUMN}`), columns: ['deletedAt'] });
+    }
+    if (e.features.draftable) {
+      columns.push(col('isDraft', DRAFT_COLUMNS.isDraft, 'boolean', true, 'false'), col('draftOfId', DRAFT_COLUMNS.draftOfId, 'uuid', false));
+      // A draft belongs to its original (same tenant): removing the original removes its drafts.
+      constraints.push(owned
+        ? { kind: 'fk', name: pgName(`fk_${e.table}_${DRAFT_COLUMNS.draftOfId}`), columns: ['tenant_id', 'draftOfId'], ref: { table: e.name, columns: ['tenant_id', 'id'] }, onDelete: 'CASCADE', inline: false }
+        : { kind: 'fk', name: pgName(`fk_${e.table}_${DRAFT_COLUMNS.draftOfId}`), columns: ['draftOfId'], ref: { table: e.name, columns: ['id'] }, onDelete: 'CASCADE', inline: false });
+      constraints.push({ kind: 'check', name: pgName(`ck_${e.table}_${DRAFT_COLUMNS.draftOfId}`), columns: ['draftOfId', 'isDraft', 'id'], suffix: 'draft', check: '{0} IS NULL OR ({1} AND {0} <> {2})', inline: true });
+      indexes.push({ name: pgName(`ix_${e.table}_${DRAFT_COLUMNS.draftOfId}`), columns: ['draftOfId'] });
+    }
     // rows: owner (ADR 0021): the creator's subject; every query of a caller without a bypass role filters on it.
     if (e.policy.rows === 'owner') {
       columns.push(col(OWNER_PROPERTY, OWNER_COLUMN, 'varchar(255)', false));
@@ -230,7 +257,7 @@ $fn$` });
     for (const r of e.relations) {
       if (!r.joinColumn) continue;
       columns.push(col(r.name, r.joinColumn, 'uuid', r.required));
-      if (r.side === 'one-to-one-owner') constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_${r.joinColumn}`), columns: scoped(r.name), inline: true });
+      if (r.side === 'one-to-one-owner') unique(r.joinColumn, r.name);
     }
     constraints.push(...fieldChecks(e));
     for (const r of e.relations) {
@@ -266,6 +293,26 @@ $fn$` });
       }
     }
     tables.push({ key: e.name, name: pgName(e.table), kind: 'entity', columns, constraints, indexes, ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${e.table}`) } : {}), ...placed(e) });
+    if (e.receiptTable) {
+      // Read receipts (trackViews): who was asked to read a record and when they first did. Removed with the record.
+      const rt = e.receiptTable;
+      joins.push({
+        key: `${e.name}.@read_receipt`, name: pgName(rt), kind: 'join',
+        columns: [
+          ...(owned ? [tenantCol()] : []), col('@record', 'record_id', 'uuid', true), col('@receiver', 'receiver_subject', 'varchar(255)', true),
+          col('@seen', 'is_seen', 'boolean', true, 'false'), col('@seenAt', 'seen_at', 'timestamptz', false), col('@createdAt', 'created_at', 'timestamptz', true, 'now()'),
+        ],
+        constraints: [
+          { kind: 'pk', name: pgName(`pk_${rt}`), columns: ['@record', '@receiver'], inline: true },
+          owned
+            ? { kind: 'fk', name: pgName(`fk_${rt}_record_id`), columns: ['tenant_id', '@record'], ref: { table: e.name, columns: ['tenant_id', 'id'] }, onDelete: 'CASCADE', inline: true }
+            : { kind: 'fk', name: pgName(`fk_${rt}_record_id`), columns: ['@record'], ref: { table: e.name, columns: ['id'] }, onDelete: 'CASCADE', inline: true },
+        ],
+        indexes: [{ name: pgName(`ix_${rt}_receiver_subject`), columns: ['@receiver'] }],
+        ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${rt}`) } : {}),
+        ...placed(e),
+      });
+    }
   }
   tables.push(...joins);
   tables.push({

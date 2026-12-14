@@ -1,4 +1,4 @@
-import type { ProjectModel } from '../model.js';
+import { entityClasses, type ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 
 /**
@@ -21,10 +21,10 @@ export function tenantDatabasesRuntime(m: ProjectModel): string {
     "import { DataSource, type DataSourceOptions } from 'typeorm';",
     "import { loadDatabaseConfig, type AppConfig } from '../config/configuration.generated.js';",
     "import { MIGRATIONS } from './migrations/index.generated.js';",
-    ...tenantEntities.map(e => `import { ${e.name} } from '../modules/${m.domain}/entities/${e.kebab}/models/${e.kebab}.entity.generated.js';`),
+    ...tenantEntities.map(e => `import { ${entityClasses(e).join(', ')} } from '../modules/${m.domain}/entities/${e.kebab}/models/${e.kebab}.entity.generated.js';`),
     '',
     '/** Entities whose tables are in every tenant database. */',
-    `export const TENANT_ENTITIES = [${tenantEntities.map(e => e.name).join(', ')}];`,
+    `export const TENANT_ENTITIES = [${tenantEntities.flatMap(entityClasses).join(', ')}];`,
     '',
     '/** The migration a tenant database must be at for the API to use it (the registry keeps each tenant\'s). */',
     'export const TENANT_SCHEMA_VERSION = MIGRATIONS.length;',

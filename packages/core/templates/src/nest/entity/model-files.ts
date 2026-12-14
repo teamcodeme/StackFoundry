@@ -1,4 +1,5 @@
-import { OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
+import { AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS, OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
+import { pgName } from '../database/schema.js';
 import { GENERATED_TS, file, jsdoc, lines, q } from '../shared/code.js';
 import { SRC, apiProperty, dtoType, enumImport, enumsUsed, isBinary, ownerMany, ownerSingle, validators } from './types.js';
 
@@ -82,10 +83,76 @@ export function entityFile(e: EntityModel, m: ProjectModel): string {
       `  @orm.Column({ name: ${q(OWNER_COLUMN)}, type: 'varchar', length: 255, nullable: true, update: false })`,
       `  ${OWNER_PROPERTY}!: string | null;`,
     ) : undefined,
+    featureColumns(e),
     rel.length ? '' : undefined,
     rel.join('\n\n'),
     '}',
+    e.receiptTable ? lines(
+      '',
+      `/** Read receipts of ${e.name} (@TrackViews): one row per record and assigned receiver. Removed with the record. */`,
+      `@orm.Entity({ name: ${q(pgName(e.receiptTable))} })`,
+      `export class ${e.name}ReadReceipt {`,
+      "  @orm.PrimaryColumn({ name: 'record_id', type: 'uuid' })",
+      '  recordId!: string;',
+      '',
+      "  @orm.PrimaryColumn({ name: 'receiver_subject', type: 'varchar', length: 255 })",
+      '  receiverSubject!: string;',
+      '',
+      "  @orm.Column({ name: 'is_seen', type: 'boolean' })",
+      '  isSeen!: boolean;',
+      '',
+      "  @orm.Column({ name: 'seen_at', type: 'timestamptz', nullable: true })",
+      '  seenAt!: Date | null;',
+      '',
+      "  @orm.Column({ name: 'created_at', type: 'timestamptz', update: false })",
+      '  createdAt!: Date;',
+      '}',
+    ) : undefined,
   ));
+}
+
+/** Columns of the entity features (ADR 0025). The service sets them; requests never do. */
+function featureColumns(e: EntityModel): string | undefined {
+  const out: string[] = [];
+  if (e.features.audited) {
+    const [createdBy, createdDate, lastModifiedBy, lastModifiedDate] = AUDIT_COLUMNS;
+    out.push(lines(
+      '',
+      "  /** Subject of the caller who created the record (@Audited). */",
+      `  @orm.Column({ name: ${q(createdBy.column)}, type: 'varchar', length: 255, nullable: true, update: false })`,
+      `  ${createdBy.property}!: string | null;`,
+      '',
+      `  @orm.Column({ name: ${q(createdDate.column)}, type: 'timestamptz', update: false })`,
+      `  ${createdDate.property}!: Date;`,
+      '',
+      "  /** Subject of the caller who changed the record last (@Audited). */",
+      `  @orm.Column({ name: ${q(lastModifiedBy.column)}, type: 'varchar', length: 255, nullable: true })`,
+      `  ${lastModifiedBy.property}!: string | null;`,
+      '',
+      `  @orm.Column({ name: ${q(lastModifiedDate.column)}, type: 'timestamptz' })`,
+      `  ${lastModifiedDate.property}!: Date;`,
+    ));
+  }
+  if (e.features.softDelete) {
+    out.push(lines(
+      '',
+      '  /** Set by DELETE (@SoftDelete): TypeORM leaves such rows out of every find, count and join. */',
+      `  @orm.DeleteDateColumn({ name: ${q(DELETED_COLUMN)}, type: 'timestamptz' })`,
+      '  deletedAt!: Date | null;',
+    ));
+  }
+  if (e.features.draftable) {
+    out.push(lines(
+      '',
+      '  /** A draft (@Draftable) is a working copy of the record in draftOfId; lists leave drafts out unless asked. */',
+      `  @orm.Column({ name: ${q(DRAFT_COLUMNS.isDraft)}, type: 'boolean' })`,
+      '  isDraft!: boolean;',
+      '',
+      `  @orm.Column({ name: ${q(DRAFT_COLUMNS.draftOfId)}, type: 'uuid', nullable: true })`,
+      '  draftOfId!: string | null;',
+    ));
+  }
+  return out.length ? out.join('\n') : undefined;
 }
 
 /** dto/create-<entity>.dto.generated.ts and update-<entity>.dto.generated.ts */
@@ -165,6 +232,20 @@ export function responseDto(e: EntityModel, m: ProjectModel): string {
     ));
     if (f.kind === 'imageBlob') props.push(`  @api.${hideable ? 'ApiPropertyOptional' : 'ApiProperty'}({ type: 'string', nullable: true })\n  ${f.name}ContentType${hideable ? '?' : '!'}: string | null;`);
   }
+  if (e.features.audited) {
+    props.push(
+      "  @api.ApiProperty({ type: 'string', nullable: true, description: 'Subject of the caller who created the record' })\n  createdBy!: string | null;",
+      "  @api.ApiProperty({ type: 'string', format: 'date-time' })\n  createdDate!: string;",
+      "  @api.ApiProperty({ type: 'string', nullable: true, description: 'Subject of the caller who changed the record last' })\n  lastModifiedBy!: string | null;",
+      "  @api.ApiProperty({ type: 'string', format: 'date-time' })\n  lastModifiedDate!: string;",
+    );
+  }
+  if (e.features.draftable) {
+    props.push(
+      "  @api.ApiProperty({ type: 'boolean', description: 'A working copy made by POST /{id}/draft' })\n  isDraft!: boolean;",
+      "  @api.ApiProperty({ type: 'string', format: 'uuid', nullable: true, description: 'The record this draft publishes to' })\n  draftOfId!: string | null;",
+    );
+  }
   const refs: string[] = [];
   for (const r of e.relations) {
     const ref = `${e.name}${r.name[0]!.toUpperCase()}${r.name.slice(1)}Ref`;
@@ -186,6 +267,7 @@ export function responseDto(e: EntityModel, m: ProjectModel): string {
   return file(lines(
     GENERATED_TS,
     "import * as api from '@nestjs/swagger';",
+    e.features.trackViews ? "import * as v from 'class-validator';" : undefined,
     ...enumsUsed(e, m).map(x => `import { ${x.name} } from '../../../enums/${x.kebab}.enum.generated.js';`),
     '',
     ...refs,
@@ -206,8 +288,62 @@ export function responseDto(e: EntityModel, m: ProjectModel): string {
     "  @api.ApiProperty({ type: 'integer', minimum: 0 })",
     '  total!: number;',
     '}',
+    e.features.audited ? lines(
+      '',
+      `/** One change of a ${e.name} from the audit log (@Audited): GET /${e.resource}/{id}/history. */`,
+      `export class ${e.name}HistoryEntryDto {`,
+      "  @api.ApiProperty({ type: 'string', format: 'date-time' })",
+      '  occurredAt!: string;',
+      '',
+      "  @api.ApiProperty({ type: 'string', nullable: true })",
+      '  actor!: string | null;',
+      '',
+      "  @api.ApiProperty({ type: 'string', example: 'data.update' })",
+      '  action!: string;',
+      '}',
+    ) : undefined,
+    e.features.trackViews ? lines(
+      '',
+      `/** Receivers to track for a ${e.name} (@TrackViews): POST /${e.resource}/{id}/assign-receivers. */`,
+      `export class ${e.name}ReceiversDto {`,
+      "  @api.ApiProperty({ type: 'array', items: { type: 'string', minLength: 1, maxLength: 255 }, minItems: 1, maxItems: 1000, description: 'Subjects (user ids) who should read the record' })",
+      '  @v.IsArray()',
+      '  @v.ArrayMinSize(1)',
+      '  @v.ArrayMaxSize(1000)',
+      '  @v.IsString({ each: true })',
+      '  @v.MinLength(1, { each: true })',
+      '  @v.MaxLength(255, { each: true })',
+      '  receivers!: string[];',
+      '}',
+      '',
+      `/** Whether one receiver has seen a ${e.name} (@TrackViews). */`,
+      `export class ${e.name}ReceiptDto {`,
+      "  @api.ApiProperty({ type: 'string' })",
+      '  receiver!: string;',
+      '',
+      "  @api.ApiProperty({ type: 'boolean' })",
+      '  seen!: boolean;',
+      '',
+      "  @api.ApiProperty({ type: 'string', format: 'date-time', nullable: true })",
+      '  seenAt!: string | null;',
+      '}',
+    ) : undefined,
   ));
 }
+
+/** List filters on feature columns (ADR 0025): [property, operators, list-query kind]. */
+export function featureFilters(e: EntityModel): [string, string[], string][] {
+  const out: [string, string[], string][] = [];
+  if (e.features.audited) {
+    out.push(['createdBy', ['equals', 'in', 'specified'], 'string'], ['createdDate', ['gt', 'gte', 'lt', 'lte'], 'instant']);
+    out.push(['lastModifiedBy', ['equals', 'in', 'specified'], 'string'], ['lastModifiedDate', ['gt', 'gte', 'lt', 'lte'], 'instant']);
+  }
+  if (e.features.draftable) out.push(['isDraft', ['equals'], 'boolean'], ['draftOfId', ['equals', 'specified'], 'uuid']);
+  return out;
+}
+
+/** Sortable properties: id, sortable fields and the audit dates. */
+export const sortableOf = (e: EntityModel): string[] => ['id', ...e.fields.filter(f => f.sortable).map(f => f.name), ...(e.features.audited ? ['createdDate', 'lastModifiedDate'] : [])];
 
 /** dto/<entity>-query.dto.generated.ts — OpenAPI description of the list query (parsing is in constants). */
 export function queryDto(e: EntityModel): string {
@@ -216,10 +352,11 @@ export function queryDto(e: EntityModel): string {
   const params: string[] = [
     "  api.ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 0, default: 0 } }),",
     `  api.ApiQuery({ name: 'size', required: false, schema: { type: 'integer', minimum: 1, maximum: MAX_PAGE_SIZE, default: Math.min(20, MAX_PAGE_SIZE) } }),`,
-    `  api.ApiQuery({ name: 'sort', required: false, isArray: true, description: ${q('field,asc|desc; sortable: ' + ['id', ...e.fields.filter(f => f.sortable).map(f => f.name)].join(', '))} }),`,
+    `  api.ApiQuery({ name: 'sort', required: false, isArray: true, description: ${q('field,asc|desc; sortable: ' + sortableOf(e).join(', '))} }),`,
   ];
   for (const f of filters) for (const op of f.filters) params.push(`  api.ApiQuery({ name: ${q(`${f.name}.${op}`)}, required: false, schema: { type: 'string' } }),`);
   for (const r of relFilters) for (const op of ['equals', 'in', 'specified']) params.push(`  api.ApiQuery({ name: ${q(`${r.dtoProperty}.${op}`)}, required: false, schema: { type: 'string' } }),`);
+  for (const [name, ops] of featureFilters(e)) for (const op of ops) params.push(`  api.ApiQuery({ name: ${q(`${name}.${op}`)}, required: false, schema: { type: 'string' } }),`);
   return file(lines(
     GENERATED_TS,
     "import { applyDecorators } from '@nestjs/common';",
@@ -242,8 +379,9 @@ export function constantsFile(e: EntityModel, m: ProjectModel): string {
   const filters = e.fields.filter(f => f.filters.length).map(f =>
     `    ${f.name}: { column: ${q(f.name)}, kind: ${q(kindOf(f))}, ops: [${f.filters.map(q).join(', ')}]${f.enumName ? `, enumValues: Object.values(${f.enumName})` : ''} },`);
   for (const r of e.relations.filter(ownerSingle)) filters.push(`    ${r.dtoProperty}: { column: ${q(r.dtoProperty!)}, kind: 'uuid', ops: ['equals', 'in', 'specified'] },`);
+  for (const [name, ops, kind] of featureFilters(e)) filters.push(`    ${name}: { column: ${q(name)}, kind: ${q(kind)}, ops: [${ops.map(q).join(', ')}] },`);
   filters.unshift("    id: { column: 'id', kind: 'uuid', ops: ['equals', 'in'] },");
-  const sortable = ['id', ...e.fields.filter(f => f.sortable).map(f => f.name)];
+  const sortable = sortableOf(e);
   return file(lines(
     GENERATED_TS,
     `import type { ListSpec } from '${SRC}common/query/list-query.generated.js';`,

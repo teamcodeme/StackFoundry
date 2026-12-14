@@ -1,4 +1,4 @@
-import type { ProjectModel } from '../model.js';
+import { auxiliaryTables, type ProjectModel } from '../model.js';
 import { GENERATED_HASH, file } from '../shared/code.js';
 import { pgName } from '../database/schema.js';
 import { TENANT_DDL_LOCK } from '../database/schema-diff.js';
@@ -10,7 +10,7 @@ export function expectedTables(m: ProjectModel): string[] {
     // Schema/database tenancy: tenant tables live in the tenant schemas or databases (the drill checks those separately).
     if ((m.tenancy.mode === 'schema' || m.tenancy.mode === 'database') && e.scope === 'tenant') continue;
     t.add(pgName(e.table));
-    for (const r of e.relations) if (r.joinTable) t.add(pgName(r.joinTable.name));
+    for (const x of auxiliaryTables(e)) t.add(pgName(x));
   }
   return [...t].sort();
 }
@@ -268,7 +268,7 @@ log "data directory prepared at $datadir\${target_time:+ (target time $target_ti
 export function restoreDrillScript(m: ProjectModel): string {
   const tables = expectedTables(m);
   const perDatabase = m.tenancy.mode === 'database';
-  const tenantTables = [...new Set(m.entities.filter(e => e.scope === 'tenant').flatMap(e => [pgName(e.table), ...e.relations.filter(r => r.joinTable).map(r => pgName(r.joinTable!.name))]))].sort();
+  const tenantTables = [...new Set(m.entities.filter(e => e.scope === 'tenant').flatMap(e => [pgName(e.table), ...auxiliaryTables(e).map(pgName)]))].sort();
   return file(`${header(`Restore drill for ${m.name}: restores the newest backup into a scratch database, checks it and measures RPO/RTO.`)}
 # Targets (tier ${m.dr.tier}): RPO ${m.dr.rpo} (${m.dr.rpoMinutes * 60}s), RTO ${m.dr.rto} (${m.dr.rtoMinutes * 60}s). Schedule: ${m.dr.restoreDrill}.
 # Env:   DRILL_ADMIN_URL   a role allowed to CREATE/DROP DATABASE on an isolated server (never production data)
@@ -383,7 +383,7 @@ export function tenantRestoreOrder(m: ProjectModel): { tables: string[]; joins: 
     for (const n of ready) { order.push(n); left.delete(n); }
   }
   const table = (name: string) => pgName(owned.find(e => e.name === name)!.table);
-  return { tables: order.map(table), joins: owned.flatMap(e => e.relations.filter(r => r.joinTable).map(r => pgName(r.joinTable!.name))).sort(), cyclic };
+  return { tables: order.map(table), joins: owned.flatMap(e => auxiliaryTables(e).map(pgName)).sort(), cyclic };
 }
 
 /** disaster-recovery/restore/restore-tenant.generated.sh — bring back one tenant without touching the others. */

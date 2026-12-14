@@ -161,6 +161,8 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('tests/generated/support/test-app.ts', t.testApp(m));
   put('tests/generated/support/fixtures.generated.ts', t.fixtures(m));
   for (const e of m.entities) put(`tests/generated/contract/${e.kebab}.contract.test.ts`, t.contractTest(e, m));
+  // Entity features (ADR 0025): one suite per entity that declares any.
+  for (const e of m.entities.filter(t.hasEntityFeatures)) put(`tests/generated/contract/${e.kebab}.features.test.ts`, t.entityFeaturesTest(e, m));
   put('tests/generated/security/access-control.test.ts', t.accessControlTest(m));
   put('tests/generated/security/http-hardening.test.ts', t.hardeningTest(m));
   put('tests/generated/security/rate-limit.test.ts', t.rateLimitTest(m));

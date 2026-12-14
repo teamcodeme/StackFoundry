@@ -46,4 +46,6 @@ export const RESERVED_FIELD_NAMES: ReadonlySet<string> = new Set([
 /** Suffixes of the classes generated per entity; `<Entity><Suffix>` must not be another entity's name. */
 export const ENTITY_CLASS_SUFFIXES = [
   'Module', 'GeneratedModule', 'Service', 'GeneratedService', 'Controller', 'Repository', 'ResponseDto', 'PageDto', 'ListQuery',
+  // Entity features (ADR 0025).
+  'ReadReceipt', 'ReceiptDto', 'ReceiversDto', 'HistoryEntryDto',
 ] as const;

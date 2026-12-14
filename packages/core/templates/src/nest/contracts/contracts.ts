@@ -1,6 +1,7 @@
 import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines, yaml } from '../shared/code.js';
 import { dtoType } from '../entity/types.js';
+import { featureFilters } from '../entity/model-files.js';
 
 const ownerSingle = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-one' || r.side === 'one-to-one-owner');
 const ownerMany = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-many-owner');
@@ -36,6 +37,13 @@ function schemas(m: ProjectModel): Record<string, unknown> {
     for (const r of [...ownerSingle(e), ...ownerMany(e)]) {
       const ref: Record<string, unknown> = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' }, ...(r.displayField && r.displayField !== 'id' ? { [r.displayField]: {} } : {}) } };
       resp[r.name] = r.side === 'many-to-many-owner' ? { type: 'array', items: ref } : { ...ref, ...(r.required ? {} : { nullable: true }) };
+    }
+    if (e.features.audited) Object.assign(resp, { createdBy: { type: 'string', nullable: true }, createdDate: { type: 'string', format: 'date-time' }, lastModifiedBy: { type: 'string', nullable: true }, lastModifiedDate: { type: 'string', format: 'date-time' } });
+    if (e.features.draftable) Object.assign(resp, { isDraft: { type: 'boolean' }, draftOfId: { type: 'string', format: 'uuid', nullable: true } });
+    if (e.features.audited) out[`${e.name}HistoryEntry`] = { type: 'object', required: ['occurredAt', 'actor', 'action'], properties: { occurredAt: { type: 'string', format: 'date-time' }, actor: { type: 'string', nullable: true }, action: { type: 'string' } } };
+    if (e.features.trackViews) {
+      out[`${e.name}Receivers`] = { type: 'object', additionalProperties: false, required: ['receivers'], properties: { receivers: { type: 'array', minItems: 1, maxItems: 1000, items: { type: 'string', minLength: 1, maxLength: 255 } } } };
+      out[`${e.name}Receipt`] = { type: 'object', required: ['receiver', 'seen', 'seenAt'], properties: { receiver: { type: 'string' }, seen: { type: 'boolean' }, seenAt: { type: 'string', format: 'date-time', nullable: true } } };
     }
     // Fields with a read policy are left out for callers who may not see them (ADR 0021), so they are optional.
     const hideable = new Set(e.fields.filter(f => f.access?.read).flatMap(f => [f.name, ...(f.kind === 'imageBlob' ? [f.name + 'ContentType'] : [])]));
@@ -88,6 +96,7 @@ export function openapi(m: ProjectModel): string {
       { name: 'sort', in: 'query', schema: { type: 'array', items: { type: 'string' } }, description: 'field,asc|desc' },
       ...e.fields.flatMap(f => f.filters.map(op => ({ name: `${f.name}.${op}`, in: 'query', schema: { type: 'string' } }))),
       ...ownerSingle(e).flatMap(r => ['equals', 'in', 'specified'].map(op => ({ name: `${r.dtoProperty}.${op}`, in: 'query', schema: { type: 'string' } }))),
+      ...featureFilters(e).flatMap(([name, ops]) => ops.map(op => ({ name: `${name}.${op}`, in: 'query', schema: { type: 'string' } }))),
     ];
     const col: Record<string, unknown> = {
       get: { tags: [e.name], operationId: `list${e.name}`, ...sec('read'), parameters: listParams, responses: { '200': { description: 'OK', content: json(`${e.name}Page`) }, ...errs('read') } },
@@ -103,6 +112,20 @@ export function openapi(m: ProjectModel): string {
     if (e.actions.includes('delete')) item['delete'] = { tags: [e.name], operationId: `delete${e.name}`, ...sec('delete'), parameters: [idParam], responses: { '204': { description: 'Deleted' }, '404': problem('Not found'), '409': problem('Still referenced'), ...errs('delete') } };
     paths[`/api/${e.resource}`] = col;
     paths[`/api/${e.resource}/{id}`] = item;
+    // Entity features (ADR 0025).
+    const action = (op: string, a: string, extra: Record<string, unknown>) => ({ tags: [e.name], operationId: op, ...sec(a), parameters: [idParam], ...extra });
+    const list = (ref: string) => ({ 'application/json': { schema: { type: 'array', items: { $ref: `#/components/schemas/${ref}` } } } });
+    if (e.features.audited) paths[`/api/${e.resource}/{id}/history`] = { get: action(`history${e.name}`, 'read', { responses: { '200': { description: 'Changes from the audit log, newest first', content: list(`${e.name}HistoryEntry`) }, '404': problem('Not found'), ...errs('read') } }) };
+    if (e.features.softDelete && e.actions.includes('delete')) paths[`/api/${e.resource}/{id}/restore`] = { post: action(`restore${e.name}`, 'delete', { responses: { '200': { description: 'Restored', content: json(e.name) }, '404': problem('Not found among deleted records'), '409': problem('A unique value is taken'), ...errs('delete') } }) };
+    if (e.features.draftable && e.actions.includes('update')) {
+      paths[`/api/${e.resource}/{id}/draft`] = { post: action(`draft${e.name}`, 'update', { responses: { '201': { description: 'A new draft', content: json(e.name) }, '404': problem('Not found'), ...errs('update') } }) };
+      paths[`/api/${e.resource}/{id}/publish`] = { post: action(`publish${e.name}`, 'update', { responses: { '200': { description: 'The original, with the draft published into it', content: json(e.name) }, '404': problem('Not found'), ...errs('update') } }) };
+    }
+    if (e.features.trackViews) {
+      paths[`/api/${e.resource}/{id}/assign-receivers`] = { post: action(`assignReceivers${e.name}`, 'update', { requestBody: { required: true, content: json(`${e.name}Receivers`) }, responses: { '200': { description: 'Every receiver of the record', content: list(`${e.name}Receipt`) }, '404': problem('Not found'), ...errs('update') } }) };
+      paths[`/api/${e.resource}/{id}/view`] = { get: action(`view${e.name}`, 'read', { responses: { '200': { description: 'The record; marked seen for the caller', content: json(e.name) }, '404': problem('Not found'), ...errs('read') } }) };
+      paths[`/api/${e.resource}/{id}/receipts`] = { get: action(`receipts${e.name}`, 'update', { responses: { '200': { description: 'Who has seen the record', content: list(`${e.name}Receipt`) }, '404': problem('Not found'), ...errs('update') } }) };
+    }
   }
   if (m.frontend) {
     paths['/api/account'] = { get: { tags: ['Account'], operationId: 'getAccount', responses: { '200': { description: 'The signed-in caller and their permissions', content: json('Account') }, '401': problem('Missing or invalid token') } } };
@@ -154,7 +177,11 @@ export function entityContract(e: EntityModel, m: ProjectModel): string {
     ...e.fields.filter(f => f.kind === 'imageBlob').map(f => `  ${f.name}ContentType${f.access?.read ? '?' : ''}: string | null;`),
     ...ownerSingle(e).map(r => `  ${r.name}: { id: string${r.displayField && r.displayField !== 'id' ? `; ${r.displayField}?: unknown` : ''} }${r.required ? '' : ' | null'};`),
     ...ownerMany(e).map(r => `  ${r.name}: { id: string${r.displayField && r.displayField !== 'id' ? `; ${r.displayField}?: unknown` : ''} }[];`),
+    ...(e.features.audited ? ['  createdBy: string | null;', '  createdDate: string;', '  lastModifiedBy: string | null;', '  lastModifiedDate: string;'] : []),
+    ...(e.features.draftable ? ['  isDraft: boolean;', '  draftOfId: string | null;'] : []),
     '}',
+    e.features.audited ? lines('', `/** GET ${e.resource}/{id}/history (@Audited) */`, `export interface ${e.name}HistoryEntry {`, '  occurredAt: string;', '  actor: string | null;', '  action: string;', '}') : undefined,
+    e.features.trackViews ? lines('', `/** Read receipts (@TrackViews) */`, `export interface ${e.name}Receipt {`, '  receiver: string;', '  seen: boolean;', '  seenAt: string | null;', '}') : undefined,
     e.actions.includes('create') ? lines('', `export interface Create${e.name} {`, ...body(true), '}') : undefined,
     e.actions.includes('update') ? lines('', `export interface Update${e.name} {`, ...body(false), '}') : undefined,
     '',

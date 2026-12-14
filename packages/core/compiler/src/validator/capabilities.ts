@@ -63,8 +63,9 @@ const nestRules: Record<string, CapabilityRule> = {
   'tenancy.federation': planned('P5'), 'feature.federated': planned('P5'),
   'feature.searchable': planned('P5'), 'integration.*': planned('P5'), 'integration.cache.redis': planned('P4'),
   'api.graphql': planned('P5'), 'api.grpc': planned('P5'), 'deployment.kubernetes': planned('P5'),
-  'feature.audited': planned('P4'), 'feature.softDelete': planned('P4'), 'feature.draftable': planned('P4'),
-  'feature.trackViews': planned('P4'), 'feature.archiveStatus': planned('P4'), 'feature.activeStatus': planned('P4'),
+  // go-duck entity features (P4, ADR 0025): generated and tested behaviour on NestJS.
+  'feature.audited': SUPPORTED, 'feature.softDelete': SUPPORTED, 'feature.draftable': SUPPORTED,
+  'feature.trackViews': SUPPORTED, 'feature.archiveStatus': SUPPORTED, 'feature.activeStatus': SUPPORTED,
   'feature.markedForDeletion': SUPPORTED, 'entity.tenancy': SUPPORTED,
   'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
   // Security baseline and PostgreSQL backup/restore ship with the first backend (P2); see docs/roadmap.md.

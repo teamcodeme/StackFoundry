@@ -102,7 +102,7 @@ class View {
     return `CREATE TABLE ${q(t.name)} (\n  ${parts.join(',\n  ')}\n)`;
   }
   createIndex(t: DbTable, i: DbIndex): string {
-    return `CREATE INDEX ${q(i.name)} ON ${q(t.name)} (${i.columns.map(k => q(this.column(t, k).name)).join(', ')})`;
+    return `CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${q(i.name)} ON ${q(t.name)} (${i.columns.map(k => q(this.column(t, k).name)).join(', ')})${i.where ? ` WHERE ${i.where}` : ''}`;
   }
   rlsUp(t: DbTable): string[] {
     return [
@@ -358,7 +358,7 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
     const oldIdx = new Set((was?.indexes ?? []).map(indexKey));
     for (const i of now.indexes) {
       if (oldIdx.has(indexKey(i))) continue;
-      tstep(now, 9, { id: `create-index:${display(now.key)}.${i.name}`, safety: 'safe', summary: `create index ${i.name}`, up: [A.createIndex(now, i)], down: [`DROP INDEX ${q(i.name)}`] });
+      tstep(now, 9, { id: `create-index:${display(now.key)}.${i.name}`, safety: i.unique && was ? 'may-fail' : 'safe', summary: `create ${i.unique ? 'unique ' : ''}index ${i.name}${i.unique && was ? ' (fails if existing rows hold duplicates)' : ''}`, up: [A.createIndex(now, i)], down: [`DROP INDEX ${q(i.name)}`] });
     }
     if (now.rlsPolicy && !was?.rlsPolicy) step(10, { id: `enable-rls:${display(now.key)}`, safety: 'safe', summary: `row-level security on ${now.name}`, up: A.rlsUp(now), down: A.rlsDown(now) });
   }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { compile, parseConfig } from '../../packages/core/compiler/dist/index.js';
 import { planProjectLayout, sha256 } from '../../packages/core/generator-core/dist/index.js';
 import { CATALOG, buildModel, deriveDependencies, generateNest, importsOf, packageOf } from '../../packages/generators/nest/dist/index.js';
@@ -19,7 +19,9 @@ function config(extra = '') {
 function fixture(name) {
   const base = new URL(`../fixtures/generator/${name}/`, import.meta.url);
   const parsed = parseConfig(read('config/stackfoundry.config.yaml', base), 'stackfoundry.config.yaml');
-  const compiled = compile([{ file: 'jdl/store.jdl', source: read('jdl/store.jdl', base) }, { file: 'gdl/content.gdl', source: read('gdl/content.gdl', base) }]);
+  // Every schema file of the fixture, like the CLI reads them (jdl/ and gdl/).
+  const gdl = readdirSync(new URL('gdl/', base)).filter(f => f.endsWith('.gdl')).sort();
+  const compiled = compile([{ file: 'jdl/store.jdl', source: read('jdl/store.jdl', base) }, ...gdl.map(f => ({ file: `gdl/${f}`, source: read(`gdl/${f}`, base) }))]);
   assert.ok(parsed.ok && compiled.ok);
   return { ir: compiled.ir, config: parsed.config };
 }
