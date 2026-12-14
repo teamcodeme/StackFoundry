@@ -19,10 +19,14 @@ SchemaIR
                       features: { audited?, searchable?, federated?, softDelete?, draftable?, trackViews?,
                                   archiveStatus?, activeStatus?, markedForDeletion?, readOnly?, filterable?,
                                   pagination?, dto?, service?, skipClient?, skipServer? },
+                      service?,            (* owning gateway/microservice, ADR 0027 *)
                       fields[], doc?, span? }
   relationships[]:  { kind: OneToOne | OneToMany | ManyToOne | ManyToMany,
                       from: { entity, field?, displayField?, required },
                       to:   { entity, field?, displayField?, required }, doc?, span? }
+  applications[]?:  { name, type: monolith | gateway | microservice, port?, entities[], config{}, span? }
+  deployments[]?:   { type: docker-compose | kubernetes, applications[], config{}, span? }
+                    (both present only when the schema declares such blocks)
 
 Field
   { name, type, required, unique, version, constraints, default?, doc?, span? }
@@ -81,6 +85,9 @@ Field
 | NK3014 | Entity used as a field type |
 | NK3015 | Nested objects deeper than 8 levels |
 | NK3016 | Unknown display field |
+| NK3017 | Unknown application (in `microservice ... with`, or `appsFolders`) |
+| NK3018 | Invalid application or deployment setting (missing `baseName`, bad port, unowned entity, monolith mixed with services) |
+| NK3019 | Relationship across services |
 | NK4001 | Recognised but not supported in this compiler version |
 | NK4002 | Unknown annotation, option, directive or validation |
 | NK4101 | Accepted but ignored (warning) |

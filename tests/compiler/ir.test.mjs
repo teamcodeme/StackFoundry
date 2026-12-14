@@ -28,5 +28,5 @@ test('IR JSON Schema is exported', () => {
   const schema = irJsonSchema();
   assert.equal(typeof schema, 'object');
   assert.match(String(schema.$schema), /json-schema/);
-  assert.deepEqual(Object.keys(schema.properties).sort(), ['entities', 'enums', 'irVersion', 'relationships', 'sources']);
+  assert.deepEqual(Object.keys(schema.properties).sort(), ['applications', 'deployments', 'entities', 'enums', 'irVersion', 'relationships', 'sources']);
 });

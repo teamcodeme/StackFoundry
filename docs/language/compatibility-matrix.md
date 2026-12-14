@@ -17,7 +17,7 @@ diagnostic · **warn** accepted, ignored, warning `NK4101` · go-duck column: be
 | Quoted enum values `"A"` | ✖ | ✔ | ✔ | value name |
 | Multi-file schema, cross-file references | ✔ | ✔ | ✔ (merged snapshots) | one IR, `sources[]` |
 | Mixed JDL + GDL files in one compile | ✔ | ✔ | ✖ | one IR |
-| `application { }`, `deployment { }` | ✖ `NK4001` | n/a | n/a | — (config schema, P1 later step) |
+| `application { }`, `deployment { }` | ✔ (P5) | n/a | n/a | `applications[]`, `deployments[]` |
 | JDL constants (`MAX = 10`) | ✖ | n/a | n/a | — |
 
 ## Field types
@@ -75,7 +75,7 @@ diagnostic · **warn** accepted, ignored, warning `NK4101` · go-duck column: be
 | `filter` | ✔ | ext | ✖ (filters always on) | `features.filterable` |
 | `readOnly`, `skipClient`, `skipServer` | ✔ | ext | ✖ | `features.*` |
 | `noFluentMethod`, `angularSuffix`, `clientRootFolder`, `changelogDate` | warn | warn | ✖ | — |
-| `microservice` | ✖ `NK4001` (P5) | ✖ | ✖ | — |
+| `microservice` | ✔ (P5) | ✖ | ✖ | `entities[].service` |
 | Unknown annotation / option | ✖ `NK4002` | ✖ `NK4002` | silently ignored | — |
 | `*` / `all` targets, `except` lists | ✔ | ✔ | `*` only | applied per entity |
 

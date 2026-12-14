@@ -199,6 +199,9 @@ GraphQL and gRPC/Protobuf; NATS/MQTT, outbox/saga, SSE/WebSockets, AsyncAPI; exp
 assignment (JDL `microservice`, `application` and `deployment` blocks); gateway with discovery, WSO2; Docker,
 Kubernetes/Helm, storage adapters, observability, serverless.
 
+**Progress.** Part 1 ([ADR 0027](adr/0027-service-assignment.md)): JDL application and deployment blocks and
+`microservice` options compile into the IR with service ownership rules. Next: gateway and services generation.
+
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.
 - External providers run pinned versions with recorded provenance; their output is verified, not trusted.

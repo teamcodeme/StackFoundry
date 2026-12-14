@@ -3,18 +3,23 @@
  * Rule: every construct the parser accepted is either represented in the IR or reported as a diagnostic.
  */
 import type {
-  AnnotationNode, ConstraintNode, Dialect, EntityNode, FieldNode, Literal, MemberNode, Name, OptionNode, RelationshipNode,
+  AnnotationNode, ConfigEntryNode, ConstraintNode, Dialect, EntityNode, FieldNode, Literal, MemberNode, Name, OptionNode, RelationshipNode,
   RelationshipSideNode, SchemaDocument, TypeRefNode,
 } from '../parser/ast.js';
 import type { Diagnostic, DiagnosticCode, SourceSpan } from '../validator/diagnostics.js';
 import { GDL_TYPES, JDL_TYPES } from './scalar-types.js';
 import type {
-  Constraints, CrudAction, DefaultValue, EntityFeatures, EnumDef, Field, FieldType, Relationship, RelationshipKind, ScalarKind, SchemaIR,
+  Application, ConfigValue, Constraints, CrudAction, DefaultValue, Deployment, EntityFeatures, EnumDef, Field, FieldType, Relationship, RelationshipKind,
+  ScalarKind, SchemaIR,
 } from './schema.js';
 
 export const MAX_OBJECT_DEPTH = 8;
 const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 const TABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** JHipster `baseName` / service name: letters and digits, starting with a letter. */
+const SERVICE_NAME = /^[A-Za-z][A-Za-z0-9]*$/;
+const APPLICATION_TYPES = ['monolith', 'gateway', 'microservice'] as const;
+const DEPLOYMENT_TYPES = ['docker-compose', 'kubernetes'] as const;
 const CRUD: readonly CrudAction[] = ['read', 'create', 'update', 'delete'];
 const RELATIONSHIP_KINDS: readonly RelationshipKind[] = ['OneToOne', 'OneToMany', 'ManyToOne', 'ManyToMany'];
 
@@ -28,6 +33,7 @@ type Setting =
   | { readonly kind: 'value'; readonly values: readonly string[]; readonly apply: (e: MutableEntity, v: string) => void }
   | { readonly kind: 'ignored'; readonly takesValue: boolean; readonly reason: string }
   | { readonly kind: 'unsupported'; readonly reason: string }
+  | { readonly kind: 'service' }
   | { readonly kind: 'open' };
 
 const flag = (apply: (e: MutableEntity) => void): Setting => ({ kind: 'flag', apply });
@@ -65,7 +71,8 @@ export const SETTINGS: Readonly<Record<string, Setting>> = {
   angularsuffix: { kind: 'ignored', takesValue: true, reason: 'JHipster Angular naming option' },
   clientrootfolder: { kind: 'ignored', takesValue: true, reason: 'JHipster client folder option' },
   changelogdate: { kind: 'ignored', takesValue: true, reason: 'JHipster Liquibase changelog option' },
-  microservice: { kind: 'unsupported', reason: 'microservice assignment arrives with Phase 5 (microservices and infrastructure)' },
+  // JDL `microservice A, B with store`: the owning service (Phase 5, ADR 0027).
+  microservice: { kind: 'service' },
   // StackFoundry extension (both dialects)
   tenancy: { kind: 'value', values: ['tenant', 'global', 'system'], apply: (e, v) => { e.tenancy = v as 'tenant'; } },
 };
@@ -79,6 +86,7 @@ interface MutableEntity {
   publicActions: Set<CrudAction>;
   features: EntityFeatures;
   fields: Field[];
+  service?: { name: string; span: SourceSpan; from: string; conflict?: boolean };
 }
 
 export interface LowerResult {
@@ -153,6 +161,15 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
   }
 
   // 3. Settings from annotations, options and directives
+  const assignService = (entity: MutableEntity, name: string, span: SourceSpan, from: string) => {
+    const current = entity.service;
+    if (current && current.name !== name) {
+      report('NK3012', `'${entity.node.name.text}' is assigned to service '${name}' by ${from}, but already to '${current.name}' by ${current.from}.`, span, 'each entity belongs to exactly one service');
+      current.conflict = true;
+      return;
+    }
+    if (!current) entity.service = { name, span, from };
+  };
   const applySetting = (entity: MutableEntity, rawName: Name, value: Name | Literal | undefined, extraArgs: number, actions: readonly Name[]) => {
     const key = rawName.text.toLowerCase();
     const setting = SETTINGS[key];
@@ -181,6 +198,13 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
         return;
       case 'unsupported':
         report('NK4001', `'${rawName.text}' is not supported yet: ${setting.reason}.`, rawName.span);
+        return;
+      case 'service':
+        if (valueText === undefined || !SERVICE_NAME.test(valueText)) {
+          report('NK3013', `'${rawName.text}' expects a service name (letters and digits), e.g. microservice Product with store.`, valueSpan);
+          return;
+        }
+        assignService(entity, valueText, valueSpan, `'${rawName.text} ... with ${valueText}'`);
         return;
       case 'open': {
         if (valueText !== undefined) { report('NK3013', `'open' takes actions in parentheses, e.g. open Car(read).`, valueSpan); return; }
@@ -218,11 +242,9 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
 
   for (const doc of docs) {
     for (const opt of doc.options) applyOption(opt);
-    for (const block of doc.unsupported) {
-      report('NK4001', `'${block.keyword.text}' blocks are not supported yet; the block was not compiled.`, block.span, 'application and deployment config arrive with the config schema in a later Phase 1 step');
-    }
   }
-  function applyOption(opt: OptionNode) {
+  const { applications, deployments } = lowerApplications();
+  function applyOption(opt: OptionNode, scope?: ReadonlySet<string>) {
     if (!SETTINGS[opt.name.text.toLowerCase()]) {
       report('NK4002', `Unknown option or directive '${opt.name.text}'.`, opt.name.span, 'see docs/language/compatibility-matrix.md for the supported list');
       return;
@@ -242,11 +264,131 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
     const done = new Set<string>();
     for (const { entity, actions } of targets) {
       const key = entity.node.name.text;
-      if (excluded.has(key)) continue;
+      if (excluded.has(key) || (scope && !scope.has(key))) continue;
       if (done.has(key) && actions.length === 0) continue;
       done.add(key);
       applySetting(entity, opt.name, opt.value, 0, actions);
     }
+  }
+
+  // 3b. Applications and deployments (JDL, Phase 5 service assignment, ADR 0027)
+  function configOf(entries: readonly ConfigEntryNode[], what: string): Map<string, { value: ConfigValue; entry: ConfigEntryNode }> {
+    const out = new Map<string, { value: ConfigValue; entry: ConfigEntryNode }>();
+    for (const entry of entries) {
+      if (out.has(entry.key.text)) { report('NK3018', `'${entry.key.text}' is set more than once in this ${what}.`, entry.key.span); continue; }
+      const scalar = (l: Literal): string | number | boolean => (l.kind === 'number' ? Number(l.value) : l.value);
+      const value: ConfigValue = entry.value.kind === 'list' ? entry.value.items.map(scalar) : scalar(entry.value);
+      out.set(entry.key.text, { value, entry });
+    }
+    return out;
+  }
+  function lowerApplications(): { applications: Application[]; deployments: Deployment[] } {
+    const apps = new Map<string, Application>();
+    const appKeys = new Map<string, string>();
+    const blocks: { app: Application; options: readonly OptionNode[]; entitySet: Set<string> }[] = [];
+    for (const doc of docs) {
+      for (const block of doc.applications) {
+        const config = configOf(block.config, 'application config');
+        const base = config.get('baseName');
+        if (!base) { report('NK3018', "An application needs 'baseName' in its config block.", block.keyword.span); continue; }
+        const name = String(base.value);
+        if (typeof base.value !== 'string' || !SERVICE_NAME.test(name)) { report('NK3018', `Invalid baseName '${name}'; use letters and digits, starting with a letter.`, base.entry.value.span); continue; }
+        if (appKeys.has(name.toLowerCase())) { report('NK3018', `Application '${name}' is declared more than once (names are compared case-insensitively).`, base.entry.value.span); continue; }
+        const typeEntry = config.get('applicationType');
+        const type = typeEntry ? String(typeEntry.value) : 'monolith';
+        if (!(APPLICATION_TYPES as readonly string[]).includes(type)) {
+          report(type === 'reactive' ? 'NK4001' : 'NK3018', `applicationType '${type}' is not supported; expected ${APPLICATION_TYPES.join(', ')}.`, typeEntry!.entry.value.span);
+          continue;
+        }
+        const portEntry = config.get('serverPort');
+        const port = portEntry?.value;
+        if (portEntry && (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535)) {
+          report('NK3018', 'serverPort must be a whole number from 1 to 65535.', portEntry.entry.value.span);
+          continue;
+        }
+        const entitySet = new Set<string>();
+        const options: OptionNode[] = [];
+        for (const opt of block.options) {
+          if (opt.name.text !== 'entities') { options.push(opt); continue; }
+          if (opt.value) report('NK3013', "'entities' does not take 'with'.", opt.value.span);
+          const excluded = new Set<string>();
+          for (const ex of opt.excepts) if (resolveEntity(ex)) excluded.add(ex.text);
+          for (const item of opt.targets) {
+            if (item.args.length) { report('NK3013', "'entities' does not take arguments.", item.span); continue; }
+            if (item.name.text === '*' || item.name.text.toLowerCase() === 'all') { for (const e of entities.keys()) if (!excluded.has(e)) entitySet.add(e); continue; }
+            const e = resolveEntity(item.name);
+            if (e && !excluded.has(e.node.name.text)) entitySet.add(e.node.name.text);
+          }
+        }
+        const app: Application = {
+          name, type: type as Application['type'], ...(typeof port === 'number' ? { port } : {}),
+          entities: [...entitySet].sort(), config: Object.fromEntries([...config].map(([k, v]) => [k, v.value])), span: block.span,
+        };
+        apps.set(name, app);
+        appKeys.set(name.toLowerCase(), name);
+        blocks.push({ app, options, entitySet });
+      }
+    }
+    const all = [...apps.values()];
+    const distributed = all.filter(a => a.type !== 'monolith');
+    if (distributed.length && all.some(a => a.type === 'monolith')) {
+      report('NK3018', 'A monolith cannot be combined with gateways or microservices in one schema.', all.find(a => a.type === 'monolith')!.span, 'split the schema, or make the monolith a gateway');
+    }
+    if (all.filter(a => a.type === 'monolith').length > 1) report('NK3018', 'Only one monolith application can be declared.', all.filter(a => a.type === 'monolith')[1]!.span);
+    // Ownership: a microservice owns the entities it lists; a gateway owns those no microservice lists.
+    for (const kind of ['microservice', 'gateway'] as const) {
+      for (const { app } of blocks.filter(b => b.app.type === kind)) {
+        for (const name of app.entities) {
+          const entity = entities.get(name)!;
+          if (kind === 'gateway' && entity.service) continue;
+          if (kind === 'gateway' && distributed.some(a => a.type === 'microservice' && a.entities.includes(name))) continue;
+          assignService(entity, app.name, app.span!, `application '${app.name}'`);
+        }
+      }
+    }
+    // `microservice ... with X` must name a microservice (or gateway) when application blocks exist.
+    if (all.length) {
+      for (const entity of entities.values()) {
+        const s = entity.service;
+        if (s?.conflict) continue;
+        if (!s) {
+          if (distributed.length) report('NK3018', `Entity '${entity.node.name.text}' belongs to no application; list it in a microservice or gateway 'entities' statement.`, entity.node.name.span);
+          continue;
+        }
+        const target = apps.get(s.name) ?? apps.get(appKeys.get(s.name.toLowerCase()) ?? '');
+        if (!target) report('NK3017', `Unknown application '${s.name}'.`, s.span, `declared applications: ${all.map(a => a.name).join(', ')}`);
+        else if (target.type === 'monolith') report('NK3018', `'${entity.node.name.text}' cannot be assigned to monolith '${target.name}'; only microservices and gateways own entities.`, s.span);
+        else if (target.type === 'microservice' && !target.entities.includes(entity.node.name.text)) {
+          report('NK3018', `'${entity.node.name.text}' is assigned to '${target.name}' but is not in its 'entities' statement.`, s.span);
+        }
+      }
+    }
+    // Other options inside an application block apply to that application's entities.
+    for (const { options, entitySet } of blocks) for (const opt of options) applyOption(opt, entitySet);
+
+    const deps: Deployment[] = [];
+    for (const doc of docs) {
+      for (const block of doc.deployments) {
+        const config = configOf(block.config, 'deployment');
+        const typeEntry = config.get('deploymentType');
+        if (!typeEntry) { report('NK3018', "A deployment needs 'deploymentType'.", block.keyword.span); continue; }
+        const type = String(typeEntry.value);
+        if (!(DEPLOYMENT_TYPES as readonly string[]).includes(type)) {
+          report('NK4001', `deploymentType '${type}' is not supported; expected ${DEPLOYMENT_TYPES.join(' or ')}.`, typeEntry.entry.value.span);
+          continue;
+        }
+        const folders = config.get('appsFolders');
+        const names = folders === undefined ? [] : Array.isArray(folders.value) ? folders.value.map(String) : [String(folders.value)];
+        if (!names.length) { report('NK3018', "A deployment needs 'appsFolders' with at least one application.", typeEntry.entry.key.span); continue; }
+        let ok = true;
+        for (const n of names) {
+          if (!apps.has(n)) { report('NK3017', `Unknown application '${n}' in appsFolders.`, folders!.entry.value.span, all.length ? `declared applications: ${all.map(a => a.name).join(', ')}` : 'declare it with an application block'); ok = false; }
+        }
+        if (!ok) continue;
+        deps.push({ type: type as Deployment['type'], applications: names, config: Object.fromEntries([...config].map(([k, v]) => [k, v.value])), span: block.span });
+      }
+    }
+    return { applications: all.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)), deployments: deps };
   }
 
   // 4. Fields
@@ -517,6 +659,15 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
     return { kind, from: fromEnd, to: toEnd, ...(r.doc ? { doc: r.doc } : {}), span: r.span };
   }
 
+  // 6. Relationships stay inside one service: crossing services needs explicit federation (later in P5).
+  for (const r of relationships) {
+    const a = entities.get(r.from.entity)?.service?.name;
+    const b = entities.get(r.to.entity)?.service?.name;
+    if (a !== b) {
+      report('NK3019', `Relationship ${r.from.entity} -> ${r.to.entity} crosses services (${a ?? 'none'} -> ${b ?? 'none'}).`, r.span, 'keep related entities in one service, or reference the other entity by id; explicit federation arrives later in Phase 5');
+    }
+  }
+
   if (diagnostics.some(d => d.severity === 'error')) return { diagnostics };
 
   const byName = <T extends { name: string }>(a: T, b: T) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -532,6 +683,7 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
       tenancy: e.tenancy,
       publicActions: CRUD.filter(a => e.publicActions.has(a)),
       features: e.features,
+      ...(e.service ? { service: e.service.name } : {}),
       fields: e.fields,
       ...(e.node.doc ? { doc: e.node.doc } : {}),
       span: e.node.span,
@@ -541,6 +693,8 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
       const kb = `${b.from.entity}\u0000${b.from.field ?? ''}\u0000${b.to.entity}\u0000${b.to.field ?? ''}\u0000${b.kind}`;
       return ka < kb ? -1 : ka > kb ? 1 : 0;
     }),
+    ...(applications.length ? { applications } : {}),
+    ...(deployments.length ? { deployments } : {}),
   };
   return { ir, diagnostics };
 }
