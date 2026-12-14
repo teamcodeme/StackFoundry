@@ -25,13 +25,14 @@ export function testApp(m: ProjectModel): string {
   const mode = m.auth.mode;
   const shared = m.tenancy.mode !== 'single';
   const perSchema = m.tenancy.mode === 'schema';
+  const perDatabase = m.tenancy.mode === 'database';
   const testRole = m.name.replace(/-/g, '_') + '_rls_test';
   const rolesClaim = mode === 'keycloak' ? '{ realm_access: { roles } }' : '{ roles }';
   return file(`${GENERATED_TS}
 // Boots the generated API in-process (Fastify inject, no network port) against the PostgreSQL in DATABASE_URL,
 // with a throwaway token issuer for the ${mode} auth profile. Each test file runs in its own process.${shared ? `
-// ${perSchema ? 'Schema' : 'Shared'} tenancy: migrations run as the DATABASE_URL owner, then the API connects as a separate login role without
-// BYPASSRLS (${testRole}, created here; DATABASE_URL needs CREATEROLE), so ${perSchema ? 'it owns no schema and creates tenant schemas only through\n// provision_tenant_schema()' : 'row-level security is really enforced'}.
+// ${perSchema ? 'Schema' : perDatabase ? 'Database' : 'Shared'} tenancy: migrations run as the DATABASE_URL owner, then the API connects as a separate login role without
+// BYPASSRLS (${testRole}, created here; DATABASE_URL needs CREATEROLE${perDatabase ? ' and CREATEDB' : ''}), so ${perSchema ? 'it owns no schema and creates tenant schemas only through\n// provision_tenant_schema()' : perDatabase ? 'it owns no database: tenant databases are created by the tenant\n// migrator (as the owner), which grants this role CONNECT and data rights only' : 'row-level security is really enforced'}.
 // Every token is made a member of a fresh test tenant unless told otherwise, and requests carry its ${m.tenancy.header}.` : ''}
 import 'reflect-metadata';
 import { ${shared ? 'createHash, ' : ''}randomBytes, randomUUID } from 'node:crypto';
@@ -64,7 +65,11 @@ export interface TestApp {
   readonly tenantId: string;
   createTenant(status?: 'active' | 'suspended'): Promise<string>;
   /** A token with the platform role and no tenant membership. */
-  platformAdmin(): Promise<string>;` : ''}
+  platformAdmin(): Promise<string>;` : ''}${perDatabase ? `
+  /** Owner connection to a tenant's database (default: the test tenant), for fixtures and assertions. */
+  tenantDataSource(tenant?: string, options?: { fresh?: boolean }): Promise<DataSource>;
+  /** Runs the tenant migrator as the owner: provisions waiting tenants, migrates the others. */
+  provisionTenants(): Promise<void>;` : ''}
   token(roles?: readonly string[], claims?: TokenOptions): Promise<string>;
   /** A token with a valid shape signed by an untrusted key. */
   foreignToken(): Promise<string>;
@@ -82,6 +87,8 @@ const ADMIN_ROLES: readonly string[] = ${JSON.stringify(adminRoles(m)).replace(/
 
 const ENTITY_TABLES = ${JSON.stringify(tablesOf(m, () => true))};${perSchema ? `
 /** Schema tenancy: tables that live in every tenant schema (the others are in public). */
+const TENANT_TABLES: ReadonlySet<string> = new Set(${JSON.stringify(tablesOf(m, e => e.scope === 'tenant'))});` : ''}${perDatabase ? `
+/** Database tenancy: tables that live in every tenant database (the others are in the control database). */
 const TENANT_TABLES: ReadonlySet<string> = new Set(${JSON.stringify(tablesOf(m, e => e.scope === 'tenant'))});` : ''}
 
 export async function startTestApp(env: Record<string, string> = {}): Promise<TestApp> {
@@ -126,7 +133,21 @@ ${shared ? `  // Owner connection: run migrations, create the RLS-bound login ro
   // Tenant schemas are created by the owner (provision_tenant_schema is SECURITY DEFINER): the API role gets data
   // rights on them through default privileges, as infrastructure/docker/postgres-init does for "app".
   await dataSource.query('ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO "${testRole}"');
-  await dataSource.query('ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${testRole}"');` : ''}
+  await dataSource.query('ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${testRole}"');` : ''}${perDatabase ? `
+  // Tenant databases: the migrator (owner) creates them and grants this role CONNECT and data rights. Tenants left
+  // by an earlier run on this database are brought to the current version first (as after a deployment).
+  process.env['TENANT_APP_ROLE'] = '${testRole}';
+  const { TenantMigrator } = await import('${API}database/tenant-migrator.generated.js');
+  const { TENANT_ENTITIES, tenantDataSourceOptions } = await import('${API}database/tenant-databases.generated.js');
+  const { loadDatabaseConfig } = await import('${API}config/configuration.generated.js');
+  const migrator = await TenantMigrator.open();
+  const provisionTenants = async (): Promise<void> => {
+    const result = await migrator.migrate();
+    if (result.failed.length) throw new Error('tenant migrator: ' + JSON.stringify(result.failed));
+  };
+  await provisionTenants();
+  const ownerDatabase = loadDatabaseConfig();
+  const tenantSources = new Map<string, Promise<DataSource>>();` : ''}
   const appUrl = new URL(adminUrl);
   appUrl.username = '${testRole}';
   appUrl.password = password;
@@ -141,10 +162,28 @@ ${shared ? `  // Owner connection: run migrations, create the RLS-bound login ro
   ${shared ? 'const appDataSource' : 'const dataSource'} = app.get(DataSourceClass);
 ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js');
   const createTenant = async (status: 'active' | 'suspended' = 'active'): Promise<string> => {
-    const rows: { id: string }[] = await dataSource.query('INSERT INTO tenant (slug, name, status) VALUES ($1, $2, $3) RETURNING id', ['t-' + randomUUID().slice(0, 18), 'Test tenant', status]);${perSchema ? `
-    await dataSource.query('SELECT provision_tenant_schema($1)', [rows[0]!.id]);` : ''}
+    const rows: { id: string }[] = await dataSource.query('INSERT INTO tenant (slug, name, status) VALUES ($1, $2, $3) RETURNING id', ['t-' + randomUUID().slice(0, 18), 'Test tenant', ${perDatabase ? "'provisioning'" : 'status'}]);${perSchema ? `
+    await dataSource.query('SELECT provision_tenant_schema($1)', [rows[0]!.id]);` : ''}${perDatabase ? `
+    await migrator.provision(rows[0]!.id);
+    if (status !== 'active') await dataSource.query('UPDATE tenant SET status = $2 WHERE id = $1', [rows[0]!.id, status]);` : ''}
     return rows[0]!.id;
+  };${perDatabase ? `
+  const tenantDataSource = async (tenant: string = tenantId, options: { fresh?: boolean } = {}): Promise<DataSource> => {
+    let source = tenantSources.get(tenant);
+    if (source && options.fresh) {
+      // After a tenant restore swapped the database: drop the old pool (its connections were closed).
+      tenantSources.delete(tenant);
+      await source.then(ds => ds.destroy()).catch(() => undefined);
+      source = undefined;
+    }
+    if (!source) {
+      source = new DataSourceClass({ ...tenantDataSourceOptions(ownerDatabase, adminUrl, tenant, 2), entities: TENANT_ENTITIES }).initialize();
+      tenantSources.set(tenant, source);
+    }
+    return source;
   };
+  const { setTenantDataSources } = await import('./fixtures.generated.js');
+  setTenantDataSources(tenantDataSource);` : ''}
   const tenantId = await createTenant();
   setFixtureTenant(tenantId);
 ` : ''}
@@ -160,7 +199,9 @@ ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js
     appDataSource,
     tenantId,
     createTenant,
-    platformAdmin: () => ctx.token([${q(m.tenancy.platformRole)}], { member: false }),` : ''}
+    platformAdmin: () => ctx.token([${q(m.tenancy.platformRole)}], { member: false }),` : ''}${perDatabase ? `
+    tenantDataSource,
+    provisionTenants,` : ''}
     token: async (roles = [], claims = {}) => {
       const { expiresIn, iss, aud, ${shared ? 'member, tenantRoles, ' : ''}...rest } = claims;
       ${shared ? `const sub = typeof rest.sub === 'string' ? rest.sub : 'user-' + randomUUID();
@@ -191,10 +232,16 @@ ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js
 ${perSchema ? `      // Global tables in public and the default tenant's tables (other test tenants are created fresh).
       const schema = 't_' + tenantId.replace(/-/g, '');
       const tables = ENTITY_TABLES.map(t => (TENANT_TABLES.has(t) ? '"' + schema + '".' : 'public.') + '"' + t + '"');
-      if (tables.length) await dataSource.query(\`TRUNCATE \${tables.join(', ')} CASCADE\`);` : `      if (ENTITY_TABLES.length) await dataSource.query(\`TRUNCATE \${ENTITY_TABLES.map(t => '"' + t + '"').join(', ')} CASCADE\`);`}
+      if (tables.length) await dataSource.query(\`TRUNCATE \${tables.join(', ')} CASCADE\`);` : perDatabase ? `      // Global tables in the control database and the default tenant's tables (other test tenants are created fresh).
+      const control = ENTITY_TABLES.filter(t => !TENANT_TABLES.has(t)).map(t => '"' + t + '"');
+      const tenant = ENTITY_TABLES.filter(t => TENANT_TABLES.has(t)).map(t => '"' + t + '"');
+      if (control.length) await dataSource.query(\`TRUNCATE \${control.join(', ')} CASCADE\`);
+      if (tenant.length) await (await tenantDataSource()).query(\`TRUNCATE \${tenant.join(', ')} CASCADE\`);` : `      if (ENTITY_TABLES.length) await dataSource.query(\`TRUNCATE \${ENTITY_TABLES.map(t => '"' + t + '"').join(', ')} CASCADE\`);`}
     },
     close: async () => {
-      await app.close();${shared ? `
+      await app.close();${perDatabase ? `
+      await Promise.allSettled([...tenantSources.values()].map(source => source.then(ds => ds.destroy())));
+      await migrator.close();` : ''}${shared ? `
       await dataSource.destroy();` : ''}
 ${mode === 'jwt' ? '' : '      await new Promise<void>(resolve => server.close(() => resolve()));'}
     },
@@ -238,7 +285,7 @@ export function fixtures(m: ProjectModel): string {
       `export async function insert${e.name}(ds: DataSource, n = next()): Promise<${e.name}> {`,
       `  const body = await ${e.camel}Body(ds, n);`,
       ...(m.tenancy.mode !== 'single' ? [
-        `  return inTenant(ds, manager => manager.getRepository(${e.name}).save(apply${e.name}Dto(manager.getRepository(${e.name}).create(), body as never)));`,
+        `  return inTenant(ds, manager => manager.getRepository(${e.name}).save(apply${e.name}Dto(manager.getRepository(${e.name}).create(), body as never))${m.tenancy.mode === 'database' ? `, ${q(e.scope)}` : ''});`,
       ] : [
         `  const entity = apply${e.name}Dto(ds.getRepository(${e.name}).create(), body as never);`,
         `  return ds.getRepository(${e.name}).save(entity);`,
@@ -253,12 +300,25 @@ export function fixtures(m: ProjectModel): string {
     ...imports,
     '',
     m.tenancy.mode !== 'single' ? lines(
-      m.tenancy.mode === 'schema' ? '/** Tenant that fixtures insert into (its schema is the transaction search_path). */' : '/** Tenant that fixtures insert into (the tenant_id column defaults to the transaction tenant). */',
+      m.tenancy.mode === 'schema' ? '/** Tenant that fixtures insert into (its schema is the transaction search_path). */' : m.tenancy.mode === 'database' ? '/** Tenant that fixtures insert into (tenant-owned rows go to its database). */' : '/** Tenant that fixtures insert into (the tenant_id column defaults to the transaction tenant). */',
       'let fixtureTenant: string | undefined;',
       'export function setFixtureTenant(id: string | undefined): void {',
       '  fixtureTenant = id;',
       '}',
       '',
+      m.tenancy.mode === 'database' ? lines(
+        'let tenantDataSources: ((tenant: string) => Promise<DataSource>) | undefined;',
+        '/** Set by the test app: owner connections to tenant databases. */',
+        'export function setTenantDataSources(open: (tenant: string) => Promise<DataSource>): void {',
+        '  tenantDataSources = open;',
+        '}',
+        '',
+        "async function inTenant<T>(ds: DataSource, work: (manager: EntityManager) => Promise<T>, scope: 'tenant' | 'global'): Promise<T> {",
+        "  if (scope === 'global' || !fixtureTenant) return ds.transaction(work);",
+        "  if (!tenantDataSources) throw new Error('tenant databases are not set up (startTestApp)');",
+        '  return (await tenantDataSources(fixtureTenant)).transaction(work);',
+        '}',
+      ) : lines(
       'async function inTenant<T>(ds: DataSource, work: (manager: EntityManager) => Promise<T>): Promise<T> {',
       '  return ds.transaction(async manager => {',
       m.tenancy.mode === 'schema'
@@ -267,6 +327,7 @@ export function fixtures(m: ProjectModel): string {
       '    return work(manager);',
       '  });',
       '}',
+      ),
       '',
     ) : undefined,
     'let counter = 0;',

@@ -75,7 +75,9 @@ ${m.identity ? '' : "        if: ${{ env.E2E_USERNAME != '' }}\n"}        env:
           GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO e2e_app;${m.tenancy.mode === 'schema' ? `
           ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO e2e_app;
           ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO e2e_app;` : ''}
-          SQL${users}
+          SQL${users}${m.tenancy.mode === 'database' ? `
+          # Database tenancy: the tenant provisioner (owner role) creates tenant databases for the e2e_app role.
+          TENANT_APP_ROLE=e2e_app nohup node apps/api/dist/database/tenants.generated.js watch 2 > tenants-e2e.log 2>&1 &` : ''}
           DATABASE_URL=postgres://e2e_app:e2e_app@localhost:5432/${db} DATABASE_MIGRATIONS_RUN=false TRUST_PROXY=true${m.identity ? ' RATE_LIMIT_LOGIN_PER_MINUTE=1000' : ''} \\
             nohup node apps/api/dist/main.js > api-e2e.log 2>&1 &
           docker build -f apps/web/Dockerfile.generated -t web-e2e .
@@ -86,7 +88,8 @@ ${m.identity ? '' : "        if: ${{ env.E2E_USERNAME != '' }}\n"}        env:
       - name: E2E logs
         if: failure()
         run: |
-          cat api-e2e.log || true
+          cat api-e2e.log || true${m.tenancy.mode === 'database' ? `
+          cat tenants-e2e.log || true` : ''}
           docker logs web-e2e || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()

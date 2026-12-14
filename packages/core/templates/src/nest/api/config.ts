@@ -28,6 +28,10 @@ export function configuration(m: ProjectModel): string {
     '    readonly poolSize: number;',
     '    readonly statementTimeoutMs: number;',
     '    readonly migrationsRun: boolean;',
+    m.tenancy.mode === 'database' ? lines(
+      '    /** Database per tenant (ADR 0023): connection template for tenant databases and the open-connection cache. */',
+      '    readonly tenants: { readonly url: string; readonly cacheSize: number; readonly poolSize: number };',
+    ) : undefined,
     '  };',
     '  readonly auth: {',
     '    readonly mode: AuthMode;',
@@ -86,6 +90,11 @@ export function configuration(m: ProjectModel): string {
     '    poolSize: int(env, \'DATABASE_POOL_SIZE\', 10, 1, 200),',
     '    statementTimeoutMs: int(env, \'DATABASE_STATEMENT_TIMEOUT_MS\', 15000, 100, 600000),',
     '    migrationsRun: bool(env, \'DATABASE_MIGRATIONS_RUN\', !production),',
+    m.tenancy.mode === 'database'
+      // TENANT_DATABASE_URL names the server and the login role for tenant databases; its database name is ignored
+      // (each tenant has t_<id>). Defaults to DATABASE_URL: same server, same role.
+      ? "    tenants: { url: read(env, 'TENANT_DATABASE_URL', read(env, 'DATABASE_URL')), cacheSize: int(env, 'TENANT_DATABASE_CACHE', 50, 1, 10000), poolSize: int(env, 'TENANT_DATABASE_POOL_SIZE', 3, 1, 50) },"
+      : undefined,
     '  };',
     '  if (production && !database.ssl && !bool(env, \'DATABASE_SSL_EXEMPT_PRIVATE_NETWORK\', false)) throw new ConfigError(\'DATABASE_SSL must be true in production (or set DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true for a database reachable only on a private network)\');',
     '  if (production && database.ssl && !database.sslRejectUnauthorized) throw new ConfigError(\'DATABASE_SSL_REJECT_UNAUTHORIZED must be true in production\');',

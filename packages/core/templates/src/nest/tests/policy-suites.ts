@@ -143,7 +143,9 @@ export function policiesTest(m: ProjectModel): string {
       `    const created = await t.request('POST', base, { token: alice, body: await ${owner.camel}Body(t.dataSource) });`,
       '    assert.equal(created.status, 201, JSON.stringify(created.body));',
       '    const id = created.body.id as string;',
-      m.tenancy.mode === 'schema'
+      m.tenancy.mode === 'database'
+        ? `    const stored = await (await t.tenantDataSource()).query('SELECT owner_subject FROM ${q(owner.table).replace(/'/g, '"')} WHERE id = $1', [id]);`
+        : m.tenancy.mode === 'schema'
         ? `    const stored = await t.dataSource.query(\`SELECT owner_subject FROM "t_\${t.tenantId.replace(/-/g, '')}".${q(owner.table).replace(/'/g, '"')} WHERE id = $1\`, [id]);`
         : `    const stored = await t.dataSource.query('SELECT owner_subject FROM ${owner.table.replace(/'/g, "''")} WHERE id = $1', [id]);`,
       '    assert.deepEqual(stored, [{ owner_subject: subA }]);',

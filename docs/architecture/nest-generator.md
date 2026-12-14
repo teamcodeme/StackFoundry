@@ -63,7 +63,7 @@ enums as PostgreSQL types, blobs with content types, and OpenAPI docs (off in pr
 |---|---|---|
 | Mode | `api` | `fullstack` (P4) |
 | Auth | `jwt`, `keycloak`, `oidc` (token verification) | `local` sessions and token issuance (P4) |
-| Tenancy | `single`, `shared` (one database, `tenant_id` + row-level security) | `schema`/`database`/`hybrid` (P4), federation (P5) |
+| Tenancy | `single`, `shared` (one database, `tenant_id` + row-level security), `schema` (ADR 0022), `database` (ADR 0023) | `hybrid`, federation (P5) |
 | Schema | all scalar types except `object`, enums, relations, `readOnly`, `filterable`, pagination, defaults, `@Version`, GDL `open` actions | `@Document`/embedded (P5), `@Searchable` (P5), `@SoftDelete`/`@Audited` per entity (P4) |
 | Persistence | PostgreSQL | MongoDB (P5) |
 

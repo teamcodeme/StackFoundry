@@ -27,6 +27,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     "import { AuditModule } from './audit/audit.module.generated.js';",
     "import { HealthModule } from './health/health.module.generated.js';",
     m.tenancy.mode !== 'single' ? "import { TenancyModule } from './tenancy/tenancy.module.generated.js';" : undefined,
+    m.tenancy.mode === 'database' ? "import { TenantDatabasesModule } from './database/tenant-databases.generated.js';" : undefined,
     m.frontend ? "import { AccountModule } from './account/account.module.generated.js';" : undefined,
     m.identity ? "import { IdentityModule } from './identity/identity.module.generated.js';" : undefined,
     ...m.entities.map(e => entityImport(m, e.name, e.kebab, `${e.name}Module`)),
@@ -38,6 +39,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     '    SecurityModule,',
     '    HealthModule,',
     m.tenancy.mode !== 'single' ? '    TenancyModule,' : undefined,
+    m.tenancy.mode === 'database' ? '    TenantDatabasesModule,' : undefined,
     m.frontend ? '    AccountModule,' : undefined,
     m.identity ? '    IdentityModule,' : undefined,
     ...m.entities.map(e => `    ${e.name}Module,`),
@@ -231,7 +233,8 @@ export class HealthModule {}
 /**
  * apps/api/src/database/unit-of-work.generated.ts — every data access runs in one transaction from here. In shared
  * tenancy it sets the transaction-local `app.tenant_id` that the row-level security policies read, in schema tenancy
- * the transaction-local search_path to the tenant's schema, on the same connection as the queries; tenant-owned work
+ * the transaction-local search_path to the tenant's schema, on the same connection as the queries; in database tenancy
+ * it opens the transaction in the tenant's own database; tenant-owned work
  * without a selected tenant is refused (fail closed).
  */
 export function unitOfWork(m: ProjectModel): string {
@@ -244,15 +247,27 @@ export function unitOfWork(m: ProjectModel): string {
     "import { InjectDataSource } from '@nestjs/typeorm';",
     "import type { DataSource, EntityManager } from 'typeorm';",
     shared ? "import { currentContext } from '../common/request-context/request-context.generated.js';" : undefined,
+    m.tenancy.mode === 'database' ? "import { TenantDataSources } from './tenant-databases.generated.js';" : undefined,
     '',
     '/** `tenant`: tenant-owned data (needs a tenant in shared tenancy). `global`: shared reference data. */',
     "export type DataScope = 'tenant' | 'global';",
     '',
     '@Injectable()',
     'export class UnitOfWork {',
-    '  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}',
+    m.tenancy.mode === 'database'
+      ? '  constructor(@InjectDataSource() private readonly dataSource: DataSource, private readonly tenants: TenantDataSources) {}'
+      : '  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}',
     '',
-    shared ? lines(
+    m.tenancy.mode === 'database' ? lines(
+      "  async run<T>(work: (manager: EntityManager) => Promise<T>, scope: DataScope = 'tenant'): Promise<T> {",
+      "    if (scope === 'global') return this.dataSource.transaction(work);",
+      '    const tenantId = currentContext()?.tenant?.id;',
+      "    // The tenant guard selects a tenant for every tenant route; reaching here without one is a wiring bug.",
+      "    if (!tenantId) throw new InternalServerErrorException('No tenant context.');",
+      "    // Database per tenant (ADR 0023): the tenant's own database; no other tenant's tables are reachable from it.",
+      '    return (await this.tenants.get(tenantId)).transaction(work);',
+      '  }',
+    ) : shared ? lines(
       "  async run<T>(work: (manager: EntityManager) => Promise<T>, scope: DataScope = 'tenant'): Promise<T> {",
       '    const tenantId = currentContext()?.tenant?.id;',
       "    // The tenant guard selects a tenant for every tenant route; reaching here without one is a wiring bug.",

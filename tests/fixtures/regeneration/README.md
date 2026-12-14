@@ -10,5 +10,7 @@ migration rollback test.
   security, remove an enum value (approved).
 - `schema-store`: the same renames and new entity with schema tenancy, so every step runs in every tenant schema
   that the first test run created; appends an enum value (its `down()` rebuilds the type across the schemas).
+- `db-store`: the same with database tenancy: the control migration is empty and the tenant migrator applies the
+  `[tenant]` steps to every tenant database the first run created (global entities have no tenant relations).
 
 `tests/cli/regeneration.test.mjs` checks that these plans are what CI expects.

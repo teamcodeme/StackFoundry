@@ -105,7 +105,9 @@ export function fullRestoreRunbook(m: ProjectModel): string {
     '2. Stop writes: scale the API to zero (`docker compose -f infrastructure/docker/compose.generated.yaml stop api`).',
     '3. Choose the restore point: the newest good backup, or a timestamp just before the damage (point-in-time).',
     '4. Fetch the backup (offsite copy if the host is lost) and the age private key from its secure store.',
-    '5. Logical restore into a fresh database: `BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-database.generated.sh <backup.age> <target-url>`.',
+    m.tenancy.mode === 'database'
+      ? '5. Logical restore into a fresh database: `RESTORE_TENANT_PREFIX= BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-database.generated.sh <backup.age> <target-url>`. The archive holds the control database and every tenant database; an empty `RESTORE_TENANT_PREFIX` puts the tenant databases back under their own names on the target server (a prefix makes a copy next to them).'
+      : '5. Logical restore into a fresh database: `BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-database.generated.sh <backup.age> <target-url>`.',
     m.dr.pointInTimeRecovery ? '   Point in time: `bash disaster-recovery/restore/restore-full.generated.sh <base.age> <empty-data-dir> <time>`, then start PostgreSQL on that directory.' : undefined,
     '6. Run migrations (`npm run migration:run`) so the schema matches the deployed version.',
     '7. Verify: row counts, the newest records, `audit_log` continuity, and the generated API tests against the restored database.',
@@ -155,7 +157,9 @@ export function tenantRestoreRunbook(m: ProjectModel): string {
     '1. Confirm the request: which tenant (its id, from `GET /api/platform/tenants`), what went wrong, and the last good time. Get written approval from the tenant owner, because their current data is replaced.',
     '2. Suspend the tenant so nobody writes during the restore: `PATCH /api/platform/tenants/<id>` with `{"status":"suspended"}`.',
     '3. Pick the newest logical backup taken before the damage, and fetch the age private key from its secure store.',
-    m.tenancy.mode === 'schema'
+    m.tenancy.mode === 'database'
+      ? '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <control-database-url>`. The URL needs the schema owner with CREATEDB. The tenant\'s database dump is restored into a staging database and checked; then the tenant is held (the API answers 503 for it), its database is replaced, and the registry records the restored migration version. If the backup is older than the running code, run `npm run tenants:migrate -w apps/api` (as the owner) to bring it forward. Other tenants and the control database are not changed.'
+      : m.tenancy.mode === 'schema'
       ? '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs the schema owner (the role that runs migrations) with CREATEDB: the tenant\'s schema is copied out of a scratch restore under a staging name and swapped in for the current one in one transaction, so the API role gets access through the same default privileges as a new tenant. Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.'
       : '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs a role that can create a scratch database and bypass row-level security (the owner). Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.',
     '5. Verify with the tenant: row counts the script printed, the newest records, and a `dr.tenant_restore` entry in `audit_log`.',
