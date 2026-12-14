@@ -1,4 +1,4 @@
-import type { EntityModel, ProjectModel } from '../model.js';
+import { auxiliaryTables, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 
 const API = '../../../apps/api/src/';
@@ -18,7 +18,7 @@ export function adminRoles(m: ProjectModel): string[] {
 
 /** Entity and join tables of the entities that match, sorted. */
 const tablesOf = (m: ProjectModel, pick: (e: EntityModel) => boolean): string[] =>
-  [...m.entities.filter(pick).map(e => e.table), ...m.entities.filter(pick).flatMap(e => e.relations.filter(r => r.joinTable).map(r => r.joinTable!.name))].sort();
+  [...m.entities.filter(pick).map(e => e.table), ...m.entities.filter(pick).flatMap(auxiliaryTables)].sort();
 
 /** tests/generated/support/test-app.ts — boots the real app against PostgreSQL with a test token issuer. */
 export function testApp(m: ProjectModel): string {

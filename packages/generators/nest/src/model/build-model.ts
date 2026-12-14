@@ -1,10 +1,11 @@
-import { recoveryTargets, durationMinutes, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
+import { recoveryTargets, durationMinutes, type Field, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
 import { LAYOUT_VERSION, PROJECT_LAYOUT_VERSION } from '@teamcodeme/stackfoundry-generator-core';
-import type { nest } from '@teamcodeme/stackfoundry-templates';
+import { nest } from '@teamcodeme/stackfoundry-templates';
 import { FieldError, mapField } from './fields.js';
 import { checkPolicyReferences, entityPolicy } from './policies.js';
 import { ENTITY_CLASS_SUFFIXES, RESERVED_FIELD_NAMES, RESERVED_TABLE_NAMES, RESERVED_TYPE_NAMES, camel, kebab, plural, singular, snake } from './naming.js';
 
+const { AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS } = nest;
 type ProjectModel = nest.ProjectModel;
 type EntityModel = nest.EntityModel;
 type RelationModel = nest.RelationModel;
@@ -109,7 +110,21 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   const entities: EntityModel[] = [];
   for (const e of ir.entities) {
     const fields: nest.FieldModel[] = [];
-    for (const f of e.fields) {
+    const features: nest.EntityFeaturesModel = {
+      audited: e.features.audited === true, softDelete: e.features.softDelete === true, draftable: e.features.draftable === true,
+      trackViews: e.features.trackViews === true, archiveStatus: e.features.archiveStatus === true, activeStatus: e.features.activeStatus === true,
+    };
+    // @ArchiveStatus / @ActiveStatus add a boolean field unless the schema declares it already (as go-duck does).
+    const statusFields: Field[] = [];
+    const statusField = (on: boolean, name: string, value: boolean, doc: string) => {
+      if (!on) return;
+      const own = e.fields.find(f => f.name === name);
+      if (own && !(own.type.kind === 'scalar' && own.type.scalar === 'boolean')) errors.push(`${e.name}.${name}: '${name}' is the ${name === 'archived' ? '@ArchiveStatus' : '@ActiveStatus'} flag and must be a boolean`);
+      if (!own) statusFields.push({ name, type: { kind: 'scalar', scalar: 'boolean' }, required: true, unique: false, version: false, constraints: {}, default: { kind: 'boolean', value }, doc });
+    };
+    statusField(features.archiveStatus, 'archived', false, 'Archived records stay readable; filter with archived.equals=false to hide them (@ArchiveStatus).');
+    statusField(features.activeStatus, 'isActive', true, 'New records are always active; deactivate them with PATCH or PUT (@ActiveStatus).');
+    for (const f of [...e.fields, ...statusFields]) {
       if (RESERVED_FIELD_NAMES.has(f.name)) { errors.push(`${e.name}.${f.name}: '${f.name}' is reserved (every entity gets a UUID id)`); continue; }
       try { fields.push(mapField(f, ir.enums)); } catch (err) { if (err instanceof FieldError) errors.push(`${e.name}.${err.message}`); else throw err; }
     }
@@ -133,7 +148,14 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     };
     for (const f of fields) { claim(f.name, `field ${f.name}`); if (f.kind === 'imageBlob') claim(f.name + 'ContentType', `image ${f.name}`); }
     for (const r of relations) { claim(r.name, `relationship ${r.name}`); claim(r.dtoProperty, `reference ${r.dtoProperty}`); }
-    const columns = new Map<string, string>();
+    // Entity features (ADR 0025) add properties and columns of their own.
+    const featureColumns: [string, string, string][] = [
+      ...(features.audited ? AUDIT_COLUMNS.map(c => [c.property, c.column, '@Audited'] as [string, string, string]) : []),
+      ...(features.softDelete ? [['deletedAt', DELETED_COLUMN, '@SoftDelete'] as [string, string, string]] : []),
+      ...(features.draftable ? Object.entries(DRAFT_COLUMNS).map(([p, c]) => [p, c, '@Draftable'] as [string, string, string]) : []),
+    ];
+    for (const [property, , what] of featureColumns) claim(property, what);
+    const columns = new Map<string, string>(featureColumns.map(([, c]) => [c, c]));
     for (const c of [...fields.map(f => f.column), ...fields.filter(f => f.kind === 'imageBlob').map(f => f.column + '_content_type'), ...relations.flatMap(r => (r.joinColumn ? [r.joinColumn] : []))]) {
       if (columns.has(c) || c === 'id') errors.push(`${e.name}: column '${c}' is generated twice`);
       columns.set(c, c);
@@ -154,6 +176,14 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     if (RESERVED_TABLE_NAMES.has(table)) errors.push(`${e.name}: table '${table}' is reserved for generated platform tables; rename the entity or set a table name`);
     if (entityTables.has(table)) errors.push(`${e.name}: table '${table}' is also used by ${entityTables.get(table)}`);
     entityTables.set(table, e.name);
+    const receiptTable = features.trackViews ? `${table}_read_receipt` : undefined;
+    if (receiptTable) {
+      if (RESERVED_TABLE_NAMES.has(receiptTable) || entityTables.has(receiptTable)) errors.push(`${e.name}: read-receipt table '${receiptTable}' (@TrackViews) is also used by ${entityTables.get(receiptTable) ?? 'the platform'}`);
+      entityTables.set(receiptTable, `${e.name} read receipts`);
+    }
+    if (features.draftable && readOnly) errors.push(`${e.name}: @Draftable needs an entity that can be written (it is read-only)`);
+    if (features.softDelete && readOnly) errors.push(`${e.name}: @SoftDelete needs an entity that can be deleted (it is read-only)`);
+    if (features.trackViews && readOnly) errors.push(`${e.name}: @TrackViews needs an entity that can be updated to assign receivers (it is read-only)`);
     entities.push({
       name: e.name,
       scope: scopeOf(e.name),
@@ -170,6 +200,8 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       relations: relations.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
       versionField,
       pagination: e.features.pagination ?? 'pagination',
+      features,
+      receiptTable,
       dir: `apps/api/src/modules/${DOMAIN}/entities/${kebab(e.name)}`,
     });
   }

@@ -194,7 +194,52 @@ export interface EntityModel {
   readonly exampleBlocker?: string | undefined;
   /** Access policy (ADR 0021): RBAC roles per action and the ABAC row policy. */
   readonly policy: EntityPolicyModel;
+  /** go-duck entity features (ADR 0025). `archiveStatus` and `activeStatus` also add the `archived` / `isActive` fields. */
+  readonly features: EntityFeaturesModel;
+  /** Read-receipt table (trackViews): one row per assigned receiver and record. */
+  readonly receiptTable?: string | undefined;
 }
+
+/**
+ * Entity lifecycle features (ADR 0025), from go-duck's annotations:
+ * - `audited` (@Audited): createdBy/createdDate/lastModifiedBy/lastModifiedDate stamped by the service, and
+ *   GET /:id/history from the audit log.
+ * - `softDelete` (@SoftDelete): DELETE sets deleted_at; deleted rows are invisible to every query and reference
+ *   check; POST /:id/restore brings one back. Unique values are unique among rows that are not deleted.
+ * - `draftable` (@Draftable): POST /:id/draft copies a record into a draft (is_draft, draft_of_id), lists hide drafts
+ *   unless filtered on isDraft, POST /:id/publish copies a draft onto its original and removes the draft.
+ * - `trackViews` (@TrackViews): POST /:id/assign-receivers, GET /:id/view marks the record seen for the caller,
+ *   GET /:id/receipts lists who has seen it.
+ * - `archiveStatus` / `activeStatus` (@ArchiveStatus / @ActiveStatus): an `archived` (default false) or `isActive`
+ *   (always true on create) boolean field, filterable like any other.
+ */
+export interface EntityFeaturesModel {
+  readonly audited: boolean;
+  readonly softDelete: boolean;
+  readonly draftable: boolean;
+  readonly trackViews: boolean;
+  readonly archiveStatus: boolean;
+  readonly activeStatus: boolean;
+}
+
+/** Properties and columns the features add (not request fields; the service sets them). */
+export const AUDIT_COLUMNS = [
+  { property: 'createdBy', column: 'created_by' },
+  { property: 'createdDate', column: 'created_date' },
+  { property: 'lastModifiedBy', column: 'last_modified_by' },
+  { property: 'lastModifiedDate', column: 'last_modified_date' },
+] as const;
+export const DELETED_COLUMN = 'deleted_at';
+export const DRAFT_COLUMNS = { isDraft: 'is_draft', draftOfId: 'draft_of_id' } as const;
+export const ARCHIVED_FIELD = 'archived';
+export const ACTIVE_FIELD = 'isActive';
+
+/** TypeORM entity classes of an entity: the entity and, with trackViews, its read receipts. */
+export const entityClasses = (e: Pick<EntityModel, 'name' | 'features'>): string[] => [e.name, ...(e.features.trackViews ? [`${e.name}ReadReceipt`] : [])];
+
+/** Tables that belong to an entity besides its own: many-to-many join tables and the read-receipt table. */
+export const auxiliaryTables = (e: Pick<EntityModel, 'relations' | 'receiptTable'>): string[] =>
+  [...e.relations.filter(r => r.joinTable).map(r => r.joinTable!.name), ...(e.receiptTable ? [e.receiptTable] : [])];
 
 /**
  * Who may do what with an entity. `roles` holds the roles granted each exposed action (public actions need none).

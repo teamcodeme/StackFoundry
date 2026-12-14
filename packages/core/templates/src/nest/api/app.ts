@@ -1,4 +1,4 @@
-import type { EnumModel, ProjectModel } from '../model.js';
+import { entityClasses, type EnumModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, jsdoc, lines, q } from '../shared/code.js';
 
 const entityImport = (m: ProjectModel, name: string, kebab: string, what: string, from = './') =>
@@ -160,9 +160,9 @@ export function dataSource(m: ProjectModel): string {
     "import { AuditLogEntry } from '../audit/audit-log.entity.generated.js';",
     "import { MIGRATIONS } from './migrations/index.generated.js';",
     m.tenancy.mode !== 'single' ? "import { Tenant, TenantMember } from '../tenancy/tenant.entity.generated.js';" : undefined,
-    ...m.entities.map(e => entityImport(m, e.name, e.kebab, e.name, '../')),
+    ...m.entities.map(e => `import { ${entityClasses(e).join(', ')} } from '../modules/${m.domain}/entities/${e.kebab}/models/${e.kebab}.entity.generated.js';`),
     '',
-    `export const ENTITIES = [AuditLogEntry, ${[...(m.tenancy.mode !== 'single' ? ['Tenant', 'TenantMember'] : []), ...m.entities.map(e => e.name)].join(', ')}];`,
+    `export const ENTITIES = [AuditLogEntry, ${[...(m.tenancy.mode !== 'single' ? ['Tenant', 'TenantMember'] : []), ...m.entities.flatMap(entityClasses)].join(', ')}];`,
     '',
     "export function dataSourceOptions(database: AppConfig['database']): DataSourceOptions {",
     '  return {',

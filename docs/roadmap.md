@@ -180,7 +180,9 @@ through a database function, migrations run in every tenant schema, and single-t
 `schema-store`). Part 6 ([ADR 0023](adr/0023-database-per-tenant.md)): database-per-tenant placement with a tenant
 migrator and provisioner, a version gate per tenant, backups holding every tenant database, and single-tenant
 database restore (CI fixture `db-store`). Part 7 ([ADR 0024](adr/0024-tenant-quotas-and-export.md)): per-tenant record
-quotas and an encrypted single-tenant export in every multi-tenant mode. Next: entity features and Redis.
+quotas and an encrypted single-tenant export in every multi-tenant mode. Part 8 ([ADR 0025](adr/0025-entity-features.md)):
+the go-duck entity features (audit stamps and history, soft delete and restore, drafts and publishing, read receipts,
+archived/active flags) with generated tests in three placement modes. Next: Redis/Valkey caching.
 
 **Exit criteria.**
 - Each frontend target builds and passes E2E tests against the generated backend; one frontend per project.

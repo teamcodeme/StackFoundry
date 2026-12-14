@@ -31,9 +31,9 @@ test('only the native NestJS (P2), Angular, React and Next.js (P4) generators cl
   assert.equal(r.generationReady, false);
   const planned = Object.fromEntries(r.findings.filter(f => f.status !== 'supported').map(f => [f.capability, f.phase]));
   assert.deepEqual(planned, {
-    'feature.audited': 'P4', 'feature.searchable': 'P5', 'feature.softDelete': 'P4', 'integration.search.elasticsearch': 'P5',
+    'feature.searchable': 'P5', 'integration.search.elasticsearch': 'P5',
   });
-  for (const c of ['entity.crud', 'auth.jwt', 'relationship.ManyToMany', 'type.enum', 'dr.backup.postgresql', 'security.auditLog',
+  for (const c of ['entity.crud', 'feature.audited', 'feature.softDelete', 'auth.jwt', 'relationship.ManyToMany', 'type.enum', 'dr.backup.postgresql', 'security.auditLog',
     'tenancy.shared', 'entity.tenancy', 'dr.tenantRestore']) {
     assert.equal(r.findings.find(f => f.capability === c).status, 'supported', c);
   }

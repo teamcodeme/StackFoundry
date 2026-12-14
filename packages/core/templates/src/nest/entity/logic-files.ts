@@ -1,4 +1,4 @@
-import { OWNER_PROPERTY, type EntityModel, type ProjectModel } from '../model.js';
+import { OWNER_PROPERTY, entityClasses, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
 import { SRC, isBinary, isDateTime, ownerMany, ownerSingle } from './types.js';
 
@@ -33,6 +33,13 @@ export function mapperFile(e: EntityModel): string {
       toResponse.push(`    ${r.name}: (entity.${r.name} ?? []).map(x => (${ref('x')})).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),`);
     }
   }
+  if (e.features.audited) {
+    toResponse.push(
+      '    createdBy: entity.createdBy,', '    createdDate: entity.createdDate.toISOString(),',
+      '    lastModifiedBy: entity.lastModifiedBy,', '    lastModifiedDate: entity.lastModifiedDate.toISOString(),',
+    );
+  }
+  if (e.features.draftable) toResponse.push('    isDraft: entity.isDraft,', '    draftOfId: entity.draftOfId,');
   return file(lines(
     GENERATED_TS,
     `import type { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
@@ -64,9 +71,9 @@ export function repositoryFile(e: EntityModel, m: ProjectModel): string {
   return file(lines(
     GENERATED_TS,
     "import { Injectable } from '@nestjs/common';",
-    "import { In, type EntityManager, type EntityTarget, type ObjectLiteral } from 'typeorm';",
+    `import { In, ${e.features.softDelete ? 'IsNull, Not, ' : ''}type EntityManager, type EntityTarget, type ObjectLiteral } from 'typeorm';`,
     `import { applyListQuery, type ListQuery } from '${SRC}common/query/list-query.generated.js';`,
-    `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
+    `import { ${e.receiptTable ? `${e.name}, ${e.name}ReadReceipt` : e.name} } from '../models/${e.kebab}.entity.generated.js';`,
     ...[...new Set(manys.map(r => r.target))].filter(t => t !== e.name).map(t => {
       const k = manys.find(r => r.target === t)!.targetKebab;
       return `import { ${t} } from '../../${k}/models/${k}.entity.generated.js';`;
@@ -84,6 +91,7 @@ export function repositoryFile(e: EntityModel, m: ProjectModel): string {
     ...joins,
     '    ;',
     owned ? `    if (owner !== undefined) qb.andWhere(${q(`${e.camel}.${OWNER_PROPERTY} = :owner`)}, { owner });` : undefined,
+    e.features.draftable ? `    // Drafts (@Draftable) are listed only when asked for: isDraft.equals=true or draftOfId.equals=<id>.\n    if (!query.where.some(w => w.column === 'isDraft' || w.column === 'draftOfId')) qb.andWhere(${q(`${e.camel}.isDraft = false`)});` : undefined,
     `    return applyListQuery(qb, ${q(e.camel)}, query).getManyAndCount();`,
     '  }',
     '',
@@ -98,6 +106,31 @@ export function repositoryFile(e: EntityModel, m: ProjectModel): string {
     `    const count = await manager.getRepository(target).count({ where: { id: In(unique), ...(owner !== undefined ? { ${OWNER_PROPERTY}: owner } : {}) } });`,
     '    return count === unique.length;',
     '  }',
+    e.features.softDelete ? lines(
+      '',
+      `  /** A soft-deleted ${e.name} (@SoftDelete), for restore. */`,
+      `  findDeleted(manager: EntityManager, id: string${owned ? ', owner: string | undefined' : ''}): Promise<${e.name} | null> {`,
+      `    return manager.getRepository(${e.name}).findOne({ where: { id, deletedAt: Not(IsNull())${owned ? `, ...(owner !== undefined ? { ${OWNER_PROPERTY}: owner } : {})` : ''} }, withDeleted: true });`,
+      '  }',
+    ) : undefined,
+    e.receiptTable ? lines(
+      '',
+      '  /** Tracks receivers of a record (@TrackViews); receivers already tracked keep their status. */',
+      '  async assignReceivers(manager: EntityManager, id: string, receivers: readonly string[]): Promise<void> {',
+      `    const rows = [...new Set(receivers)].map(receiverSubject => ({ recordId: id, receiverSubject, isSeen: false }));`,
+      `    await manager.createQueryBuilder().insert().into(${e.name}ReadReceipt).values(rows).orIgnore().execute();`,
+      '  }',
+      '',
+      '  /** Marks a record seen by one receiver, once (the first view keeps its time). */',
+      '  async markSeen(manager: EntityManager, id: string, receiver: string): Promise<void> {',
+      `    await manager.createQueryBuilder().update(${e.name}ReadReceipt).set({ isSeen: true, seenAt: () => 'now()' })`,
+      "      .where('record_id = :id AND receiver_subject = :receiver AND NOT is_seen', { id, receiver }).execute();",
+      '  }',
+      '',
+      `  receipts(manager: EntityManager, id: string): Promise<${e.name}ReadReceipt[]> {`,
+      `    return manager.getRepository(${e.name}ReadReceipt).find({ where: { recordId: id }, order: { receiverSubject: 'ASC' }, take: 1000 });`,
+      '  }',
+    ) : undefined,
     manys.length ? lines('', ...manys.map(r => {
       const targetOwned = ownedEntity(m, r.target);
       return `  findManyFor${r.name[0]!.toUpperCase()}${r.name.slice(1)}(manager: EntityManager, ids: readonly string[]${targetOwned ? ', owner: string | undefined' : ''}): Promise<${r.target}[]> {\n    return manager.getRepository(${r.target}).findBy({ id: In([...new Set(ids)])${targetOwned ? `, ...(owner !== undefined ? { ${OWNER_PROPERTY}: owner } : {})` : ''} });\n  }`;
@@ -132,26 +165,39 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   ].filter(Boolean);
   const present = fieldPolicy ? 'row => this.present(row)' : `to${e.name}Response`;
   const ownerArg = (action: string) => (owned ? `, currentRowOwner(POLICY_ENTITY, ${q(action)})` : '');
+  const f = e.features;
   return file(lines(
     GENERATED_TS,
-    `import { ${[refChecks.length && writes ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    `import { ${[(refChecks.length && writes) || f.draftable ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
     `import type { EntityManager${singles.length && writes ? ', EntityTarget, ObjectLiteral' : ''} } from 'typeorm';`,
     `import { UnitOfWork } from '${SRC}database/unit-of-work.generated.js';`,
     `import { AuditService } from '${SRC}audit/audit.service.generated.js';`,
     `import type { ListQuery, Page } from '${SRC}common/query/list-query.generated.js';`,
     policyImports.length ? `import { ${policyImports.join(', ')} } from '${SRC}security/policies/policies.generated.js';` : undefined,
-    owned && writes ? `import { currentContext } from '${SRC}common/request-context/request-context.generated.js';` : undefined,
+    (owned && writes) || f.audited || f.trackViews ? `import { currentContext } from '${SRC}common/request-context/request-context.generated.js';` : undefined,
     quota ? `import { enforceQuota } from '${SRC}tenancy/quotas.generated.js';` : undefined,
-    `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
+    `import { ${e.name}${f.trackViews ? `, type ${e.name}ReadReceipt` : ''} } from '../models/${e.kebab}.entity.generated.js';`,
     ...(writes ? targets : []).map(t => { const k = singles.find(r => r.target === t)!.targetKebab; return `import { ${t} } from '../../${k}/models/${k}.entity.generated.js';`; }),
     `import { ${e.name}Repository } from '../repositories/${e.kebab}.repository.generated.js';`,
     `import { ${writes ? `apply${e.name}Dto, ` : ''}to${e.name}Response } from '../mappers/${e.kebab}.mapper.generated.js';`,
     writes ? `import { validate${e.name} } from '../validators/${e.kebab}.validator.generated.js';` : undefined,
     writes ? `import ${hasDefaults ? `{ ${UP(e)}_DEFAULTS, type Create${e.name}Dto }` : `type { Create${e.name}Dto }`} from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
     writes ? `import type { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
-    `import type { ${e.name}ResponseDto } from '../dto/${e.kebab}-response.dto.generated.js';`,
-    writes || fieldPolicy || owned ? `import { ${[writes ? 'RESOURCE' : '', fieldPolicy || owned ? 'POLICY_ENTITY' : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';` : undefined,
+    `import type { ${[`${e.name}ResponseDto`, f.audited ? `${e.name}HistoryEntryDto` : '', f.trackViews ? `${e.name}ReceiptDto` : ''].filter(Boolean).join(', ')} } from '../dto/${e.kebab}-response.dto.generated.js';`,
+    writes || fieldPolicy || owned || f.audited || f.trackViews ? `import { ${[writes || f.audited || f.trackViews ? 'RESOURCE' : '', fieldPolicy || owned ? 'POLICY_ENTITY' : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';` : undefined,
     '',
+    f.trackViews ? lines(
+      `const toReceipt = (r: ${e.name}ReadReceipt): ${e.name}ReceiptDto => ({ receiver: r.receiverSubject, seen: r.isSeen, seenAt: r.seenAt ? r.seenAt.toISOString() : null });`,
+      '',
+    ) : undefined,
+    f.draftable ? lines(
+      '/** What a draft copies from its original and publishes back: fields and references, not the id, version, owner or feature columns. */',
+      `const COPIED: readonly (keyof ${e.name})[] = [${[
+        ...e.fields.filter(x => !x.version).flatMap(x => [x.name, ...(x.kind === 'imageBlob' ? [x.name + 'ContentType'] : [])]),
+        ...singles.flatMap(r => [r.dtoProperty!, r.name]), ...manys.map(r => r.name),
+      ].map(q).join(', ')}];`,
+      '',
+    ) : undefined,
     `/** Generated ${e.name} use cases. Extend or override them in ${e.kebab}.service.ts, which the controller uses. */`,
     '@Injectable()',
     `export class ${e.name}GeneratedService {`,
@@ -184,6 +230,8 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       '    const id = await this.uow.run(async manager => {',
       `      const entity = apply${e.name}Dto(manager.create(${e.name}${hasDefaults ? `, { ...${UP(e)}_DEFAULTS }` : ''}), dto);`,
       owned ? `      entity.${OWNER_PROPERTY} = currentContext()?.principal?.subject ?? null;` : undefined,
+      f.activeStatus ? '      entity.isActive = true; // @ActiveStatus: new records are always active' : undefined,
+      f.audited ? '      Object.assign(entity, this.stamp(true));' : undefined,
       '      await this.resolveReferences(manager, entity, dto);',
       quota ? `      await enforceQuota(manager, RESOURCE, ${e.name});` : undefined,
       `      const saved = await manager.save(${e.name}, entity);`,
@@ -203,6 +251,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       fieldPolicy
         ? `      // Fields the caller may not set keep their stored value: they are neither cleared nor reset to a default.\n      apply${e.name}Dto(entity, redact({ ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto }, readOnlyFields(POLICY_ENTITY, currentRoles(\`\${POLICY_ENTITY}:update\`))) as Create${e.name}Dto);`
         : `      apply${e.name}Dto(entity, { ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto } as Create${e.name}Dto);`,
+      f.audited ? '      Object.assign(entity, this.stamp());' : undefined,
       '      await this.resolveReferences(manager, entity, dto);',
       `      await manager.save(${e.name}, entity);`,
       `    }${scopeArg});`,
@@ -219,6 +268,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       `      const entity = await this.load(id, manager${owned ? ", 'update'" : ''});`,
       ver ? `      if (dto.${ver} !== entity.${ver}) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : undefined,
       `      apply${e.name}Dto(entity, dto);`,
+      f.audited ? '      Object.assign(entity, this.stamp());' : undefined,
       '      await this.resolveReferences(manager, entity, dto);',
       `      await manager.save(${e.name}, entity);`,
       `    }${scopeArg});`,
@@ -231,7 +281,10 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       '  async remove(id: string): Promise<void> {',
       '    await this.uow.run(async manager => {',
       `      const entity = await this.load(id, manager${owned ? ", 'delete'" : ''});`,
-      m.tenancy.mode === 'schema' && e.scope === 'global'
+      f.softDelete
+        // @SoftDelete: the row stays (deleted_at is set) and every query leaves it out; restore() brings it back.
+        ? `      await manager.softDelete(${e.name}, { id: entity.id });`
+        : m.tenancy.mode === 'schema' && e.scope === 'global'
         // Shared reference data: rows that point at it live in every tenant schema, out of reach of this transaction.
         // The foreign keys (CASCADE, SET NULL or RESTRICT) handle them in the database.
         ? `      await manager.delete(${e.name}, { id: entity.id });`
@@ -240,6 +293,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       "    await this.audit.change('delete', RESOURCE, id);",
       '  }',
     ) : undefined,
+    featureMethods(e, m, { owned, fieldPolicy, quota, scopeArg, present }),
     '',
     owned ? "  /** Loads a record the caller may act on: with rows: owner, another subject's record is not found (404). */" : undefined,
     `  protected async load(id: string, manager: EntityManager${owned ? ", action: 'read' | 'update' | 'delete' = 'read'" : ''}): Promise<${e.name}> {`,
@@ -281,6 +335,138 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   ));
 }
 
+/** Service methods of the entity features (ADR 0025). */
+function featureMethods(e: EntityModel, m: ProjectModel, o: { owned: boolean; fieldPolicy: boolean; quota: boolean; scopeArg: string; present: string }): string | undefined {
+  const f = e.features;
+  const act = (a: string) => (o.owned ? `, ${q(a)}` : '');
+  const out: string[] = [];
+  const presentOne = o.fieldPolicy ? 'this.present' : `to${e.name}Response`;
+  if (f.audited) {
+    out.push(lines(
+      '',
+      '  /** @Audited: who changed the record and when (and, for a new record, who created it). */',
+      `  protected stamp(created = false): Partial<${e.name}> {`,
+      '    const by = currentContext()?.principal?.subject ?? null;',
+      '    const now = new Date();',
+      '    return created ? { createdBy: by, createdDate: now, lastModifiedBy: by, lastModifiedDate: now } : { lastModifiedBy: by, lastModifiedDate: now };',
+      '  }',
+      '',
+      '  /** The record\'s changes from the audit log, newest first (at most 100). */',
+      `  async history(id: string): Promise<${e.name}HistoryEntryDto[]> {`,
+      `    await this.uow.run(manager => this.load(id, manager)${o.scopeArg});`,
+      '    return this.audit.history(RESOURCE, id);',
+      '  }',
+    ));
+  }
+  if (f.softDelete && e.actions.includes('delete')) {
+    out.push(lines(
+      '',
+      '  /** Brings back a soft-deleted record (@SoftDelete). 409 when one of its unique values was taken meanwhile. */',
+      `  async restore(id: string): Promise<${e.name}ResponseDto> {`,
+      '    await this.uow.run(async manager => {',
+      `      const entity = await this.repository.findDeleted(manager, id${o.owned ? ", currentRowOwner(POLICY_ENTITY, 'delete')" : ''});`,
+      `      if (!entity) throw new NotFoundException(${q(`${e.name} not found among deleted records.`)});`,
+      `      await manager.restore(${e.name}, { id: entity.id });`,
+      f.audited ? `      await manager.update(${e.name}, { id: entity.id }, this.stamp());` : undefined,
+      `    }${o.scopeArg});`,
+      "    await this.audit.change('restore', RESOURCE, id);",
+      '    return this.findOne(id);',
+      '  }',
+    ));
+  }
+  if (f.draftable && e.actions.includes('update')) {
+    out.push(lines(
+      '',
+      '  /** Copies a record into a new draft (@Draftable). The original is unchanged until the draft is published. */',
+      `  async draft(id: string): Promise<${e.name}ResponseDto> {`,
+      '    const draftId = await this.uow.run(async manager => {',
+      `      const original = await this.load(id, manager${act('update')});`,
+      `      if (original.isDraft) throw new BadRequestException(${q(`This ${e.name} is a draft already; change it or publish it.`)});`,
+      `      const draft = manager.create(${e.name}, this.copyOf(original));`,
+      '      draft.isDraft = true;',
+      '      draft.draftOfId = original.id;',
+      o.owned ? `      draft.${OWNER_PROPERTY} = currentContext()?.principal?.subject ?? null;` : undefined,
+      f.audited ? '      Object.assign(draft, this.stamp(true));' : undefined,
+      o.quota ? `      await enforceQuota(manager, RESOURCE, ${e.name});` : undefined,
+      `      return (await manager.save(${e.name}, draft)).id;`,
+      `    }${o.scopeArg});`,
+      "    await this.audit.change('draft', RESOURCE, draftId);",
+      '    return this.findOne(draftId);',
+      '  }',
+      '',
+      '  /**',
+      "   * Publishes a draft: its content replaces the original's and the draft is removed. Fields the caller may not set",
+      '   * (field policies) keep the original\'s value, so publishing cannot get around a write policy.',
+      '   */',
+      `  async publish(id: string): Promise<${e.name}ResponseDto> {`,
+      '    const target = await this.uow.run(async manager => {',
+      `      const draft = await this.load(id, manager${act('update')});`,
+      `      if (!draft.isDraft) throw new BadRequestException(${q(`This ${e.name} is not a draft.`)});`,
+      '      if (!draft.draftOfId) {',
+      '        draft.isDraft = false;',
+      f.audited ? '        Object.assign(draft, this.stamp());' : undefined,
+      `        await manager.save(${e.name}, draft);`,
+      '        return draft.id;',
+      '      }',
+      `      const original = await this.load(draft.draftOfId, manager${act('update')});`,
+      o.fieldPolicy
+        ? "      Object.assign(original, this.copyOf(draft, new Set(readOnlyFields(POLICY_ENTITY, currentRoles(`${POLICY_ENTITY}:update`)))));"
+        : '      Object.assign(original, this.copyOf(draft));',
+      f.audited ? '      Object.assign(original, this.stamp());' : undefined,
+      `      await manager.save(${e.name}, original);`,
+      `      await manager.delete(${e.name}, { id: draft.id });`,
+      '      return original.id;',
+      `    }${o.scopeArg});`,
+      "    if (target !== id) await this.audit.change('delete', RESOURCE, id);",
+      "    await this.audit.change('publish', RESOURCE, target);",
+      '    return this.findOne(target);',
+      '  }',
+      '',
+      `  protected copyOf(source: ${e.name}, skip: ReadonlySet<string> = new Set()): Partial<${e.name}> {`,
+      `    const out: Partial<Record<keyof ${e.name}, unknown>> = {};`,
+      '    for (const key of COPIED) if (!skip.has(key)) out[key] = source[key];',
+      `    return out as Partial<${e.name}>;`,
+      '  }',
+    ));
+  }
+  if (f.trackViews) {
+    out.push(lines(
+      '',
+      '  /** Tracks who should read the record (@TrackViews). Receivers already tracked keep their status. */',
+      `  async assignReceivers(id: string, receivers: readonly string[]): Promise<${e.name}ReceiptDto[]> {`,
+      '    const rows = await this.uow.run(async manager => {',
+      `      await this.load(id, manager${act('update')});`,
+      '      await this.repository.assignReceivers(manager, id, receivers);',
+      '      return this.repository.receipts(manager, id);',
+      `    }${o.scopeArg});`,
+      "    await this.audit.change('receivers', RESOURCE, id);",
+      '    return rows.map(toReceipt);',
+      '  }',
+      '',
+      '  /** Reads the record and marks it seen when the caller is one of its receivers (@TrackViews). */',
+      `  async view(id: string): Promise<${e.name}ResponseDto> {`,
+      `    return ${presentOne}(await this.uow.run(async manager => {`,
+      '      const entity = await this.load(id, manager);',
+      '      const subject = currentContext()?.principal?.subject;',
+      '      if (subject) await this.repository.markSeen(manager, id, subject);',
+      '      return entity;',
+      `    }${o.scopeArg}));`,
+      '  }',
+      '',
+      '  /** Who was asked to read the record and whether they have (needs the update permission). */',
+      `  async receipts(id: string): Promise<${e.name}ReceiptDto[]> {`,
+      '    const rows = await this.uow.run(async manager => {',
+      `      await this.load(id, manager${act('update')});`,
+      '      return this.repository.receipts(manager, id);',
+      `    }${o.scopeArg});`,
+      '    return rows.map(toReceipt);',
+      '  }',
+    ));
+  }
+  void m;
+  return out.length ? out.join('\n') : undefined;
+}
+
 /** services/<entity>.service.ts — custom, scaffolded once. */
 export function customService(e: EntityModel): string {
   return file(`${SCAFFOLD_TS}
@@ -309,13 +495,13 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
   const security = [e.publicActions.length ? 'Public' : '', e.publicActions.length < e.actions.length ? 'RequirePermission' : '', shared && e.scope === 'global' ? 'TenantScope' : ''].filter(Boolean).join(', ');
   return file(lines(
     GENERATED_TS,
-    `import { ${[writes || e.actions.includes('update') ? 'Body' : '', 'Controller', e.actions.includes('delete') ? 'Delete' : '', 'Get', e.actions.includes('delete') ? 'HttpCode' : '', 'Param', 'ParseUUIDPipe', e.actions.includes('update') ? 'Patch' : '', writes ? 'Post' : '', writes ? 'Put' : '', 'Query'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    `import { ${[writes || e.actions.includes('update') ? 'Body' : '', 'Controller', e.actions.includes('delete') ? 'Delete' : '', 'Get', e.actions.includes('delete') || e.features.trackViews || e.features.draftable ? 'HttpCode' : '', 'Param', 'ParseUUIDPipe', e.actions.includes('update') ? 'Patch' : '', writes ? 'Post' : '', writes ? 'Put' : '', 'Query'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
     "import * as api from '@nestjs/swagger';",
     `import { ${security} } from '${SRC}security/decorators.generated.js';`,
     `import { parseListQuery } from '${SRC}common/query/list-query.generated.js';`,
     fieldPolicy ? `import { currentRoles, hiddenFields } from '${SRC}security/policies/policies.generated.js';` : undefined,
     `import { ${e.name}Service } from '../services/${e.kebab}.service.js';`,
-    `import { ${e.name}PageDto, ${e.name}ResponseDto } from '../dto/${e.kebab}-response.dto.generated.js';`,
+    `import { ${[`${e.name}PageDto`, `${e.name}ResponseDto`, e.features.audited ? `${e.name}HistoryEntryDto` : '', e.features.trackViews ? `${e.name}ReceiptDto, ${e.name}ReceiversDto` : ''].filter(Boolean).join(', ')} } from '../dto/${e.kebab}-response.dto.generated.js';`,
     writes ? `import { Create${e.name}Dto } from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
     e.actions.includes('update') ? `import { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
     `import { ${e.name}ListQuery } from '../dto/${e.kebab}-query.dto.generated.js';`,
@@ -393,8 +579,86 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
       '    return this.service.remove(id);',
       '  }',
     ) : undefined,
+    ...featureEndpoints(e, guard, resp, idPipe),
     '}',
   ));
+}
+
+/** Endpoints of the entity features (ADR 0025); each reuses the permission of the CRUD action it amounts to. */
+function featureEndpoints(e: EntityModel, guard: (a: string) => string, resp: string[], idPipe: string): string[] {
+  const f = e.features;
+  const out: string[] = [];
+  const nf = "  @api.ApiNotFoundResponse({ description: 'Not found' })";
+  if (f.audited) out.push(lines(
+    '',
+    "  @Get(':id/history')",
+    guard('read'),
+    `  @api.ApiOkResponse({ type: ${e.name}HistoryEntryDto, isArray: true, description: 'Changes from the audit log, newest first (@Audited)' })`,
+    nf, ...resp,
+    `  history(${idPipe}): Promise<${e.name}HistoryEntryDto[]> {`,
+    '    return this.service.history(id);',
+    '  }',
+  ));
+  if (f.softDelete && e.actions.includes('delete')) out.push(lines(
+    '',
+    "  @Post(':id/restore')",
+    '  @HttpCode(200)',
+    guard('delete'),
+    `  @api.ApiOkResponse({ type: ${e.name}ResponseDto, description: 'Restored (@SoftDelete)' })`,
+    "  @api.ApiNotFoundResponse({ description: 'Not found among deleted records' })",
+    "  @api.ApiConflictResponse({ description: 'A unique value is taken' })",
+    ...resp,
+    `  restore(${idPipe}): Promise<${e.name}ResponseDto> {`,
+    '    return this.service.restore(id);',
+    '  }',
+  ));
+  if (f.draftable && e.actions.includes('update')) out.push(lines(
+    '',
+    "  @Post(':id/draft')",
+    guard('update'),
+    `  @api.ApiCreatedResponse({ type: ${e.name}ResponseDto, description: 'A new draft of the record (@Draftable)' })`,
+    nf, ...resp,
+    `  draft(${idPipe}): Promise<${e.name}ResponseDto> {`,
+    '    return this.service.draft(id);',
+    '  }',
+    '',
+    "  @Post(':id/publish')",
+    '  @HttpCode(200)',
+    guard('update'),
+    `  @api.ApiOkResponse({ type: ${e.name}ResponseDto, description: 'The original with the draft published into it; the draft is removed' })`,
+    nf, ...resp,
+    `  publish(${idPipe}): Promise<${e.name}ResponseDto> {`,
+    '    return this.service.publish(id);',
+    '  }',
+  ));
+  if (f.trackViews) out.push(lines(
+    '',
+    "  @Post(':id/assign-receivers')",
+    '  @HttpCode(200)',
+    guard('update'),
+    `  @api.ApiOkResponse({ type: ${e.name}ReceiptDto, isArray: true, description: 'Every receiver of the record (@TrackViews)' })`,
+    nf, ...resp,
+    `  assignReceivers(${idPipe}, @Body() dto: ${e.name}ReceiversDto): Promise<${e.name}ReceiptDto[]> {`,
+    '    return this.service.assignReceivers(id, dto.receivers);',
+    '  }',
+    '',
+    "  @Get(':id/view')",
+    guard('read'),
+    `  @api.ApiOkResponse({ type: ${e.name}ResponseDto, description: 'The record; marked seen when the caller is a receiver' })`,
+    nf, ...resp,
+    `  view(${idPipe}): Promise<${e.name}ResponseDto> {`,
+    '    return this.service.view(id);',
+    '  }',
+    '',
+    "  @Get(':id/receipts')",
+    guard('update'),
+    `  @api.ApiOkResponse({ type: ${e.name}ReceiptDto, isArray: true })`,
+    nf, ...resp,
+    `  receipts(${idPipe}): Promise<${e.name}ReceiptDto[]> {`,
+    '    return this.service.receipts(id);',
+    '  }',
+  ));
+  return out;
 }
 
 /** <entity>.module.generated.ts and the custom <entity>.module.ts */
@@ -402,14 +666,14 @@ export function generatedModule(e: EntityModel): string {
   return file(`${GENERATED_TS}
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { ${e.name} } from './models/${e.kebab}.entity.generated.js';
+import { ${entityClasses(e).join(', ')} } from './models/${e.kebab}.entity.generated.js';
 import { ${e.name}Repository } from './repositories/${e.kebab}.repository.generated.js';
 import { ${e.name}Service } from './services/${e.kebab}.service.js';
 import { ${e.name}Controller } from './controllers/${e.kebab}.controller.generated.js';
 import { UnitOfWork } from '../../../../database/unit-of-work.generated.js';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([${e.name}])],
+  imports: [TypeOrmModule.forFeature([${entityClasses(e).join(', ')}])],
   controllers: [${e.name}Controller],
   providers: [${e.name}Repository, ${e.name}Service, UnitOfWork],
   exports: [${e.name}Repository, ${e.name}Service],
@@ -455,7 +719,7 @@ export function unitSpec(e: EntityModel, m: ProjectModel): string {
       ...e.fields.filter(f => f.kind === 'imageBlob' && f.example !== undefined).map(f => `      ${f.name}ContentType: 'image/png',`),
       ...e.relations.filter(r => r.writable && (r.side === 'many-to-one' || r.side === 'one-to-one-owner')).map(r => `      ${r.dtoProperty}: '00000000-0000-4000-8000-0000000000aa',`),
       '    };',
-      `    const entity = apply${e.name}Dto(Object.assign(new ${e.name}(), { id: '00000000-0000-4000-8000-000000000001'${e.versionField ? `, ${e.versionField}: 1` : ''} }), body as never);`,
+      `    const entity = apply${e.name}Dto(Object.assign(new ${e.name}(), { id: '00000000-0000-4000-8000-000000000001'${e.versionField ? `, ${e.versionField}: 1` : ''}${e.features.audited ? ', createdDate: new Date(), lastModifiedDate: new Date()' : ''} }), body as never);`,
       `    const response = to${e.name}Response(entity) as unknown as Record<string, unknown>;`,
       "    assert.equal(response['id'], entity.id);",
       ...e.fields.filter(f => !f.version && f.example !== undefined && !['instant', 'zonedDateTime'].includes(f.kind)).map(f => `    assert.deepEqual(response[${q(f.name)}], body.${f.name});`),

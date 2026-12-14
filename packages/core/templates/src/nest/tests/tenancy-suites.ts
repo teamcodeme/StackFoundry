@@ -1,4 +1,4 @@
-import type { EntityModel, ProjectModel, RelationModel } from '../model.js';
+import { auxiliaryTables, type EntityModel, type ProjectModel, type RelationModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 
 /**
@@ -186,7 +186,7 @@ export function tenantIsolationTest(m: ProjectModel): string {
 /** tests/generated/tenancy/row-level-security.test.ts — the database enforces isolation even if the app forgets. */
 export function rowLevelSecurityTest(m: ProjectModel): string {
   const tables = [...m.entities.filter(e => e.scope === 'tenant').map(e => e.table),
-    ...m.entities.filter(e => e.scope === 'tenant').flatMap(e => e.relations.filter(r => r.joinTable).map(r => r.joinTable!.name))].sort();
+    ...m.entities.filter(e => e.scope === 'tenant').flatMap(auxiliaryTables)].sort();
   const e = tenantEntities(m)[0];
   return file(lines(
     header('Row-level security checks against PostgreSQL itself, through the API\'s own (non-owner) login role.'),
@@ -350,7 +350,7 @@ export function platformApiTest(m: ProjectModel): string {
 /** tests/generated/tenancy/tenant-schemas.test.ts (schema tenancy) — placement checks against PostgreSQL itself. */
 export function tenantSchemasTest(m: ProjectModel): string {
   const tenantTables = [...m.entities.filter(e => e.scope === 'tenant').map(e => e.table),
-    ...m.entities.filter(e => e.scope === 'tenant').flatMap(e => e.relations.filter(r => r.joinTable).map(r => r.joinTable!.name))].sort();
+    ...m.entities.filter(e => e.scope === 'tenant').flatMap(auxiliaryTables)].sort();
   const e = tenantEntities(m)[0];
   return file(lines(
     header('Schema-per-tenant placement checks against PostgreSQL itself, through the API\'s own (non-owner) login role.'),
@@ -435,7 +435,7 @@ export function tenantSchemasTest(m: ProjectModel): string {
 /** tests/generated/tenancy/tenant-databases.test.ts (database tenancy) — placement checks against PostgreSQL itself. */
 export function tenantDatabasesTest(m: ProjectModel): string {
   const tenantTables = [...m.entities.filter(e => e.scope === 'tenant').map(e => e.table),
-    ...m.entities.filter(e => e.scope === 'tenant').flatMap(e => e.relations.filter(r => r.joinTable).map(r => r.joinTable!.name))].sort();
+    ...m.entities.filter(e => e.scope === 'tenant').flatMap(auxiliaryTables)].sort();
   const e = tenantEntities(m)[0];
   const probe = e && (e.policy.roles.read ?? []).length ? e : undefined;
   return file(lines(
