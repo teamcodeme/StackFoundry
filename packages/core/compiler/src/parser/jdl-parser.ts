@@ -1,7 +1,8 @@
 /** JDL grammar (supported subset, see docs/language/jdl.md). Field-first: `name String required`. */
 import { tokenMatcher } from 'chevrotain';
 import type {
-  AnnotationNode, ConstraintNode, EntityNode, EnumNode, FieldNode, Literal, MemberNode, Name, OpaqueBlockNode, OptionNode, RelationshipNode, TypeRefNode,
+  AnnotationNode, ApplicationNode, ConfigEntryNode, ConfigValueNode, ConstraintNode, DeploymentNode, EntityNode, EnumNode, FieldNode, Literal, MemberNode, Name, OptionNode,
+  RelationshipNode, TypeRefNode,
 } from './ast.js';
 import { BaseSchemaParser } from './parser-base.js';
 import * as T from './tokens.js';
@@ -11,7 +12,8 @@ export interface JdlStatements {
   enums: EnumNode[];
   relationships: RelationshipNode[];
   options: OptionNode[];
-  unsupported: OpaqueBlockNode[];
+  applications: ApplicationNode[];
+  deployments: DeploymentNode[];
 }
 
 export class JdlParser extends BaseSchemaParser {
@@ -89,34 +91,92 @@ export class JdlParser extends BaseSchemaParser {
     });
   });
 
-  public opaqueBlock = this.RULE('opaqueBlock', (): void => {
+  /** A scalar config value: string, number, boolean, or a (dotted) name such as `com.shop.store`. */
+  public configScalar = this.RULE('configScalar', (): Literal => {
+    let lit!: Literal;
+    this.OR([
+      { ALT: () => { const t = this.CONSUME(T.StringLiteral); this.ACTION(() => { lit = { kind: 'string', value: T.unquote(t.image), span: this.span(t) }; }); } },
+      { ALT: () => { const t = this.CONSUME(T.DecimalLiteral); this.ACTION(() => { lit = { kind: 'number', value: t.image, span: this.span(t) }; }); } },
+      { ALT: () => { const t = this.CONSUME(T.IntegerLiteral); this.ACTION(() => { lit = { kind: 'number', value: t.image, span: this.span(t) }; }); } },
+      { ALT: () => { const t = this.CONSUME(T.True); this.ACTION(() => { lit = { kind: 'boolean', value: true, span: this.span(t) }; }); } },
+      { ALT: () => { const t = this.CONSUME(T.False); this.ACTION(() => { lit = { kind: 'boolean', value: false, span: this.span(t) }; }); } },
+      {
+        ALT: () => {
+          const startTok = this.LA(1);
+          const first = this.SUBRULE(this.name);
+          const parts = [first.text];
+          this.MANY(() => { this.CONSUME(T.Dot); const n = this.SUBRULE2(this.name); this.ACTION(() => parts.push(n.text)); });
+          this.ACTION(() => { lit = { kind: 'identifier', value: parts.join('.'), span: this.span(startTok, this.last()) }; });
+        },
+      },
+    ]);
+    return lit;
+  });
+
+  public configValue = this.RULE('configValue', (): ConfigValueNode => {
+    let value!: ConfigValueNode;
+    this.OR([
+      {
+        ALT: () => {
+          const open = this.CONSUME(T.LBracket);
+          const items: Literal[] = [];
+          this.MANY_SEP({ SEP: T.Comma, DEF: () => { const v = this.SUBRULE(this.configScalar); this.ACTION(() => items.push(v)); } });
+          this.CONSUME(T.RBracket);
+          this.ACTION(() => { value = { kind: 'list', items, span: this.span(open, this.last()) }; });
+        },
+      },
+      { ALT: () => { const v = this.SUBRULE2(this.configScalar); this.ACTION(() => { value = v; }); } },
+    ]);
+    return value;
+  });
+
+  /** `{ key value [,] key value ... }` */
+  public configBody = this.RULE('configBody', (): ConfigEntryNode[] => {
+    const out: ConfigEntryNode[] = [];
+    this.CONSUME(T.LCurly);
+    this.MANY(() => {
+      const key = this.SUBRULE(this.name);
+      const value = this.SUBRULE(this.configValue);
+      this.ACTION(() => out.push({ key, value, span: { ...key.span, end: value.span.end } }));
+      this.OPTION(() => this.CONSUME(T.Comma));
+    });
+    this.CONSUME(T.RCurly);
+    return out;
+  });
+
+  public applicationDecl = this.RULE('applicationDecl', (): ApplicationNode => {
+    const kw = this.CONSUME(T.Application);
+    const config: ConfigEntryNode[] = [];
+    const options: OptionNode[] = [];
     this.CONSUME(T.LCurly);
     this.MANY(() => {
       this.OR([
-        { ALT: () => this.SUBRULE(this.opaqueBlock) },
-        { ALT: () => { this.CONSUME(T.Atom); } },
+        {
+          GATE: () => this.LA(1).image === 'config' && tokenMatcher(this.LA(2), T.LCurly),
+          ALT: () => { this.CONSUME(T.Identifier); const c = this.SUBRULE(this.configBody); this.ACTION(() => config.push(...c)); },
+        },
+        { ALT: () => { const o = this.SUBRULE(this.optionDecl); this.ACTION(() => options.push(o)); } },
       ]);
     });
     this.CONSUME(T.RCurly);
+    return this.ACTION(() => ({ keyword: this.toName(kw), config, options, span: this.span(kw, this.last()) }));
   });
 
-  public unsupportedBlock = this.RULE('unsupportedBlock', (): OpaqueBlockNode => {
-    const kw = this.OR([
-      { ALT: () => this.CONSUME(T.Application) },
-      { ALT: () => this.CONSUME(T.Deployment) },
-    ]);
-    this.SUBRULE(this.opaqueBlock);
-    return this.ACTION(() => ({ keyword: this.toName(kw), span: this.span(kw, this.last()) }));
+  public deploymentDecl = this.RULE('deploymentDecl', (): DeploymentNode => {
+    const kw = this.CONSUME(T.Deployment);
+    const config = this.SUBRULE(this.configBody);
+    return this.ACTION(() => ({ keyword: this.toName(kw), config, span: this.span(kw, this.last()) }));
   });
 
   public document = this.RULE('document', (): JdlStatements => {
-    const out: JdlStatements = { entities: [], enums: [], relationships: [], options: [], unsupported: [] };
+    const out: JdlStatements = { entities: [], enums: [], relationships: [], options: [], applications: [], deployments: [] };
     this.MANY(() => {
       this.OR([
         { ALT: () => { const e = this.SUBRULE(this.entityDecl); this.ACTION(() => out.entities.push(e)); } },
         { ALT: () => { const e = this.SUBRULE(this.enumDecl); this.ACTION(() => out.enums.push(e)); } },
         { ALT: () => { const r = this.SUBRULE(this.relationshipDecl); this.ACTION(() => out.relationships.push(...r)); } },
-        { ALT: () => { const u = this.SUBRULE(this.unsupportedBlock); this.ACTION(() => out.unsupported.push(u)); } },
+        { ALT: () => { const a = this.SUBRULE(this.applicationDecl); this.ACTION(() => out.applications.push(a)); } },
+        { ALT: () => { const d = this.SUBRULE(this.deploymentDecl); this.ACTION(() => out.deployments.push(d)); } },
         { ALT: () => { const o = this.SUBRULE(this.optionDecl); this.ACTION(() => out.options.push(o)); } },
       ]);
     });

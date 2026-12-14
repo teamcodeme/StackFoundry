@@ -7,7 +7,7 @@
 import type { Dialect } from '../parser/ast.js';
 import type { Diagnostic, SourceSpan } from '../validator/diagnostics.js';
 import { GDL_TYPES } from '../ir/scalar-types.js';
-import type { DefaultValue, Entity, Field, FieldType, Relationship, SchemaIR } from '../ir/schema.js';
+import type { ConfigValue, DefaultValue, Entity, Field, FieldType, Relationship, SchemaIR } from '../ir/schema.js';
 
 export interface EmitOptions {
   readonly allowLoss?: boolean;
@@ -171,6 +171,28 @@ export function emitSchema(ir: SchemaIR, target: Dialect, options: EmitOptions =
     }
   }
 
+  // Applications, deployments and service owners (JDL only; ADR 0027).
+  const owned = ir.entities.filter(e => e.service !== undefined);
+  if (target === 'gdl') {
+    for (const a of ir.applications ?? []) lose(`the application block '${a.name}'`, a.span);
+    for (const d of ir.deployments ?? []) lose(`the ${d.type} deployment block`, d.span);
+    if (!ir.applications?.length) for (const e of owned) lose(`the service owner of '${e.name}' (${e.service})`, e.span);
+  } else if (ir.applications?.length || ir.deployments?.length) {
+    for (const a of ir.applications ?? []) {
+      lines.push('', 'application {', '  config {', ...Object.entries(a.config).map(([k, v]) => `    ${k} ${configText(v)}`), '  }');
+      if (a.entities.length) lines.push(`  entities ${a.entities.join(', ')}`);
+      lines.push('}');
+    }
+    for (const d of ir.deployments ?? []) {
+      lines.push('', 'deployment {', ...Object.entries(d.config).map(([k, v]) => `  ${k} ${configText(v)}`), '}');
+    }
+  } else if (owned.length) {
+    const byService = new Map<string, string[]>();
+    for (const e of owned) byService.set(e.service!, [...(byService.get(e.service!) ?? []), e.name]);
+    lines.push('');
+    for (const [service, names] of byService) lines.push(`microservice ${names.join(', ')} with ${service}`);
+  }
+
   while (lines.length && lines[lines.length - 1] === '') lines.pop();
   const failed = diagnostics.some(d => d.severity === 'error');
   if (failed) return { ok: false, diagnostics };
@@ -187,6 +209,12 @@ function pushDoc(lines: string[], doc: string | undefined, indent: string) {
   const body = doc.replace(/\*\//g, '*\\/').split('\n');
   if (body.length === 1) lines.push(`${indent}/** ${body[0]} */`);
   else lines.push(`${indent}/**`, ...body.map(l => `${indent} *${l ? ` ${l}` : ''}`), `${indent} */`);
+}
+
+function configText(v: ConfigValue): string {
+  if (Array.isArray(v)) return `[${v.map(configText).join(', ')}]`;
+  if (typeof v !== 'string') return String(v);
+  return /^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$/.test(v) && !['true', 'false', 'config', 'entities', 'application', 'deployment'].includes(v) ? v : quote(v);
 }
 
 function quote(s: string): string {

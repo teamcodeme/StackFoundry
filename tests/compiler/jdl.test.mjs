@@ -82,7 +82,7 @@ test('JDL: bad option values, unknown options and unknown targets are errors', (
   assert.deepEqual(codes('t.jdl', 'entity A\ndto A with lombok'), ['NK3013']);
   assert.deepEqual(codes('t.jdl', 'entity A\nfrobnicate A'), ['NK4002']);
   assert.deepEqual(codes('t.jdl', 'entity A\ndto B with mapstruct'), ['NK3009']);
-  assert.deepEqual(codes('t.jdl', 'entity A\nmicroservice A with store'), ['NK4001']);
+  assert.deepEqual(codes('t.jdl', 'entity A\nmicroservice A with store_x'), ['NK3013']);
   assert.deepEqual(codes('t.jdl', '@readOnly(yes) entity A'), ['NK3013']);
 });
 
@@ -92,9 +92,9 @@ test('JDL: Java-only options are accepted with a warning, not silently', () => {
   assert.deepEqual(r.diagnostics.map(d => [d.code, d.severity]), [['NK4101', 'warning'], ['NK4101', 'warning']]);
 });
 
-test('JDL: application and deployment blocks are rejected, not dropped', () => {
-  const r = c('t.jdl', `application { config { baseName app, packageName com.x, applicationType monolith } entities * }
-    deployment { deploymentType docker-compose appsFolders [a, b] }
+test('JDL: unsupported application and deployment types are rejected, not dropped', () => {
+  const r = c('t.jdl', `application { config { baseName app, packageName com.x, applicationType reactive } entities * }
+    deployment { deploymentType openshift appsFolders [app] }
     entity A`);
   assert.equal(r.ok, false);
   assert.deepEqual(r.diagnostics.map(d => d.code), ['NK4001', 'NK4001']);

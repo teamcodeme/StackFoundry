@@ -65,6 +65,8 @@ const nestRules: Record<string, CapabilityRule> = {
   // Response cache with per-tenant key namespaces (P4, ADR 0026).
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED,
   'api.graphql': planned('P5'), 'api.grpc': planned('P5'), 'deployment.kubernetes': planned('P5'),
+  // JDL service assignment is compiled (P5 part 1, ADR 0027); generating a gateway and services is the next P5 part.
+  'topology.gateway': planned('P5', 'gateway generation'), 'topology.microservice': planned('P5', 'one NestJS service per microservice'),
   // go-duck entity features (P4, ADR 0025): generated and tested behaviour on NestJS.
   'feature.audited': SUPPORTED, 'feature.softDelete': SUPPORTED, 'feature.draftable': SUPPORTED,
   'feature.trackViews': SUPPORTED, 'feature.archiveStatus': SUPPORTED, 'feature.activeStatus': SUPPORTED,
@@ -252,6 +254,9 @@ export function requiredCapabilities(ir: SchemaIR, config: ProjectConfig): Requi
     for (const f of e.fields) visitField(f, e.name);
   }
   for (const r of ir.relationships) need(`relationship.${r.kind}`, `${r.from.entity} -> ${r.to.entity}`, r.span);
+  for (const a of ir.applications ?? []) if (a.type !== 'monolith') need(`topology.${a.type}`, `application ${a.name}`, a.span);
+  for (const e of ir.entities) if (e.service && !ir.applications?.length) need('topology.microservice', `microservice ${e.name} with ${e.service}`, e.span);
+  for (const d of ir.deployments ?? []) need(d.type === 'kubernetes' ? 'deployment.kubernetes' : 'deployment.docker', `deployment ${d.type}`, d.span);
   need(`auth.${config.auth.mode}`, 'config auth.mode');
   need(`tenancy.${config.tenancy.mode}`, 'config tenancy.mode');
   if (config.tenancy.federation) need('tenancy.federation', 'config tenancy.federation');

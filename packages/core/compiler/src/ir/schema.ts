@@ -107,6 +107,8 @@ export const EntitySchema = z.strictObject({
   /** Actions callable without authentication (GDL `open`). Empty = all actions require auth. */
   publicActions: z.array(CrudActionSchema),
   features: EntityFeaturesSchema,
+  /** Owning application (JDL `microservice A with store`, or a microservice/gateway `application` block). Absent = monolith. */
+  service: z.string().regex(/^[A-Za-z][A-Za-z0-9]*$/).optional(),
   fields: z.array(FieldSchema),
   doc: z.string().optional(),
   span: SourceSpanSchema.optional(),
@@ -141,12 +143,44 @@ export const RelationshipSchema = z.strictObject({
 });
 export type Relationship = z.infer<typeof RelationshipSchema>;
 
+/** A value from a JDL `config { }` or `deployment { }` block, kept as written. */
+export const ConfigValueSchema = z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number(), z.boolean()]))]);
+export type ConfigValue = z.infer<typeof ConfigValueSchema>;
+
+/** JDL `application { config { baseName store, applicationType microservice } entities A, B }` (Phase 5). */
+export const ApplicationSchema = z.strictObject({
+  /** `baseName`: letters and digits, starting with a letter. */
+  name: z.string().regex(/^[A-Za-z][A-Za-z0-9]*$/),
+  type: z.enum(['monolith', 'gateway', 'microservice']),
+  port: z.number().int().min(1).max(65535).optional(),
+  /** Entities the application serves (its `entities` statements). A gateway routes to the owning services. */
+  entities: z.array(identifier),
+  /** Every config entry as written (JHipster settings StackFoundry does not use are kept for reference). */
+  config: z.record(z.string(), ConfigValueSchema),
+  span: SourceSpanSchema.optional(),
+});
+export type Application = z.infer<typeof ApplicationSchema>;
+
+/** JDL `deployment { deploymentType kubernetes appsFolders [gateway, store] }` (Phase 5). */
+export const DeploymentSchema = z.strictObject({
+  type: z.enum(['docker-compose', 'kubernetes']),
+  /** `appsFolders`: application names. */
+  applications: z.array(z.string()),
+  config: z.record(z.string(), ConfigValueSchema),
+  span: SourceSpanSchema.optional(),
+});
+export type Deployment = z.infer<typeof DeploymentSchema>;
+
 export const SchemaIRSchema = z.strictObject({
   irVersion: z.literal(1),
   sources: z.array(z.strictObject({ file: z.string(), dialect: z.enum(['jdl', 'gdl']) })),
   enums: z.array(EnumSchema),
   entities: z.array(EntitySchema),
   relationships: z.array(RelationshipSchema),
+  /** Present only when the schema declares application blocks (sorted by name). */
+  applications: z.array(ApplicationSchema).optional(),
+  /** Present only when the schema declares deployment blocks (in source order). */
+  deployments: z.array(DeploymentSchema).optional(),
 });
 export type SchemaIR = z.infer<typeof SchemaIRSchema>;
 
