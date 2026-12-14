@@ -29,6 +29,11 @@ export interface ProjectModel {
    * short-lived access tokens and rotates refresh tokens held in an HttpOnly cookie. Other modes use the IdP's login.
    */
   readonly identity: boolean;
+  /**
+   * Response cache (P4, ADR 0026): `integrations.cache`. Reads are cached in Redis/Valkey under keys namespaced per
+   * tenant and invalidated by per-resource version counters bumped after each write commits. Undefined = no cache.
+   */
+  readonly cache?: { readonly provider: 'redis' | 'valkey' } | undefined;
 }
 
 export interface FrontendModel {

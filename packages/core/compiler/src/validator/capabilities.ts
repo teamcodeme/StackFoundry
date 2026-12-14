@@ -61,7 +61,9 @@ const nestRules: Record<string, CapabilityRule> = {
   'type.object': planned('P5', 'nested documents need MongoDB'),
   'tenancy.hybrid': planned('P5'),
   'tenancy.federation': planned('P5'), 'feature.federated': planned('P5'),
-  'feature.searchable': planned('P5'), 'integration.*': planned('P5'), 'integration.cache.redis': planned('P4'),
+  'feature.searchable': planned('P5'), 'integration.*': planned('P5'),
+  // Response cache with per-tenant key namespaces (P4, ADR 0026).
+  'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED,
   'api.graphql': planned('P5'), 'api.grpc': planned('P5'), 'deployment.kubernetes': planned('P5'),
   // go-duck entity features (P4, ADR 0025): generated and tested behaviour on NestJS.
   'feature.audited': SUPPORTED, 'feature.softDelete': SUPPORTED, 'feature.draftable': SUPPORTED,

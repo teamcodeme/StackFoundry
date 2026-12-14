@@ -41,6 +41,7 @@ export function drPlan(m: ProjectModel): string {
     '- PostgreSQL database: ' + expectedTables(m).map(t => `\`${t}\``).join(', '),
     '- Configuration: `config/stackfoundry.config.yaml` and the schema (in Git)',
     '- Secrets: restored from ' + m.security.secretsProvider + ' (never in backups)',
+    m.cache ? `- Response cache (${m.cache.provider}): holds only copies that expire; it is not backed up. Flush it after any restore (see the runbooks).` : undefined,
     '- Not covered by default: files stored outside the database; add them in the custom zone below.',
     '',
     '## Backups',
@@ -111,6 +112,7 @@ export function fullRestoreRunbook(m: ProjectModel): string {
     m.dr.pointInTimeRecovery ? '   Point in time: `bash disaster-recovery/restore/restore-full.generated.sh <base.age> <empty-data-dir> <time>`, then start PostgreSQL on that directory.' : undefined,
     '6. Run migrations (`npm run migration:run`) so the schema matches the deployed version.',
     '7. Verify: row counts, the newest records, `audit_log` continuity, and the generated API tests against the restored database.',
+    m.cache ? '   Response cache: restores bypass the API, so flush its entries before starting the API: `redis-cli -u "$CACHE_URL" --scan --pattern "$CACHE_KEY_PREFIX:*" | xargs -r redis-cli -u "$CACHE_URL" del` (or deploy with a new `CACHE_KEY_PREFIX`).' : undefined,
     '8. Point the API at the restored database, start it, watch error rates, then close the incident.',
     `9. Record the achieved RPO and RTO against the targets (${m.dr.rpo} / ${m.dr.rto}).`,
   ].filter((s): s is string => s !== undefined), 'full-restore-notes');
@@ -163,8 +165,9 @@ export function tenantRestoreRunbook(m: ProjectModel): string {
       ? '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs the schema owner (the role that runs migrations) with CREATEDB: the tenant\'s schema is copied out of a scratch restore under a staging name and swapped in for the current one in one transaction, so the API role gets access through the same default privileges as a new tenant. Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.'
       : '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs a role that can create a scratch database and bypass row-level security (the owner). Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.',
     '5. Verify with the tenant: row counts the script printed, the newest records, and a `dr.tenant_restore` entry in `audit_log`.',
+    m.cache ? '   Response cache: flush that tenant\'s entries before reactivating it: `redis-cli -u "$CACHE_URL" --scan --pattern "$CACHE_KEY_PREFIX:t:<id>:*" | xargs -r redis-cli -u "$CACHE_URL" del`.' : undefined,
     '6. Reactivate the tenant (`{"status":"active"}`), then record what was lost between the backup and the incident.',
-  ], 'tenant-restore-notes');
+  ].filter((s): s is string => s !== undefined), 'tenant-restore-notes');
 }
 
 /** disaster-recovery/runbooks/tenant-export.md (multi-tenant) */

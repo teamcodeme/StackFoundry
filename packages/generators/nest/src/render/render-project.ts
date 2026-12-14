@@ -10,9 +10,10 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
+  const cache = m.cache ? { cache: m.cache.provider } : {};
   return m.frontend
-    ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode }
-    : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode };
+    ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
+    : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
 }
 
 /** Every file of the project except package manifests, keyed by path. Templates decide content, this decides paths. */
@@ -71,6 +72,10 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'audit/audit.module.generated.ts', t.auditModule());
   put(src + 'audit/audit.service.generated.ts', t.auditService(m));
   put(src + 'audit/audit-log.entity.generated.ts', t.auditEntity(m));
+  if (m.cache) {
+    put(src + 'cache/cache.service.generated.ts', t.cacheService(m));
+    put(src + 'cache/cache.module.generated.ts', t.cacheModule());
+  }
   put(src + 'database/data-source.generated.ts', t.dataSource(m));
   put(src + 'database/migrate.generated.ts', t.migrateScript(m));
   put(src + 'database/unit-of-work.generated.ts', t.unitOfWork(m));
@@ -168,6 +173,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('tests/generated/security/rate-limit.test.ts', t.rateLimitTest(m));
   put('tests/generated/security/audit-log.test.ts', t.auditTest(m));
   put('tests/generated/security/policies.test.ts', t.policiesTest(m));
+  if (m.cache) put('tests/generated/security/cache.test.ts', t.cacheTest(m));
   if (m.auth.mode === 'keycloak') put('tests/generated/security/keycloak.integration.test.ts', t.keycloakIntegrationTest(m));
   if (m.frontend) put('tests/generated/security/account.test.ts', t.accountTest(m));
   if (m.identity) put('tests/generated/security/identity.test.ts', t.identityTest(m));

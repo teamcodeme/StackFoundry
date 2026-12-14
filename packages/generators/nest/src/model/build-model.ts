@@ -283,6 +283,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     docker: config.deployment.docker,
     ...(frontend ? { frontend: { framework: frontend.framework as 'angular' | 'react' | 'nextjs', provider: 'native' as const, basePath: '/' as const } } : {}),
     identity: frontend !== undefined && config.auth.mode === 'jwt',
+    cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
   };
   return { model, errors: [] };
 }

@@ -35,6 +35,18 @@ const pgTools = `      - name: PostgreSQL 17 tools and age
           echo "PG_RESTORE=/usr/lib/postgresql/17/bin/pg_restore" >> "$GITHUB_ENV"
           echo "PSQL=/usr/lib/postgresql/17/bin/psql" >> "$GITHUB_ENV"`;
 
+/** A disposable Redis/Valkey for the response cache suite (ADR 0026). */
+const cacheService = (provider: 'redis' | 'valkey') => `
+      cache:
+        image: ${provider === 'valkey' ? 'valkey/valkey:8.1-alpine' : 'redis:8.2-alpine'}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "${provider === 'valkey' ? 'valkey-cli' : 'redis-cli'} ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20`;
+
 /** Starts a disposable Keycloak for the integration test (service containers cannot pass start-dev). */
 export const KEYCLOAK_IMAGE = 'quay.io/keycloak/keycloak:26.4';
 const keycloak = `      - name: Keycloak integration (real server)
@@ -117,11 +129,13 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-${postgres(db)}
+${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
     env:
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/${db}
-      DATABASE_SSL: 'false'
+      DATABASE_SSL: 'false'${m.cache ? `
+      # The response cache suite (tests/generated/security/cache.test.ts) runs against this disposable server.
+      TEST_CACHE_URL: redis://localhost:6379` : ''}
     steps:
       - uses: ${CHECKOUT}
         with:

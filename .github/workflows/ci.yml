@@ -66,8 +66,19 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
+      # Response cache suite (ADR 0026) of the fixtures with integrations.cache.
+      valkey:
+        image: valkey/valkey:8.1-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
+      TEST_CACHE_URL: redis://localhost:6379
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
       DATABASE_SSL: 'false'
