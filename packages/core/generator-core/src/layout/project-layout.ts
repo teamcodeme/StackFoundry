@@ -106,12 +106,15 @@ const NEST_SHARED_TENANCY: readonly LayoutEntry[] = [
   g('apps/api/src/tenancy/tenant.entity.generated.ts'),
   g('apps/api/src/tenancy/tenant.guard.generated.ts'),
   g('apps/api/src/tenancy/tenancy.module.generated.ts'),
+  g('apps/api/src/tenancy/quotas.generated.ts'),
   g('apps/api/src/platform/platform.controller.generated.ts'),
   g('apps/api/src/platform/platform.service.generated.ts'),
   g('apps/api/src/platform/dto/platform.dto.generated.ts'),
   g('tests/generated/tenancy/'),
   g('disaster-recovery/restore/restore-tenant.generated.sh'),
   s('disaster-recovery/runbooks/tenant-restore.md'),
+  g('disaster-recovery/export/export-tenant.generated.sh'),
+  s('disaster-recovery/runbooks/tenant-export.md'),
 ];
 
 /** Schema tenancy (ADR 0022): migrations change every tenant schema through this helper. */

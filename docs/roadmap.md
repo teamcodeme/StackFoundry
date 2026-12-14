@@ -32,7 +32,7 @@ All baseline phases target the **v1.0** release family (branches `v1.0/<kind>/<t
 | P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | Done (merged to `development`) |
 | P2 | NestJS backend | Secure reference backend generated from the IR | Done (merged to `development`) |
 | P3 | Smart regeneration | Plan/apply, generated vs custom ownership, 3-way merge, reviewed migrations | Done (ADR 0017) |
-| P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | In progress (ADR 0018–0023) |
+| P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | In progress (ADR 0018–0024) |
 | P5 | Microservices and infrastructure | Polyglot backends via adapters, distributed features, gateway, K8s/Helm | Planned |
 | P6 | Studio and plugins (1.0) | Studio, plugin SDK and hub, conversion tooling; 1.0 release gates | Planned |
 
@@ -179,7 +179,8 @@ policy suite. Part 5 ([ADR 0022](adr/0022-schema-per-tenant.md)): schema-per-ten
 through a database function, migrations run in every tenant schema, and single-tenant schema restore (CI fixture
 `schema-store`). Part 6 ([ADR 0023](adr/0023-database-per-tenant.md)): database-per-tenant placement with a tenant
 migrator and provisioner, a version gate per tenant, backups holding every tenant database, and single-tenant
-database restore (CI fixture `db-store`). Next: tenant export and quotas, entity features and Redis.
+database restore (CI fixture `db-store`). Part 7 ([ADR 0024](adr/0024-tenant-quotas-and-export.md)): per-tenant record
+quotas and an encrypted single-tenant export in every multi-tenant mode. Next: entity features and Redis.
 
 **Exit criteria.**
 - Each frontend target builds and passes E2E tests against the generated backend; one frontend per project.

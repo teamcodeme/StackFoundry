@@ -86,6 +86,7 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'tenancy/tenant.entity.generated.ts', t.tenantEntities(m));
     put(src + 'tenancy/tenant.guard.generated.ts', t.tenantGuard(m));
     put(src + 'tenancy/tenancy.module.generated.ts', t.tenancyModule());
+    put(src + 'tenancy/quotas.generated.ts', t.quotasFile());
     put(src + 'platform/platform.controller.generated.ts', t.platformController(m));
     put(src + 'platform/platform.service.generated.ts', t.platformService(m));
     put(src + 'platform/dto/platform.dto.generated.ts', t.platformDtos(m));
@@ -143,6 +144,8 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.tenancy.mode !== 'single') {
     put('disaster-recovery/restore/restore-tenant.generated.sh', m.tenancy.mode === 'schema' ? t.restoreTenantSchemaScript(m) : m.tenancy.mode === 'database' ? t.restoreTenantDatabaseScript(m) : t.restoreTenantScript(m), true);
     put('disaster-recovery/runbooks/tenant-restore.md', t.tenantRestoreRunbook(m));
+    put('disaster-recovery/export/export-tenant.generated.sh', t.exportTenantScript(m), true);
+    put('disaster-recovery/runbooks/tenant-export.md', t.tenantExportRunbook(m));
   }
   put('disaster-recovery/drills/restore-drill.generated.sh', t.restoreDrillScript(m), true);
   put('disaster-recovery/migrations/safe-migrate.generated.sh', t.safeMigrateScript(m), true);
@@ -176,6 +179,7 @@ function renderSources(m: ProjectModel): Rendered[] {
     else put('tests/generated/tenancy/row-level-security.test.ts', t.rowLevelSecurityTest(m));
     put('tests/generated/tenancy/platform-api.test.ts', t.platformApiTest(m));
     put('tests/generated/disaster-recovery/tenant-restore.test.ts', t.tenantRestoreTest(m));
+    put('tests/generated/disaster-recovery/tenant-export.test.ts', t.tenantExportTest(m));
   }
   put('tests/custom/.gitkeep', '');
 

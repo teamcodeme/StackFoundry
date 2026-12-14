@@ -261,8 +261,11 @@ export function rowLevelSecurityTest(m: ProjectModel): string {
 export function platformApiTest(m: ProjectModel): string {
   const e = tenantEntities(m)[0];
   const probe = e ? `/api/${e.resource}` : undefined;
+  // Quotas: a tenant-owned entity created through the API whose create needs no other records' owner.
+  const quotaEntity = tenantEntities(m).find(x => x.actions.includes('create') && x.policy.rows === 'all' && !x.publicActions.includes('create'));
   return file(lines(
     header(`Platform API (/api/platform/tenants): needs ${m.tenancy.platformRole} in the token.`),
+    quotaEntity ? `import { ${quotaEntity.camel}Body } from '../support/fixtures.generated.js';` : undefined,
     '',
     "describe('platform API', () => {",
     '  let t: TestApp;',
@@ -320,6 +323,26 @@ export function platformApiTest(m: ProjectModel): string {
     "    assert.equal((await call('DELETE', `/api/platform/tenants/${tenant}/members/${subject}`, platform)).status, 404);",
     probe ? `    assert.equal((await t.request('GET', '${probe}', { token, tenant })).status, 403, 'removed');` : undefined,
     '  });',
+    quotaEntity ? lines(
+      '',
+      "  it('sets per-tenant quotas, refuses records beyond them, and validates them', async () => {",
+      "    const url = `/api/platform/tenants/${t.tenantId}/quotas`;",
+      `    assert.deepEqual((await call('PUT', url, platform, { quotas: { ${q(quotaEntity.resource)}: 1 } })).body, { quotas: { ${q(quotaEntity.resource)}: 1 } });`,
+      `    assert.deepEqual((await call('GET', url, platform)).body, { quotas: { ${q(quotaEntity.resource)}: 1 } });`,
+      "    assert.equal((await call('PUT', url, await t.admin(), { quotas: {} })).status, 403, 'tenant admins cannot change quotas');",
+      "    assert.equal((await call('PUT', url, platform, { quotas: { unknown: 1 } })).status, 400);",
+      `    assert.equal((await call('PUT', url, platform, { quotas: { ${q(quotaEntity.resource)}: -1 } })).status, 400);`,
+      `    assert.equal((await call('PUT', url, platform, { quotas: { ${q(quotaEntity.resource)}: 1.5 } })).status, 400);`,
+      '    await t.reset();',
+      '    const admin = await t.admin();',
+      `    const first = await t.request('POST', '/api/${quotaEntity.resource}', { token: admin, body: await ${quotaEntity.camel}Body(t.dataSource) });`,
+      '    assert.equal(first.status, 201, JSON.stringify(first.body));',
+      `    const second = await t.request('POST', '/api/${quotaEntity.resource}', { token: admin, body: await ${quotaEntity.camel}Body(t.dataSource) });`,
+      "    assert.equal(second.status, 409, 'quota reached');",
+      "    assert.equal((await call('PUT', url, platform, { quotas: {} })).status, 200);",
+      `    assert.equal((await t.request('POST', '/api/${quotaEntity.resource}', { token: admin, body: await ${quotaEntity.camel}Body(t.dataSource) })).status, 201, 'no limit again');`,
+      '  });',
+    ) : undefined,
     '});',
   ));
 }

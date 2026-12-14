@@ -17,6 +17,8 @@ export interface Principal {
 export interface TenantSelection {
   readonly id: string;
   readonly roles: readonly string[];
+  /** Most records per tenant-owned resource (platform API quotas); missing = no limit. */
+  readonly quotas?: Readonly<Record<string, number>> | undefined;
 }
 
 export interface RequestContext {

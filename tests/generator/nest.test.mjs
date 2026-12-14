@@ -59,13 +59,19 @@ test('shared tenancy: row-level security, tenant guard, platform API, tenant res
     'tests/generated/tenancy/tenant-isolation.test.ts', 'tests/generated/tenancy/row-level-security.test.ts', 'tests/generated/tenancy/platform-api.test.ts',
     'disaster-recovery/restore/restore-tenant.generated.sh', 'disaster-recovery/runbooks/tenant-restore.md',
     'tests/generated/disaster-recovery/tenant-restore.test.ts', 'tests/generated/disaster-recovery/point-in-time-recovery.test.ts',
-    'tests/generated/security/keycloak.integration.test.ts']) assert.ok(paths.has(p), p);
+    'tests/generated/security/keycloak.integration.test.ts', 'apps/api/src/tenancy/quotas.generated.ts',
+    'disaster-recovery/export/export-tenant.generated.sh', 'disaster-recovery/runbooks/tenant-export.md', 'tests/generated/disaster-recovery/tenant-export.test.ts']) assert.ok(paths.has(p), p);
+  // Quotas (P4): enforced in the create transaction of tenant-owned entities only; set through the platform API.
+  assert.match(content('apps/api/src/modules/core/entities/product/services/product.service.generated.ts'), /await enforceQuota\(manager, RESOURCE, Product\);/);
+  assert.doesNotMatch(content('apps/api/src/modules/core/entities/tag/services/tag.service.generated.ts'), /enforceQuota/);
+  assert.match(content('apps/api/src/platform/platform.controller.generated.ts'), /@Put\(':id\/quotas'\)/);
+  assert.match(content('disaster-recovery/export/export-tenant.generated.sh'), /EXPORT_AGE_RECIPIENT/);
   assert.match(content('apps/api/src/database/unit-of-work.generated.ts'), /set_config\('app\.tenant_id', \$1, true\)/);
   assert.match(content('.github/workflows/ci.generated.yml'), /npm run test:keycloak/);
   assert.match(content('disaster-recovery/restore/restore-tenant.generated.sh'), /RESTORE_CONFIRM/);
   // Single-tenant projects get none of it, but share the unit of work.
   const single = new Set(generateNest(demoStore().ir, demoStore().config, options).files.map(f => f.path));
-  for (const p of ['apps/api/src/tenancy/tenant.guard.generated.ts', 'disaster-recovery/restore/restore-tenant.generated.sh', 'tests/generated/security/keycloak.integration.test.ts']) {
+  for (const p of ['apps/api/src/tenancy/tenant.guard.generated.ts', 'disaster-recovery/restore/restore-tenant.generated.sh', 'tests/generated/security/keycloak.integration.test.ts', 'apps/api/src/tenancy/quotas.generated.ts', 'disaster-recovery/export/export-tenant.generated.sh']) {
     assert.ok(!single.has(p), p);
   }
   assert.ok(single.has('apps/api/src/database/unit-of-work.generated.ts'));
