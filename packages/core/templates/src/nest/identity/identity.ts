@@ -243,7 +243,7 @@ export class IdentityService {
 
 /** apps/api/src/identity/identity.controller.generated.ts */
 export function identityController(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '// POST /api/auth/login, /refresh and /logout. The refresh token never reaches JavaScript: it travels only in an',

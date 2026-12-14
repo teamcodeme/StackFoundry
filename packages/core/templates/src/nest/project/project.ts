@@ -20,7 +20,7 @@ export function rootPackageJson(m: ProjectModel): string {
       'test:contract': 'npm run test:contract -w apps/api',
       'test:security': 'npm run test:security -w apps/api',
       'test:dr': 'npm run test:dr -w apps/api',
-      ...(m.tenancy.mode === 'shared' ? { 'test:tenancy': 'npm run test:tenancy -w apps/api' } : {}),
+      ...(m.tenancy.mode !== 'single' ? { 'test:tenancy': 'npm run test:tenancy -w apps/api' } : {}),
       ...(m.auth.mode === 'keycloak' ? { 'test:keycloak': 'npm run test:keycloak -w apps/api' } : {}),
       'dr:backup': 'bash disaster-recovery/backup/backup.generated.sh',
       'dr:drill': 'bash disaster-recovery/drills/restore-drill.generated.sh',
@@ -140,7 +140,7 @@ export function readme(m: ProjectModel): string {
       m.identity
         ? 'Sign-in is built in: create a user with `STACKFOUNDRY_USER_PASSWORD=... npm run user:create -w apps/api -- alice ROLE_USER`.'
         : `Sign-in uses ${m.auth.mode === 'keycloak' ? 'Keycloak' : 'your OIDC provider'} (authorization code with PKCE); register a public client and set \`WEB_OIDC_*\` in .env.`,
-      m.tenancy.mode === 'shared' ? 'Users work in the tenants they are members of (platform API); the toolbar switches between them.' : undefined,
+      m.tenancy.mode !== 'single' ? 'Users work in the tenants they are members of (platform API); the toolbar switches between them.' : undefined,
       '',
     ) : undefined,
     '## Test',
@@ -343,7 +343,7 @@ export function compose(m: ProjectModel): string {
 }
 
 /** Creates the least-privilege application role on first start of the database container. */
-export function postgresInit(): string {
+export function postgresInit(m?: ProjectModel): string {
   return file(`#!/usr/bin/env bash
 ${GENERATED_HASH}
 # Runs once when the database volume is created. The API connects as "app", which can read and write data but
@@ -357,7 +357,11 @@ SQL
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
 GRANT USAGE ON SCHEMA public TO app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO app;${m?.tenancy.mode === 'schema' ? `
+-- Schema tenancy: tenant schemas are created by the owner (provision_tenant_schema, migrations, tenant restore);
+-- "app" may use them and their data, but never owns or changes them.
+ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO app;
+ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app;` : ''}
 SQL
 `);
 }

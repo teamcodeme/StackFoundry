@@ -15,7 +15,7 @@ function config(extra = '') {
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
   return r.config;
 }
-/** Loads a generator fixture: demo-store (single tenant, JWT) or tenant-store (shared tenancy, Keycloak). */
+/** Loads a generator fixture: demo-store (single tenant, JWT), tenant-store (shared tenancy, Keycloak) or schema-store (schema per tenant, JWT). */
 function fixture(name) {
   const base = new URL(`../fixtures/generator/${name}/`, import.meta.url);
   const parsed = parseConfig(read('config/stackfoundry.config.yaml', base), 'stackfoundry.config.yaml');
@@ -26,7 +26,7 @@ function fixture(name) {
 const demoStore = () => fixture('demo-store');
 const errorsOf = (schema, extra = '') => buildModel(ok('m.jdl', schema), config(extra), options).errors;
 
-for (const name of ['demo-store', 'tenant-store']) {
+for (const name of ['demo-store', 'tenant-store', 'schema-store']) {
   test(`${name} output matches the golden file list and hashes`, () => {
     const goldenFile = new URL(`../fixtures/golden/nest/${name}.files.json`, import.meta.url);
     const { ir, config: cfg } = fixture(name);
@@ -71,7 +71,33 @@ test('shared tenancy: row-level security, tenant guard, platform API, tenant res
   assert.ok(single.has('apps/api/src/database/unit-of-work.generated.ts'));
 });
 
-for (const [name, selection] of [['demo-store', { mode: 'api' }], ['tenant-store', { mode: 'api', tenancy: 'shared' }]]) test(`${name}: every generated file is in the planned stackfoundry-project-v1 layout`, () => {
+test('schema tenancy (ADR 0022): search_path per transaction, provisioning, placement tests and schema restore', () => {
+  const { ir, config: cfg } = fixture('schema-store');
+  const r = generateNest(ir, cfg, options);
+  assert.ok(r.ok, r.errors?.join('\n'));
+  const content = path => { const f = r.files.find(x => x.path === path); assert.ok(f, path); return f.content; };
+  const paths = new Set(r.files.map(f => f.path));
+  const uow = content('apps/api/src/database/unit-of-work.generated.ts');
+  assert.match(uow, /set_config\('search_path', \$1, true\)/);
+  assert.doesNotMatch(uow, /app\.tenant_id/);
+  assert.match(uow, /return 't_' \+ tenantId\.replace\(\/-\/g, ''\);/);
+  const migration = content('apps/api/src/database/migrations/0001-initial-schema.generated.ts');
+  assert.doesNotMatch(migration, /ROW LEVEL SECURITY|current_tenant_id/);
+  assert.match(migration, /provision_tenant_schema/);
+  assert.match(content('apps/api/src/database/tenant-schemas.generated.ts'), /export async function inTenantSchemas/);
+  assert.match(content('apps/api/src/platform/platform.service.generated.ts'), /SELECT provision_tenant_schema\(\$1\)/);
+  assert.match(content('disaster-recovery/restore/restore-tenant.generated.sh'), /ALTER SCHEMA \\"\$staging\\" RENAME TO \\"\$schema\\"/);
+  assert.match(content('infrastructure/docker/postgres-init.generated.sh'), /ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO app;/);
+  assert.ok(paths.has('tests/generated/tenancy/tenant-schemas.test.ts') && !paths.has('tests/generated/tenancy/row-level-security.test.ts'));
+  for (const p of ['tests/generated/tenancy/tenant-isolation.test.ts', 'tests/generated/tenancy/platform-api.test.ts', 'tests/generated/disaster-recovery/tenant-restore.test.ts']) assert.ok(paths.has(p), p);
+  // Global (reference) entities are deleted with a plain DELETE: the rows pointing at them are in the tenant schemas.
+  assert.match(content('apps/api/src/modules/core/entities/tag/services/tag.service.generated.ts'), /await manager\.delete\(Tag, \{ id: entity\.id \}\);/);
+  // Shared tenancy keeps row-level security and none of the schema machinery.
+  const shared = generateNest(fixture('tenant-store').ir, fixture('tenant-store').config, options).files;
+  assert.ok(!shared.some(f => f.path === 'apps/api/src/database/tenant-schemas.generated.ts' || /provision_tenant_schema/.test(f.content)));
+});
+
+for (const [name, selection] of [['demo-store', { mode: 'api' }], ['tenant-store', { mode: 'api', tenancy: 'shared' }], ['schema-store', { mode: 'api', tenancy: 'schema' }]]) test(`${name}: every generated file is in the planned stackfoundry-project-v1 layout`, () => {
   const { ir, config: cfg } = fixture(name);
   const files = generateNest(ir, cfg, options).files;
   const planned = new Map(planProjectLayout(selection).map(e => [e.path, e.ownership]));
@@ -107,7 +133,7 @@ test('model errors are reported, not thrown', () => {
   assert.match(errorsOf('entity A { name String }', 'mode: fullstack\nfrontend: { framework: angular, provider: crudforge }\n').join('\n'), /crudforge is not available yet.*#51/);
   assert.deepEqual(errorsOf('entity A { name String }', 'mode: fullstack\nfrontend: { framework: angular, provider: native }\n'), []);
   assert.match(errorsOf('entity A { name String }', 'auth: { mode: local }\n')[0], /local .* P4/);
-  assert.match(errorsOf('entity A { name String }', 'tenancy: { mode: schema }\n')[0], /tenancy.mode schema .*P4/);
+  assert.match(errorsOf('entity A { name String }', 'tenancy: { mode: database }\n')[0], /tenancy.mode database .*P4/);
   assert.match(errorsOf('entity A { name String }', 'tenancy: { mode: shared, federation: true }\n').join('\n'), /federation .*P5/);
   assert.deepEqual(errorsOf('entity A { name String }', 'tenancy: { mode: shared }\n'), []);
   assert.match(errorsOf('@tenancy(global)\nentity G { name String }\nentity T { name String }\nrelationship ManyToOne { G{t} to T }', 'tenancy: { mode: shared }\n').join('\n'), /global .*tenant/i);

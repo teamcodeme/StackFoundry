@@ -51,7 +51,7 @@ const keycloak = `      - name: Keycloak integration (real server)
  * with an external IdP the browser tests need E2E_* secrets for a test user and run only when they are set.
  */
 function webSteps(m: ProjectModel, db: string): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const users = m.identity ? `
           export STACKFOUNDRY_USER_PASSWORD="$E2E_PASSWORD"
           npm run user:create -w apps/api -- "$E2E_USERNAME" ${shared ? 'ROLE_USER' : 'ROLE_ADMIN'}${shared ? `
@@ -72,7 +72,9 @@ ${m.identity ? '' : "        if: ${{ env.E2E_USERNAME != '' }}\n"}        env:
           DO $$ BEGIN CREATE ROLE e2e_app LOGIN PASSWORD 'e2e_app' NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
           GRANT USAGE ON SCHEMA public TO e2e_app;
           GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO e2e_app;
-          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO e2e_app;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO e2e_app;${m.tenancy.mode === 'schema' ? `
+          ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO e2e_app;
+          ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO e2e_app;` : ''}
           SQL${users}
           DATABASE_URL=postgres://e2e_app:e2e_app@localhost:5432/${db} DATABASE_MIGRATIONS_RUN=false TRUST_PROXY=true${m.identity ? ' RATE_LIMIT_LOGIN_PER_MINUTE=1000' : ''} \\
             nohup node apps/api/dist/main.js > api-e2e.log 2>&1 &
@@ -127,10 +129,10 @@ ${postgres(db)}
 ${install}
       - run: npm run lint
       - run: npm run build
-      - name: Unit, API contract${m.tenancy.mode === 'shared' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
+      - name: Unit, API contract${m.tenancy.mode !== 'single' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
         run: npm test
 ${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' ? keycloak + '\n' : ''}${pgTools}
-      - name: Disaster recovery (encrypted backup, restore${m.dr.pointInTimeRecovery ? ', point-in-time recovery' : ''}${m.tenancy.mode === 'shared' ? ', tenant restore' : ''}, RPO/RTO)
+      - name: Disaster recovery (encrypted backup, restore${m.dr.pointInTimeRecovery ? ', point-in-time recovery' : ''}${m.tenancy.mode !== 'single' ? ', tenant restore' : ''}, RPO/RTO)
         run: npm run test:dr
 `);
 }

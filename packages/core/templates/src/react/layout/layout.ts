@@ -7,7 +7,7 @@ import { GENERATED_TS, file, lines } from '../../nest/shared/code.js';
 
 /** layout/shell.generated.tsx */
 export function shellTsx(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     "import type { ReactNode } from 'react';",

@@ -32,7 +32,7 @@ All baseline phases target the **v1.0** release family (branches `v1.0/<kind>/<t
 | P1 | Compiler | JDL + GDL → one validated canonical IR, with specs and a compatibility matrix | Done (merged to `development`) |
 | P2 | NestJS backend | Secure reference backend generated from the IR | Done (merged to `development`) |
 | P3 | Smart regeneration | Plan/apply, generated vs custom ownership, 3-way merge, reviewed migrations | Done (ADR 0017) |
-| P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | In progress (ADR 0018–0021) |
+| P4 | Full stack, security and tenancy | Angular/CRUDForge, React, Next.js; enterprise auth, policies and tenant isolation | In progress (ADR 0018–0022) |
 | P5 | Microservices and infrastructure | Polyglot backends via adapters, distributed features, gateway, K8s/Helm | Planned |
 | P6 | Studio and plugins (1.0) | Studio, plugin SDK and hub, conversion tooling; 1.0 release gates | Planned |
 
@@ -175,7 +175,9 @@ Part 3 ([ADR 0020](adr/0020-nextjs.md)): the native Next.js app on the same scre
 with a per-request CSP nonce from its proxy (CI fixture `next-store`). All three frontends pass the same E2E suite.
 Part 4 ([ADR 0021](adr/0021-access-policies.md)): access policies from `security.policies` (roles per action,
 owner rows, field visibility), the admin boundary, policy simulation, audit history API and a generated adversarial
-policy suite. Next: schema/database-per-tenant, entity features and Redis.
+policy suite. Part 5 ([ADR 0022](adr/0022-schema-per-tenant.md)): schema-per-tenant placement with provisioning
+through a database function, migrations run in every tenant schema, and single-tenant schema restore (CI fixture
+`schema-store`). Next: database-per-tenant, entity features and Redis.
 
 **Exit criteria.**
 - Each frontend target builds and passes E2E tests against the generated backend; one frontend per project.

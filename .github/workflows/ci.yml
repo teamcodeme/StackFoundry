@@ -36,6 +36,7 @@ jobs:
     # migrate and run the generated project's own tests on PostgreSQL 17. Then regenerate it with a schema change
     # (tests/fixtures/regeneration), apply the planned migration behind a verified backup and test it all again. demo-store: single tenant, built-in JWT. tenant-store: shared database with
     # row-level security, cross-tenant tests, per-tenant restore, and Keycloak auth tested against a real Keycloak.
+    # schema-store (P4): one PostgreSQL schema per tenant; the schema change is migrated in every tenant schema.
     # fullstack-store (P4): the same API plus the native Angular app, built-in sign-in and shared tenancy; its web unit
     # tests run, and the browser E2E tests drive the real web container (nginx, strict CSP) in front of the API.
     # react-store (P4): the same with the native React (Vite) app on the typed API SDK; the same E2E suite runs.
@@ -48,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [demo-store, tenant-store, fullstack-store, react-store, next-store]
+        fixture: [demo-store, tenant-store, schema-store, fullstack-store, react-store, next-store]
     services:
       postgres:
         image: postgres:17-alpine

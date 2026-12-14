@@ -111,7 +111,7 @@ function leafEntity(m: ProjectModel): EntityModel | undefined {
   return m.entities.find(e => e.scope === 'tenant' && !e.exampleBlocker && e.actions.includes('create') && e.actions.includes('delete') && !referenced.has(e.name));
 }
 
-/** tests/generated/disaster-recovery/tenant-restore.test.ts (shared tenancy) */
+/** tests/generated/disaster-recovery/tenant-restore.test.ts (shared and schema tenancy) */
 export function tenantRestoreTest(m: ProjectModel): string {
   const e = leafEntity(m);
   if (!e) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('tenant restore', () => {", "  it.skip('no tenant-owned leaf entity with a valid example to probe with', () => {});", '});'));
@@ -179,7 +179,9 @@ describe('tenant restore', () => {
     assert.equal(restore.status, 0, restore.stderr);
 
     const ids = async (tenant: string) => {
-      const rows: { id: unknown }[] = await t!.dataSource.query(${q(`SELECT id FROM "${e.table}" WHERE tenant_id = $1`)}, [tenant]);
+${m.tenancy.mode === 'schema'
+    ? `      const rows: { id: unknown }[] = await t!.dataSource.query(\`SELECT id FROM "t_\${tenant.replace(/-/g, '')}"."${e.table}"\`);`
+    : `      const rows: { id: unknown }[] = await t!.dataSource.query(${q(`SELECT id FROM "${e.table}" WHERE tenant_id = $1`)}, [tenant]);`}
       return rows.map(r => String(r.id)).sort();
     };
     assert.deepEqual(await ids(a), [a1.id, a2.id].map(String).sort(), 'tenant A is back to the backup');

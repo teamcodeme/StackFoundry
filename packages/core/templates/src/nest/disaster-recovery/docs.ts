@@ -59,12 +59,12 @@ export function drPlan(m: ProjectModel): string {
     '| Region or cluster loss | [region loss runbook](runbooks/region-loss.md) |',
     '| Ransomware or malicious change | [ransomware runbook](runbooks/ransomware-response.md) |',
     '| A schema migration went wrong | [rollback-migration](migrations/rollback-migration.generated.sh) + [migration rollback runbook](runbooks/migration-rollback.md) |',
-    m.tenancy.mode === 'shared' ? '| One tenant\'s data damaged | [restore-tenant](restore/restore-tenant.generated.sh) + [tenant restore runbook](runbooks/tenant-restore.md); other tenants are untouched |' : undefined,
+    m.tenancy.mode !== 'single' ? '| One tenant\'s data damaged | [restore-tenant](restore/restore-tenant.generated.sh) + [tenant restore runbook](runbooks/tenant-restore.md); other tenants are untouched |' : undefined,
     '',
     '## Drills',
     '',
     `A ${d.restoreDrill} automated restore drill ([drills/restore-drill.generated.sh](drills/restore-drill.generated.sh), workflow \`dr-drill.generated.yml\`) restores the newest backup into a scratch database, checks every table, the migration history and the audit log protection, and fails when the achieved RPO or RTO misses the target. Reports go to \`drills/reports/\`.`,
-    `CI also runs the DR tests on every change (\`npm run test:dr\`): the backup/restore drill${d.pointInTimeRecovery ? ', point-in-time recovery on a throwaway cluster (rows before the target time come back, rows after it do not)' : ''}${m.tenancy.mode === 'shared' ? ', and a single-tenant restore that leaves the other tenants\' newer data in place' : ''}.`,
+    `CI also runs the DR tests on every change (\`npm run test:dr\`): the backup/restore drill${d.pointInTimeRecovery ? ', point-in-time recovery on a throwaway cluster (rows before the target time come back, rows after it do not)' : ''}${m.tenancy.mode !== 'single' ? ', and a single-tenant restore that leaves the other tenants\' newer data in place' : ''}.`,
     'Verify backups by hand with the [backup verification runbook](runbooks/backup-verification.md).',
     '',
     '## Roles and contacts',
@@ -155,7 +155,9 @@ export function tenantRestoreRunbook(m: ProjectModel): string {
     '1. Confirm the request: which tenant (its id, from `GET /api/platform/tenants`), what went wrong, and the last good time. Get written approval from the tenant owner, because their current data is replaced.',
     '2. Suspend the tenant so nobody writes during the restore: `PATCH /api/platform/tenants/<id>` with `{"status":"suspended"}`.',
     '3. Pick the newest logical backup taken before the damage, and fetch the age private key from its secure store.',
-    '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs a role that can create a scratch database and bypass row-level security (the owner). Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.',
+    m.tenancy.mode === 'schema'
+      ? '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs the schema owner (the role that runs migrations) with CREATEDB: the tenant\'s schema is copied out of a scratch restore under a staging name and swapped in for the current one in one transaction, so the API role gets access through the same default privileges as a new tenant. Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.'
+      : '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs a role that can create a scratch database and bypass row-level security (the owner). Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.',
     '5. Verify with the tenant: row counts the script printed, the newest records, and a `dr.tenant_restore` entry in `audit_log`.',
     '6. Reactivate the tenant (`{"status":"active"}`), then record what was lost between the backup and the incident.',
   ], 'tenant-restore-notes');

@@ -31,9 +31,10 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (frontend && frontend.framework !== 'angular' && frontend.framework !== 'react' && frontend.framework !== 'nextjs') errors.push(`frontend.framework ${frontend.framework} is not supported; use angular, react or nextjs, or mode: api`);
   if (frontend && frontend.provider === 'crudforge') errors.push('frontend.provider crudforge is not available yet: CRUDForge 1.0.4 needs numeric ids (issue #51); use provider: native');
   if (config.auth.mode === 'local') errors.push('auth.mode local (server sessions) is planned for P4; use jwt, keycloak or oidc');
-  if (config.tenancy.mode !== 'single' && config.tenancy.mode !== 'shared') errors.push(`tenancy.mode ${config.tenancy.mode} is planned for P4; the NestJS generator supports single and shared (row-level security)`);
+  if (config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid') errors.push(`tenancy.mode ${config.tenancy.mode} is planned for P4; the NestJS generator supports single, shared (row-level security) and schema (schema per tenant)`);
   if (config.tenancy.federation) errors.push('tenancy.federation is planned for P5');
-  const shared = config.tenancy.mode === 'shared';
+  /** Multi-tenant (shared or schema): tenant registry, membership, global entities, platform role. */
+  const shared = config.tenancy.mode === 'shared' || config.tenancy.mode === 'schema';
   const scopeOf = (name: string): 'tenant' | 'global' => {
     const t = ir.entities.find(e => e.name === name)?.tenancy ?? 'inherit';
     return shared && (t === 'global' || t === 'system') ? 'global' : 'tenant';
@@ -50,7 +51,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     for (const s of ENTITY_CLASS_SUFFIXES) if (ir.entities.some(o => o.name === e.name + s)) errors.push(`entity '${e.name + s}' collides with the generated class of '${e.name}'`);
     if (e.storage === 'document') errors.push(`${e.name}: document storage is planned for P5`);
     if (e.embedded) errors.push(`${e.name}: embedded entities are planned for P5`);
-    if (e.tenancy !== 'inherit' && !shared) errors.push(`${e.name}: @tenancy(${e.tenancy}) needs tenancy.mode shared`);
+    if (e.tenancy !== 'inherit' && !shared) errors.push(`${e.name}: @tenancy(${e.tenancy}) needs tenancy.mode shared or schema`);
   }
 
   const entityTables = new Map<string, string>();
@@ -118,7 +119,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
         if (holdsReference && scopeOf(r.target) === 'tenant') errors.push(`${e.name}.${r.name}: a global entity cannot reference tenant-owned ${r.target} (tenant data would leak into shared rows)`);
       }
     }
-    if (shared && e.fields.some(f => f.name === 'tenantId')) errors.push(`${e.name}.tenantId: 'tenantId' is reserved in shared tenancy (the tenant column is managed by the database)`);
+    if (shared && e.fields.some(f => f.name === 'tenantId')) errors.push(`${e.name}.tenantId: 'tenantId' is reserved in multi-tenant projects (the tenant column is managed by the database)`);
     const taken = new Map<string, string>();
     const claim = (n: string | undefined, what: string) => {
       if (!n) return;
@@ -205,7 +206,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     generator: { name: 'stackfoundry', version: options.generatorVersion, layoutVersion: PROJECT_LAYOUT_VERSION, entityLayoutVersion: LAYOUT_VERSION },
     domain: DOMAIN,
     auth: { mode: config.auth.mode as nest.AuthMode },
-    tenancy: { mode: shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: PLATFORM_ROLE },
+    tenancy: { mode: config.tenancy.mode === 'schema' ? 'schema' : shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: PLATFORM_ROLE },
     security: {
       level: sec.level,
       encryptionAtRest: sec.encryptionAtRest,

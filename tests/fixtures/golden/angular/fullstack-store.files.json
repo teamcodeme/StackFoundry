@@ -145,7 +145,7 @@
   "apps/api/src/modules/core/enums/size.enum.generated.ts": "generated a8a57daa83150c0440909ca704ad02c4e23589f33e47f65c58c56d96dd9de119",
   "apps/api/src/platform/dto/platform.dto.generated.ts": "generated b86f084bac71bedc57518c7db13f1ac8c8fa351e56e0a34d1c3539bc9d6c6313",
   "apps/api/src/platform/platform.controller.generated.ts": "generated de45c617419a9c2b9b5ebcf3a26b6e2f73703b906e0af32ddcbf51be71647597",
-  "apps/api/src/platform/platform.service.generated.ts": "generated a7d074e74655243e39f9ac29d1c8a23742b2f55274b60e4bedfd38c2679663e4",
+  "apps/api/src/platform/platform.service.generated.ts": "generated 6e8e0b6e73617a293fa6aee21bdf52d93a7afd01edf39d338fe800673c641414",
   "apps/api/src/security/auth/token-verifier.generated.ts": "generated d068c6c6f9a23b2da0a50a0047b76d39be246f6ca0a88dfed668e2c06a81c6e4",
   "apps/api/src/security/decorators.generated.ts": "generated a9c750e7d96dfd60d0f60c4517889726e1f9eef073e6160e386d3753f5119e8a",
   "apps/api/src/security/guards/authentication.guard.generated.ts": "generated 6e36b2586e911b4950702cc293bc030decf93e49c7a8cfb18439ba63c55db679",

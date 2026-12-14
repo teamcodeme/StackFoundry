@@ -227,7 +227,11 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       '  async remove(id: string): Promise<void> {',
       '    await this.uow.run(async manager => {',
       `      const entity = await this.load(id, manager${owned ? ", 'delete'" : ''});`,
-      `      await manager.remove(${e.name}, entity);`,
+      m.tenancy.mode === 'schema' && e.scope === 'global'
+        // Shared reference data: rows that point at it live in every tenant schema, out of reach of this transaction.
+        // The foreign keys (CASCADE, SET NULL or RESTRICT) handle them in the database.
+        ? `      await manager.delete(${e.name}, { id: entity.id });`
+        : `      await manager.remove(${e.name}, entity);`,
       `    }${scopeArg});`,
       "    await this.audit.change('delete', RESOURCE, id);",
       '  }',
@@ -288,7 +292,7 @@ export class ${e.name}Service extends ${e.name}GeneratedService {}
 
 /** controllers/<entity>.controller.generated.ts — REST endpoints, each with an explicit permission. */
 export function controllerFile(e: EntityModel, m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const P = `${UP(e)}_PERMISSIONS`;
   const guard = (a: string) => e.publicActions.includes(a as never) ? '  @Public()' : `  @RequirePermission(${P}.${a})`;
   const writes = e.actions.includes('create');

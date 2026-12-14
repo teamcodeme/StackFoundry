@@ -24,6 +24,8 @@ const entry = (ownership: Ownership) => (path: string): LayoutEntry => ({ path, 
 const g = entry('generated');
 const c = entry('custom');
 const s = entry('shared');
+/** shared (row-level security) and schema (schema per tenant) both have a tenant registry, guard and platform API. */
+const multiTenant = (t: string | undefined): boolean => t !== undefined && t !== 'single';
 const st = entry('state');
 const ext = entry('external-provider');
 
@@ -111,6 +113,9 @@ const NEST_SHARED_TENANCY: readonly LayoutEntry[] = [
   g('disaster-recovery/restore/restore-tenant.generated.sh'),
   s('disaster-recovery/runbooks/tenant-restore.md'),
 ];
+
+/** Schema tenancy (ADR 0022): migrations change every tenant schema through this helper. */
+const NEST_SCHEMA_TENANCY: readonly LayoutEntry[] = [g('apps/api/src/database/tenant-schemas.generated.ts')];
 
 const NEST_API: readonly LayoutEntry[] = [
   s('package.json'),
@@ -341,16 +346,16 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   // Native NestJS is the only backend with a designed renderer layout. External providers own apps/api; other
   // native targets keep their documented framework idioms and get paths once their renderer is designed.
   if (backend.ownership === 'native-layout') {
-    paths.push(...NEST_API, ...(selection.tenancy === 'shared' ? NEST_SHARED_TENANCY : []));
+    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []));
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));
   }
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));
   if (selection.mode === 'fullstack') {
     if (delegation !== null) paths.push(s(delegation.configPath), ext(delegation.outputRoot + '/'));
-    else if (selection.frontend === 'angular') paths.push(...WEB_COMMON, ...WEB_NGINX, ...ANGULAR, ...(selection.tenancy === 'shared' ? ANGULAR_SHARED_TENANCY : []));
-    else if (selection.frontend === 'react') paths.push(...WEB_COMMON, ...WEB_NGINX, ...REACT, ...(selection.tenancy === 'shared' ? REACT_SHARED_TENANCY : []));
+    else if (selection.frontend === 'angular') paths.push(...WEB_COMMON, ...WEB_NGINX, ...ANGULAR, ...(multiTenant(selection.tenancy) ? ANGULAR_SHARED_TENANCY : []));
+    else if (selection.frontend === 'react') paths.push(...WEB_COMMON, ...WEB_NGINX, ...REACT, ...(multiTenant(selection.tenancy) ? REACT_SHARED_TENANCY : []));
     else {
-      paths.push(...WEB_COMMON, ...NEXTJS, ...(selection.tenancy === 'shared' ? REACT_SHARED_TENANCY : []));
+      paths.push(...WEB_COMMON, ...NEXTJS, ...(multiTenant(selection.tenancy) ? REACT_SHARED_TENANCY : []));
       if ((selection.auth ?? 'jwt') !== 'jwt') paths.push(...NEXTJS_OIDC);
     }
   }

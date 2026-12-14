@@ -117,5 +117,8 @@ test('shared tenancy adds the tenancy, platform and tenant-restore paths; single
   }
   assert.equal(owner({ mode: 'api', tenancy: 'shared' }, 'disaster-recovery/runbooks/tenant-restore.md'), 'shared');
   assert.ok(single.includes('apps/api/src/database/unit-of-work.generated.ts'));
-  assert.throws(() => planProjectLayout({ mode: 'api', tenancy: 'schema' }), /tenancy/);
+  const schema = paths({ mode: 'api', tenancy: 'schema' });
+  assert.ok(schema.includes('apps/api/src/database/tenant-schemas.generated.ts') && schema.includes('apps/api/src/tenancy/tenant.guard.generated.ts'));
+  assert.ok(!shared.includes('apps/api/src/database/tenant-schemas.generated.ts'));
+  assert.throws(() => planProjectLayout({ mode: 'api', tenancy: 'database' }), /tenancy/);
 });

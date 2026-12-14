@@ -15,7 +15,7 @@ const header = (what: string, extra: readonly string[] = []) => lines(
 
 /** tests/generated/security/account.test.ts */
 export function accountTest(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const e = m.entities.find(x => x.scope === 'tenant' && x.actions.includes('create')) ?? m.entities.find(x => x.actions.includes('create'));
   return file(lines(
     header('GET /api/account: who the caller is and what the policies let them do (a display hint for the web app).'),
@@ -76,7 +76,7 @@ export function accountTest(m: ProjectModel): string {
 
 /** tests/generated/security/identity.test.ts — built-in identity: passwords, lockout, cookies, rotation, reuse, logout. */
 export function identityTest(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const tenant = shared ? ', tenant: null' : '';
   return file(lines(
     header('Built-in identity: sign-in, lockout, refresh-token rotation with reuse detection, logout, CSRF header.', [

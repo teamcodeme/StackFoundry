@@ -57,6 +57,8 @@ export interface DbTable {
   readonly indexes: readonly DbIndex[];
   /** Shared tenancy: row-level security policy name (ENABLE + FORCE + policy on tenant_id). */
   readonly rlsPolicy?: string | undefined;
+  /** Schema tenancy: `tenant` tables exist once per tenant schema, the others once in `public`. */
+  readonly placement?: 'tenant' | undefined;
 }
 
 export interface DbEnum {
@@ -75,7 +77,7 @@ export interface DbRoutine {
 
 export interface DbSchema {
   readonly schemaVersion: typeof SCHEMA_SNAPSHOT_VERSION;
-  readonly tenancy: 'single' | 'shared';
+  readonly tenancy: 'single' | 'shared' | 'schema';
   readonly routines: readonly DbRoutine[];
   readonly enums: readonly DbEnum[];
   readonly tables: readonly DbTable[];
@@ -112,10 +114,16 @@ function fieldChecks(e: EntityModel): DbConstraint[] {
 
 const TENANT_TABLE = '@tenant';
 
-/** The schema the model needs. Pure and deterministic. */
-export function schemaOf(m: ProjectModel): DbSchema {
+/**
+ * The schema the model needs, without the tenant provisioning routine of schema tenancy (schemaOf in schema-diff.ts
+ * adds it, since it is rendered from the tenant tables' DDL). Pure and deterministic.
+ */
+export function baseSchemaOf(m: ProjectModel): DbSchema {
   const shared = m.tenancy.mode === 'shared';
+  const multi = m.tenancy.mode !== 'single';
+  const perSchema = m.tenancy.mode === 'schema';
   const tenantOwned = (e: EntityModel) => shared && e.scope === 'tenant';
+  const placed = (e: EntityModel): { placement?: 'tenant' } => (perSchema && e.scope === 'tenant' ? { placement: 'tenant' } : {});
   const routines: DbRoutine[] = [];
   const tables: DbTable[] = [];
   const tenantCol = () => col('tenant_id', 'tenant_id', 'uuid', true, '"current_tenant_id"()');
@@ -126,10 +134,16 @@ export function schemaOf(m: ProjectModel): DbSchema {
     routines.push({ key: 'current_tenant_id', phase: 'pre', drop: 'DROP FUNCTION IF EXISTS "current_tenant_id"()', create: `CREATE OR REPLACE FUNCTION "current_tenant_id"() RETURNS uuid LANGUAGE sql STABLE AS $fn$
   SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid
 $fn$` });
+  }
+  if (multi) {
     // Tenant registry and membership (platform tables, no RLS: the tenant guard reads them before a tenant is set).
+    // Schema tenancy: the tenant's schema name is derived from its opaque id by the database, never chosen by a caller.
     tables.push({
       key: TENANT_TABLE, name: 'tenant', kind: 'platform',
-      columns: [col('id', 'id', 'uuid', true, 'gen_random_uuid()'), col('slug', 'slug', 'varchar(63)', true), col('name', 'name', 'varchar(200)', true), col('status', 'status', 'varchar(16)', true, "'active'"), col('created_at', 'created_at', 'timestamptz', true, 'now()')],
+      columns: [
+        col('id', 'id', 'uuid', true, 'gen_random_uuid()'), col('slug', 'slug', 'varchar(63)', true), col('name', 'name', 'varchar(200)', true), col('status', 'status', 'varchar(16)', true, "'active'"), col('created_at', 'created_at', 'timestamptz', true, 'now()'),
+        ...(perSchema ? [col('schema_name', 'schema_name', "varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED", false)] : []),
+      ],
       constraints: [
         { kind: 'pk', name: 'pk_tenant', columns: ['id'], inline: true },
         { kind: 'unique', name: 'uq_tenant_slug', columns: ['slug'], inline: true },
@@ -242,10 +256,11 @@ $fn$` });
           ],
           indexes: [{ name: pgName(`ix_${jt.name}_${jt.targetColumn}`), columns: [other] }],
           ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${jt.name}`) } : {}),
+          ...placed(e),
         });
       }
     }
-    tables.push({ key: e.name, name: pgName(e.table), kind: 'entity', columns, constraints, indexes, ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${e.table}`) } : {}) });
+    tables.push({ key: e.name, name: pgName(e.table), kind: 'entity', columns, constraints, indexes, ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${e.table}`) } : {}), ...placed(e) });
   }
   tables.push(...joins);
   tables.push({
@@ -254,7 +269,7 @@ $fn$` });
       col('id', 'id', 'bigint GENERATED ALWAYS AS IDENTITY', false),
       col('occurred_at', 'occurred_at', 'timestamptz', true, 'now()'),
       col('request_id', 'request_id', 'varchar(128)', false),
-      ...(shared ? [col('tenant_id', 'tenant_id', 'uuid', false)] : []),
+      ...(multi ? [col('tenant_id', 'tenant_id', 'uuid', false)] : []),
       col('actor', 'actor', 'varchar(255)', false),
       col('ip', 'ip', 'varchar(64)', false),
       col('action', 'action', 'varchar(64)', true),
@@ -268,10 +283,10 @@ $fn$` });
       { name: 'ix_audit_log_occurred_at', columns: ['occurred_at'] },
       // Audit history (GET /api/admin/audit): one record's history, and one tenant's trail.
       { name: 'ix_audit_log_resource', columns: ['resource', 'resource_id'] },
-      ...(shared ? [{ name: 'ix_audit_log_tenant_occurred_at', columns: ['tenant_id', 'occurred_at'] }] : []),
+      ...(multi ? [{ name: 'ix_audit_log_tenant_occurred_at', columns: ['tenant_id', 'occurred_at'] }] : []),
     ],
   });
-  return { schemaVersion: SCHEMA_SNAPSHOT_VERSION, tenancy: shared ? 'shared' : 'single', routines, enums, tables };
+  return { schemaVersion: SCHEMA_SNAPSHOT_VERSION, tenancy: m.tenancy.mode, routines, enums, tables };
 }
 
 export function isDbSchema(v: unknown): v is DbSchema {
