@@ -131,7 +131,7 @@ export const ProjectConfigSchema = z.strictObject({
   }).default({ relational: 'postgresql' }),
   integrations: z.strictObject({
     search: z.enum(['elasticsearch']).optional(),
-    cache: z.enum(['redis']).optional(),
+    cache: z.enum(['redis', 'valkey']).optional(),
     messaging: z.enum(['nats', 'mqtt', 'kafka']).optional(),
   }).default({}),
   api: z.strictObject({

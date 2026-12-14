@@ -159,19 +159,21 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   const quota = writes && m.tenancy.mode !== 'single' && e.scope === 'tenant';
   // Global entities (shared tenancy) run without a tenant; tenant-owned ones require it (UnitOfWork fails closed).
   const scopeArg = e.scope === 'global' ? ", 'global'" : '';
+  const cached = m.cache !== undefined;
   const policyImports = [
     owned || refChecks.some(c => c.includes('currentRowOwner')) ? 'currentRowOwner' : '',
-    fieldPolicy ? 'currentRoles' : '', fieldPolicy ? 'hiddenFields' : '', fieldPolicy && writes ? 'readOnlyFields' : '', fieldPolicy ? 'redact' : '', fieldPolicy && writes ? 'writable' : '',
+    fieldPolicy || cached ? 'currentRoles' : '', fieldPolicy ? 'hiddenFields' : '', fieldPolicy && writes ? 'readOnlyFields' : '', fieldPolicy ? 'redact' : '', fieldPolicy && writes ? 'writable' : '',
   ].filter(Boolean);
   const present = fieldPolicy ? 'row => this.present(row)' : `to${e.name}Response`;
   const ownerArg = (action: string) => (owned ? `, currentRowOwner(POLICY_ENTITY, ${q(action)})` : '');
   const f = e.features;
-  return file(lines(
+  const source = file(lines(
     GENERATED_TS,
     `import { ${[(refChecks.length && writes) || f.draftable ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
     `import type { EntityManager${singles.length && writes ? ', EntityTarget, ObjectLiteral' : ''} } from 'typeorm';`,
     `import { UnitOfWork } from '${SRC}database/unit-of-work.generated.js';`,
     `import { AuditService } from '${SRC}audit/audit.service.generated.js';`,
+    cached ? `import { CacheService, type CacheDependency } from '${SRC}cache/cache.service.generated.js';` : undefined,
     `import type { ListQuery, Page } from '${SRC}common/query/list-query.generated.js';`,
     policyImports.length ? `import { ${policyImports.join(', ')} } from '${SRC}security/policies/policies.generated.js';` : undefined,
     (owned && writes) || f.audited || f.trackViews ? `import { currentContext } from '${SRC}common/request-context/request-context.generated.js';` : undefined,
@@ -184,8 +186,14 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     writes ? `import ${hasDefaults ? `{ ${UP(e)}_DEFAULTS, type Create${e.name}Dto }` : `type { Create${e.name}Dto }`} from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
     writes ? `import type { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
     `import type { ${[`${e.name}ResponseDto`, f.audited ? `${e.name}HistoryEntryDto` : '', f.trackViews ? `${e.name}ReceiptDto` : ''].filter(Boolean).join(', ')} } from '../dto/${e.kebab}-response.dto.generated.js';`,
-    writes || fieldPolicy || owned || f.audited || f.trackViews ? `import { ${[writes || f.audited || f.trackViews ? 'RESOURCE' : '', fieldPolicy || owned ? 'POLICY_ENTITY' : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';` : undefined,
+    writes || fieldPolicy || owned || f.audited || f.trackViews || cached ? `import { ${[writes || f.audited || f.trackViews || cached ? 'RESOURCE' : '', fieldPolicy || owned || cached ? 'POLICY_ENTITY' : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';` : undefined,
     '',
+    cached ? lines(
+      '/** Response cache (ADR 0026): this resource, and the resources its responses show (references). */',
+      `const CACHE_SELF: CacheDependency = { resource: RESOURCE, scope: ${q(e.scope)} };`,
+      `const CACHE_DEPS: readonly CacheDependency[] = [${[...new Set([...singles, ...manys].map(r => r.target))].filter(t => t !== e.name).sort().map(t => { const x = m.entities.find(y => y.name === t)!; return `{ resource: ${q(x.resource)}, scope: ${q(x.scope)} }`; }).join(', ')}];`,
+      '',
+    ) : undefined,
     f.trackViews ? lines(
       `const toReceipt = (r: ${e.name}ReadReceipt): ${e.name}ReceiptDto => ({ receiver: r.receiverSubject, seen: r.isSeen, seenAt: r.seenAt ? r.seenAt.toISOString() : null });`,
       '',
@@ -205,16 +213,28 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     `    protected readonly repository: ${e.name}Repository,`,
     '    protected readonly audit: AuditService,',
     '    protected readonly uow: UnitOfWork,',
+    cached ? '    protected readonly cache: CacheService,' : undefined,
     '  ) {}',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${e.name}ResponseDto>> {`,
+    cached ? `    return this.cache.read(CACHE_SELF, CACHE_DEPS, this.viewer(), JSON.stringify(['list', query]), async () => {` : undefined,
     `    const [rows, total] = await this.uow.run(manager => this.repository.findPage(manager, query${ownerArg('read')})${scopeArg});`,
     `    return { items: rows.map(${present}), page: query.page, size: query.size, total };`,
+    cached ? '    });' : undefined,
     '  }',
     '',
     `  async findOne(id: string): Promise<${e.name}ResponseDto> {`,
-    `    return ${fieldPolicy ? 'this.present' : `to${e.name}Response`}(await this.uow.run(manager => this.load(id, manager)${scopeArg}));`,
+    cached
+      ? `    return this.cache.read(CACHE_SELF, CACHE_DEPS, this.viewer(), JSON.stringify(['id', id]), async () =>\n      ${fieldPolicy ? 'this.present' : `to${e.name}Response`}(await this.uow.run(manager => this.load(id, manager)${scopeArg})));`
+      : `    return ${fieldPolicy ? 'this.present' : `to${e.name}Response`}(await this.uow.run(manager => this.load(id, manager)${scopeArg}));`,
     '  }',
+    cached ? lines(
+      '',
+      '  /** What the response depends on besides the request: the caller\'s effective roles (field policies) and row scope. */',
+      '  protected viewer(): string {',
+      `    return JSON.stringify([[...currentRoles(\`\${POLICY_ENTITY}:read\`)].sort(), ${owned ? "currentRowOwner(POLICY_ENTITY, 'read') ?? null" : 'null'}]);`,
+      '  }',
+    ) : undefined,
     fieldPolicy ? lines(
       '',
       '  /** The response for the current caller: fields their roles may not see are left out (field policies). */',
@@ -333,6 +353,13 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       '}',
     ) : undefined,
   ));
+  return cached ? withInvalidation(source, e) : source;
+}
+
+/** Response cache (ADR 0026): bump the resource's version after every committed write, before its audit record. */
+function withInvalidation(source: string, e: EntityModel): string {
+  return source.replace(/^( +)await this\.audit\.change\('(create|update|delete|restore|draft|publish)'/gm,
+    (match, indent: string) => `${indent}await this.cache.changed(RESOURCE, ${q(e.scope)});\n${match}`);
 }
 
 /** Service methods of the entity features (ADR 0025). */

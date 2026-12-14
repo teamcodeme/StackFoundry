@@ -66,6 +66,7 @@ enums as PostgreSQL types, blobs with content types, and OpenAPI docs (off in pr
 | Tenancy | `single`, `shared` (one database, `tenant_id` + row-level security), `schema` (ADR 0022), `database` (ADR 0023) | `hybrid`, federation (P5) |
 | Schema | all scalar types except `object`, enums, relations, `readOnly`, `filterable`, pagination, defaults, `@Version`, GDL `open` actions, `@Audited`, `@SoftDelete`, `@Draftable`, `@TrackViews`, `@ArchiveStatus`, `@ActiveStatus` ([ADR 0025](../adr/0025-entity-features.md)) | `@Document`/embedded (P5), `@Searchable` (P5), `@Federated` (P5) |
 | Persistence | PostgreSQL | MongoDB (P5) |
+| Cache | `integrations.cache: redis | valkey`: encrypted response cache for entity reads, tenant namespaces, per-tenant version invalidation ([ADR 0026](../adr/0026-response-cache.md)) | microservice and gateway caching (P5) |
 
 The exact list is the `native-nestjs` entry in `packages/core/compiler/src/validator/capabilities.ts`;
 `stackfoundry validate` shows each finding.

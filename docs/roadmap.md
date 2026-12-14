@@ -182,7 +182,8 @@ migrator and provisioner, a version gate per tenant, backups holding every tenan
 database restore (CI fixture `db-store`). Part 7 ([ADR 0024](adr/0024-tenant-quotas-and-export.md)): per-tenant record
 quotas and an encrypted single-tenant export in every multi-tenant mode. Part 8 ([ADR 0025](adr/0025-entity-features.md)):
 the go-duck entity features (audit stamps and history, soft delete and restore, drafts and publishing, read receipts,
-archived/active flags) with generated tests in three placement modes. Next: Redis/Valkey caching.
+archived/active flags) with generated tests in three placement modes. Part 9 ([ADR 0026](adr/0026-response-cache.md)):
+a Redis/Valkey response cache with tenant namespaces, per-tenant version invalidation and encrypted entries.
 
 **Exit criteria.**
 - Each frontend target builds and passes E2E tests against the generated backend; one frontend per project.

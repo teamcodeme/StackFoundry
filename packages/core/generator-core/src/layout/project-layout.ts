@@ -117,6 +117,12 @@ const NEST_SHARED_TENANCY: readonly LayoutEntry[] = [
   s('disaster-recovery/runbooks/tenant-export.md'),
 ];
 
+/** Response cache (ADR 0026): Redis/Valkey client with per-tenant key namespaces. */
+const NEST_CACHE: readonly LayoutEntry[] = [
+  g('apps/api/src/cache/cache.service.generated.ts'),
+  g('apps/api/src/cache/cache.module.generated.ts'),
+];
+
 /** Schema tenancy (ADR 0022): migrations change every tenant schema through this helper. */
 const NEST_SCHEMA_TENANCY: readonly LayoutEntry[] = [g('apps/api/src/database/tenant-schemas.generated.ts')];
 
@@ -356,7 +362,7 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   // Native NestJS is the only backend with a designed renderer layout. External providers own apps/api; other
   // native targets keep their documented framework idioms and get paths once their renderer is designed.
   if (backend.ownership === 'native-layout') {
-    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' ? NEST_DATABASE_TENANCY : []));
+    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []));
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));
   }
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));
