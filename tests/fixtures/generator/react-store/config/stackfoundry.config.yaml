@@ -17,6 +17,13 @@ frontend:
   provider: native
 auth:
   mode: jwt
+security:
+  # Field policies (ADR 0021): only inventory staff see stock and change SKUs; the web app hides and locks them.
+  policies:
+    Product:
+      fields:
+        sku: { write: [ROLE_INVENTORY] }
+        stock: { read: [ROLE_INVENTORY] }
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

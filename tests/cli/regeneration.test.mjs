@@ -91,6 +91,33 @@ test('regeneration: weakening security is refused unless the config accepts it',
   assert.match(stronger.stdout, /stronger +corsOrigins/);
 }));
 
+test('regeneration: wider access needs --approve access; owner rows add a migration (ADR 0021)', withProject(dir => {
+  const config = 'config/stackfoundry.config.yaml';
+  // Wider: ROLE_USER may now update products, and stock is no longer hidden from ROLE_USER.
+  edit(dir, config, s => s.replace('      update: [ROLE_EDITOR, ROLE_ADMIN]\n', '      update: [ROLE_EDITOR, ROLE_ADMIN, ROLE_USER]\n')
+    .replace('        stock: { read: [ROLE_EDITOR, ROLE_ADMIN], write: [ROLE_ADMIN] }\n', '        stock: { write: [ROLE_ADMIN] }\n')
+    .replace('    ProductOrder:\n', '    Customer:\n      rows: owner\n    ProductOrder:\n'));
+  const blocked = cli(dir, 'generate');
+  assert.equal(blocked.exitCode, 1);
+  assert.match(blocked.stderr, /weaker +access\.product:update: \["ROLE_ADMIN","ROLE_EDITOR"\] -> \["ROLE_ADMIN","ROLE_EDITOR","ROLE_USER"\]  \(wider access: needs --approve access:product:update or --approve access\)/);
+  assert.match(blocked.stderr, /weaker +access\.fields\.product\.stock/);
+  assert.match(blocked.stderr, /stronger +access\.rows\.customer: "all" -> \{"rows":"owner","bypass":\["ROLE_ADMIN"\]\}/);
+  assert.doesNotMatch(blocked.stderr, /acceptReducedSecurity/, 'granting access is approved, not accepted as reduced security');
+  const applied = cli(dir, 'generate', '--approve', 'access');
+  assert.equal(applied.exitCode, 0, applied.stderr);
+  const migration = read(dir, MIGRATIONS + '0002-schema-update.generated.ts');
+  assert.match(migration, /ALTER TABLE "customer" ADD COLUMN "owner_subject" varchar\(255\)/);
+  assert.match(migration, /CREATE INDEX "ix_customer_owner_subject"/);
+  assert.match(read(dir, 'apps/api/src/security/policies/policies.generated.ts'), /'product:update': \{ public: false, roles: \['ROLE_ADMIN', 'ROLE_EDITOR', 'ROLE_USER'\] \}/);
+  const log = JSON.parse(read(dir, '.stackfoundry/changelog/0002.json'));
+  assert.ok(log.approvals.includes('access:product:update'));
+  // Narrowing needs nothing.
+  edit(dir, config, s => s.replace('      update: [ROLE_EDITOR, ROLE_ADMIN, ROLE_USER]\n', '      update: [ROLE_ADMIN]\n'));
+  const narrower = cli(dir, 'generate');
+  assert.equal(narrower.exitCode, 0, narrower.stderr);
+  assert.match(narrower.stdout, /stronger +access\.product:update/);
+}));
+
 test('regeneration: your edits to shared files are 3-way merged; conflicts show the hunks', withProject(dir => {
   const plan = 'disaster-recovery/dr-plan.md';
   edit(dir, plan, s => s.replace('## Targets\n', '## Targets\n\nReviewed by the platform team.\n'));

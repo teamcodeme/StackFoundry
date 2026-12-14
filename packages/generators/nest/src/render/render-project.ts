@@ -66,6 +66,8 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'security/guards/authorization.guard.generated.ts', t.authorizationGuard(m));
   put(src + 'security/policies/policies.generated.ts', t.policies(m));
   put(src + 'security/policies/policy-extensions.ts', t.policyExtensions());
+  put(src + 'security/policies/policies.controller.generated.ts', t.policiesController(m));
+  put(src + 'audit/audit-history.controller.generated.ts', t.auditHistoryController(m));
   put(src + 'audit/audit.module.generated.ts', t.auditModule());
   put(src + 'audit/audit.service.generated.ts', t.auditService(m));
   put(src + 'audit/audit-log.entity.generated.ts', t.auditEntity(m));
@@ -107,8 +109,8 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(`${d}dto/update-${k}.dto.generated.ts`, t.requestDto(e, m, 'update'));
     put(`${d}dto/${k}-response.dto.generated.ts`, t.responseDto(e, m));
     put(`${d}dto/${k}-query.dto.generated.ts`, t.queryDto(e));
-    put(`${d}repositories/${k}.repository.generated.ts`, t.repositoryFile(e));
-    put(`${d}services/${k}.service.generated.ts`, t.serviceFile(e));
+    put(`${d}repositories/${k}.repository.generated.ts`, t.repositoryFile(e, m));
+    put(`${d}services/${k}.service.generated.ts`, t.serviceFile(e, m));
     put(`${d}services/${k}.service.ts`, t.customService(e));
     put(`${d}controllers/${k}.controller.generated.ts`, t.controllerFile(e, m));
     put(`${d}mappers/${k}.mapper.generated.ts`, t.mapperFile(e));
@@ -154,6 +156,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('tests/generated/security/http-hardening.test.ts', t.hardeningTest(m));
   put('tests/generated/security/rate-limit.test.ts', t.rateLimitTest(m));
   put('tests/generated/security/audit-log.test.ts', t.auditTest(m));
+  put('tests/generated/security/policies.test.ts', t.policiesTest(m));
   if (m.auth.mode === 'keycloak') put('tests/generated/security/keycloak.integration.test.ts', t.keycloakIntegrationTest(m));
   if (m.frontend) put('tests/generated/security/account.test.ts', t.accountTest(m));
   if (m.identity) put('tests/generated/security/identity.test.ts', t.identityTest(m));

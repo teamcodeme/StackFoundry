@@ -37,19 +37,38 @@ function schemas(m: ProjectModel): Record<string, unknown> {
       const ref: Record<string, unknown> = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' }, ...(r.displayField && r.displayField !== 'id' ? { [r.displayField]: {} } : {}) } };
       resp[r.name] = r.side === 'many-to-many-owner' ? { type: 'array', items: ref } : { ...ref, ...(r.required ? {} : { nullable: true }) };
     }
-    out[e.name] = { type: 'object', required: Object.keys(resp), properties: resp };
+    // Fields with a read policy are left out for callers who may not see them (ADR 0021), so they are optional.
+    const hideable = new Set(e.fields.filter(f => f.access?.read).flatMap(f => [f.name, ...(f.kind === 'imageBlob' ? [f.name + 'ContentType'] : [])]));
+    out[e.name] = { type: 'object', required: Object.keys(resp).filter(k => !hideable.has(k)), properties: resp };
     if (e.actions.includes('create')) out[`Create${e.name}`] = write(true);
     if (e.actions.includes('update')) out[`Update${e.name}`] = write(false);
     out[`${e.name}Page`] = { type: 'object', required: ['items', 'page', 'size', 'total'], properties: { items: { type: 'array', items: { $ref: `#/components/schemas/${e.name}` } }, page: { type: 'integer' }, size: { type: 'integer' }, total: { type: 'integer' } } };
   }
   if (m.frontend) {
-    out['Account'] = { type: 'object', required: ['subject', 'username', 'roles', 'permissions', ...(m.tenancy.mode === 'shared' ? ['tenantId'] : [])], properties: { subject: { type: 'string' }, username: { type: 'string', nullable: true }, roles: { type: 'array', items: { type: 'string' } }, ...(m.tenancy.mode === 'shared' ? { tenantId: { type: 'string', format: 'uuid', nullable: true } } : {}), permissions: { type: 'array', items: { type: 'string' } } } };
+    const names = { type: 'array', items: { type: 'string' } };
+    out['Account'] = { type: 'object', required: ['subject', 'username', 'roles', 'permissions', 'fields', ...(m.tenancy.mode === 'shared' ? ['tenantId'] : [])], properties: { subject: { type: 'string' }, username: { type: 'string', nullable: true }, roles: names, ...(m.tenancy.mode === 'shared' ? { tenantId: { type: 'string', format: 'uuid', nullable: true } } : {}), permissions: names, fields: { type: 'object', description: 'Per entity: fields hidden from the caller and fields they may not set (field policies)', additionalProperties: { type: 'object', required: ['hidden', 'readOnly'], properties: { hidden: names, readOnly: names } } } } };
     if (m.tenancy.mode === 'shared') out['TenantMembership'] = { type: 'object', required: ['id', 'slug', 'name', 'roles'], properties: { id: { type: 'string', format: 'uuid' }, slug: { type: 'string' }, name: { type: 'string' }, roles: { type: 'array', items: { type: 'string' } } } };
   }
   if (m.identity) {
     out['LoginRequest'] = { type: 'object', additionalProperties: false, required: ['username', 'password'], properties: { username: { type: 'string', minLength: 1, maxLength: 64 }, password: { type: 'string', minLength: 1, maxLength: 256, format: 'password' } } };
     out['TokenResponse'] = { type: 'object', required: ['accessToken', 'tokenType', 'expiresIn'], properties: { accessToken: { type: 'string' }, tokenType: { type: 'string', enum: ['Bearer'] }, expiresIn: { type: 'integer' } } };
   }
+  const strings = { type: 'array', items: { type: 'string' } };
+  out['PolicyMatrix'] = { type: 'object', required: ['permissions', 'rows', 'fields'], properties: {
+    permissions: { type: 'array', items: { type: 'object', required: ['permission', 'public', 'roles', 'platformOnly'], properties: { permission: { type: 'string' }, public: { type: 'boolean' }, roles: strings, platformOnly: { type: 'boolean' } } } },
+    rows: { type: 'object', additionalProperties: { type: 'object', required: ['rows', 'bypass'], properties: { rows: { type: 'string', enum: ['owner'] }, bypass: strings } } },
+    fields: { type: 'object', additionalProperties: { type: 'object', additionalProperties: { type: 'object', properties: { read: strings, write: strings } } } },
+  } };
+  out['SimulatePolicy'] = { type: 'object', additionalProperties: false, required: ['roles'], properties: { roles: { ...strings, maxItems: 50 }, ...(m.tenancy.mode === 'shared' ? { tenantRoles: { ...strings, maxItems: 50 } } : {}), permissions: { ...strings, maxItems: 200 } } };
+  out['PolicyDecision'] = { type: 'object', required: ['permission', 'allowed', 'reason', 'requiredAnyOf', 'grantedBy'], properties: {
+    permission: { type: 'string' }, allowed: { type: 'boolean' }, reason: { type: 'string', enum: ['public', 'granted', 'denied', 'unknown'] }, requiredAnyOf: strings, grantedBy: strings,
+    rows: { type: 'string', enum: ['all', 'own'] }, hiddenFields: strings, readOnlyFields: strings,
+  } };
+  out['AuditEntry'] = { type: 'object', required: ['id', 'occurredAt', 'requestId', 'actor', 'action', 'resource', 'resourceId', 'outcome', 'details'], properties: {
+    id: { type: 'string' }, occurredAt: { type: 'string', format: 'date-time' }, requestId: { type: 'string', nullable: true }, actor: { type: 'string', nullable: true }, action: { type: 'string' },
+    resource: { type: 'string', nullable: true }, resourceId: { type: 'string', nullable: true }, outcome: { type: 'string', enum: ['success', 'failure'] }, details: { type: 'object', nullable: true },
+  } };
+  out['AuditPage'] = { type: 'object', required: ['items', 'page', 'size', 'total'], properties: { items: { type: 'array', items: { $ref: '#/components/schemas/AuditEntry' } }, page: { type: 'integer' }, size: { type: 'integer' }, total: { type: 'integer' } } };
   out['Problem'] = { type: 'object', required: ['type', 'title', 'status'], properties: { type: { type: 'string' }, title: { type: 'string' }, status: { type: 'integer' }, detail: { type: 'string' }, errors: { type: 'array', items: { type: 'string' } }, requestId: { type: 'string' } } };
   return out;
 }
@@ -97,6 +116,12 @@ export function openapi(m: ProjectModel): string {
     paths['/api/auth/logout'] = { post: { tags: ['Auth'], operationId: 'logout', security: [], description: 'Ends the session of the sf_refresh cookie.', parameters: [csrf], responses: { '204': { description: 'Signed out' }, '403': problem('Missing CSRF header') } } };
   }
   paths['/api/health/live'] = { get: { tags: ['Health'], operationId: 'live', security: [], responses: { '200': { description: 'Up' } } } };
+  // Admin API (ADR 0021): policies, policy simulation and the audit history.
+  const tenantParam = m.tenancy.mode === 'shared' ? [{ name: m.tenancy.header, in: 'header', required: true, schema: { type: 'string', format: 'uuid' } }] : [];
+  const q = (name: string, schema: Record<string, unknown>) => ({ name, in: 'query', required: false, schema });
+  paths['/api/admin/policies'] = { get: { tags: ['Admin'], operationId: 'listPolicies', parameters: tenantParam, responses: { '200': { description: 'Effective policies', content: json('PolicyMatrix') }, '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
+  paths['/api/admin/policies/simulate'] = { post: { tags: ['Admin'], operationId: 'simulatePolicies', parameters: tenantParam, requestBody: { required: true, content: json('SimulatePolicy') }, responses: { '200': { description: 'One decision per permission', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/PolicyDecision' } } } } }, '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
+  paths['/api/admin/audit'] = { get: { tags: ['Admin'], operationId: 'listAuditEntries', parameters: [...tenantParam, q('page', { type: 'integer', minimum: 0 }), q('size', { type: 'integer', minimum: 1, maximum: 100 }), ...['action', 'resource', 'resourceId', 'actor'].map(n => q(n, { type: 'string', maxLength: 255 })), q('outcome', { type: 'string', enum: ['success', 'failure'] }), q('from', { type: 'string', format: 'date-time' }), q('to', { type: 'string', format: 'date-time' })], responses: { '200': { description: 'Audit entries, newest first', content: json('AuditPage') }, '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
   paths['/api/health/ready'] = { get: { tags: ['Health'], operationId: 'ready', security: [], responses: { '200': { description: 'Ready' }, '503': problem('Not ready') } } };
   const doc = {
     openapi: '3.0.3',
@@ -125,8 +150,8 @@ export function entityContract(e: EntityModel, m: ProjectModel): string {
     '',
     `export interface ${e.name} {`,
     '  id: string;',
-    ...e.fields.map(f => `  ${f.name}: ${f.version ? 'number' : t(f)}${f.required || f.version ? '' : ' | null'};`),
-    ...e.fields.filter(f => f.kind === 'imageBlob').map(f => `  ${f.name}ContentType: string | null;`),
+    ...e.fields.map(f => `${f.access?.read ? '  /** Only for callers who may see it (field policy). */\n' : ''}  ${f.name}${f.access?.read ? '?' : ''}: ${f.version ? 'number' : t(f)}${f.required || f.version ? '' : ' | null'};`),
+    ...e.fields.filter(f => f.kind === 'imageBlob').map(f => `  ${f.name}ContentType${f.access?.read ? '?' : ''}: string | null;`),
     ...ownerSingle(e).map(r => `  ${r.name}: { id: string${r.displayField && r.displayField !== 'id' ? `; ${r.displayField}?: unknown` : ''} }${r.required ? '' : ' | null'};`),
     ...ownerMany(e).map(r => `  ${r.name}: { id: string${r.displayField && r.displayField !== 'id' ? `; ${r.displayField}?: unknown` : ''} }[];`),
     '}',
@@ -201,6 +226,14 @@ export function accountContract(m: ProjectModel): string {
     '  roles: string[];',
     shared ? '  tenantId: string | null;' : undefined,
     '  permissions: string[];',
+    '  /** Per entity (kebab name) with field policies: fields hidden from the caller and fields they may not set. */',
+    '  fields: Record<string, FieldAccess>;',
+    '}',
+    '',
+    '/** What the field policies let the caller do with one entity\'s fields. The API enforces it; this is a display hint. */',
+    'export interface FieldAccess {',
+    '  hidden: string[];',
+    '  readOnly: string[];',
     '}',
     "export const ACCOUNT_PATH = '/api/account';",
     shared ? lines('', '/** GET /api/account/tenants */', 'export interface TenantMembership {', '  id: string;', '  slug: string;', '  name: string;', '  roles: string[];', '}', "export const ACCOUNT_TENANTS_PATH = '/api/account/tenants';", `export const TENANT_HEADER = ${JSON.stringify(m.tenancy.header).replace(/"/g, "'")};`) : undefined,

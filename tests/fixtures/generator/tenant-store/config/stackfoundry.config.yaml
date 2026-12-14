@@ -17,6 +17,16 @@ security:
   cors:
     origins:
       - https://shop.example.com
+  # Access policies (ADR 0021): inside a tenant, users keep their own customer records; only tenant administrators
+  # see stock levels.
+  policies:
+    Customer:
+      create: [ROLE_USER, ROLE_ADMIN]
+      update: [ROLE_USER, ROLE_ADMIN]
+      rows: owner
+    Product:
+      fields:
+        stock: { read: [ROLE_ADMIN] }
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

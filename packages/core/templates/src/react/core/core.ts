@@ -414,6 +414,18 @@ export function useCan(permission: string): boolean {
 export function Can({ permission, children }: { readonly permission: string; readonly children: ReactNode }) {
   return useCan(permission) ? <>{children}</> : null;
 }
+
+export interface FieldAccess {
+  readonly hidden: readonly string[];
+  readonly readOnly: readonly string[];
+}
+const NO_LIMITS: FieldAccess = { hidden: [], readOnly: [] };
+
+/** Field policies for one entity (its kebab name): fields to hide and fields to show read-only. Display only. */
+export function useFieldAccess(entity: string): FieldAccess {
+  const current = useStore(account.current);
+  return current?.fields[entity] ?? NO_LIMITS;
+}
 `);
 }
 

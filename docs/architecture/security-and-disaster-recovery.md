@@ -13,7 +13,7 @@ The default `security.level` is `high`. Lowering any control requires `security.
 | Area | Baseline in every generated application |
 |---|---|
 | Identity | Selected auth profile (JWT, Keycloak, OIDC, session) with issuer/audience/expiry/signature checks; short-lived access tokens, rotating refresh tokens; Argon2id for any stored password |
-| Authorisation | Deny by default; endpoint, row and field policies from the IR; only `open` actions are public; tenant membership verified server-side |
+| Authorisation | Deny by default; endpoint, row (owner) and field policies from the IR and `security.policies` (ADR 0021); only `open` actions are public; tenant membership verified server-side; platform permissions only from the platform role; policy simulation and audit history for administrators |
 | Input and output | Validation generated from IR constraints; parameterised queries only; output encoding; size and pagination limits on every list endpoint |
 | Transport | TLS required outside local development; HSTS; secure cookies; CORS limited to `security.cors.origins` (no wildcard) |
 | Abuse | Rate limiting and request size limits on (`security.rateLimiting`); account lockout/backoff on auth endpoints |

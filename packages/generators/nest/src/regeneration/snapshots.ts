@@ -1,5 +1,5 @@
 /** Stack-neutral snapshots of a NestJS generation: its API surface and its security/DR posture (P3 plans diff them). */
-import type { ContractField, ContractResource, ContractSurface, SecurityPosture } from '@teamcodeme/stackfoundry-generator-core';
+import type { AccessPosture, ContractField, ContractResource, ContractSurface, SecurityPosture } from '@teamcodeme/stackfoundry-generator-core';
 import type { nest } from '@teamcodeme/stackfoundry-templates';
 
 type ProjectModel = nest.ProjectModel;
@@ -50,5 +50,22 @@ export function securityPosture(m: ProjectModel): SecurityPosture {
       tier: d.tier, rpoMinutes: d.rpoMinutes, rtoMinutes: d.rtoMinutes, retentionDays: d.retentionDays,
       pointInTimeRecovery: d.pointInTimeRecovery, offsite: d.offsite, immutable: d.immutable, restoreDrill: d.restoreDrill, standby: d.standby,
     },
+    access: accessPosture(m),
   };
+}
+
+/** Who may do what (ADR 0021): grants per permission, row policies and field policies, as plain sorted data. */
+function accessPosture(m: ProjectModel): AccessPosture {
+  const permissions: Record<string, readonly string[] | 'public'> = {};
+  const rows: Record<string, { rows: 'owner'; bypass: readonly string[] }> = {};
+  const fields: Record<string, { read?: readonly string[]; write?: readonly string[] }> = {};
+  for (const e of [...m.entities].sort((a, b) => (a.kebab < b.kebab ? -1 : 1))) {
+    for (const a of e.actions) permissions[`${e.kebab}:${a}`] = e.publicActions.includes(a) ? 'public' : [...(e.policy.roles[a] ?? [])].sort();
+    if (e.policy.rows === 'owner') rows[e.kebab] = { rows: 'owner', bypass: [...e.policy.rowsBypass].sort() };
+    for (const f of e.fields) {
+      // Every field is listed ({} = no restriction), so a removed field is told apart from a lifted restriction.
+      fields[`${e.kebab}.${f.name}`] = f.access ? { ...(f.access.read ? { read: [...f.access.read].sort() } : {}), ...(f.access.write ? { write: [...f.access.write].sort() } : {}) } : {};
+    }
+  }
+  return { permissions, rows, fields };
 }

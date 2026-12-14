@@ -4,6 +4,18 @@ import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 const API = '../../../apps/api/src/';
 const entityPath = (m: ProjectModel, e: EntityModel, sub: string) => `${API}modules/${m.domain}/entities/${e.kebab}/${sub}`;
 
+/** Every role the entity policies name, without the platform role: a token with all of them can do everything. */
+export function adminRoles(m: ProjectModel): string[] {
+  const roles = new Set<string>(['ROLE_ADMIN']);
+  for (const e of m.entities) {
+    for (const r of Object.values(e.policy.roles)) for (const role of r ?? []) roles.add(role);
+    if (e.policy.rows === 'owner') e.policy.rowsBypass.forEach(role => roles.add(role));
+    for (const f of e.fields) [...(f.access?.read ?? []), ...(f.access?.write ?? [])].forEach(role => roles.add(role));
+  }
+  roles.delete(m.tenancy.platformRole);
+  return [...roles].sort();
+}
+
 /** tests/generated/support/test-app.ts — boots the real app against PostgreSQL with a test token issuer. */
 export function testApp(m: ProjectModel): string {
   const mode = m.auth.mode;
@@ -52,11 +64,16 @@ export interface TestApp {
   /** A token with a valid shape signed by an untrusted key. */
   foreignToken(): Promise<string>;
   request(method: string, url: string, options?: { token?: string | undefined; body?: unknown; headers?: Record<string, string>; raw?: string${shared ? '; tenant?: string | null' : ''} }): Promise<Response>;
-  admin(): Promise<string>;
+  /** Every role the policies name (ROLE_ADMIN, configured roles, row bypass and field roles): full access to the data. */
+  admin(claims?: TokenOptions): Promise<string>;
+  readonly adminRoles: readonly string[];
   user(): Promise<string>;
   reset(): Promise<void>;
   close(): Promise<void>;
 }
+
+/** Roles that together reach everything the entity policies grant (the platform role excluded). */
+const ADMIN_ROLES: readonly string[] = ${JSON.stringify(adminRoles(m)).replace(/"/g, "'").replace(/,/g, ', ')};
 
 const ENTITY_TABLES = ${JSON.stringify([...m.entities.map(e => e.table), ...m.entities.flatMap(e => e.relations.filter(r => r.joinTable).map(r => r.joinTable!.name))].sort())};
 
@@ -155,7 +172,8 @@ ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js
       try { body = res.body ? JSON.parse(res.body) : undefined; } catch { /* not JSON */ }
       return { status: res.statusCode, headers: res.headers as Response['headers'], body };
     },
-    admin: () => ctx.token(['ROLE_ADMIN']),
+    admin: (claims = {}) => ctx.token(ADMIN_ROLES, claims),
+    adminRoles: ADMIN_ROLES,
     user: () => ctx.token(['ROLE_USER']),
     reset: async () => {
       if (ENTITY_TABLES.length) await dataSource.query(\`TRUNCATE \${ENTITY_TABLES.map(t => '"' + t + '"').join(', ')} CASCADE\`);

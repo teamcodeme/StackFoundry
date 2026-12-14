@@ -1,4 +1,4 @@
-import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
+import { OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, file, jsdoc, lines, q } from '../shared/code.js';
 import { SRC, apiProperty, dtoType, enumImport, enumsUsed, isBinary, ownerMany, ownerSingle, validators } from './types.js';
 
@@ -76,6 +76,12 @@ export function entityFile(e: EntityModel, m: ProjectModel): string {
     '  id!: string;',
     '',
     e.fields.map(col).join('\n\n'),
+    e.policy.rows === 'owner' ? lines(
+      '',
+      '  /** Subject of the caller who created the record (rows: owner). Set once by the service, never from a request. */',
+      `  @orm.Column({ name: ${q(OWNER_COLUMN)}, type: 'varchar', length: 255, nullable: true, update: false })`,
+      `  ${OWNER_PROPERTY}!: string | null;`,
+    ) : undefined,
     rel.length ? '' : undefined,
     rel.join('\n\n'),
     '}',
@@ -149,8 +155,15 @@ export function responseDto(e: EntityModel, m: ProjectModel): string {
   for (const f of e.fields) {
     if (f.version) { props.push(`  @api.ApiProperty({ type: 'integer' })\n  ${f.name}!: number;`); continue; }
     const t = dtoType(f) + (f.required ? '' : ' | null');
-    props.push(lines(`  ${apiProperty(f, true).replace(/\{ /, f.required ? '{ ' : '{ nullable: true, ')}`, `  ${f.name}!: ${t};`));
-    if (f.kind === 'imageBlob') props.push(`  @api.ApiProperty({ type: 'string', nullable: true })\n  ${f.name}ContentType!: string | null;`);
+    // A field with a read policy is left out for callers who may not see it, so it is optional in the response.
+    const hideable = f.access?.read !== undefined;
+    const decorator = apiProperty(f, true).replace(/\{ /, f.required ? '{ ' : '{ nullable: true, ');
+    props.push(lines(
+      hideable ? '  /** Only for callers who may see it (field policy). */' : undefined,
+      `  ${hideable ? decorator.replace('@api.ApiProperty(', '@api.ApiPropertyOptional(') : decorator}`,
+      `  ${f.name}${hideable ? '?' : '!'}: ${t};`,
+    ));
+    if (f.kind === 'imageBlob') props.push(`  @api.${hideable ? 'ApiPropertyOptional' : 'ApiProperty'}({ type: 'string', nullable: true })\n  ${f.name}ContentType${hideable ? '?' : '!'}: string | null;`);
   }
   const refs: string[] = [];
   for (const r of e.relations) {
@@ -237,6 +250,8 @@ export function constantsFile(e: EntityModel, m: ProjectModel): string {
     ...enumsUsed(e, m).filter(x => e.fields.some(f => f.enumName === x.name && f.filters.length)).map(x => enumImport(x.name, x.kebab)),
     '',
     `export const RESOURCE = ${q(e.resource)};`,
+    '/** Key of this entity in the access policies (security/policies/policies.generated.ts). */',
+    `export const POLICY_ENTITY = ${q(e.kebab)};`,
     `export const MAX_PAGE_SIZE = ${m.security.maxPageSize};`,
     '',
     `export const ${e.name.toUpperCase()}_PERMISSIONS = {`,

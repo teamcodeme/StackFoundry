@@ -1,5 +1,5 @@
 import type { ProjectModel } from '../model.js';
-import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { GENERATED_TS, file, lines } from '../shared/code.js';
 
 /**
  * The signed-in caller as the web frontend needs it (P4, full-stack mode): GET /api/account returns the subject,
@@ -18,7 +18,7 @@ export function accountController(m: ProjectModel): string {
     shared ? "import { InjectDataSource } from '@nestjs/typeorm';" : undefined,
     shared ? "import type { DataSource } from 'typeorm';" : undefined,
     `import { Authenticated${shared ? ', TenantScope' : ''} } from '../security/decorators.generated.js';`,
-    "import { POLICIES, isAllowed } from '../security/policies/policies.generated.js';",
+    "import { FIELD_POLICIES, POLICIES, effectiveRoles, hiddenFields, isAllowed, readOnlyFields } from '../security/policies/policies.generated.js';",
     "import { currentContext, type Principal } from '../common/request-context/request-context.generated.js';",
     '',
     'export interface AccountView {',
@@ -27,6 +27,8 @@ export function accountController(m: ProjectModel): string {
     '  roles: string[];',
     shared ? '  /** The tenant the permissions apply to (X-Tenant-ID), or null without one. */\n  tenantId: string | null;' : undefined,
     '  permissions: string[];',
+    '  /** Per entity with field policies: fields hidden from the caller, and fields they may not set. */',
+    '  fields: Record<string, { hidden: string[]; readOnly: string[] }>;',
     '}',
     shared ? lines('', 'export interface TenantMembershipView {', '  id: string;', '  slug: string;', '  name: string;', '  roles: string[];', '}') : undefined,
     '',
@@ -47,15 +49,19 @@ export function accountController(m: ProjectModel): string {
     '  me(): AccountView {',
     '    const p = principal();',
     shared
-      ? `    const tenant = currentContext()?.tenant;\n    // Same rule as the authorization guard: tenant roles from membership, plus the platform role from the token.\n    const roles = [...(tenant?.roles ?? []), ...p.roles.filter(role => role === ${q(m.tenancy.platformRole)})];`
-      : '    const roles = [...p.roles];',
+      ? `    const tenant = currentContext()?.tenant;\n    // Same rule as the authorization guard: tenant roles from membership, plus the platform role from the token.\n    const roles = (permission: string) => effectiveRoles(permission, p.roles, tenant?.roles ?? []);`
+      : '    const roles = (permission: string) => effectiveRoles(permission, p.roles);',
     "    const username = typeof p.claims['preferred_username'] === 'string' ? p.claims['preferred_username'] : null;",
     '    return {',
     '      subject: p.subject,',
     '      username,',
     '      roles: [...p.roles],',
     shared ? '      tenantId: tenant?.id ?? null,' : undefined,
-    '      permissions: Object.keys(POLICIES).filter(permission => isAllowed(roles, permission)).sort(),',
+    '      permissions: Object.keys(POLICIES).filter(permission => isAllowed(roles(permission), permission)).sort(),',
+    '      fields: Object.fromEntries(Object.keys(FIELD_POLICIES).sort().map(entity => [entity, {',
+    '        hidden: hiddenFields(entity, roles(`${entity}:read`)),',
+    '        readOnly: readOnlyFields(entity, roles(`${entity}:update`)),',
+    '      }])),',
     '    };',
     '  }',
     shared ? lines(

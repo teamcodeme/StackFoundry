@@ -17,6 +17,17 @@ security:
   cors:
     origins:
       - https://shop.example.com
+  # Access policies (ADR 0021): editors maintain the catalogue but only administrators see and set stock;
+  # customers' orders are private to whoever placed them.
+  policies:
+    Product:
+      create: [ROLE_EDITOR, ROLE_ADMIN]
+      update: [ROLE_EDITOR, ROLE_ADMIN]
+      fields:
+        stock: { read: [ROLE_EDITOR, ROLE_ADMIN], write: [ROLE_ADMIN] }
+    ProductOrder:
+      create: [ROLE_USER, ROLE_ADMIN]
+      rows: owner
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

@@ -554,6 +554,10 @@ function relationControl(r: RelationModel): string {
   );
 }
 
+/** Entities with field policies (ADR 0021): their screens follow GET /api/account's field access. */
+const policed = (e: EntityModel) => e.fields.some(f => f.access);
+const wrapA = (e: EntityModel, x: string) => (policed(e) ? `this.allowed(${x})` : x);
+
 export function formTs(e: EntityModel, m: ProjectModel): string {
   const k = e.kebab;
   const enums = enumsOf(e);
@@ -562,6 +566,7 @@ export function formTs(e: EntityModel, m: ProjectModel): string {
   return component(e, 'form', formHtml(e), ['ReactiveFormsModule', 'MatFormFieldModule', 'MatInputModule', 'MatSelectModule', 'MatCheckboxModule', 'MatButtonModule'], lines(
     `export class ${e.name}FormComponent {`,
     `  readonly form = input.required<${e.name}Form>();`,
+    policed(e) ? '  /** Field policies: fields not shown (read-only ones arrive disabled in the form). */\n  readonly hidden = input<readonly string[]>([]);' : undefined,
     ...refs.map(r => `  readonly ${r.name}Options = input<readonly ReferenceOption[]>([]);`),
     ...enums.map(n => `  protected readonly ${n.charAt(0).toLowerCase() + n.slice(1)}Values = ${enumConst(n)};`),
     '',
@@ -617,7 +622,7 @@ export function formHtml(e: EntityModel): string {
   return file(lines(
     HTML,
     '<div class="form" [formGroup]="form()">',
-    ...editable(e).map(f => fieldControl(f, e)),
+    ...editable(e).map(f => (f.access ? `  @if (!hidden().includes(${q(f.name)})) {\n${fieldControl(f, e).replace(/^/gm, '  ')}\n  }` : fieldControl(f, e))),
     ...references(e).map(relationControl),
     '</div>',
   ));
@@ -648,6 +653,11 @@ export function formPageTs(e: EntityModel): string {
     writes ? '  private readonly router = inject(Router);' : undefined,
     `  protected readonly label = ${c}_LABEL;`,
     `  protected readonly form = inject(${e.name}FormService).create();`,
+    policed(e) ? lines(
+      '  private readonly account = inject(AccountService);',
+      `  /** Field policies for the signed-in caller: hidden and read-only fields are disabled, so they are neither validated nor sent. */`,
+      `  protected readonly access = computed(() => this.account.fieldAccess(${q(e.kebab)}));`,
+    ) : undefined,
     ...refs.map(r => `  protected readonly ${r.name}Options = signal<readonly ReferenceOption[]>([]);`),
     '  protected readonly saving = signal(false);',
     '  protected readonly loading = signal(false);',
@@ -664,6 +674,7 @@ export function formPageTs(e: EntityModel): string {
     e.versionField ? `        this.version = item.${e.versionField};` : undefined,
     `        this.form.setValue(to${e.name}FormValue(item));`,
     '      }',
+    policed(e) ? '      for (const name of [...this.access().hidden, ...this.access().readOnly]) this.form.get(name)?.disable();' : undefined,
     '    } catch (error) {',
     '      this.error.set(problemMessage(error));',
     '    } finally {',
@@ -686,11 +697,11 @@ export function formPageTs(e: EntityModel): string {
       '      const id = this.id();',
       canUpdate(e) && canCreate(e) ? lines(
         '      const saved = id',
-        `        ? await firstValueFrom(this.api.update(id, ${e.camel}Extensions.beforeUpdate?.(toUpdate${e.name}(value${e.versionField ? ', this.version' : ''})) ?? toUpdate${e.name}(value${e.versionField ? ', this.version' : ''})))`,
-        `        : await firstValueFrom(this.api.create(${e.camel}Extensions.beforeCreate?.(toCreate${e.name}(value)) ?? toCreate${e.name}(value)));`,
+        `        ? await firstValueFrom(this.api.update(id, ${wrapA(e, `${e.camel}Extensions.beforeUpdate?.(toUpdate${e.name}(value${e.versionField ? ', this.version' : ''})) ?? toUpdate${e.name}(value${e.versionField ? ', this.version' : ''})`)}))`,
+        `        : await firstValueFrom(this.api.create(${wrapA(e, `${e.camel}Extensions.beforeCreate?.(toCreate${e.name}(value)) ?? toCreate${e.name}(value)`)}));`,
       ) : canCreate(e)
-        ? `      if (id) throw new Error('${e.name} cannot be updated');\n      const saved = await firstValueFrom(this.api.create(${e.camel}Extensions.beforeCreate?.(toCreate${e.name}(value)) ?? toCreate${e.name}(value)));`
-        : `      if (!id) throw new Error('${e.name} cannot be created');\n      const saved = await firstValueFrom(this.api.update(id, ${e.camel}Extensions.beforeUpdate?.(toUpdate${e.name}(value${e.versionField ? ', this.version' : ''})) ?? toUpdate${e.name}(value${e.versionField ? ', this.version' : ''})));`,
+        ? `      if (id) throw new Error('${e.name} cannot be updated');\n      const saved = await firstValueFrom(this.api.create(${wrapA(e, `${e.camel}Extensions.beforeCreate?.(toCreate${e.name}(value)) ?? toCreate${e.name}(value)`)}));`
+        : `      if (!id) throw new Error('${e.name} cannot be created');\n      const saved = await firstValueFrom(this.api.update(id, ${wrapA(e, `${e.camel}Extensions.beforeUpdate?.(toUpdate${e.name}(value${e.versionField ? ', this.version' : ''})) ?? toUpdate${e.name}(value${e.versionField ? ', this.version' : ''})`)}));`,
       `      await this.router.navigate([${c}_ROUTE, saved.id]);`,
       '    } catch (error) {',
       '      this.error.set(problemMessage(error));',
@@ -699,6 +710,14 @@ export function formPageTs(e: EntityModel): string {
       '    }',
       '  }',
     ),
+    policed(e) && writes ? lines(
+      '',
+      '  /** Leaves out the fields the caller may not see or set (the API would ignore them). */',
+      '  private allowed<T extends object>(body: T): T {',
+      '    const skipped = new Set([...this.access().hidden, ...this.access().readOnly]);',
+      '    return Object.fromEntries(Object.entries(body).filter(([field]) => !skipped.has(field))) as T;',
+      '  }',
+    ) : undefined,
     '}',
   ), [
     writes ? "import { Router, RouterLink } from '@angular/router';" : "import { RouterLink } from '@angular/router';",
@@ -707,6 +726,7 @@ export function formPageTs(e: EntityModel): string {
     "import { MatProgressBarModule } from '@angular/material/progress-bar';",
     "import { firstValueFrom } from 'rxjs';",
     `import { problemMessage } from '${APP_FROM_COMPONENT}core/http/problem.generated';`,
+    policed(e) ? `import { AccountService } from '${APP_FROM_COMPONENT}core/account/account.service.generated';` : undefined,
     `import { ${e.name}Api } from '${E}services/${k}.api.generated';`,
     ...targets.filter(t => t !== e.name).map(t => `import { ${t}Api } from '${SIBLING_FROM_COMPONENT}${kebabOf(t)}/services/${kebabOf(t)}.api.generated';`),
     `import { ${e.name}FormService } from '${E}services/${k}-form.service.generated';`,
@@ -739,7 +759,7 @@ export function formPageHtml(e: EntityModel): string {
     '  <h1>{{ id() ? \'Edit\' : \'New\' }} {{ label.toLowerCase() }}</h1>',
     '  @if (loading()) { <mat-progress-bar mode="indeterminate" aria-label="Loading" /> }',
     '  <form [formGroup]="form" (ngSubmit)="save()" novalidate>',
-    `    <app-${e.kebab}-form [form]="form"${refs.map(r => ` [${r.name}Options]="${r.name}Options()"`).join('')} />`,
+    `    <app-${e.kebab}-form [form]="form"${policed(e) ? ' [hidden]="access().hidden"' : ''}${refs.map(r => ` [${r.name}Options]="${r.name}Options()"`).join('')} />`,
     '    @if (error(); as message) { <p class="sf-error" role="alert">{{ message }}</p> }',
     '    <div class="sf-actions">',
     '      <button mat-flat-button type="submit" [disabled]="saving() || loading()">Save</button>',

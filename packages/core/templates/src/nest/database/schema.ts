@@ -8,7 +8,7 @@
  * RENAME, not a drop and an add.
  */
 import { createHash } from 'node:crypto';
-import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
+import { OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
 
 /** PostgreSQL identifiers are limited to 63 bytes: long names keep a readable prefix plus a stable hash. */
 export function pgName(name: string): string {
@@ -203,6 +203,11 @@ $fn$` });
     if (owned) constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_tenant_id_id`), columns: ['tenant_id', 'id'], inline: true }, tenantFk(e.table));
     for (const f of e.fields.filter(x => x.unique)) constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_${f.column}`), columns: scoped(f.name), inline: true });
     const indexes: DbIndex[] = [];
+    // rows: owner (ADR 0021): the creator's subject; every query of a caller without a bypass role filters on it.
+    if (e.policy.rows === 'owner') {
+      columns.push(col(OWNER_PROPERTY, OWNER_COLUMN, 'varchar(255)', false));
+      indexes.push({ name: pgName(`ix_${e.table}_${OWNER_COLUMN}`), columns: [OWNER_PROPERTY] });
+    }
     for (const r of e.relations) {
       if (!r.joinColumn) continue;
       columns.push(col(r.name, r.joinColumn, 'uuid', r.required));
@@ -259,7 +264,12 @@ $fn$` });
       col('details', 'details', 'jsonb', false),
     ],
     constraints: [{ kind: 'pk', name: 'pk_audit_log', columns: ['id'], inline: true }],
-    indexes: [{ name: 'ix_audit_log_occurred_at', columns: ['occurred_at'] }],
+    indexes: [
+      { name: 'ix_audit_log_occurred_at', columns: ['occurred_at'] },
+      // Audit history (GET /api/admin/audit): one record's history, and one tenant's trail.
+      { name: 'ix_audit_log_resource', columns: ['resource', 'resource_id'] },
+      ...(shared ? [{ name: 'ix_audit_log_tenant_occurred_at', columns: ['tenant_id', 'occurred_at'] }] : []),
+    ],
   });
   return { schemaVersion: SCHEMA_SNAPSHOT_VERSION, tenancy: shared ? 'shared' : 'single', routines, enums, tables };
 }

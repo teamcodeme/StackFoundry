@@ -323,6 +323,7 @@ h1 { font-size: 1.6rem; margin: 0 0 16px; }
 .sf-button.danger { color: var(--sf-danger); border-color: var(--sf-danger); }
 .sf-button:disabled { opacity: 0.6; cursor: not-allowed; }
 
+.sf-contents { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
 .sf-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px 16px; align-items: start; }
 .sf-field { display: flex; flex-direction: column; gap: 4px; }
 .sf-field.wide { grid-column: 1 / -1; }

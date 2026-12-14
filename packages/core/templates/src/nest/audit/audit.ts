@@ -96,9 +96,10 @@ export function auditModule(): string {
   return file(`${GENERATED_TS}
 import { Global, Module } from '@nestjs/common';
 import { AuditService } from './audit.service.generated.js';
+import { AuditHistoryController } from './audit-history.controller.generated.js';
 
 @Global()
-@Module({ providers: [AuditService], exports: [AuditService] })
+@Module({ controllers: [AuditHistoryController], providers: [AuditService], exports: [AuditService] })
 export class AuditModule {}
 `);
 }

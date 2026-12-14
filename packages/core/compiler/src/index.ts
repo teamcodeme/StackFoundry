@@ -15,7 +15,7 @@ export type {
   SchemaIR, Entity, EntityFeatures, Field, FieldType, ScalarKind, EnumDef, Relationship, RelationshipKind, Constraints, DefaultValue, CrudAction,
   IRValidation,
 } from './ir/schema.js';
-export { parseConfig, ProjectConfigSchema, SecurityConfigSchema, DisasterRecoveryConfigSchema, CONFIG_FILE_NAMES, DR_TIERS, recoveryTargets, durationMinutes } from './config/project-config.js';
+export { parseConfig, ProjectConfigSchema, SecurityConfigSchema, EntityPolicyConfigSchema, DisasterRecoveryConfigSchema, CONFIG_FILE_NAMES, DR_TIERS, recoveryTargets, durationMinutes } from './config/project-config.js';
 export type { ProjectConfig, ConfigResult } from './config/project-config.js';
 export { PROVIDERS, checkCapabilities, requiredCapabilities, ruleFor } from './validator/capabilities.js';
 export type { CapabilityStatus, CapabilityRule, CapabilityFinding, CapabilityReport, ProviderEntry, ProviderVersion, Requirement } from './validator/capabilities.js';

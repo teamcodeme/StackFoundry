@@ -143,7 +143,8 @@ export function accessControlTest(m: ProjectModel): string {
     for (const [method, path, action] of eps) {
       const isPublic = e.publicActions.includes(action as never);
       const platform = m.tenancy.mode === 'shared' && e.scope === 'global' && action !== 'read';
-      cases.push(`  { entity: ${q(e.name)}, method: ${q(method)}, path: (id: string) => \`${path}\`, action: ${q(action)}, public: ${isPublic}, write: ${action !== 'read'}${m.tenancy.mode === 'shared' ? `, platform: ${platform}` : ''} },`);
+      const roles = (e.policy.roles[action as 'read'] ?? []).map(q).join(', ');
+      cases.push(`  { entity: ${q(e.name)}, method: ${q(method)}, path: (id: string) => \`${path}\`, action: ${q(action)}, public: ${isPublic}, roles: [${roles}]${m.tenancy.mode === 'shared' ? `, platform: ${platform}` : ''} },`);
     }
   }
   return file(lines(
@@ -182,13 +183,14 @@ export function accessControlTest(m: ProjectModel): string {
     '    it(`${label} needs the right role (403 otherwise)`, async () => {',
     '      const url = ep.path(randomUUID());',
     '      assert.equal((await t.request(ep.method, url, { body, token: await t.token([]) })).status, 403);',
-    '      if (ep.write) assert.equal((await t.request(ep.method, url, { body, token: await t.user() })).status, 403);',
+    "      assert.equal((await t.request(ep.method, url, { body, token: await t.token(['ROLE_NOT_GRANTED']) })).status, 403);",
+    "      if (!ep.roles.includes('ROLE_USER')) assert.equal((await t.request(ep.method, url, { body, token: await t.user() })).status, 403);",
     m.tenancy.mode === 'shared' ? lines(
       '      if (ep.platform) assert.equal((await t.request(ep.method, url, { body, token: await t.admin() })).status, 403, \'tenant admins cannot write shared reference data\');',
       '      const allowed = ep.platform',
       '        ? await t.request(ep.method, url, { body, token: await t.platformAdmin(), tenant: null })',
-      '        : await t.request(ep.method, url, { body, token: ep.write ? await t.admin() : await t.user() });',
-    ) : '      const allowed = await t.request(ep.method, url, { body, token: ep.write ? await t.admin() : await t.user() });',
+      '        : await t.request(ep.method, url, { body, token: await t.token(ep.roles) });',
+    ) : '      const allowed = await t.request(ep.method, url, { body, token: await t.token(ep.roles) });',
     '      assert.ok(allowed.status !== 401 && allowed.status !== 403, `expected access, got ${allowed.status}`);',
     '    });',
     '  }',
@@ -301,7 +303,7 @@ export function auditTest(m: ProjectModel): string {
     m.security.auditLog && e ? lines(
       "  it('records who created what', async () => {",
       "    const subject = 'auditor-' + randomUUID();",
-      "    const token = await t.token(['ROLE_ADMIN'], { sub: subject });",
+      "    const token = await t.admin({ sub: subject });",
       `    const res = await t.request('POST', '/api/${e.resource}', { token, body: await ${e.camel}Body(t.dataSource) });`,
       '    assert.equal(res.status, 201, JSON.stringify(res.body));',
       "    const rows = await t.dataSource.query('SELECT action, resource, resource_id, actor, outcome FROM audit_log WHERE actor = $1', [subject]);",
