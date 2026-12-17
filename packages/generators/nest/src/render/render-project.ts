@@ -1,6 +1,6 @@
 import type { GeneratedFile, LayoutEntry } from '@teamcodeme/stackfoundry-generator-core';
 import { isFrontendPath, planEntityLayout, planEnumLayout, planProjectLayout } from '@teamcodeme/stackfoundry-generator-core';
-import { nest } from '@teamcodeme/stackfoundry-templates';
+import { kubernetes, nest } from '@teamcodeme/stackfoundry-templates';
 import { deriveDependencies } from '../dependencies/derive.js';
 
 type ProjectModel = nest.ProjectModel;
@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = m.cache ? { cache: m.cache.provider } : {};
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -195,6 +195,8 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('.github/workflows/ci.generated.yml', t.ciWorkflow(m));
   put('.github/workflows/security.generated.yml', t.securityWorkflow());
   put('.github/workflows/dr-drill.generated.yml', t.drDrillWorkflow(m));
+  // Kubernetes (ADR 0029). A service of a gateway topology is deployed by the chart at the project root.
+  if (m.kubernetes && !m.topology) for (const f of kubernetes.kubernetesFiles(kubernetes.kubernetesForProject(m))) put(f.path, f.content, f.executable === true);
   return out;
 }
 

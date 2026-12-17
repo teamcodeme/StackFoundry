@@ -22,6 +22,8 @@ export interface ProjectModel {
   /** Fastify body limit in bytes: 1 MiB, raised to fit the largest declared blob (base64). */
   readonly bodyLimitBytes: number;
   readonly docker: boolean;
+  /** deployment.kubernetes (or a JDL kubernetes deployment): Helm chart, kind setup and workflow (ADR 0029). */
+  readonly kubernetes: boolean;
   /** Full-stack mode (P4): the web frontend generated next to the API. Undefined in API-only mode. */
   readonly frontend?: FrontendModel | undefined;
   /**

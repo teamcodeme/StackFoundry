@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { canonicalize, type Application, type Entity, type FieldType, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
 import { PROJECT_LAYOUT_VERSION, planWrites, sha256, type GeneratedFile } from '@teamcodeme/stackfoundry-generator-core';
 import { buildModel } from '@teamcodeme/stackfoundry-generator-nest';
-import { gateway as gw } from '@teamcodeme/stackfoundry-templates';
+import { gateway as gw, kubernetes as k8s } from '@teamcodeme/stackfoundry-templates';
 import { ProjectFs } from '../utils/write-files.js';
 import { CONFIG_IN_PROJECT, GenerationError, planRegeneration, type PlanInput, type RegenerationPlan } from './pipeline.js';
 import { SNAPSHOT, readPrevious } from './state.js';
@@ -82,6 +82,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   const routes: gw.GatewayServiceModel[] = [];
   const seen = new Map<string, string>();
   const unused: Set<string>[] = [];
+  const models: NonNullable<ReturnType<typeof buildModel>['model']>[] = [];
   topo.services.forEach((app, i) => {
     const name = app.name.toLowerCase();
     const port = app.port ?? 8081 + i;
@@ -92,6 +93,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     const svcConfig: ProjectConfig = { ...config, project: { ...config.project, name }, security: { ...config.security, policies } };
     const built = buildModel(ir, svcConfig, { generatorVersion: input.version });
     if (!built.model) throw new GenerationError(built.errors.map(e => `services/${name}: ${e}`));
+    models.push(built.model);
     const resources = built.model.entities.map(e => e.resource);
     for (const r of resources) {
       if (RESERVED_RESOURCES.has(r)) errors.push(`services/${name}: the resource path /api/${r} is reserved by the gateway; rename the entity or give it another table name`);
@@ -107,6 +109,9 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     unused.push(new Set(plan.unusedApprovals));
     routes.push({ name, port, resources });
   });
+  const kubernetes = config.deployment.kubernetes || (input.ir.deployments ?? []).some(d => d.type === 'kubernetes');
+  // Kubernetes names (Services, labels, Secrets) are DNS labels: <service>-api must be one.
+  if (kubernetes) for (const s of services) if (!/^[a-z]([a-z0-9-]{0,45}[a-z0-9])?$/.test(s.name)) errors.push(`services/${s.name}: on Kubernetes a service name must be lower-case letters, digits and '-' (it names the Service ${s.name}-api)`);
   if (errors.length) throw new GenerationError(errors);
 
   const model: gw.GatewayModel = {
@@ -133,6 +138,10 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     { path: 'docs/topology.generated.md', ownership: 'generated', content: gw.topologyDoc(model) },
     { path: '.github/workflows/gateway.generated.yml', ownership: 'generated', content: gw.gatewayWorkflow(model) },
     ...workflows,
+    // Kubernetes (ADR 0029): one chart for the gateway and every service, at the project root.
+    ...(kubernetes
+      ? k8s.kubernetesFiles(k8s.kubernetesForTopology(model, models)).map(f => ({ path: f.path, ownership: 'generated' as const, content: f.content, ...(f.executable ? { executable: true } : {}) }))
+      : []),
     { path: CONFIG_IN_PROJECT, ownership: 'custom', content: input.configText },
     { path: SNAPSHOT.ir, ownership: 'state', content: irJson },
   ];

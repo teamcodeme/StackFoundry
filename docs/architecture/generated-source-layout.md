@@ -118,6 +118,20 @@ root holds the gateway (`apps/gateway/`), the edge network compose file, `docs/t
 service's workflows (`.github/workflows/<service>-*`). This mirrors CRUDForge's one-folder-per-service
 `input.sources[]` model.
 
+### Kubernetes (P5)
+
+With `deployment.kubernetes: true` (ADR 0029) a project gets, at its root (a gateway topology: once, for every
+service):
+
+```text
+deploy/
+  helm/<project>/            generated tree: Chart.yaml, values.yaml, templates/ (keep your values outside it)
+  kubernetes/namespace.generated.yaml   Pod Security "restricted", enforced
+  kind/                      kind-config, throwaway test databases, up.generated.sh (deploy and check)
+.github/workflows/kubernetes.generated.yml
+docs/kubernetes.generated.md
+```
+
 ## Entity layout: NestJS backend (`feature-based-v1`)
 ```text
 apps/api/src/

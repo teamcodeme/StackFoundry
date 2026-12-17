@@ -123,6 +123,20 @@ const NEST_CACHE: readonly LayoutEntry[] = [
   g('apps/api/src/cache/cache.module.generated.ts'),
 ];
 
+/**
+ * Kubernetes (ADR 0029): the Helm chart is a generator-owned tree (keep environment values outside it), plus the
+ * namespace with Pod Security labels, the kind test setup, its workflow and the operator guide.
+ */
+export const KUBERNETES: readonly LayoutEntry[] = [
+  g('deploy/helm/'),
+  g('deploy/kubernetes/namespace.generated.yaml'),
+  g('deploy/kind/kind-config.generated.yaml'),
+  g('deploy/kind/databases.generated.yaml'),
+  g('deploy/kind/up.generated.sh'),
+  g('.github/workflows/kubernetes.generated.yml'),
+  g('docs/kubernetes.generated.md'),
+];
+
 /** Schema tenancy (ADR 0022): migrations change every tenant schema through this helper. */
 const NEST_SCHEMA_TENANCY: readonly LayoutEntry[] = [g('apps/api/src/database/tenant-schemas.generated.ts')];
 
@@ -376,6 +390,6 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
     }
   }
   // StackFoundry's own hardening and DR layer applies to every stack, including external providers.
-  paths.push(...SECURITY, ...DISASTER_RECOVERY, ...TESTS, ...STATE, ...CI);
+  paths.push(...SECURITY, ...DISASTER_RECOVERY, ...TESTS, ...STATE, ...CI, ...(selection.kubernetes ? KUBERNETES : []));
   return paths.map(p => ({ ...p }));
 }

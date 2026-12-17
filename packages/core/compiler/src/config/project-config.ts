@@ -173,6 +173,9 @@ export const ProjectConfigSchema = z.strictObject({
   if (sec.level === 'standard' && !sec.acceptReducedSecurity) {
     ctx.addIssue({ code: 'custom', path: ['security', 'level'], message: 'security.level: standard needs security.acceptReducedSecurity: true (high is the default)' });
   }
+  if (sec.secrets.provider !== 'env' && !c.deployment.kubernetes) {
+    ctx.addIssue({ code: 'custom', path: ['security', 'secrets', 'provider'], message: `secret provider '${sec.secrets.provider}' is delivered through Kubernetes (Secrets or the External Secrets Operator); set deployment.kubernetes: true or use env` });
+  }
   if (sec.level === 'high' && sec.secrets.provider === 'env' && c.deployment.kubernetes) {
     ctx.addIssue({ code: 'custom', path: ['security', 'secrets', 'provider'], message: 'high security on Kubernetes needs a secret store (kubernetes, vault or a cloud secret manager), not plain environment variables' });
   }

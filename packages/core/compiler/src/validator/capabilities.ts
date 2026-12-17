@@ -64,7 +64,9 @@ const nestRules: Record<string, CapabilityRule> = {
   'feature.searchable': planned('P5'), 'integration.*': planned('P5'),
   // Response cache with per-tenant key namespaces (P4, ADR 0026).
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED,
-  'api.graphql': planned('P5'), 'api.grpc': planned('P5'), 'deployment.kubernetes': planned('P5'),
+  'api.graphql': planned('P5'), 'api.grpc': planned('P5'),
+  // Helm chart with Pod Security restricted and default-deny NetworkPolicies (P5, ADR 0029).
+  'deployment.kubernetes': SUPPORTED,
   // Gateway topologies (P5, ADRs 0027 and 0028): an nginx gateway and one NestJS project per service.
   'topology.gateway': SUPPORTED, 'topology.microservice': SUPPORTED,
   // go-duck entity features (P4, ADR 0025): generated and tested behaviour on NestJS.
@@ -75,7 +77,9 @@ const nestRules: Record<string, CapabilityRule> = {
   // Security baseline and PostgreSQL backup/restore ship with the first backend (P2); see docs/roadmap.md.
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,
-  'security.secrets.*': planned('P5', 'external secret stores'), 'security.secrets.kubernetes': planned('P5'),
+  // Kubernetes Secrets, or secret managers synced by the External Secrets Operator (ADR 0029).
+  'security.secrets.kubernetes': SUPPORTED, 'security.secrets.vault': SUPPORTED, 'security.secrets.aws-secrets-manager': SUPPORTED,
+  'security.secrets.gcp-secret-manager': SUPPORTED, 'security.secrets.azure-key-vault': SUPPORTED,
   'dr.backup.postgresql': SUPPORTED, 'dr.pointInTimeRecovery': SUPPORTED, 'dr.offsite': SUPPORTED, 'dr.immutable': SUPPORTED,
   'dr.restore': SUPPORTED, 'dr.restoreDrill': SUPPORTED, 'dr.runbooks': SUPPORTED,
   'dr.backup.mongodb': planned('P5'), 'dr.standby.*': planned('P5'), 'dr.tenantRestore': SUPPORTED,

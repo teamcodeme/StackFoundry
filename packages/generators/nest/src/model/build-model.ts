@@ -283,6 +283,8 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     entities: finalEntities,
     bodyLimitBytes: Math.max(1_048_576, largest + 65_536),
     docker: config.deployment.docker,
+    // A JDL `deployment { deploymentType kubernetes }` asks for the same chart as deployment.kubernetes (ADR 0029).
+    kubernetes: config.deployment.kubernetes || (ir.deployments ?? []).some(d => d.type === 'kubernetes'),
     ...(frontend ? { frontend: { framework: frontend.framework as 'angular' | 'react' | 'nextjs', provider: 'native' as const, basePath: '/' as const } } : {}),
     identity: frontend !== undefined && config.auth.mode === 'jwt',
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,

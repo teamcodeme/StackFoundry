@@ -280,3 +280,60 @@ jobs:
         run: |
           cat /tmp/api-*.log || true
           docker logs gateway || true
+
+  generated-kubernetes:
+    # Proves the Kubernetes target (P5, ADR 0029): generate a gateway topology (micro-store) and a full-stack app with a
+    # cache (kube-store), lint and schema-check the Helm chart, then deploy each to a kind cluster with throwaway
+    # databases and run the generated checks: routing, auth at the API and NetworkPolicy denials.
+    name: Generated Kubernetes (${{ matrix.fixture }}, kind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [micro-store, kube-store]
+    env:
+      APP_DIR: /tmp/${{ matrix.fixture }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified v4 ref
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # verified v4 ref
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Generate (and check that regenerating changes nothing)
+        run: |
+          cp -R "tests/fixtures/generator/${{ matrix.fixture }}" "$APP_DIR"
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml"
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
+          shellcheck -S warning "$APP_DIR"/deploy/kind/*.sh
+      - name: kind and kubeconform (checksums verified)
+        run: |
+          curl -fsSLo /tmp/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.31.0/kind-linux-amd64
+          echo "eb244cbafcc157dff60cf68693c14c9a75c4e6e6fedaf9cd71c58117cb93e3fa  /tmp/kind" | sha256sum -c -
+          sudo install -m 0755 /tmp/kind /usr/local/bin/kind
+          curl -fsSLo /tmp/kubeconform.tgz https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz
+          echo "c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3  /tmp/kubeconform.tgz" | sha256sum -c -
+          tar -xzf /tmp/kubeconform.tgz -C /tmp kubeconform
+      - name: Helm chart (lint, render, schema check, refusals)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          chart="deploy/helm/${{ matrix.fixture }}"
+          helm lint "$chart" --set global.imageTag=ci
+          helm template x "$chart" -n x --kube-version 1.33.0 --set global.imageTag=ci > /tmp/rendered.yaml
+          /tmp/kubeconform -strict -summary -skip ExternalSecret /tmp/rendered.yaml deploy/kubernetes/namespace.generated.yaml
+          if helm template x "$chart" --kube-version 1.33.0 --set global.imageTag=latest >/dev/null 2>&1; then echo "the chart accepted an unsafe setting: --set global.imageTag=latest"; exit 1; fi
+          if helm template x "$chart" --kube-version 1.33.0 --set global.imageTag=ci --set ingress.enabled=true --set ingress.host=a.example.com >/dev/null 2>&1; then echo "the chart accepted an unsafe setting: --set global.imageTag=ci --set ingress.enabled=true --set ingress.host=a.example.com"; exit 1; fi
+      - name: Deploy to kind and check
+        working-directory: ${{ env.APP_DIR }}
+        run: bash deploy/kind/up.generated.sh up
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl -n "${{ matrix.fixture }}" get all,networkpolicy,secret,events -o wide || true
+          kubectl -n "${{ matrix.fixture }}" describe pods || true
+          kubectl -n "${{ matrix.fixture }}" logs --all-containers --prefix -l app.kubernetes.io/instance=${{ matrix.fixture }} --tail=200 || true
+          kubectl -n "${{ matrix.fixture }}" logs --all-containers --prefix -l stackfoundry.io/test-only=true --tail=100 || true
