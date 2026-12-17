@@ -338,6 +338,10 @@ jobs:
           sudo install -m 0755 /tmp/kind /usr/local/bin/kind
       - name: Deploy and check
         run: bash deploy/kind/up.generated.sh up
+      - name: age
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq age
+      - name: Cluster-loss drill (delete the cluster, rebuild, restore, check)
+        run: bash deploy/kind/cluster-loss-drill.generated.sh
       - name: Diagnostics
         if: failure()
         run: |
@@ -398,11 +402,127 @@ export function kubernetesDoc(k: KubernetesModel): string {
     'backup and restore scripts as Jobs or from a bastion with the same credentials. Recreating the cluster needs only',
     'the namespace manifest, the chart, your values file and the Secrets (or the secret store).',
     '',
+    '### Cluster loss',
+    '',
+    'The cluster holds no data of its own, so losing it is recovered by: a new cluster, the namespace manifest and the',
+    'chart from Git, the Secrets from the secret store, and the databases (untouched when they live outside the cluster,',
+    'otherwise restored from the encrypted backups). `deploy/kind/cluster-loss-drill.generated.sh` rehearses exactly',
+    'that on kind: marker rows, encrypted dumps, `kind delete cluster`, rebuild, restore, checks, and the achieved RTO',
+    'against the tier. CI runs it after the kind deploy.',
+    '',
+    '`backup.velero.enabled=true` adds a Velero Schedule for the namespace objects (on the backup cron, kept for the',
+    'retention period), for clusters that are not rebuilt from Git alone.',
+    '',
+    '### Multiple zones and regions',
+    '',
+    'Workloads spread across zones (`topologySpreadConstraints` on `topology.kubernetes.io/zone`) and keep a',
+    'PodDisruptionBudget, so a zone loss leaves the service up. For a region loss, install the same chart in a second',
+    'cluster in another region, point it at the promoted standby database (`disaster-recovery/runbooks/failover.md`),',
+    'and move traffic with DNS or a global load balancer (`disaster-recovery/runbooks/region-loss.md`).',
+    '',
     '## Local cluster',
     '',
     '```sh',
     'bash deploy/kind/up.generated.sh up     # kind cluster, images, test databases, chart, checks',
+    'bash deploy/kind/cluster-loss-drill.generated.sh   # lose the cluster, rebuild, restore, measure the RTO',
     'bash deploy/kind/up.generated.sh down',
     '```',
   ));
+}
+
+/**
+ * deploy/kind/cluster-loss-drill.generated.sh — loses the whole cluster and rebuilds it from Git plus an encrypted
+ * database backup, then measures the achieved RTO and RPO against the tier (ADR 0030).
+ */
+export function clusterLossDrill(k: KubernetesModel): string {
+  const dbs = k.databases.map(db => `${db.name}:${db.name.replace(/-/g, '_')}:${db.tenancy}`).join(' ');
+  return file(`#!/usr/bin/env bash
+${GENERATED_HASH}
+# Cluster-loss drill for ${k.title} (tier ${k.tier}: RPO ${k.rpo}, RTO ${k.rto}) on kind:
+#   1. writes a marker row to every database (tenant databases included), then takes an age-encrypted pg_dump of each
+#      to the host (the backup);
+#   2. deletes the whole cluster (the disaster);
+#   3. rebuilds it with deploy/kind/up.generated.sh (images, chart, secrets: everything comes from Git);
+#   4. restores every database from the encrypted backup and checks the marker rows and the smoke checks.
+# It prints the achieved RTO (cluster deleted -> checks pass) and fails when it is above the tier's RTO.
+# Run after "bash deploy/kind/up.generated.sh up". Needs kind, kubectl, helm, docker, openssl and age.
+# BACKUP_AGE_RECIPIENT/BACKUP_AGE_IDENTITY: use your own key pair; without them a throwaway pair is made for the drill.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+CLUSTER="\${KIND_CLUSTER:-${k.name}}"
+NS=${k.name}
+RTO_SECONDS=${k.rtoMinutes * 60}
+DATABASES="${dbs}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+umask 077
+
+if [ -z "\${BACKUP_AGE_RECIPIENT:-}" ]; then
+  age-keygen -o "$WORK/drill.key" 2>/dev/null
+  BACKUP_AGE_IDENTITY="$WORK/drill.key"
+  BACKUP_AGE_RECIPIENT="$(age-keygen -y "$WORK/drill.key")"
+fi
+: "\${BACKUP_AGE_IDENTITY:?BACKUP_AGE_IDENTITY is required with BACKUP_AGE_RECIPIENT}"
+kubectl config use-context "kind-$CLUSTER" >/dev/null
+psql_in() { # database-name db -- runs psql as the superuser inside the database pod (local socket)
+  kubectl -n "$NS" exec -i "deploy/postgres-$1" -- psql -U postgres -d "$2" -v ON_ERROR_STOP=1 -AtqX "\${@:3}"
+}
+
+MARKER="drill-$(openssl rand -hex 8)"
+mark_and_dump() { # database-name db [--create]
+  psql_in "$1" "$2" -c "CREATE TABLE IF NOT EXISTS stackfoundry_drill (marker text PRIMARY KEY, written_at timestamptz NOT NULL DEFAULT now()); INSERT INTO stackfoundry_drill (marker) VALUES ('$MARKER')"
+  kubectl -n "$NS" exec "deploy/postgres-$1" -- pg_dump -U postgres -d "$2" -Fc "\${@:3}" | age -r "$BACKUP_AGE_RECIPIENT" > "$WORK/$1.$2.dump.age"
+  [ -s "$WORK/$1.$2.dump.age" ] || { echo "not ok - backup of $1/$2 is empty" >&2; exit 1; }
+  echo "ok - $1/$2: marker written, encrypted backup $(wc -c < "$WORK/$1.$2.dump.age") bytes"
+}
+for entry in $DATABASES; do
+  IFS=: read -r name db tenancy <<<"$entry"
+  mark_and_dump "$name" "$db"
+  : > "$WORK/$name.tenants"
+  if [ "$tenancy" = database ]; then
+    # Database tenancy: every tenant has its own database, dumped with --create so it is recreated with its grants.
+    for tenant in $(psql_in "$name" "$db" -c "SELECT datname FROM pg_database WHERE datname ~ '^t_[0-9a-f]{32}$'"); do
+      mark_and_dump "$name" "$tenant" --create
+      echo "$tenant" >> "$WORK/$name.tenants"
+    done
+  fi
+done
+backup_at=$(date +%s)
+
+echo "# losing the cluster"
+lost_at=$(date +%s)
+kind delete cluster --name "$CLUSTER"
+
+bash deploy/kind/up.generated.sh up >"$WORK/up.log" 2>&1 || { cat "$WORK/up.log"; echo "not ok - rebuilding the cluster failed" >&2; exit 1; }
+echo "ok - cluster rebuilt from Git in $(( $(date +%s) - lost_at ))s"
+
+fail=0
+restored() { # database-name db
+  if [ "$(psql_in "$1" "$2" -c "SELECT count(*) FROM stackfoundry_drill WHERE marker = '$MARKER'")" = 1 ]; then
+    echo "ok - $1/$2 restored with the marker row"
+  else
+    echo "not ok - $1/$2 lost the marker row"; fail=1
+  fi
+}
+for entry in $DATABASES; do
+  IFS=: read -r name db tenancy <<<"$entry"
+  age -d -i "$BACKUP_AGE_IDENTITY" "$WORK/$name.$db.dump.age" | kubectl -n "$NS" exec -i "deploy/postgres-$name" -- pg_restore -U postgres -d "$db" --clean --if-exists --exit-on-error
+  restored "$name" "$db"
+  while read -r tenant; do
+    psql_in "$name" postgres -c "DROP DATABASE IF EXISTS $tenant WITH (FORCE)"
+    age -d -i "$BACKUP_AGE_IDENTITY" "$WORK/$name.$tenant.dump.age" | kubectl -n "$NS" exec -i "deploy/postgres-$name" -- pg_restore -U postgres -d postgres --create --exit-on-error
+    restored "$name" "$tenant"
+  done < "$WORK/$name.tenants"
+done
+kubectl -n "$NS" rollout restart deploy -l app.kubernetes.io/instance=${k.name} >/dev/null
+kubectl -n "$NS" rollout status deploy -l app.kubernetes.io/instance=${k.name} --timeout=5m >/dev/null
+bash deploy/kind/up.generated.sh check || fail=1
+recovered_at=$(date +%s)
+
+rto=$(( recovered_at - lost_at ))
+rpo=$(( lost_at - backup_at ))
+printf '{"drill":"cluster-loss","tier":"${k.tier}","rtoSeconds":%s,"rtoTargetSeconds":%s,"dataLossWindowSeconds":%s,"rpoTargetSeconds":%s}\\n' "$rto" "$RTO_SECONDS" "$rpo" "${k.rpoMinutes * 60}"
+if [ "$rto" -gt "$RTO_SECONDS" ]; then echo "not ok - recovery took \${rto}s, above the RTO (${k.rto})"; fail=1; else echo "ok - recovered within the RTO (${k.rto})"; fi
+exit $fail
+`);
 }

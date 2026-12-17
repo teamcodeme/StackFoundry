@@ -34,6 +34,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('infrastructure/docker/compose.generated.yaml', t.compose(m));
   put('infrastructure/docker/compose.override.yaml', t.composeOverride());
   put('infrastructure/docker/postgres-init.generated.sh', t.postgresInit(m), true);
+  put('infrastructure/docker/postgres-standby-init.generated.sh', t.standbyInit(m), true);
 
   // Contracts
   put('packages/contracts/openapi/openapi.generated.yaml', t.openapi(m));
@@ -159,6 +160,9 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('disaster-recovery/runbooks/backup-verification.md', t.backupVerificationRunbook(m));
   put('disaster-recovery/runbooks/full-restore.md', t.fullRestoreRunbook(m));
   put('disaster-recovery/runbooks/region-loss.md', t.regionLossRunbook(m));
+  put('disaster-recovery/runbooks/failover.md', t.failoverRunbook(m));
+  put('disaster-recovery/standby/standby-status.generated.sh', t.standbyStatusScript(m), true);
+  put('disaster-recovery/standby/promote-standby.generated.sh', t.promoteStandbyScript(m), true);
   put('disaster-recovery/runbooks/ransomware-response.md', t.ransomwareRunbook(m));
   put('disaster-recovery/runbooks/incident-communication.md', t.incidentCommunicationRunbook(m));
 
@@ -180,6 +184,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('tests/generated/disaster-recovery/restore-drill.test.ts', t.drTest(m));
   put('tests/generated/disaster-recovery/point-in-time-recovery.test.ts', t.pointInTimeRecoveryTest(m));
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', t.migrationRollbackTest(m));
+  put('tests/generated/disaster-recovery/standby.test.ts', t.standbyTest(m));
   if (m.tenancy.mode !== 'single') {
     put('tests/generated/tenancy/tenant-isolation.test.ts', t.tenantIsolationTest(m));
     if (m.tenancy.mode === 'schema') put('tests/generated/tenancy/tenant-schemas.test.ts', t.tenantSchemasTest(m));

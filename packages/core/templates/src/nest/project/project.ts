@@ -1,5 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, SCAFFOLD_HASH, file, lines, zone } from '../shared/code.js';
+import { hasStandby, postgresSettings, standbyCompose } from '../disaster-recovery/standby.js';
 
 /** Root package.json (shared): npm workspaces for apps/api and packages/contracts. */
 export function rootPackageJson(m: ProjectModel): string {
@@ -88,6 +89,7 @@ export function envExample(m: ProjectModel): string {
     'POSTGRES_USER=postgres',
     'POSTGRES_PASSWORD=',
     'APP_DB_PASSWORD=',
+    hasStandby(m) ? `# Standby (disasterRecovery.standby: ${m.dr.standby}): password of the replication-only role.\nREPLICATION_PASSWORD=` : undefined,
     `DATABASE_URL=postgres://app:CHANGE_ME@localhost:5432/${m.name.replace(/-/g, '_')}`,
     'DATABASE_SSL=false',
     '',
@@ -235,27 +237,20 @@ export function compose(m: ProjectModel): string {
     '    environment:',
     '      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --data-checksums',
     `      APP_DB_NAME: ${db}`,
+    m.dr.pointInTimeRecovery ? '    # Point-in-time recovery: WAL is archived continuously (disasterRecovery.backups.pointInTimeRecovery).' : undefined,
+    hasStandby(m) ? '    # Streaming replication to postgres-standby: the slot keeps WAL for it, bounded so a dead standby cannot fill the disk.' : undefined,
+    ...(m.dr.pointInTimeRecovery ? [
+      '    # The WAL archive volume is created root-owned: hand it to postgres (0700, WAL holds data) before the server starts.',
+      `    entrypoint: [sh, -c, 'install -d -o postgres -g postgres -m 0700 /wal-archive && exec docker-entrypoint.sh "$$@"', --]`,
+    ] : []),
     '    command:',
     '      - postgres',
-    '      - -c',
-    '      - password_encryption=scram-sha-256',
-    '      - -c',
-    '      - log_connections=on',
-    ...(m.dr.pointInTimeRecovery ? [
-      '      # Point-in-time recovery: WAL is archived continuously (disasterRecovery.backups.pointInTimeRecovery).',
-      '      - -c',
-      '      - wal_level=replica',
-      '      - -c',
-      '      - archive_mode=on',
-      '      - -c',
-      "      - archive_command=test ! -f /wal-archive/%f && cp %p /wal-archive/%f",
-      '      - -c',
-      `      - archive_timeout=${Math.min(300, m.dr.rpoMinutes * 60)}`,
-    ] : []),
+    ...postgresSettings(m).flatMap(setting => ['      - -c', `      - ${setting}`]),
     '    volumes:',
     '      - pgdata:/var/lib/postgresql/data',
     ...(m.dr.pointInTimeRecovery ? ['      - wal-archive:/wal-archive'] : []),
     '      - ./postgres-init.generated.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro',
+    ...(hasStandby(m) ? ['      - ./postgres-standby-init.generated.sh:/docker-entrypoint-initdb.d/20-standby.sh:ro'] : []),
     m.topology ? '    # One service of a gateway topology: the database is reachable only on this service\'s private network.' : '    ports:\n      - 127.0.0.1:5432:5432',
     '    healthcheck:',
     `      test: [CMD-SHELL, pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"]`,
@@ -265,6 +260,7 @@ export function compose(m: ProjectModel): string {
     '    security_opt:',
     '      - no-new-privileges:true',
     '',
+    standbyCompose(m),
     m.cache ? lines(
       '  cache:',
       `    # ${m.cache.provider === 'valkey' ? 'Valkey' : 'Redis'}: response cache only (no persistence), password required, not published on the host.`,
@@ -273,7 +269,7 @@ export function compose(m: ProjectModel): string {
       '    # The password is expanded inside the container, so it is not part of the compose file or docker inspect output.',
       `    command: [sh, -c, 'exec ${m.cache.provider === 'valkey' ? 'valkey-server' : 'redis-server'} --requirepass "$$CACHE_PASSWORD" --save "" --appendonly no --maxmemory 256mb --maxmemory-policy allkeys-lru']`,
       '    healthcheck:',
-      `      test: [CMD-SHELL, "${m.cache.provider === 'valkey' ? 'valkey-cli' : 'redis-cli'} --no-auth-warning -a \"$$CACHE_PASSWORD\" ping | grep -q PONG"]`,
+      `      test: [CMD-SHELL, "${m.cache.provider === 'valkey' ? 'valkey-cli' : 'redis-cli'} --no-auth-warning -a \\"$$CACHE_PASSWORD\\" ping | grep -q PONG"]`,
       '      interval: 5s',
       '      timeout: 3s',
       '      retries: 20',
@@ -420,6 +416,7 @@ export function compose(m: ProjectModel): string {
     'volumes:',
     '  pgdata:',
     ...(m.dr.pointInTimeRecovery ? ['  wal-archive:'] : []),
+    ...(hasStandby(m) ? ['  pgdata-standby:'] : []),
   ));
 }
 

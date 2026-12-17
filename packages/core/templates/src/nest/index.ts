@@ -22,6 +22,7 @@ export * from './contracts/sdk.js';
 export * from './project/project.js';
 export * from './disaster-recovery/scripts.js';
 export * from './disaster-recovery/docs.js';
+export * from './disaster-recovery/standby.js';
 export * from './ci/workflows.js';
 export * from './tests/support.js';
 export * from './tests/suites.js';
