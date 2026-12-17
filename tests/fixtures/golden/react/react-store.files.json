@@ -340,7 +340,7 @@
   "disaster-recovery/runbooks/tenant-export.md": "shared 8d192455f23fdcec42223aea9814f87a1e1126d7526b1b37d9aafb18c87468b4",
   "disaster-recovery/runbooks/tenant-restore.md": "shared 60c4f126baa6633247dacde23794b2a874c62698cb5c0bc1b0ec7bdb9d88ad33",
   "disaster-recovery/standby/promote-standby.generated.sh": "generated 38c6e3c2ebe1476cf8cfed5b5e91e1ffa1830c92366d13d883d2879078e87158",
-  "disaster-recovery/standby/standby-status.generated.sh": "generated f8afcdf41a33a1e68bcc84aa7d54446480f1b645df113646ecbb29d541091bd7",
+  "disaster-recovery/standby/standby-status.generated.sh": "generated ef00e2e388630d638d1da51568f3da59d305a49cbc2dfd54f0c1c9ab172cf29e",
   "docs/architecture.generated.md": "generated 705103a940cd0004c7592262f0344383da4095eda7c9eb1491edff4f2c064e0a",
   "docs/README.md": "shared 054ef1ae3b11880655e5287b9350a1333fc9f11fcc968c0c19f921646e3208c2",
   "infrastructure/docker/compose.generated.yaml": "generated a37942d7d7cb6faa184f7b72f0f3943c0d960212940f68bd428f4e5424ad7367",

@@ -116,8 +116,8 @@ ${GENERATED_HASH}
 # Env: PRIMARY_DATABASE_URL (a role that can read pg_stat_replication, e.g. the owner), PSQL.
 set -euo pipefail
 PSQL="\${PSQL:-psql}"
-RPO_SECONDS=${m.dr.rpoMinutes * 60}
-${hasStandby(m) ? `: "\${PRIMARY_DATABASE_URL:?PRIMARY_DATABASE_URL is required}"
+${hasStandby(m) ? `RPO_SECONDS=${m.dr.rpoMinutes * 60}
+: "\${PRIMARY_DATABASE_URL:?PRIMARY_DATABASE_URL is required}"
 row="$("$PSQL" "$PRIMARY_DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -F ' ' -c "SELECT s.state, COALESCE(EXTRACT(EPOCH FROM s.replay_lag), 0)::numeric(12,3), pg_wal_lsn_diff(pg_current_wal_lsn(), s.replay_lsn) FROM pg_stat_replication s WHERE s.application_name = '${STANDBY_SLOT}'")"
 if [ -z "$row" ]; then
   printf '{"standby":"${m.dr.standby}","state":"missing","ok":false}\\n'
