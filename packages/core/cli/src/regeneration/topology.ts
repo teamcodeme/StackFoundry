@@ -1,0 +1,164 @@
+/**
+ * Gateway topologies (P5, ADR 0028). When the schema declares gateway/microservice application blocks (ADR 0027),
+ * every service is generated as a complete StackFoundry project in `services/<service>/` (its own plan, manifest,
+ * migrations, security baseline and DR), and the project root holds the gateway, the edge network, the topology
+ * script, the routing document and the CI workflows. One `plan`/`apply` covers all of it.
+ */
+import { join } from 'node:path';
+import { canonicalize, type Application, type Entity, type FieldType, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
+import { PROJECT_LAYOUT_VERSION, planWrites, sha256, type GeneratedFile } from '@teamcodeme/stackfoundry-generator-core';
+import { buildModel } from '@teamcodeme/stackfoundry-generator-nest';
+import { gateway as gw } from '@teamcodeme/stackfoundry-templates';
+import { ProjectFs } from '../utils/write-files.js';
+import { CONFIG_IN_PROJECT, GenerationError, planRegeneration, type PlanInput, type RegenerationPlan } from './pipeline.js';
+import { SNAPSHOT, readPrevious } from './state.js';
+
+export interface ServicePart {
+  readonly name: string;
+  /** Relative to the project root, e.g. services/store. */
+  readonly where: string;
+  readonly fs: ProjectFs;
+  readonly plan: RegenerationPlan;
+}
+
+export interface TopologyPlan {
+  readonly root: RegenerationPlan;
+  readonly services: readonly ServicePart[];
+}
+
+/** The applications that become services: every microservice, and the gateway when it owns entities. */
+export function topologyServices(ir: SchemaIR): { gateway: Application; services: Application[] } | undefined {
+  // `microservice A with store` without application blocks: one microservice per named service.
+  const named = [...new Set(ir.entities.map(e => e.service).filter((s): s is string => s !== undefined))].sort();
+  const apps: readonly Application[] = ir.applications?.length
+    ? ir.applications
+    : named.map(name => ({ name, type: 'microservice' as const, entities: ir.entities.filter(e => e.service === name).map(e => e.name), config: {} }));
+  const gateway = apps.find(a => a.type === 'gateway');
+  if (!apps.some(a => a.type === 'microservice') && !gateway) return undefined;
+  const owners = new Set(ir.entities.map(e => e.service).filter((s): s is string => s !== undefined));
+  const services = apps.filter(a => a.type === 'microservice' || (a.type === 'gateway' && owners.has(a.name)));
+  // A topology without a gateway block still gets one, named after the project (see planTopology).
+  return { gateway: gateway ?? { name: '', type: 'gateway', entities: [], config: {} }, services };
+}
+
+function enumsOf(t: FieldType, out: Set<string>) {
+  if (t.kind === 'enum') out.add(t.enum);
+  else if (t.kind === 'list') enumsOf(t.element, out);
+  else if (t.kind === 'object') for (const f of t.fields) enumsOf(f.type, out);
+}
+
+/** The part of the IR one service owns: its entities, the enums they use and the relationships between them. */
+export function serviceIr(ir: SchemaIR, service: string): SchemaIR {
+  const entities: Entity[] = ir.entities.filter(e => e.service === service).map(({ service: _s, ...e }) => e);
+  const names = new Set(entities.map(e => e.name));
+  const used = new Set<string>();
+  for (const e of entities) for (const f of e.fields) enumsOf(f.type, used);
+  return {
+    irVersion: 1,
+    sources: ir.sources,
+    enums: ir.enums.filter(en => used.has(en.name)),
+    entities,
+    relationships: ir.relationships.filter(r => names.has(r.from.entity) && names.has(r.to.entity)),
+  };
+}
+
+const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n';
+const RESERVED_RESOURCES = new Set(['services', 'health', 'admin', 'docs', 'account', 'platform']);
+
+export function planTopology(input: PlanInput & { readonly outDir: string }): TopologyPlan {
+  const topo = topologyServices(input.ir)!;
+  const { config } = input;
+  const errors: string[] = [];
+  if (config.mode !== 'api') errors.push('a gateway topology is API-only for now (mode: api); a web frontend in front of the gateway comes later in Phase 5');
+  if (config.auth.mode !== 'keycloak' && config.auth.mode !== 'oidc') errors.push(`a gateway topology needs auth.mode keycloak or oidc (one identity provider for every service); '${config.auth.mode}' would share a signing secret between services`);
+  if (config.tenancy.mode !== 'single') errors.push(`a gateway topology supports tenancy.mode single for now; '${config.tenancy.mode}' across services comes with federation later in Phase 5`);
+  if (!topo.services.length) errors.push('the topology has no service that owns entities');
+  if (errors.length) throw new GenerationError(errors);
+
+  const project = config.project.name;
+  const gatewayName = topo.gateway.name || project;
+  const edgeNetwork = `${project}-edge`;
+  const services: ServicePart[] = [];
+  const routes: gw.GatewayServiceModel[] = [];
+  const seen = new Map<string, string>();
+  const unused: Set<string>[] = [];
+  topo.services.forEach((app, i) => {
+    const name = app.name.toLowerCase();
+    const port = app.port ?? 8081 + i;
+    const ir = serviceIr(input.ir, app.name);
+    const own = new Set(ir.entities.map(e => e.name));
+    // Access policies (ADR 0021) go to the service that owns each entity.
+    const policies = Object.fromEntries(Object.entries(config.security.policies ?? {}).filter(([entity]) => own.has(entity)));
+    const svcConfig: ProjectConfig = { ...config, project: { ...config.project, name }, security: { ...config.security, policies } };
+    const built = buildModel(ir, svcConfig, { generatorVersion: input.version });
+    if (!built.model) throw new GenerationError(built.errors.map(e => `services/${name}: ${e}`));
+    const resources = built.model.entities.map(e => e.resource);
+    for (const r of resources) {
+      if (RESERVED_RESOURCES.has(r)) errors.push(`services/${name}: the resource path /api/${r} is reserved by the gateway; rename the entity or give it another table name`);
+      const other = seen.get(r);
+      if (other) errors.push(`/api/${r} would be served by both ${other} and ${name}`);
+      seen.set(r, name);
+    }
+    const where = `services/${name}`;
+    const fs = new ProjectFs(join(input.outDir, where));
+    const configText = `# Service '${name}' of the ${project} gateway topology: regenerated from the project root config.\n${input.configText}`;
+    const plan = planRegeneration({ ...input, ir, config: svcConfig, configText, fs, topology: { service: name, gateway: gatewayName, project, edgeNetwork, port } });
+    services.push({ name, where, fs, plan: { ...plan, unusedApprovals: [] } });
+    unused.push(new Set(plan.unusedApprovals));
+    routes.push({ name, port, resources });
+  });
+  if (errors.length) throw new GenerationError(errors);
+
+  const model: gw.GatewayModel = {
+    name: project,
+    title: project.split(/[-_]/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(''),
+    edgeNetwork,
+    authMode: config.auth.mode,
+    rateLimitPerMinute: config.security.level === 'high' ? 300 : 600,
+    bodyLimitBytes: 1_048_576,
+    services: routes,
+  };
+  const workflows = services.flatMap(s => s.plan.workflows.map(f => ({
+    ...f, path: `.github/workflows/${s.name}-${f.path.slice('.github/workflows/'.length)}`, content: gw.serviceWorkflow(f.content, s.name),
+  })));
+  const irJson = json(canonicalize(input.ir));
+  const files: GeneratedFile[] = [
+    { path: 'apps/gateway/Dockerfile.generated', ownership: 'generated', content: gw.gatewayDockerfile(model) },
+    { path: 'apps/gateway/nginx/gateway.generated.conf.template', ownership: 'generated', content: gw.gatewayNginxTemplate(model) },
+    { path: 'apps/gateway/nginx/security-headers.generated.conf', ownership: 'generated', content: gw.gatewaySecurityHeaders() },
+    { path: 'apps/gateway/nginx/proxy.generated.conf', ownership: 'generated', content: gw.gatewayProxyConf() },
+    { path: 'infrastructure/docker/compose.generated.yaml', ownership: 'generated', content: gw.gatewayCompose(model) },
+    { path: 'infrastructure/docker/topology.generated.sh', ownership: 'generated', content: gw.topologyScript(model), executable: true },
+    { path: 'tests/generated/gateway/smoke.generated.sh', ownership: 'generated', content: gw.gatewaySmokeTest(model), executable: true },
+    { path: 'docs/topology.generated.md', ownership: 'generated', content: gw.topologyDoc(model) },
+    { path: '.github/workflows/gateway.generated.yml', ownership: 'generated', content: gw.gatewayWorkflow(model) },
+    ...workflows,
+    { path: CONFIG_IN_PROJECT, ownership: 'custom', content: input.configText },
+    { path: SNAPSHOT.ir, ownership: 'state', content: irJson },
+  ];
+  const previous = readPrevious(input.fs);
+  const writes = planWrites(files, p => input.fs.read(p), previous.manifest, {
+    layoutVersion: PROJECT_LAYOUT_VERSION,
+    generator: { name: 'stackfoundry', version: input.version },
+    inputs: { irSha256: sha256(irJson), configSha256: sha256(input.configText) },
+  }, { force: input.force, readBaseline: previous.readBaseline });
+  const manifestText = json(writes.manifest);
+  const fingerprint = sha256(JSON.stringify({
+    manifest: previous.manifestText ?? null,
+    inputs: writes.manifest.inputs,
+    writes: writes.writes.map(w => [w.path, w.action, w.content === undefined ? null : sha256(w.content), w.overwritten === undefined ? null : sha256(w.overwritten)]),
+    services: services.map(s => [s.name, s.plan.fingerprint]),
+  }));
+  const root: RegenerationPlan = {
+    writes,
+    migration: { steps: [], errors: [], hints: [], records: [] },
+    security: [], securityAccepted: config.security.acceptReducedSecurity, contract: [], approvals: [],
+    // An --approve is unused only if no service used it.
+    unusedApprovals: [...new Set(input.approve)].filter(a => unused.every(u => u.has(a))).sort(),
+    errors: previous.errors, hints: [],
+    firstGeneration: previous.manifest === undefined,
+    fingerprint, manifestText, manifestChanged: previous.manifestText !== manifestText,
+    workflows: [],
+  };
+  return { root, services };
+}

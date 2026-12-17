@@ -200,3 +200,83 @@ jobs:
           if [ -d apps/web ]; then npm run test:web; fi
           npm run test:dr 2>&1 | tee /tmp/dr2.log
           grep -q '^# skipped 0' /tmp/dr2.log
+
+  generated-microservices:
+    # Proves gateway topologies (P5, ADRs 0027 and 0028): generate micro-store (a gateway and two NestJS services from
+    # JDL application blocks), then install, lint, build, migrate and test every service on its own PostgreSQL
+    # database, start both services behind the generated nginx gateway and run the generated smoke test through it.
+    name: Generated microservices (micro-store, PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      APP_DIR: /tmp/micro-store
+      DATABASE_SSL: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified v4 ref
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # verified v4 ref
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Generate the topology (and check that regenerating changes nothing)
+        run: |
+          cp -R tests/fixtures/generator/micro-store "$APP_DIR"
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml"
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
+          shellcheck -S warning "$APP_DIR"/infrastructure/docker/*.sh "$APP_DIR"/tests/generated/gateway/*.sh
+      - name: Install, lint, build, migrate and test every service
+        run: |
+          for s in catalog orders; do
+            echo "::group::$s"
+            psql "postgres://postgres:postgres@localhost:5432/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ms_$s"
+            cd "$APP_DIR/services/$s"
+            npm install --ignore-scripts --no-audit --no-fund
+            npm audit --omit=dev --audit-level=high
+            npm run lint
+            npm run build
+            export DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_$s" NODE_ENV=test
+            npm run migration:run
+            npm test
+            echo "::endgroup::"
+          done
+      - name: Both services behind the generated gateway (smoke test)
+        run: |
+          port=8081
+          for s in catalog orders; do
+            cd "$APP_DIR/services/$s/apps/api"
+            NODE_ENV=production PORT=$port HOST=127.0.0.1 TRUST_PROXY=true DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true \
+              DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_$s" \
+              OIDC_ISSUER_URL=https://issuer.example.com/realms/micro-store OIDC_AUDIENCE=$s-api KEYCLOAK_CLIENT_ID=$s-api \
+              nohup node dist/main.js > "/tmp/api-$s.log" 2>&1 &
+            for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:$port/api/health/live" >/dev/null && break; sleep 1; done
+            port=$((port + 1))
+          done
+          cd "$APP_DIR"
+          docker build -f apps/gateway/Dockerfile.generated -t micro-store-gateway:ci .
+          docker run --rm --read-only --tmpfs /tmp micro-store-gateway:ci sh -c '/docker-entrypoint.sh nginx -t'
+          docker run -d --name gateway --network host --read-only --tmpfs /tmp \
+            -e CATALOG_UPSTREAM=http://127.0.0.1:8081 -e ORDERS_UPSTREAM=http://127.0.0.1:8082 micro-store-gateway:ci
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
+          GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh
+      - name: Logs
+        if: failure()
+        run: |
+          cat /tmp/api-*.log || true
+          docker logs gateway || true

@@ -112,10 +112,11 @@ All native frontends also get `apps/web/package.json` (shared) and `apps/web/Doc
 
 ### Microservices (P5)
 
-Each service becomes `services/<service>/`, laid out like `apps/api` for its own stack, with its own
-`packages/contracts/src/<service>/` contracts. Security and DR stay at the project root and cover every service
-(per-service backup and restore scripts are added under `disaster-recovery/backup/<service>/` and
-`disaster-recovery/restore/<service>/`). This mirrors CRUDForge's one-folder-per-service `input.sources[]` model.
+Each service becomes `services/<service>/`, a complete generated project for its own stack (its own `apps/api`,
+contracts, database, security baseline and disaster recovery, since each service owns its database; ADR 0028). The
+root holds the gateway (`apps/gateway/`), the edge network compose file, `docs/topology.generated.md` and every
+service's workflows (`.github/workflows/<service>-*`). This mirrors CRUDForge's one-folder-per-service
+`input.sources[]` model.
 
 ## Entity layout: NestJS backend (`feature-based-v1`)
 ```text

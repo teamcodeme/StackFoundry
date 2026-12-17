@@ -22,6 +22,8 @@ export interface ModelResult {
 
 export interface ModelOptions {
   readonly generatorVersion: string;
+  /** Set when this project is one service of a gateway topology (P5, ADR 0028). */
+  readonly topology?: nest.TopologyModel | undefined;
 }
 
 /** Build the NestJS view model from validated IR and config. Never throws on user input; returns errors instead. */
@@ -284,6 +286,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     ...(frontend ? { frontend: { framework: frontend.framework as 'angular' | 'react' | 'nextjs', provider: 'native' as const, basePath: '/' as const } } : {}),
     identity: frontend !== undefined && config.auth.mode === 'jwt',
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
+    ...(options.topology ? { topology: options.topology } : {}),
   };
   return { model, errors: [] };
 }

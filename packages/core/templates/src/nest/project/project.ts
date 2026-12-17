@@ -73,7 +73,7 @@ export function envExample(m: ProjectModel): string {
     ]
     : [
       `# Auth (${m.auth.mode}): tokens are verified against the issuer's JWKS.`,
-      m.auth.mode === 'keycloak' ? 'OIDC_ISSUER_URL=http://localhost:8080/realms/' + m.name : 'OIDC_ISSUER_URL=https://issuer.example.com',
+      m.auth.mode === 'keycloak' ? 'OIDC_ISSUER_URL=http://localhost:8080/realms/' + (m.topology?.project ?? m.name) : 'OIDC_ISSUER_URL=https://issuer.example.com',
       'OIDC_AUDIENCE=' + m.name + '-api',
       m.auth.mode === 'keycloak' ? 'KEYCLOAK_CLIENT_ID=' + m.name + '-api' : '# OIDC_JWKS_URL=https://issuer.example.com/.well-known/jwks.json',
     ];
@@ -104,7 +104,7 @@ export function envExample(m: ProjectModel): string {
     m.frontend ? lines(
       '# Web container (apps/web): where nginx forwards /api, and the public sign-in settings written to /runtime-config.json.',
       'API_UPSTREAM=http://api:3000',
-      m.auth.mode !== 'jwt' ? (m.auth.mode === 'keycloak' ? 'WEB_OIDC_ISSUER_URL=http://localhost:8080/realms/' + m.name : 'WEB_OIDC_ISSUER_URL=https://issuer.example.com') : undefined,
+      m.auth.mode !== 'jwt' ? (m.auth.mode === 'keycloak' ? 'WEB_OIDC_ISSUER_URL=http://localhost:8080/realms/' + (m.topology?.project ?? m.name) : 'WEB_OIDC_ISSUER_URL=https://issuer.example.com') : undefined,
       m.auth.mode !== 'jwt' ? '# Public client (authorization code + PKCE, no secret) registered at the identity provider.\nWEB_OIDC_CLIENT_ID=' + m.name + '-web' : undefined,
       '',
     ) : undefined,
@@ -256,8 +256,7 @@ export function compose(m: ProjectModel): string {
     '      - pgdata:/var/lib/postgresql/data',
     ...(m.dr.pointInTimeRecovery ? ['      - wal-archive:/wal-archive'] : []),
     '      - ./postgres-init.generated.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro',
-    '    ports:',
-    '      - 127.0.0.1:5432:5432',
+    m.topology ? '    # One service of a gateway topology: the database is reachable only on this service\'s private network.' : '    ports:\n      - 127.0.0.1:5432:5432',
     '    healthcheck:',
     `      test: [CMD-SHELL, pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"]`,
     '      interval: 5s',
@@ -353,6 +352,7 @@ export function compose(m: ProjectModel): string {
     '      DATABASE_SSL_EXEMPT_PRIVATE_NETWORK: "${DATABASE_SSL_EXEMPT_PRIVATE_NETWORK:-true}"',
     '      DATABASE_MIGRATIONS_RUN: "false"',
     m.frontend ? '      # Behind the web container: client addresses (rate limits, audit) come from X-Forwarded-For.\n      TRUST_PROXY: "true"' : undefined,
+    m.topology ? '      # Behind the gateway: client addresses (rate limits, audit) come from X-Forwarded-For.\n      TRUST_PROXY: "true"' : undefined,
     m.cache ? lines(
       '      # Response cache on the private compose network (ADR 0026); values are encrypted with CACHE_ENCRYPTION_KEY.',
       '      CACHE_URL: redis://:${CACHE_PASSWORD:?set CACHE_PASSWORD}@cache:6379',
@@ -362,8 +362,13 @@ export function compose(m: ProjectModel): string {
     '      migrate:',
     '        condition: service_completed_successfully',
     m.cache ? '      cache:\n        condition: service_healthy' : undefined,
-    '    ports:',
-    '      - 127.0.0.1:3000:3000',
+    m.topology ? lines(
+      `    # Reached only through the gateway (${m.topology.gateway}), on the shared edge network (start the root compose file first).`,
+      '    networks:',
+      '      default: {}',
+      '      edge:',
+      `        aliases: [${m.topology.service}-api]`,
+    ) : '    ports:\n      - 127.0.0.1:3000:3000',
     '    read_only: true',
     '    tmpfs:',
     '      - /tmp',
@@ -403,6 +408,13 @@ export function compose(m: ProjectModel): string {
       '      resources:',
       '        limits:',
       `          memory: ${m.frontend.framework === 'nextjs' ? '256m' : '128m'}`,
+      '',
+    ) : undefined,
+    m.topology ? lines(
+      'networks:',
+      '  edge:',
+      `    name: ${m.topology.edgeNetwork}`,
+      '    external: true',
       '',
     ) : undefined,
     'volumes:',

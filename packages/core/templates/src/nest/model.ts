@@ -34,6 +34,25 @@ export interface ProjectModel {
    * tenant and invalidated by per-resource version counters bumped after each write commits. Undefined = no cache.
    */
   readonly cache?: { readonly provider: 'redis' | 'valkey' } | undefined;
+  /**
+   * Microservice mode (P5, ADR 0028): this project is one service of a gateway topology, generated into
+   * `services/<service>/`. Its API joins the shared edge network as `<service>-api` and publishes no host port; the
+   * database stays on the service's private network. Undefined = a standalone project.
+   */
+  readonly topology?: TopologyModel | undefined;
+}
+
+export interface TopologyModel {
+  /** This service's name (JDL baseName). */
+  readonly service: string;
+  /** The gateway's name. */
+  readonly gateway: string;
+  /** The topology's project name (also the shared Keycloak realm). */
+  readonly project: string;
+  /** Docker network shared by the gateway and every service API (created by the root compose file). */
+  readonly edgeNetwork: string;
+  /** Port the service would use outside containers (JDL serverPort), for local runs. */
+  readonly port: number;
 }
 
 export interface FrontendModel {

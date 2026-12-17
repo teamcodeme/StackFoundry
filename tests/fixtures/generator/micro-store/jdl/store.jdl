@@ -1,0 +1,65 @@
+/** Gateway: routes every resource to the service that owns it. */
+application {
+  config {
+    baseName gateway
+    applicationType gateway
+    packageName com.example.gateway
+    serverPort 8080
+  }
+  entities *
+}
+
+/** Catalog service: products and their categories. */
+application {
+  config {
+    baseName catalog
+    applicationType microservice
+    serverPort 8081
+  }
+  entities Category, Product
+}
+
+/** Orders service: orders and their lines; products are referenced by id. */
+application {
+  config {
+    baseName orders
+    applicationType microservice
+    serverPort 8082
+  }
+  entities PurchaseOrder, OrderLine
+}
+
+deployment {
+  deploymentType docker-compose
+  appsFolders [gateway, catalog, orders]
+}
+
+enum OrderStatus { PENDING, PAID, SHIPPED, CANCELLED }
+
+entity Category {
+  name String required unique maxlength(80)
+}
+
+entity Product {
+  sku String required unique maxlength(32)
+  name String required maxlength(200)
+  price BigDecimal required min(0)
+  stock Integer required min(0)
+}
+
+entity PurchaseOrder {
+  code String required unique maxlength(40)
+  status OrderStatus required
+  placedAt Instant required
+}
+
+entity OrderLine {
+  productId UUID required
+  quantity Integer required min(1)
+  unitPrice BigDecimal required min(0)
+}
+
+relationship ManyToOne {
+  Product{category(name)} to Category
+  OrderLine{order(code) required} to PurchaseOrder
+}

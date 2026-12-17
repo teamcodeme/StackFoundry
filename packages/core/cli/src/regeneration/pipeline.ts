@@ -48,6 +48,8 @@ export interface RegenerationPlan {
   readonly fingerprint: string;
   readonly manifestText: string;
   readonly manifestChanged: boolean;
+  /** Microservice mode: the service's GitHub workflows, moved to the repository root by the topology plan. */
+  readonly workflows: readonly GeneratedFile[];
 }
 
 export interface PlanInput {
@@ -56,6 +58,8 @@ export interface PlanInput {
   readonly configText: string;
   readonly fs: ProjectFs;
   readonly version: string;
+  /** Set when this project is one service of a gateway topology (P5, ADR 0028). */
+  readonly topology?: nest.TopologyModel | undefined;
   readonly force: boolean;
   readonly renames: readonly string[];
   readonly approve: readonly string[];
@@ -85,6 +89,7 @@ export function planRegeneration(input: PlanInput): RegenerationPlan {
     generatorVersion: input.version,
     previous: previous.manifest ? { schema: previous.schema, ir: previous.ir, migrations: previous.migrations } : undefined,
     renames: renames.schema,
+    ...(input.topology ? { topology: input.topology } : {}),
   });
   if (!generated.ok) throw new GenerationError(generated.errors);
   const irJson = json(canonicalize(input.ir));
@@ -99,8 +104,10 @@ export function planRegeneration(input: PlanInput): RegenerationPlan {
   // Full-stack mode: the web app is rendered from the same model, so API, contracts and UI always agree.
   const framework = generated.model.frontend?.framework;
   const web = framework === 'angular' ? renderAngularApp(generated.model) : framework === 'react' ? renderReactApp(generated.model) : framework === 'nextjs' ? renderNextApp(generated.model) : [];
+  // GitHub reads workflows only at the repository root: a service's workflows move there (topology plan).
+  const workflows = input.topology ? generated.files.filter(f => f.path.startsWith('.github/')) : [];
   const files: GeneratedFile[] = [
-    ...generated.files,
+    ...generated.files.filter(f => !workflows.includes(f)),
     ...web,
     { path: CONFIG_IN_PROJECT, ownership: 'custom', content: input.configText },
     { path: SNAPSHOT.ir, ownership: 'state', content: irJson },
@@ -156,6 +163,7 @@ export function planRegeneration(input: PlanInput): RegenerationPlan {
     firstGeneration: previous.manifest === undefined,
     fingerprint, manifestText,
     manifestChanged: previous.manifestText !== manifestText,
+    workflows,
   };
 }
 
