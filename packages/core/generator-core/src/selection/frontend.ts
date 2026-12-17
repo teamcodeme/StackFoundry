@@ -11,7 +11,7 @@ export type AngularProvider = 'native' | 'crudforge';
 export type GenerationSelection = (
   | { readonly mode: 'api'; readonly frontend?: never; readonly frontendGenerator?: never }
   | { readonly mode: 'fullstack'; readonly frontend: 'angular'; readonly frontendGenerator?: AngularProvider }
-  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection; readonly auth?: AuthMode; readonly tenancy?: TenancySelection; readonly cache?: CacheSelection };
+  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection; readonly auth?: AuthMode; readonly tenancy?: TenancySelection; readonly cache?: CacheSelection; readonly kubernetes?: boolean };
 
 /** Response cache (P4, ADR 0026): Redis or Valkey, keys namespaced per tenant. */
 export type CacheSelection = 'redis' | 'valkey';
@@ -31,7 +31,8 @@ export interface FrontendDelegation {
 
 /** Selection validation and provider boundary only; never executes or installs a CLI. */
 export function validateSelection(value: unknown): GenerationSelection {
-  const selection = readSelection(value, ['mode', 'frontend', 'frontendGenerator', 'backend', 'auth', 'tenancy', 'cache'], 'generation selection');
+  const selection = readSelection(value, ['mode', 'frontend', 'frontendGenerator', 'backend', 'auth', 'tenancy', 'cache', 'kubernetes'], 'generation selection');
+  if (selection.kubernetes !== undefined && typeof selection.kubernetes !== 'boolean') throw new Error('Unsupported kubernetes selection');
   if (selection.cache !== undefined && selection.cache !== 'redis' && selection.cache !== 'valkey') throw new Error('Unsupported cache selection');
   if (selection.tenancy !== undefined && selection.tenancy !== 'single' && selection.tenancy !== 'shared' && selection.tenancy !== 'schema' && selection.tenancy !== 'database') throw new Error('Unsupported tenancy selection');
   planBackend(selection.backend);

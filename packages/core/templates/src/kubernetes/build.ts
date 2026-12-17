@@ -1,0 +1,135 @@
+/** Kubernetes view models from a single project model or from a gateway topology (ADR 0029). */
+import type { GatewayModel } from '../gateway/gateway.js';
+import { upstreamVariable } from '../gateway/gateway.js';
+import type { ProjectModel } from '../nest/model.js';
+import type { KubeComponent, KubernetesModel } from './model.js';
+
+const API_PROBES = { live: '/api/health/live', ready: '/api/health/ready' } as const;
+
+/** Non-secret environment of an API container; everything secret or environment-specific is in its Secret. */
+function apiEnv(m: ProjectModel): Record<string, string> {
+  const env: Record<string, string> = {
+    NODE_ENV: 'production',
+    PORT: '3000',
+    // Always behind the ingress controller, a web container or the gateway: client addresses come from X-Forwarded-For.
+    TRUST_PROXY: 'true',
+    DATABASE_MIGRATIONS_RUN: 'false',
+    DATABASE_SSL: 'true',
+  };
+  if (m.auth.mode === 'jwt') Object.assign(env, { JWT_ISSUER: m.name, JWT_AUDIENCE: `${m.name}-api` });
+  else Object.assign(env, { OIDC_AUDIENCE: `${m.name}-api`, ...(m.auth.mode === 'keycloak' ? { KEYCLOAK_CLIENT_ID: `${m.name}-api` } : {}) });
+  return env;
+}
+
+function apiSecretKeys(m: ProjectModel): string[] {
+  return [
+    'DATABASE_URL',
+    ...(m.auth.mode === 'jwt' ? ['JWT_SECRET'] : ['OIDC_ISSUER_URL']),
+    ...(m.cache ? ['CACHE_URL', 'CACHE_ENCRYPTION_KEY'] : []),
+  ];
+}
+
+function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeComponent, 'name' | 'image' | 'dockerfile' | 'context' | 'callers' | 'exposed'>): KubeComponent {
+  return {
+    role: 'api',
+    port: 3000,
+    ...API_PROBES,
+    uid: 1000,
+    env: apiEnv(m),
+    secretKeys: apiSecretKeys(m),
+    database: over.database ?? m.name,
+    tenantProvisioner: m.tenancy.mode === 'database',
+    cache: m.cache?.provider,
+    identityProvider: m.auth.mode !== 'jwt',
+    upstreams: [],
+    memory: '512Mi',
+    cpu: '100m',
+    ...over,
+  };
+}
+
+const firstResource = (m: ProjectModel) => m.entities.find(e => !e.publicActions.includes('read'))?.resource ?? m.entities[0]?.resource;
+
+/** A single application: api, plus web when full-stack. */
+export function kubernetesForProject(m: ProjectModel): KubernetesModel {
+  const web: KubeComponent | undefined = m.frontend ? {
+    name: 'web',
+    role: 'web',
+    image: `${m.name}/web`,
+    dockerfile: 'apps/web/Dockerfile.generated',
+    context: '.',
+    port: 8080,
+    live: '/healthz',
+    ready: '/healthz',
+    uid: m.frontend.framework === 'nextjs' ? 1000 : 101,
+    env: m.frontend.framework === 'nextjs' ? { NODE_ENV: 'production', PORT: '8080', HOSTNAME: '0.0.0.0' } : {},
+    secretKeys: [],
+    callers: [],
+    upstreams: [{ env: 'API_UPSTREAM', component: 'api', port: 3000 }],
+    exposed: true,
+    memory: m.frontend.framework === 'nextjs' ? '256Mi' : '128Mi',
+    cpu: '50m',
+  } : undefined;
+  const api = apiComponent(m, {
+    name: 'api', image: `${m.name}/api`, dockerfile: 'apps/api/Dockerfile.generated', context: '.',
+    callers: web ? ['web'] : [], exposed: !web,
+  });
+  return {
+    name: m.name,
+    title: m.title,
+    version: '1.0.0',
+    secretsProvider: m.security.secretsProvider,
+    topology: false,
+    tier: m.dr.tier, rpo: m.dr.rpo, rto: m.dr.rto,
+    components: web ? [api, web] : [api],
+    entry: web ? 'web' : 'api',
+    smoke: undefined,
+    sampleResource: firstResource(m),
+    databases: [{ name: m.name, component: 'api', initScript: 'infrastructure/docker/postgres-init.generated.sh', tenancy: m.tenancy.mode }],
+  };
+}
+
+/** A gateway topology: the gateway in front of one API per service, each with its own database. */
+export function kubernetesForTopology(g: GatewayModel, services: readonly ProjectModel[]): KubernetesModel {
+  const apis = services.map(m => apiComponent(m, {
+    name: `${m.name}-api`, image: `${g.name}/${m.name}-api`,
+    dockerfile: `services/${m.name}/apps/api/Dockerfile.generated`, context: `services/${m.name}`,
+    callers: ['gateway'], exposed: false, database: m.name,
+  }));
+  const gateway: KubeComponent = {
+    name: 'gateway',
+    role: 'gateway',
+    image: `${g.name}/gateway`,
+    dockerfile: 'apps/gateway/Dockerfile.generated',
+    context: '.',
+    port: 8080,
+    live: '/healthz',
+    ready: '/healthz',
+    uid: 101,
+    // nginx resolves upstream names per request through the cluster DNS (variables in proxy_pass, ADR 0028).
+    env: { GATEWAY_RESOLVER: 'kube-dns.kube-system.svc.cluster.local' },
+    secretKeys: [],
+    callers: [],
+    upstreams: services.map(m => ({ env: upstreamVariable(m.name), component: `${m.name}-api`, port: 3000 })),
+    exposed: true,
+    memory: '128Mi',
+    cpu: '50m',
+  };
+  const first = services[0]!;
+  return {
+    name: g.name,
+    title: g.title,
+    version: '1.0.0',
+    secretsProvider: first.security.secretsProvider,
+    topology: true,
+    tier: first.dr.tier, rpo: first.dr.rpo, rto: first.dr.rto,
+    components: [gateway, ...apis],
+    entry: 'gateway',
+    smoke: { script: 'tests/generated/gateway/smoke.generated.sh', env: 'GATEWAY_URL' },
+    sampleResource: firstResource(first),
+    databases: services.map(m => ({ name: m.name, component: `${m.name}-api`, initScript: `services/${m.name}/infrastructure/docker/postgres-init.generated.sh`, tenancy: m.tenancy.mode })),
+  };
+}
+
+/** Files of the Kubernetes deployment, keyed by path relative to the project root. */
+export interface KubernetesFile { readonly path: string; readonly content: string; readonly executable?: boolean }

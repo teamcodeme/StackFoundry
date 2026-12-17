@@ -27,6 +27,9 @@ export interface ModelOptions {
 }
 
 /** Build the NestJS view model from validated IR and config. Never throws on user input; returns errors instead. */
+/** The config decides how secrets are delivered, so Kubernetes is switched on there, not only in JDL (ADR 0029). */
+export const KUBERNETES_IN_CONFIG = 'the JDL declares a kubernetes deployment: set deployment.kubernetes: true (and security.secrets.provider) in the config to generate the Helm chart';
+
 export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOptions): ModelResult {
   const errors: string[] = [];
   if (config.backend.language !== 'nodejs' || config.backend.framework !== 'nestjs' || config.backend.provider !== 'native') errors.push('the NestJS generator needs backend nodejs/nestjs/native');
@@ -36,6 +39,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (config.auth.mode === 'local') errors.push('auth.mode local (server sessions) is planned for P4; use jwt, keycloak or oidc');
   if (config.tenancy.mode === 'hybrid') errors.push('tenancy.mode hybrid (placement per tenant) is planned for P5; the NestJS generator supports single, shared (row-level security), schema (schema per tenant) and database (database per tenant)');
   if (config.tenancy.federation) errors.push('tenancy.federation is planned for P5');
+  if ((ir.deployments ?? []).some(d => d.type === 'kubernetes') && !config.deployment.kubernetes) errors.push(KUBERNETES_IN_CONFIG);
   /** Multi-tenant (shared or schema): tenant registry, membership, global entities, platform role. */
   const shared = config.tenancy.mode === 'shared' || config.tenancy.mode === 'schema' || config.tenancy.mode === 'database';
   const perDatabase = config.tenancy.mode === 'database';
@@ -283,6 +287,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     entities: finalEntities,
     bodyLimitBytes: Math.max(1_048_576, largest + 65_536),
     docker: config.deployment.docker,
+    kubernetes: config.deployment.kubernetes,
     ...(frontend ? { frontend: { framework: frontend.framework as 'angular' | 'react' | 'nextjs', provider: 'native' as const, basePath: '/' as const } } : {}),
     identity: frontend !== undefined && config.auth.mode === 'jwt',
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,

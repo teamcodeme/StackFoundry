@@ -1,0 +1,64 @@
+/**
+ * Kubernetes/Helm view model (P5, ADR 0029). One chart per project: a single application (api, and web when
+ * full-stack) or a gateway topology (gateway plus one api per service). The chart templates are generic; everything
+ * specific to the project is in the generated values.yaml, so operators override values, never templates.
+ */
+export type KubeRole = 'api' | 'web' | 'gateway';
+
+export interface KubeComponent {
+  /** Workload, Service and ServiceAccount name: api, web, gateway or <service>-api. */
+  readonly name: string;
+  readonly role: KubeRole;
+  /** Image repository without registry or tag, e.g. micro-store/catalog-api. */
+  readonly image: string;
+  /** docker build -f <dockerfile> <context>, relative to the project root. */
+  readonly dockerfile: string;
+  readonly context: string;
+  /** Container port: 3000 for APIs, 8080 for nginx and Next.js. */
+  readonly port: number;
+  /** Probes: liveness and readiness paths on the container port. */
+  readonly live: string;
+  readonly ready: string;
+  /** Run as this UID (node 1000, nginx-unprivileged 101): Pod Security restricted needs a numeric non-root user. */
+  readonly uid: number;
+  /** Plain, non-secret environment. Secrets come from <name>-secrets. */
+  readonly env: Readonly<Record<string, string>>;
+  /** Keys the runtime secret must hold (documented in values.yaml, checked by the kind script). */
+  readonly secretKeys: readonly string[];
+  /** API components: database name (pod label stackfoundry.io/database-client) and a migration hook Job. */
+  readonly database?: string | undefined;
+  /** Database tenancy: the tenant provisioner runs next to the API with the owner role (ADR 0023). */
+  readonly tenantProvisioner?: boolean | undefined;
+  readonly cache?: 'redis' | 'valkey' | undefined;
+  /** Verifies tokens against an external identity provider (keycloak/oidc), so it needs egress to it. */
+  readonly identityProvider?: boolean | undefined;
+  /** Components allowed to call this one (NetworkPolicy ingress). */
+  readonly callers: readonly string[];
+  /** Components this one calls: the gateway's services, the web container's api. */
+  readonly upstreams: readonly { readonly env: string; readonly component: string; readonly port: number }[];
+  /** Reachable from the ingress controller: the gateway, the web container, or the api of an API-only project. */
+  readonly exposed: boolean;
+  readonly memory: string;
+  readonly cpu: string;
+}
+
+export interface KubernetesModel {
+  /** Project name: chart name, namespace and image prefix. */
+  readonly name: string;
+  readonly title: string;
+  readonly version: string;
+  readonly secretsProvider: string;
+  readonly topology: boolean;
+  readonly tier: string;
+  readonly rpo: string;
+  readonly rto: string;
+  readonly components: readonly KubeComponent[];
+  /** The component the ingress (or a port-forward) points at. */
+  readonly entry: string;
+  /** Script that checks a running deployment through the entry component (relative to the project root). */
+  readonly smoke: { readonly script: string; readonly env: string } | undefined;
+  /** First REST resource of the first API, for the smoke checks of a single application. */
+  readonly sampleResource: string | undefined;
+  /** Where the database init script of each database lives (relative to the project root). */
+  readonly databases: readonly { readonly name: string; readonly component: string; readonly initScript: string; readonly tenancy: string }[];
+}

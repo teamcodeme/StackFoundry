@@ -1,5 +1,6 @@
 # Fixture project for gateway topologies (P5, ADRs 0027 and 0028): a gateway and two NestJS services generated from
-# JDL application blocks. The generated-microservices CI job runs every service's tests and the gateway smoke test.
+# JDL application blocks. The generated-microservices CI job runs every service's tests and the gateway smoke test;
+# the generated-kubernetes job deploys the Helm chart to kind (ADR 0029).
 configVersion: 1
 project:
   name: micro-store
@@ -13,7 +14,12 @@ backend:
   provider: native
 auth:
   mode: keycloak
+deployment:
+  docker: true
+  kubernetes: true
 security:
+  secrets:
+    provider: kubernetes
   cors:
     origins:
       - https://shop.example.com

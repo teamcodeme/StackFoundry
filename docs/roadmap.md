@@ -201,8 +201,10 @@ Kubernetes/Helm, storage adapters, observability, serverless.
 
 **Progress.** Part 1 ([ADR 0027](adr/0027-service-assignment.md)): JDL application and deployment blocks and
 `microservice` options compile into the IR with service ownership rules. Part 2 ([ADR 0028](adr/0028-gateway-topology.md)): an nginx
-gateway and one complete NestJS project per service, planned and applied together (fixture `micro-store`). Next:
-Kubernetes/Helm with NetworkPolicies.
+gateway and one complete NestJS project per service, planned and applied together (fixture `micro-store`). Part 3
+([ADR 0029](adr/0029-kubernetes-helm.md)): a hardened Helm chart (Pod Security restricted, default-deny NetworkPolicies,
+secret stores through External Secrets) deployed to kind in CI with smoke tests (fixtures `micro-store`, `kube-store`).
+Next: standby and cluster-loss recovery.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

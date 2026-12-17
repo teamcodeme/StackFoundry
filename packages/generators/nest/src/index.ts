@@ -7,7 +7,7 @@ import { renderNestProject } from './render/render-project.js';
 import { planMigrations, type ExistingMigration, type MigrationPlan } from './regeneration/migrations.js';
 import { contractSurface, securityPosture } from './regeneration/snapshots.js';
 
-export { buildModel, backupCron, backupInterval, DOMAIN } from './model/build-model.js';
+export { buildModel, KUBERNETES_IN_CONFIG, backupCron, backupInterval, DOMAIN } from './model/build-model.js';
 export type { ModelOptions, ModelResult } from './model/build-model.js';
 export { renderNestProject, plannedLayout, selectionOf } from './render/render-project.js';
 export { deriveDependencies, importsOf, packageOf } from './dependencies/derive.js';
