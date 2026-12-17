@@ -65,8 +65,8 @@ const nestRules: Record<string, CapabilityRule> = {
   // Response cache with per-tenant key namespaces (P4, ADR 0026).
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED,
   'api.graphql': planned('P5'), 'api.grpc': planned('P5'), 'deployment.kubernetes': planned('P5'),
-  // JDL service assignment is compiled (P5 part 1, ADR 0027); generating a gateway and services is the next P5 part.
-  'topology.gateway': planned('P5', 'gateway generation'), 'topology.microservice': planned('P5', 'one NestJS service per microservice'),
+  // Gateway topologies (P5, ADRs 0027 and 0028): an nginx gateway and one NestJS project per service.
+  'topology.gateway': SUPPORTED, 'topology.microservice': SUPPORTED,
   // go-duck entity features (P4, ADR 0025): generated and tested behaviour on NestJS.
   'feature.audited': SUPPORTED, 'feature.softDelete': SUPPORTED, 'feature.draftable': SUPPORTED,
   'feature.trackViews': SUPPORTED, 'feature.archiveStatus': SUPPORTED, 'feature.activeStatus': SUPPORTED,

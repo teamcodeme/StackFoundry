@@ -130,13 +130,12 @@ test('applications: JDL round-trips applications, deployments and owners; GDL re
   assert.deepEqual(strip(ok('m2.jdl', back.text)), strip(opt));
 });
 
-test('applications: gateways and microservices are planned for generation; a monolith block is not', async () => {
+test('applications: gateways and microservices are supported (ADR 0028); kubernetes deployments are still planned', async () => {
   const { checkCapabilities, parseConfig } = await import('../../packages/core/compiler/dist/index.js');
   const config = parseConfig('configVersion: 1\nproject: { name: shop }\n', 'c.yaml').config;
   const r = checkCapabilities(ok('shop.jdl', SHOP), config);
-  for (const cap of ['topology.gateway', 'topology.microservice', 'deployment.kubernetes']) {
-    assert.equal(r.findings.find(f => f.capability === cap)?.status, 'planned', cap);
-  }
+  for (const cap of ['topology.gateway', 'topology.microservice']) assert.equal(r.findings.find(f => f.capability === cap)?.status, 'supported', cap);
+  assert.equal(r.findings.find(f => f.capability === 'deployment.kubernetes')?.status, 'planned');
   assert.equal(r.generationReady, false);
   const mono = checkCapabilities(ok('m.jdl', 'application { config { baseName shop } entities * }\nentity A { name String }'), config);
   assert.equal(mono.generationReady, true);

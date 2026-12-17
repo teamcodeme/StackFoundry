@@ -200,7 +200,9 @@ assignment (JDL `microservice`, `application` and `deployment` blocks); gateway 
 Kubernetes/Helm, storage adapters, observability, serverless.
 
 **Progress.** Part 1 ([ADR 0027](adr/0027-service-assignment.md)): JDL application and deployment blocks and
-`microservice` options compile into the IR with service ownership rules. Next: gateway and services generation.
+`microservice` options compile into the IR with service ownership rules. Part 2 ([ADR 0028](adr/0028-gateway-topology.md)): an nginx
+gateway and one complete NestJS project per service, planned and applied together (fixture `micro-store`). Next:
+Kubernetes/Helm with NetworkPolicies.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

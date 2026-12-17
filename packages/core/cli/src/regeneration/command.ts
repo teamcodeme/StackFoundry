@@ -6,6 +6,7 @@ import { COMMON, load, type Loaded } from '../utils/load.js';
 import { UsageError, diagText, format, hasErrors, result, type CommandResult, type Host } from '../utils/result.js';
 import { ProjectFs } from '../utils/write-files.js';
 import { GenerationError, planRegeneration, type RegenerationPlan } from './pipeline.js';
+import { planTopology, topologyServices, type ServicePart } from './topology.js';
 
 export const REGEN_OPTIONS = {
   ...COMMON,
@@ -22,6 +23,8 @@ export interface Prepared {
   readonly where: string;
   readonly fmt: string;
   readonly loaded: Loaded;
+  /** Gateway topology (ADR 0028): one plan per service in services/<service>/; `plan` is then the root's. */
+  readonly services: readonly ServicePart[];
 }
 
 /** Either a plan, or the result to return (errors in the schema/config, an unsupported capability…). */
@@ -46,11 +49,16 @@ export function prepare(
   const outDir = values.out !== undefined ? resolve(host.cwd, values.out) : basename(configDir) === 'config' ? dirname(configDir) : configDir;
   const fs = new ProjectFs(outDir);
   try {
-    const plan = planRegeneration({
+    const input = {
       ir: l.ir, config: l.config, configText: readFileSync(l.configPath, 'utf8'), fs, version,
       force: values.force === true, renames: values.rename ?? [], approve: values.approve ?? [],
-    });
-    return { plan, fs, where: relative(host.cwd, outDir) || '.', fmt, loaded: l };
+    };
+    const where = relative(host.cwd, outDir) || '.';
+    if (topologyServices(l.ir)) {
+      const t = planTopology({ ...input, outDir });
+      return { plan: t.root, services: t.services, fs, where, fmt, loaded: l };
+    }
+    return { plan: planRegeneration(input), services: [], fs, where, fmt, loaded: l };
   } catch (e) {
     if (e instanceof GenerationError) return result(1, '', ['Cannot generate:', ...e.errors.map(x => `  ${x}`)].join('\n'));
     throw e;
