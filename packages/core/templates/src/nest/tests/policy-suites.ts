@@ -21,7 +21,7 @@ function endpoints(e: EntityModel): { action: CrudAction; method: string; path: 
 
 /** tests/generated/security/policies.test.ts */
 export function policiesTest(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const platformRole = m.tenancy.platformRole;
   // Role combinations probed for simulation parity: none, the defaults, every configured role alone, all of them.
   const named = adminRoles(m);
@@ -143,7 +143,11 @@ export function policiesTest(m: ProjectModel): string {
       `    const created = await t.request('POST', base, { token: alice, body: await ${owner.camel}Body(t.dataSource) });`,
       '    assert.equal(created.status, 201, JSON.stringify(created.body));',
       '    const id = created.body.id as string;',
-      `    const stored = await t.dataSource.query('SELECT owner_subject FROM ${owner.table.replace(/'/g, "''")} WHERE id = $1', [id]);`,
+      m.tenancy.mode === 'database'
+        ? `    const stored = await (await t.tenantDataSource()).query('SELECT owner_subject FROM ${q(owner.table).replace(/'/g, '"')} WHERE id = $1', [id]);`
+        : m.tenancy.mode === 'schema'
+        ? `    const stored = await t.dataSource.query(\`SELECT owner_subject FROM "t_\${t.tenantId.replace(/-/g, '')}".${q(owner.table).replace(/'/g, '"')} WHERE id = $1\`, [id]);`
+        : `    const stored = await t.dataSource.query('SELECT owner_subject FROM ${owner.table.replace(/'/g, "''")} WHERE id = $1', [id]);`,
       '    assert.deepEqual(stored, [{ owner_subject: subA }]);',
       "    assert.equal(created.body.ownerSubject, undefined, 'the owner is not part of the API');",
       '    assert.equal((await t.request(\'GET\', `${base}/${id}`, { token: alice })).status, 200);',

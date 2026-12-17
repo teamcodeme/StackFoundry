@@ -35,6 +35,18 @@ const pgTools = `      - name: PostgreSQL 17 tools and age
           echo "PG_RESTORE=/usr/lib/postgresql/17/bin/pg_restore" >> "$GITHUB_ENV"
           echo "PSQL=/usr/lib/postgresql/17/bin/psql" >> "$GITHUB_ENV"`;
 
+/** A disposable Redis/Valkey for the response cache suite (ADR 0026). */
+const cacheService = (provider: 'redis' | 'valkey') => `
+      cache:
+        image: ${provider === 'valkey' ? 'valkey/valkey:8.1-alpine' : 'redis:8.2-alpine'}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "${provider === 'valkey' ? 'valkey-cli' : 'redis-cli'} ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20`;
+
 /** Starts a disposable Keycloak for the integration test (service containers cannot pass start-dev). */
 export const KEYCLOAK_IMAGE = 'quay.io/keycloak/keycloak:26.4';
 const keycloak = `      - name: Keycloak integration (real server)
@@ -51,7 +63,7 @@ const keycloak = `      - name: Keycloak integration (real server)
  * with an external IdP the browser tests need E2E_* secrets for a test user and run only when they are set.
  */
 function webSteps(m: ProjectModel, db: string): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const users = m.identity ? `
           export STACKFOUNDRY_USER_PASSWORD="$E2E_PASSWORD"
           npm run user:create -w apps/api -- "$E2E_USERNAME" ${shared ? 'ROLE_USER' : 'ROLE_ADMIN'}${shared ? `
@@ -72,8 +84,12 @@ ${m.identity ? '' : "        if: ${{ env.E2E_USERNAME != '' }}\n"}        env:
           DO $$ BEGIN CREATE ROLE e2e_app LOGIN PASSWORD 'e2e_app' NOSUPERUSER NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
           GRANT USAGE ON SCHEMA public TO e2e_app;
           GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO e2e_app;
-          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO e2e_app;
-          SQL${users}
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO e2e_app;${m.tenancy.mode === 'schema' ? `
+          ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO e2e_app;
+          ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO e2e_app;` : ''}
+          SQL${users}${m.tenancy.mode === 'database' ? `
+          # Database tenancy: the tenant provisioner (owner role) creates tenant databases for the e2e_app role.
+          TENANT_APP_ROLE=e2e_app nohup node apps/api/dist/database/tenants.generated.js watch 2 > tenants-e2e.log 2>&1 &` : ''}
           DATABASE_URL=postgres://e2e_app:e2e_app@localhost:5432/${db} DATABASE_MIGRATIONS_RUN=false TRUST_PROXY=true${m.identity ? ' RATE_LIMIT_LOGIN_PER_MINUTE=1000' : ''} \\
             nohup node apps/api/dist/main.js > api-e2e.log 2>&1 &
           docker build -f apps/web/Dockerfile.generated -t web-e2e .
@@ -84,7 +100,8 @@ ${m.identity ? '' : "        if: ${{ env.E2E_USERNAME != '' }}\n"}        env:
       - name: E2E logs
         if: failure()
         run: |
-          cat api-e2e.log || true
+          cat api-e2e.log || true${m.tenancy.mode === 'database' ? `
+          cat tenants-e2e.log || true` : ''}
           docker logs web-e2e || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
@@ -112,11 +129,13 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-${postgres(db)}
+${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
     env:
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/${db}
-      DATABASE_SSL: 'false'
+      DATABASE_SSL: 'false'${m.cache ? `
+      # The response cache suite (tests/generated/security/cache.test.ts) runs against this disposable server.
+      TEST_CACHE_URL: redis://localhost:6379` : ''}
     steps:
       - uses: ${CHECKOUT}
         with:
@@ -127,10 +146,10 @@ ${postgres(db)}
 ${install}
       - run: npm run lint
       - run: npm run build
-      - name: Unit, API contract${m.tenancy.mode === 'shared' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
+      - name: Unit, API contract${m.tenancy.mode !== 'single' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
         run: npm test
 ${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' ? keycloak + '\n' : ''}${pgTools}
-      - name: Disaster recovery (encrypted backup, restore${m.dr.pointInTimeRecovery ? ', point-in-time recovery' : ''}${m.tenancy.mode === 'shared' ? ', tenant restore' : ''}, RPO/RTO)
+      - name: Disaster recovery (encrypted backup, restore${m.dr.pointInTimeRecovery ? ', point-in-time recovery' : ''}${m.tenancy.mode !== 'single' ? ', tenant restore' : ''}, RPO/RTO)
         run: npm run test:dr
 `);
 }

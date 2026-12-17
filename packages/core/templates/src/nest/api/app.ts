@@ -1,4 +1,4 @@
-import type { EnumModel, ProjectModel } from '../model.js';
+import { entityClasses, type EnumModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, jsdoc, lines, q } from '../shared/code.js';
 
 const entityImport = (m: ProjectModel, name: string, kebab: string, what: string, from = './') =>
@@ -25,8 +25,10 @@ export function appModuleGenerated(m: ProjectModel): string {
     "import { dataSourceOptions } from './database/data-source.generated.js';",
     "import { SecurityModule } from './security/security.module.generated.js';",
     "import { AuditModule } from './audit/audit.module.generated.js';",
+    m.cache ? "import { CacheModule } from './cache/cache.module.generated.js';" : undefined,
     "import { HealthModule } from './health/health.module.generated.js';",
-    m.tenancy.mode === 'shared' ? "import { TenancyModule } from './tenancy/tenancy.module.generated.js';" : undefined,
+    m.tenancy.mode !== 'single' ? "import { TenancyModule } from './tenancy/tenancy.module.generated.js';" : undefined,
+    m.tenancy.mode === 'database' ? "import { TenantDatabasesModule } from './database/tenant-databases.generated.js';" : undefined,
     m.frontend ? "import { AccountModule } from './account/account.module.generated.js';" : undefined,
     m.identity ? "import { IdentityModule } from './identity/identity.module.generated.js';" : undefined,
     ...m.entities.map(e => entityImport(m, e.name, e.kebab, `${e.name}Module`)),
@@ -35,9 +37,11 @@ export function appModuleGenerated(m: ProjectModel): string {
     '  imports: [',
     '    TypeOrmModule.forRootAsync({ useFactory: () => dataSourceOptions(loadConfig().database) }),',
     '    AuditModule,',
+    m.cache ? '    CacheModule,' : undefined,
     '    SecurityModule,',
     '    HealthModule,',
-    m.tenancy.mode === 'shared' ? '    TenancyModule,' : undefined,
+    m.tenancy.mode !== 'single' ? '    TenancyModule,' : undefined,
+    m.tenancy.mode === 'database' ? '    TenantDatabasesModule,' : undefined,
     m.frontend ? '    AccountModule,' : undefined,
     m.identity ? '    IdentityModule,' : undefined,
     ...m.entities.map(e => `    ${e.name}Module,`),
@@ -114,7 +118,7 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
     crossOriginOpenerPolicy: { policy: 'same-origin' },
   });
   app.enableCors(config.corsOrigins.length
-    ? { origin: [...config.corsOrigins], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ${JSON.stringify(['authorization', 'content-type', 'x-request-id', ...(m.tenancy.mode === 'shared' ? [m.tenancy.header.toLowerCase()] : [])]).replace(/"/g, "'").replace(/,/g, ', ')}, exposedHeaders: ['x-request-id'], credentials: false, maxAge: 600 }
+    ? { origin: [...config.corsOrigins], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ${JSON.stringify(['authorization', 'content-type', 'x-request-id', ...(m.tenancy.mode !== 'single' ? [m.tenancy.header.toLowerCase()] : [])]).replace(/"/g, "'").replace(/,/g, ', ')}, exposedHeaders: ['x-request-id'], credentials: false, maxAge: 600 }
     : { origin: false });
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new ValidationPipe({
@@ -157,10 +161,10 @@ export function dataSource(m: ProjectModel): string {
     "import { loadDatabaseConfig, type AppConfig } from '../config/configuration.generated.js';",
     "import { AuditLogEntry } from '../audit/audit-log.entity.generated.js';",
     "import { MIGRATIONS } from './migrations/index.generated.js';",
-    m.tenancy.mode === 'shared' ? "import { Tenant, TenantMember } from '../tenancy/tenant.entity.generated.js';" : undefined,
-    ...m.entities.map(e => entityImport(m, e.name, e.kebab, e.name, '../')),
+    m.tenancy.mode !== 'single' ? "import { Tenant, TenantMember } from '../tenancy/tenant.entity.generated.js';" : undefined,
+    ...m.entities.map(e => `import { ${entityClasses(e).join(', ')} } from '../modules/${m.domain}/entities/${e.kebab}/models/${e.kebab}.entity.generated.js';`),
     '',
-    `export const ENTITIES = [AuditLogEntry, ${[...(m.tenancy.mode === 'shared' ? ['Tenant', 'TenantMember'] : []), ...m.entities.map(e => e.name)].join(', ')}];`,
+    `export const ENTITIES = [AuditLogEntry, ${[...(m.tenancy.mode !== 'single' ? ['Tenant', 'TenantMember'] : []), ...m.entities.flatMap(entityClasses)].join(', ')}];`,
     '',
     "export function dataSourceOptions(database: AppConfig['database']): DataSourceOptions {",
     '  return {',
@@ -230,11 +234,13 @@ export class HealthModule {}
 
 /**
  * apps/api/src/database/unit-of-work.generated.ts — every data access runs in one transaction from here. In shared
- * tenancy it sets the transaction-local `app.tenant_id` that the row-level security policies read, on the same
- * connection as the queries; tenant-owned work without a selected tenant is refused (fail closed).
+ * tenancy it sets the transaction-local `app.tenant_id` that the row-level security policies read, in schema tenancy
+ * the transaction-local search_path to the tenant's schema, on the same connection as the queries; in database tenancy
+ * it opens the transaction in the tenant's own database; tenant-owned work
+ * without a selected tenant is refused (fail closed).
  */
 export function unitOfWork(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     shared
@@ -243,24 +249,53 @@ export function unitOfWork(m: ProjectModel): string {
     "import { InjectDataSource } from '@nestjs/typeorm';",
     "import type { DataSource, EntityManager } from 'typeorm';",
     shared ? "import { currentContext } from '../common/request-context/request-context.generated.js';" : undefined,
+    m.tenancy.mode === 'database' ? "import { TenantDataSources } from './tenant-databases.generated.js';" : undefined,
     '',
     '/** `tenant`: tenant-owned data (needs a tenant in shared tenancy). `global`: shared reference data. */',
     "export type DataScope = 'tenant' | 'global';",
     '',
     '@Injectable()',
     'export class UnitOfWork {',
-    '  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}',
+    m.tenancy.mode === 'database'
+      ? '  constructor(@InjectDataSource() private readonly dataSource: DataSource, private readonly tenants: TenantDataSources) {}'
+      : '  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}',
     '',
-    shared ? lines(
+    m.tenancy.mode === 'database' ? lines(
+      "  async run<T>(work: (manager: EntityManager) => Promise<T>, scope: DataScope = 'tenant'): Promise<T> {",
+      "    if (scope === 'global') return this.dataSource.transaction(work);",
+      '    const tenantId = currentContext()?.tenant?.id;',
+      "    // The tenant guard selects a tenant for every tenant route; reaching here without one is a wiring bug.",
+      "    if (!tenantId) throw new InternalServerErrorException('No tenant context.');",
+      "    // Database per tenant (ADR 0023): the tenant's own database; no other tenant's tables are reachable from it.",
+      '    return (await this.tenants.get(tenantId)).transaction(work);',
+      '  }',
+    ) : shared ? lines(
       "  async run<T>(work: (manager: EntityManager) => Promise<T>, scope: DataScope = 'tenant'): Promise<T> {",
       '    const tenantId = currentContext()?.tenant?.id;',
       "    // The tenant guard selects a tenant for every tenant route; reaching here without one is a wiring bug.",
       "    if (scope === 'tenant' && !tenantId) throw new InternalServerErrorException('No tenant context.');",
       '    return this.dataSource.transaction(async manager => {',
-      `      if (tenantId) await manager.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);`,
+      m.tenancy.mode === 'schema'
+        // Schema per tenant (ADR 0022): the tenant's tables are found through the transaction-local search_path.
+        // Without a tenant the path is the default one, where no tenant-owned table exists: queries fail closed.
+        ? `      if (tenantId) await manager.query("SELECT set_config('search_path', $1, true)", [\`"\${tenantSchema(tenantId)}", public\`]);`
+        : `      if (tenantId) await manager.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);`,
       '      return work(manager);',
       '    });',
       '  }',
+      m.tenancy.mode === 'schema' ? lines(
+        '}',
+        '',
+        'const TENANT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;',
+        '',
+        '/**',
+        ' * The PostgreSQL schema of a tenant: `t_` + the 32 hex digits of its id (the registry stores the same name as a',
+        ' * generated column). Only ids the tenant guard resolved reach here; anything else is refused, never quoted.',
+        ' */',
+        'export function tenantSchema(tenantId: string): string {',
+        "  if (!TENANT_ID.test(tenantId)) throw new InternalServerErrorException('Invalid tenant context.');",
+        "  return 't_' + tenantId.replace(/-/g, '');",
+      ) : undefined,
     ) : lines(
       "  run<T>(work: (manager: EntityManager) => Promise<T>, _scope: DataScope = 'tenant'): Promise<T> {",
       '    return this.dataSource.transaction(work);',

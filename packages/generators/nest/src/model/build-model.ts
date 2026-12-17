@@ -1,10 +1,11 @@
-import { recoveryTargets, durationMinutes, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
+import { recoveryTargets, durationMinutes, type Field, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
 import { LAYOUT_VERSION, PROJECT_LAYOUT_VERSION } from '@teamcodeme/stackfoundry-generator-core';
-import type { nest } from '@teamcodeme/stackfoundry-templates';
+import { nest } from '@teamcodeme/stackfoundry-templates';
 import { FieldError, mapField } from './fields.js';
 import { checkPolicyReferences, entityPolicy } from './policies.js';
 import { ENTITY_CLASS_SUFFIXES, RESERVED_FIELD_NAMES, RESERVED_TABLE_NAMES, RESERVED_TYPE_NAMES, camel, kebab, plural, singular, snake } from './naming.js';
 
+const { AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS } = nest;
 type ProjectModel = nest.ProjectModel;
 type EntityModel = nest.EntityModel;
 type RelationModel = nest.RelationModel;
@@ -31,9 +32,11 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (frontend && frontend.framework !== 'angular' && frontend.framework !== 'react' && frontend.framework !== 'nextjs') errors.push(`frontend.framework ${frontend.framework} is not supported; use angular, react or nextjs, or mode: api`);
   if (frontend && frontend.provider === 'crudforge') errors.push('frontend.provider crudforge is not available yet: CRUDForge 1.0.4 needs numeric ids (issue #51); use provider: native');
   if (config.auth.mode === 'local') errors.push('auth.mode local (server sessions) is planned for P4; use jwt, keycloak or oidc');
-  if (config.tenancy.mode !== 'single' && config.tenancy.mode !== 'shared') errors.push(`tenancy.mode ${config.tenancy.mode} is planned for P4; the NestJS generator supports single and shared (row-level security)`);
+  if (config.tenancy.mode === 'hybrid') errors.push('tenancy.mode hybrid (placement per tenant) is planned for P5; the NestJS generator supports single, shared (row-level security), schema (schema per tenant) and database (database per tenant)');
   if (config.tenancy.federation) errors.push('tenancy.federation is planned for P5');
-  const shared = config.tenancy.mode === 'shared';
+  /** Multi-tenant (shared or schema): tenant registry, membership, global entities, platform role. */
+  const shared = config.tenancy.mode === 'shared' || config.tenancy.mode === 'schema' || config.tenancy.mode === 'database';
+  const perDatabase = config.tenancy.mode === 'database';
   const scopeOf = (name: string): 'tenant' | 'global' => {
     const t = ir.entities.find(e => e.name === name)?.tenancy ?? 'inherit';
     return shared && (t === 'global' || t === 'system') ? 'global' : 'tenant';
@@ -50,7 +53,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     for (const s of ENTITY_CLASS_SUFFIXES) if (ir.entities.some(o => o.name === e.name + s)) errors.push(`entity '${e.name + s}' collides with the generated class of '${e.name}'`);
     if (e.storage === 'document') errors.push(`${e.name}: document storage is planned for P5`);
     if (e.embedded) errors.push(`${e.name}: embedded entities are planned for P5`);
-    if (e.tenancy !== 'inherit' && !shared) errors.push(`${e.name}: @tenancy(${e.tenancy}) needs tenancy.mode shared`);
+    if (e.tenancy !== 'inherit' && !shared) errors.push(`${e.name}: @tenancy(${e.tenancy}) needs tenancy.mode shared or schema`);
   }
 
   const entityTables = new Map<string, string>();
@@ -107,7 +110,21 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   const entities: EntityModel[] = [];
   for (const e of ir.entities) {
     const fields: nest.FieldModel[] = [];
-    for (const f of e.fields) {
+    const features: nest.EntityFeaturesModel = {
+      audited: e.features.audited === true, softDelete: e.features.softDelete === true, draftable: e.features.draftable === true,
+      trackViews: e.features.trackViews === true, archiveStatus: e.features.archiveStatus === true, activeStatus: e.features.activeStatus === true,
+    };
+    // @ArchiveStatus / @ActiveStatus add a boolean field unless the schema declares it already (as go-duck does).
+    const statusFields: Field[] = [];
+    const statusField = (on: boolean, name: string, value: boolean, doc: string) => {
+      if (!on) return;
+      const own = e.fields.find(f => f.name === name);
+      if (own && !(own.type.kind === 'scalar' && own.type.scalar === 'boolean')) errors.push(`${e.name}.${name}: '${name}' is the ${name === 'archived' ? '@ArchiveStatus' : '@ActiveStatus'} flag and must be a boolean`);
+      if (!own) statusFields.push({ name, type: { kind: 'scalar', scalar: 'boolean' }, required: true, unique: false, version: false, constraints: {}, default: { kind: 'boolean', value }, doc });
+    };
+    statusField(features.archiveStatus, 'archived', false, 'Archived records stay readable; filter with archived.equals=false to hide them (@ArchiveStatus).');
+    statusField(features.activeStatus, 'isActive', true, 'New records are always active; deactivate them with PATCH or PUT (@ActiveStatus).');
+    for (const f of [...e.fields, ...statusFields]) {
       if (RESERVED_FIELD_NAMES.has(f.name)) { errors.push(`${e.name}.${f.name}: '${f.name}' is reserved (every entity gets a UUID id)`); continue; }
       try { fields.push(mapField(f, ir.enums)); } catch (err) { if (err instanceof FieldError) errors.push(`${e.name}.${err.message}`); else throw err; }
     }
@@ -118,7 +135,11 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
         if (holdsReference && scopeOf(r.target) === 'tenant') errors.push(`${e.name}.${r.name}: a global entity cannot reference tenant-owned ${r.target} (tenant data would leak into shared rows)`);
       }
     }
-    if (shared && e.fields.some(f => f.name === 'tenantId')) errors.push(`${e.name}.tenantId: 'tenantId' is reserved in shared tenancy (the tenant column is managed by the database)`);
+    if (perDatabase && scopeOf(e.name) === 'tenant') {
+      // Tenant data and global data are in different databases: no foreign key can join them.
+      for (const r of relations.filter(x => scopeOf(x.target) === 'global')) errors.push(`${e.name}.${r.name}: with tenancy.mode database, tenant-owned ${e.name} cannot be related to global ${r.target} (they live in different databases); make ${r.target} tenant-owned or drop the relationship`);
+    }
+    if (shared && e.fields.some(f => f.name === 'tenantId')) errors.push(`${e.name}.tenantId: 'tenantId' is reserved in multi-tenant projects (the tenant column is managed by the database)`);
     const taken = new Map<string, string>();
     const claim = (n: string | undefined, what: string) => {
       if (!n) return;
@@ -127,7 +148,14 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     };
     for (const f of fields) { claim(f.name, `field ${f.name}`); if (f.kind === 'imageBlob') claim(f.name + 'ContentType', `image ${f.name}`); }
     for (const r of relations) { claim(r.name, `relationship ${r.name}`); claim(r.dtoProperty, `reference ${r.dtoProperty}`); }
-    const columns = new Map<string, string>();
+    // Entity features (ADR 0025) add properties and columns of their own.
+    const featureColumns: [string, string, string][] = [
+      ...(features.audited ? AUDIT_COLUMNS.map(c => [c.property, c.column, '@Audited'] as [string, string, string]) : []),
+      ...(features.softDelete ? [['deletedAt', DELETED_COLUMN, '@SoftDelete'] as [string, string, string]] : []),
+      ...(features.draftable ? Object.entries(DRAFT_COLUMNS).map(([p, c]) => [p, c, '@Draftable'] as [string, string, string]) : []),
+    ];
+    for (const [property, , what] of featureColumns) claim(property, what);
+    const columns = new Map<string, string>(featureColumns.map(([, c]) => [c, c]));
     for (const c of [...fields.map(f => f.column), ...fields.filter(f => f.kind === 'imageBlob').map(f => f.column + '_content_type'), ...relations.flatMap(r => (r.joinColumn ? [r.joinColumn] : []))]) {
       if (columns.has(c) || c === 'id') errors.push(`${e.name}: column '${c}' is generated twice`);
       columns.set(c, c);
@@ -148,6 +176,14 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     if (RESERVED_TABLE_NAMES.has(table)) errors.push(`${e.name}: table '${table}' is reserved for generated platform tables; rename the entity or set a table name`);
     if (entityTables.has(table)) errors.push(`${e.name}: table '${table}' is also used by ${entityTables.get(table)}`);
     entityTables.set(table, e.name);
+    const receiptTable = features.trackViews ? `${table}_read_receipt` : undefined;
+    if (receiptTable) {
+      if (RESERVED_TABLE_NAMES.has(receiptTable) || entityTables.has(receiptTable)) errors.push(`${e.name}: read-receipt table '${receiptTable}' (@TrackViews) is also used by ${entityTables.get(receiptTable) ?? 'the platform'}`);
+      entityTables.set(receiptTable, `${e.name} read receipts`);
+    }
+    if (features.draftable && readOnly) errors.push(`${e.name}: @Draftable needs an entity that can be written (it is read-only)`);
+    if (features.softDelete && readOnly) errors.push(`${e.name}: @SoftDelete needs an entity that can be deleted (it is read-only)`);
+    if (features.trackViews && readOnly) errors.push(`${e.name}: @TrackViews needs an entity that can be updated to assign receivers (it is read-only)`);
     entities.push({
       name: e.name,
       scope: scopeOf(e.name),
@@ -164,6 +200,8 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       relations: relations.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
       versionField,
       pagination: e.features.pagination ?? 'pagination',
+      features,
+      receiptTable,
       dir: `apps/api/src/modules/${DOMAIN}/entities/${kebab(e.name)}`,
     });
   }
@@ -197,6 +235,13 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   const targets = recoveryTargets(config);
   const rpoMinutes = durationMinutes(targets.rpo);
   const rtoMinutes = durationMinutes(targets.rto);
+  if (perDatabase) {
+    // Enum types exist per database: one used by both sides would need two copies kept in step.
+    for (const en of enums) {
+      const scopes = new Set(entities.filter(e => e.fields.some(f => f.enumName === en.name)).map(e => e.scope));
+      if (scopes.size > 1) errors.push(`enum ${en.name}: with tenancy.mode database it cannot be used by both tenant-owned and global entities (they live in different databases); give each side its own enum`);
+    }
+  }
   if (errors.length) return { errors };
   const model: ProjectModel = {
     name: config.project.name,
@@ -205,7 +250,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     generator: { name: 'stackfoundry', version: options.generatorVersion, layoutVersion: PROJECT_LAYOUT_VERSION, entityLayoutVersion: LAYOUT_VERSION },
     domain: DOMAIN,
     auth: { mode: config.auth.mode as nest.AuthMode },
-    tenancy: { mode: shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: PLATFORM_ROLE },
+    tenancy: { mode: config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' ? config.tenancy.mode : shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: PLATFORM_ROLE },
     security: {
       level: sec.level,
       encryptionAtRest: sec.encryptionAtRest,
@@ -238,6 +283,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     docker: config.deployment.docker,
     ...(frontend ? { frontend: { framework: frontend.framework as 'angular' | 'react' | 'nextjs', provider: 'native' as const, basePath: '/' as const } } : {}),
     identity: frontend !== undefined && config.auth.mode === 'jwt',
+    cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
   };
   return { model, errors: [] };
 }

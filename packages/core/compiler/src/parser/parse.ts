@@ -52,7 +52,7 @@ export function parseSource(source: string, file: string, dialect: Dialect): Par
   const out = gdlParser.document();
   const errors = syntaxErrors(gdlParser.errors, file, source);
   if (errors.length) return { diagnostics: errors };
-  return { document: { file, dialect, ...out, unsupported: [] }, diagnostics: [] };
+  return { document: { file, dialect, ...out, applications: [], deployments: [] }, diagnostics: [] };
 }
 
 /** Map each doc comment to the start offset of the token right after it. */

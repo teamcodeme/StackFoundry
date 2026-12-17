@@ -18,7 +18,7 @@ export class AuditLogEntry {
   @Column({ name: 'request_id', type: 'varchar', length: 128, nullable: true })
   requestId!: string | null;
 
-${m.tenancy.mode === 'shared' ? `  @Column({ name: 'tenant_id', type: 'uuid', nullable: true })
+${m.tenancy.mode !== 'single' ? `  @Column({ name: 'tenant_id', type: 'uuid', nullable: true })
   tenantId!: string | null;
 
 ` : ''}  @Column({ type: 'varchar', length: 255, nullable: true })
@@ -56,6 +56,8 @@ import { loadConfig } from '../config/configuration.generated.js';
 import { currentContext } from '../common/request-context/request-context.generated.js';
 import type { AuditLogEntry } from './audit-log.entity.generated.js';
 
+export type DataChange = 'create' | 'update' | 'delete' | 'restore' | 'draft' | 'publish' | 'receivers';
+
 @Injectable()
 export class AuditService {
   private readonly enabled = loadConfig().audit.enabled;
@@ -63,9 +65,18 @@ export class AuditService {
 
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
-  /** A data change on an entity (create, update, delete). */
-  async change(action: 'create' | 'update' | 'delete', resource: string, resourceId: string): Promise<void> {
+  /** A data change on an entity (create, update, delete, and the entity features' restore, draft, publish, receivers). */
+  async change(action: DataChange, resource: string, resourceId: string): Promise<void> {
     await this.write({ action: \`data.\${action}\`, resource, resourceId, outcome: 'success', details: null });
+  }
+
+  /** One record's data changes, newest first (at most 100)${m.tenancy.mode !== 'single' ? ', in the current tenant only' : ''}: the @Audited history endpoints. */
+  async history(resource: string, resourceId: string): Promise<{ occurredAt: string; actor: string | null; action: string }[]> {
+    const rows = await this.dataSource.query(
+      "SELECT occurred_at, actor, action FROM audit_log WHERE resource = $1 AND resource_id = $2 AND action LIKE 'data.%'${m.tenancy.mode !== 'single' ? ' AND tenant_id IS NOT DISTINCT FROM $3' : ''} ORDER BY occurred_at DESC, id DESC LIMIT 100",
+      [resource, resourceId${m.tenancy.mode !== 'single' ? ', currentContext()?.tenant?.id ?? null' : ''}],
+    ) as { occurred_at: Date; actor: string | null; action: string }[];
+    return rows.map(r => ({ occurredAt: new Date(r.occurred_at).toISOString(), actor: r.actor, action: r.action }));
   }
 
   /** A security event such as a rejected token or a denied permission. Never includes the token itself. */
@@ -78,9 +89,9 @@ export class AuditService {
     const ctx = currentContext();
     try {
       await this.dataSource.query(
-${m.tenancy.mode === 'shared' ? `        'INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details, tenant_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+${m.tenancy.mode !== 'single' ? `        'INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details, tenant_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
         [ctx?.requestId ?? null, ctx?.principal?.subject ?? null,` : `        'INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-        [ctx?.requestId ?? null, ctx?.principal?.subject ?? null,`} ctx?.ip ?? null, entry.action, entry.resource, entry.resourceId, entry.outcome, entry.details === null ? null : JSON.stringify(entry.details)${m.tenancy.mode === 'shared' ? ', ctx?.tenant?.id ?? null' : ''}],
+        [ctx?.requestId ?? null, ctx?.principal?.subject ?? null,`} ctx?.ip ?? null, entry.action, entry.resource, entry.resourceId, entry.outcome, entry.details === null ? null : JSON.stringify(entry.details)${m.tenancy.mode !== 'single' ? ', ctx?.tenant?.id ?? null' : ''}],
       );
     } catch {
       // Losing an audit record must be visible: log it (without the payload) and let monitoring alert.

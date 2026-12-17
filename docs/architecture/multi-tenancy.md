@@ -1,6 +1,6 @@
 # StackFoundry multi-tenancy architecture
 
-Status: implementation contract. `single` and `shared` are implemented by the NestJS generator (P2, [ADR 0016](../adr/0016-shared-tenancy-pitr-keycloak.md); details in [nest-generator.md](nest-generator.md#shared-tenancy-row-level-security)); the other modes remain the contract for P4/P5. Multi-tenancy is first-class in compiler and backend design; it is configurable per project and not forced for single-tenant applications.
+Status: implementation contract. `single` and `shared` are implemented by the NestJS generator (P2, [ADR 0016](../adr/0016-shared-tenancy-pitr-keycloak.md); details in [nest-generator.md](nest-generator.md#shared-tenancy-row-level-security)), `schema` and `database` in P4 ([ADR 0022](../adr/0022-schema-per-tenant.md), [ADR 0023](../adr/0023-database-per-tenant.md)); `hybrid` and federation remain the contract for P5. Quotas and tenant export: [ADR 0024](../adr/0024-tenant-quotas-and-export.md). Multi-tenancy is first-class in compiler and backend design; it is configurable per project and not forced for single-tenant applications.
 
 ## Isolation modes
 - single: explicit single-tenant profile.

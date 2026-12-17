@@ -204,7 +204,7 @@ test('regeneration: @Delete becomes a reviewed removal plan, never an automatic 
   assert.match(read(dir, MIGRATIONS + '0002-schema-update.generated.ts'), /DROP TABLE "announcement"/);
 }));
 
-for (const fixture of ['demo-store', 'tenant-store']) {
+for (const fixture of ['demo-store', 'tenant-store', 'schema-store', 'db-store']) {
   test(`regeneration fixture ${fixture}: the CI plan applies with exactly its flags`, () => {
     const dir = mkdtempSync(join(tmpdir(), 'stackfoundry-regen-'));
     try {
@@ -220,6 +220,23 @@ for (const fixture of ['demo-store', 'tenant-store']) {
       assert.ok(body.approvals.every(a => a.approved));
       assert.deepEqual(body.unusedApprovals, []);
       if (fixture === 'tenant-store') assert.ok(body.migration.steps.some(s => s.id === 'rename-table:Category') && body.migration.steps.some(s => s.id === 'enable-rls:Review'));
+      if (fixture === 'schema-store') {
+        // Schema tenancy (ADR 0022): table changes run in every tenant schema; the provisioning function follows them.
+        const migration = read(dir, MIGRATIONS + '0002-schema-update.generated.ts');
+        assert.match(migration, /await inTenantSchemas\(queryRunner, \[\n\s+`ALTER TABLE "product_category" RENAME TO "category"`/);
+        assert.match(migration, /CREATE OR REPLACE FUNCTION "provision_tenant_schema"/);
+        assert.ok(!body.migration.steps.some(s => s.id.startsWith('enable-rls:')));
+      }
+      if (fixture === 'db-store') {
+        // Database tenancy (ADR 0023): the table changes are tenantUp, applied by the tenant migrator; the control
+        // database gets none of them.
+        const migration = read(dir, MIGRATIONS + '0002-schema-update.generated.ts');
+        const tenantUp = migration.slice(migration.indexOf('static readonly tenantUp'), migration.indexOf('static readonly tenantDown'));
+        assert.match(tenantUp, /`ALTER TABLE "product_category" RENAME TO "category"`/);
+        assert.match(tenantUp, /`CREATE TABLE "review"/);
+        assert.match(migration, /async up\(_queryRunner: QueryRunner\)/);
+        assert.doesNotMatch(migration, /inTenantSchemas|provision_tenant_schema/);
+      }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 }

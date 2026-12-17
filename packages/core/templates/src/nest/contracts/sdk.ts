@@ -8,6 +8,7 @@
  */
 import type { EntityModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { featureFilters, sortableOf } from '../entity/model-files.js';
 
 const camel = (kebab: string) => kebab.replace(/-([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
 const canCreate = (e: EntityModel) => e.actions.includes('create');
@@ -173,9 +174,11 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
   const filters = [
     ...e.fields.flatMap(f => f.filters.map(op => `${f.name}.${op}`)),
     ...ownerSingle(e).flatMap(r => ['equals', 'in', 'specified'].map(op => `${r.dtoProperty}.${op}`)),
+    ...featureFilters(e).flatMap(([name, ops]) => ops.map(op => `${name}.${op}`)),
   ];
-  const sortable = e.fields.filter(f => f.sortable).map(f => f.name);
-  const types = [e.name, ...(canCreate(e) ? [`Create${e.name}`] : []), ...(canUpdate(e) ? [`Update${e.name}`] : [])];
+  const sortable = sortableOf(e).filter(x => x !== 'id');
+  const types = [e.name, ...(canCreate(e) ? [`Create${e.name}`] : []), ...(canUpdate(e) ? [`Update${e.name}`] : []), ...(e.features.audited ? [`${e.name}HistoryEntry`] : []), ...(e.features.trackViews ? [`${e.name}Receipt`] : [])];
+  const f = e.features;
   return file(lines(
     GENERATED_TS,
     `import { ${P}, type ${types.join(', type ')} } from '../../${m.domain}/${e.kebab}.contract.generated.js';`,
@@ -218,13 +221,24 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
       `    return this.api.request<void>('DELETE', itemPath(${P}, id));`,
       '  }',
     ) : undefined,
+    f.audited ? lines('', `  /** Changes from the audit log, newest first (@Audited). */`, `  history(id: string, options: RequestOptions = {}): Promise<${e.name}HistoryEntry[]> {`, `    return this.api.request<${e.name}HistoryEntry[]>('GET', \`\${itemPath(${P}, id)}/history\`, { signal: options.signal });`, '  }') : undefined,
+    f.softDelete && e.actions.includes('delete') ? lines('', '  /** Brings back a deleted record (@SoftDelete). */', `  restore(id: string): Promise<${e.name}> {`, `    return this.api.request<${e.name}>('POST', \`\${itemPath(${P}, id)}/restore\`);`, '  }') : undefined,
+    f.draftable && canUpdate(e) ? lines(
+      '', '  /** Copies the record into a new draft (@Draftable). */', `  draft(id: string): Promise<${e.name}> {`, `    return this.api.request<${e.name}>('POST', \`\${itemPath(${P}, id)}/draft\`);`, '  }',
+      '', '  /** Publishes a draft into its original and removes the draft. */', `  publish(draftId: string): Promise<${e.name}> {`, `    return this.api.request<${e.name}>('POST', \`\${itemPath(${P}, draftId)}/publish\`);`, '  }',
+    ) : undefined,
+    f.trackViews ? lines(
+      '', '  /** Tracks who should read the record (@TrackViews). */', `  assignReceivers(id: string, receivers: string[]): Promise<${e.name}Receipt[]> {`, `    return this.api.request<${e.name}Receipt[]>('POST', \`\${itemPath(${P}, id)}/assign-receivers\`, { body: { receivers } });`, '  }',
+      '', '  /** Reads the record and marks it seen for the caller. */', `  view(id: string, options: RequestOptions = {}): Promise<${e.name}> {`, `    return this.api.request<${e.name}>('GET', \`\${itemPath(${P}, id)}/view\`, { signal: options.signal });`, '  }',
+      '', `  receipts(id: string, options: RequestOptions = {}): Promise<${e.name}Receipt[]> {`, `    return this.api.request<${e.name}Receipt[]>('GET', \`\${itemPath(${P}, id)}/receipts\`, { signal: options.signal });`, '  }',
+    ) : undefined,
     '}',
   ));
 }
 
 /** packages/contracts/src/sdk/index.generated.ts — createSdk(api) gives one typed client per resource. */
 export function sdkIndex(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const account = m.frontend !== undefined;
   const platform = [
     account ? 'ACCOUNT_PATH' : undefined, account && shared ? 'ACCOUNT_TENANTS_PATH' : undefined,

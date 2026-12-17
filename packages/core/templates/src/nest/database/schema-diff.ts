@@ -10,7 +10,8 @@
  * Renames are declared, not guessed: a table or column that disappears while a similar one appears is reported as a
  * hint so the plan can be rerun with `--rename`.
  */
-import { constraintKey, indexKey, type DbColumn, type DbConstraint, type DbEnum, type DbIndex, type DbRoutine, type DbSchema, type DbTable } from './schema.js';
+import type { ProjectModel } from '../model.js';
+import { baseSchemaOf, constraintKey, indexKey, type DbColumn, type DbConstraint, type DbEnum, type DbIndex, type DbRoutine, type DbSchema, type DbTable } from './schema.js';
 
 export type StepSafety = 'safe' | 'may-fail' | 'destructive';
 
@@ -24,6 +25,11 @@ export interface MigrationStep {
   readonly down: readonly string[];
   /** Why `down` cannot bring the data back (restore the pre-migration backup instead). */
   readonly lossy?: string | undefined;
+  /**
+   * `tenant`: the SQL runs in every tenant schema (schema tenancy, search_path set to it) or every tenant database
+   * (database tenancy, by the tenant migrator), not in `public` of the main database.
+   */
+  readonly scope?: 'tenant' | undefined;
 }
 
 /** Declared renames in schema keys: entity names, and per (new) entity the field or relation names. */
@@ -44,6 +50,12 @@ const q = (name: string) => `"${name}"`;
 const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const fill = (template: string, cols: readonly string[]) => template.replace(/\{(\d+)\}/g, (_, i: string) => cols[Number(i)]!);
 const display = (key: string) => key.replace(/^@/, '');
+
+/**
+ * Marks one statement of a shared step that runs in every tenant schema (schema tenancy), e.g. converting a tenant
+ * table's column while an enum type in public is rebuilt. A SQL comment, so the statement stays valid as it is.
+ */
+export const TENANT_STATEMENT = '/* every tenant schema */ ';
 
 /** Name lookups inside one schema. */
 class View {
@@ -90,7 +102,7 @@ class View {
     return `CREATE TABLE ${q(t.name)} (\n  ${parts.join(',\n  ')}\n)`;
   }
   createIndex(t: DbTable, i: DbIndex): string {
-    return `CREATE INDEX ${q(i.name)} ON ${q(t.name)} (${i.columns.map(k => q(this.column(t, k).name)).join(', ')})`;
+    return `CREATE ${i.unique ? 'UNIQUE ' : ''}INDEX ${q(i.name)} ON ${q(t.name)} (${i.columns.map(k => q(this.column(t, k).name)).join(', ')})${i.where ? ` WHERE ${i.where}` : ''}`;
   }
   rlsUp(t: DbTable): string[] {
     return [
@@ -181,6 +193,23 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
   const A = new View(after);
   const steps: Draft[] = [];
   const step = (phase: number, s: Omit<MigrationStep, 'kind'> & { kind?: string }) => steps.push({ phase, kind: s.kind ?? s.id.slice(0, s.id.indexOf(':')), ...s });
+  /** A step on a table: in schema tenancy, tenant tables are changed in every tenant schema. */
+  const tstep = (t: DbTable, phase: number, s: Omit<MigrationStep, 'kind'> & { kind?: string }) => step(phase, t.placement === 'tenant' ? { ...s, scope: 'tenant' } : s);
+  // Database tenancy: an enum type exists in the database of the tables that use it (never both, see the model).
+  const perDatabase = after.tenancy === 'database';
+  const tenantEnum = (view: View, key: string) => view.schema.tables.some(t => t.placement === 'tenant' && t.columns.some(c => c.type === `enum:${key}`));
+  const estep = (key: string, phase: number, s: Omit<MigrationStep, 'kind'> & { kind?: string }) =>
+    step(phase, perDatabase && (tenantEnum(A, key) || tenantEnum(B, key)) ? { ...s, scope: 'tenant' } : s);
+  if (perDatabase) {
+    for (const en of after.enums) {
+      const usedBefore = B.enums.has(en.key) && B.schema.tables.some(t => t.columns.some(c => c.type === `enum:${en.key}`));
+      if (usedBefore && tenantEnum(A, en.key) !== tenantEnum(B, en.key)) errors.push(`enum ${en.key} moves between the main database and the tenant databases: copying its type and values needs a reviewed migration (not generated)`);
+    }
+  }
+  for (const now of after.tables) {
+    const was = B.tables.get(now.key);
+    if (was && was.placement !== now.placement) errors.push(`${display(now.key)} moves ${now.placement === 'tenant' ? 'from public into every tenant schema' : 'out of the tenant schemas into public'}: moving rows between placements needs a reviewed data migration (not generated)`);
+  }
 
   // Routines
   const routineChanges = (r: DbRoutine, old: DbRoutine | undefined) => {
@@ -202,10 +231,12 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
     const tmp = q(`${en.name}__old`);
     const out = [`ALTER TYPE ${q(en.name)} RENAME TO ${tmp}`, `CREATE TYPE ${q(en.name)} AS ENUM (${values.map(lit).join(', ')})`];
     for (const t of view.schema.tables) {
+      // Enum types live in public; columns of tenant tables are converted in every tenant schema.
+      const at = (sql: string) => (t.placement === 'tenant' ? TENANT_STATEMENT + sql : sql);
       for (const c of t.columns.filter(x => x.type === `enum:${en.key}`)) {
-        if (c.default !== undefined) out.push(`ALTER TABLE ${q(t.name)} ALTER COLUMN ${q(c.name)} DROP DEFAULT`);
-        out.push(`ALTER TABLE ${q(t.name)} ALTER COLUMN ${q(c.name)} TYPE ${q(en.name)} USING ${q(c.name)}::text::${q(en.name)}`);
-        if (c.default !== undefined) out.push(`ALTER TABLE ${q(t.name)} ALTER COLUMN ${q(c.name)} SET DEFAULT ${c.default}`);
+        if (c.default !== undefined) out.push(at(`ALTER TABLE ${q(t.name)} ALTER COLUMN ${q(c.name)} DROP DEFAULT`));
+        out.push(at(`ALTER TABLE ${q(t.name)} ALTER COLUMN ${q(c.name)} TYPE ${q(en.name)} USING ${q(c.name)}::text::${q(en.name)}`));
+        if (c.default !== undefined) out.push(at(`ALTER TABLE ${q(t.name)} ALTER COLUMN ${q(c.name)} SET DEFAULT ${c.default}`));
       }
     }
     out.push(`DROP TYPE ${tmp}`);
@@ -213,23 +244,23 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
   };
   for (const en of after.enums) {
     const old = B.enums.get(en.key);
-    if (!old) { step(1, { id: `create-enum:${en.key}`, safety: 'safe', summary: `create enum ${en.key}`, up: [`CREATE TYPE ${q(en.name)} AS ENUM (${en.values.map(lit).join(', ')})`], down: [`DROP TYPE ${q(en.name)}`] }); continue; }
-    if (old.name !== en.name) step(1, { id: `rename-enum:${en.key}`, safety: 'safe', summary: `rename enum type ${old.name} to ${en.name}`, up: [`ALTER TYPE ${q(old.name)} RENAME TO ${q(en.name)}`], down: [`ALTER TYPE ${q(en.name)} RENAME TO ${q(old.name)}`] });
+    if (!old) { estep(en.key, 1, { id: `create-enum:${en.key}`, safety: 'safe', summary: `create enum ${en.key}`, up: [`CREATE TYPE ${q(en.name)} AS ENUM (${en.values.map(lit).join(', ')})`], down: [`DROP TYPE ${q(en.name)}`] }); continue; }
+    if (old.name !== en.name) estep(en.key, 1, { id: `rename-enum:${en.key}`, safety: 'safe', summary: `rename enum type ${old.name} to ${en.name}`, up: [`ALTER TYPE ${q(old.name)} RENAME TO ${q(en.name)}`], down: [`ALTER TYPE ${q(en.name)} RENAME TO ${q(old.name)}`] });
     const removed = old.values.filter(v => !en.values.includes(v));
     const appended = en.values.slice(0, old.values.length).every((v, i) => v === old.values[i]);
     if (!removed.length && appended) {
       for (const v of en.values.slice(old.values.length)) {
-        step(1, { id: `add-enum-value:${en.key}.${v}`, safety: 'safe', summary: `add value ${v} to enum ${en.key}`, up: [`ALTER TYPE ${q(en.name)} ADD VALUE ${lit(v)}`], down: enumSwap({ ...en, values: old.values }, old.values, B) });
+        estep(en.key, 1, { id: `add-enum-value:${en.key}.${v}`, safety: 'safe', summary: `add value ${v} to enum ${en.key}`, up: [`ALTER TYPE ${q(en.name)} ADD VALUE ${lit(v)}`], down: enumSwap({ ...en, values: old.values }, old.values, B) });
       }
     } else if (removed.length) {
-      step(13, { id: `drop-enum-value:${en.key}.${removed.join(',')}`, kind: 'drop-enum-value', safety: 'destructive', summary: `remove value(s) ${removed.join(', ')} from enum ${en.key} (fails if rows still use them)`, up: enumSwap(en, en.values, A), down: enumSwap(en, old.values, A) });
+      estep(en.key, 13, { id: `drop-enum-value:${en.key}.${removed.join(',')}`, kind: 'drop-enum-value', safety: 'destructive', summary: `remove value(s) ${removed.join(', ')} from enum ${en.key} (fails if rows still use them)`, up: enumSwap(en, en.values, A), down: enumSwap(en, old.values, A) });
     } else {
-      step(13, { id: `reorder-enum:${en.key}`, safety: 'safe', summary: `reorder or insert values of enum ${en.key}`, up: enumSwap(en, en.values, A), down: enumSwap(en, old.values, A) });
+      estep(en.key, 13, { id: `reorder-enum:${en.key}`, safety: 'safe', summary: `reorder or insert values of enum ${en.key}`, up: enumSwap(en, en.values, A), down: enumSwap(en, old.values, A) });
     }
   }
   for (const old of B.schema.enums) {
     if (A.enums.has(old.key)) continue;
-    step(13, { id: `drop-enum:${old.key}`, safety: 'safe', summary: `drop enum ${old.key} (no column uses it any more)`, up: [`DROP TYPE ${q(old.name)}`], down: [`CREATE TYPE ${q(old.name)} AS ENUM (${old.values.map(lit).join(', ')})`] });
+    estep(old.key, 13, { id: `drop-enum:${old.key}`, safety: 'safe', summary: `drop enum ${old.key} (no column uses it any more)`, up: [`DROP TYPE ${q(old.name)}`], down: [`CREATE TYPE ${q(old.name)} AS ENUM (${old.values.map(lit).join(', ')})`] });
   }
 
   // Tables
@@ -246,43 +277,43 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
       if (keep && meaning(keep) === meaning(c)) continue;
       if (!now && c.kind !== 'fk') continue; // dropped with the table
       if (!now && c.inline) continue;
-      step(c.kind === 'fk' ? 2 : 3, { id: `drop-constraint:${display(was.key)}.${c.name}`, safety: 'safe', summary: `drop constraint ${c.name} on ${display(was.key)}`, up: [`ALTER TABLE ${q(was.name)} DROP CONSTRAINT ${q(c.name)}`], down: [`ALTER TABLE ${q(was.name)} ADD ${B.constraintSql(was, c)}`] });
+      tstep(was, c.kind === 'fk' ? 2 : 3, { id: `drop-constraint:${display(was.key)}.${c.name}`, safety: 'safe', summary: `drop constraint ${c.name} on ${display(was.key)}`, up: [`ALTER TABLE ${q(was.name)} DROP CONSTRAINT ${q(c.name)}`], down: [`ALTER TABLE ${q(was.name)} ADD ${B.constraintSql(was, c)}`] });
     }
     if (!now) continue;
     const nowIdx = new Set(now.indexes.map(indexKey));
     for (const i of was.indexes) {
       if (nowIdx.has(indexKey(i))) continue;
-      step(3, { id: `drop-index:${display(was.key)}.${i.name}`, safety: 'safe', summary: `drop index ${i.name}`, up: [`DROP INDEX ${q(i.name)}`], down: [B.createIndex(was, i)] });
+      tstep(was, 3, { id: `drop-index:${display(was.key)}.${i.name}`, safety: 'safe', summary: `drop index ${i.name}`, up: [`DROP INDEX ${q(i.name)}`], down: [B.createIndex(was, i)] });
     }
   }
 
   // Phase 4: renames (tables, then columns, then the constraints, indexes and policies named after them).
   for (const now of keptTables) {
     const was = B.table(now.key);
-    if (was.name !== now.name) step(4, { id: `rename-table:${display(now.key)}`, safety: 'safe', summary: `rename table ${was.name} to ${now.name}`, up: [`ALTER TABLE ${q(was.name)} RENAME TO ${q(now.name)}`], down: [`ALTER TABLE ${q(now.name)} RENAME TO ${q(was.name)}`] });
+    if (was.name !== now.name) tstep(now, 4, { id: `rename-table:${display(now.key)}`, safety: 'safe', summary: `rename table ${was.name} to ${now.name}`, up: [`ALTER TABLE ${q(was.name)} RENAME TO ${q(now.name)}`], down: [`ALTER TABLE ${q(now.name)} RENAME TO ${q(was.name)}`] });
   }
   for (const now of keptTables) {
     const was = B.table(now.key);
     for (const c of now.columns) {
       const old = was.columns.find(x => x.key === c.key);
-      if (old && old.name !== c.name) step(4.1, { id: `rename-column:${display(now.key)}.${c.key}`, safety: 'safe', summary: `rename column ${now.name}.${old.name} to ${c.name}`, up: [`ALTER TABLE ${q(now.name)} RENAME COLUMN ${q(old.name)} TO ${q(c.name)}`], down: [`ALTER TABLE ${q(now.name)} RENAME COLUMN ${q(c.name)} TO ${q(old.name)}`] });
+      if (old && old.name !== c.name) tstep(now, 4.1, { id: `rename-column:${display(now.key)}.${c.key}`, safety: 'safe', summary: `rename column ${now.name}.${old.name} to ${c.name}`, up: [`ALTER TABLE ${q(now.name)} RENAME COLUMN ${q(old.name)} TO ${q(c.name)}`], down: [`ALTER TABLE ${q(now.name)} RENAME COLUMN ${q(c.name)} TO ${q(old.name)}`] });
     }
     const oldCons = new Map(was.constraints.map(c => [constraintKey(c), c]));
     for (const c of now.constraints) {
       const old = oldCons.get(constraintKey(c));
-      if (old && meaning(old) === meaning(c) && old.name !== c.name) step(4.2, { id: `rename-constraint:${display(now.key)}.${c.name}`, safety: 'safe', summary: `rename constraint ${old.name} to ${c.name}`, up: [`ALTER TABLE ${q(now.name)} RENAME CONSTRAINT ${q(old.name)} TO ${q(c.name)}`], down: [`ALTER TABLE ${q(now.name)} RENAME CONSTRAINT ${q(c.name)} TO ${q(old.name)}`] });
+      if (old && meaning(old) === meaning(c) && old.name !== c.name) tstep(now, 4.2, { id: `rename-constraint:${display(now.key)}.${c.name}`, safety: 'safe', summary: `rename constraint ${old.name} to ${c.name}`, up: [`ALTER TABLE ${q(now.name)} RENAME CONSTRAINT ${q(old.name)} TO ${q(c.name)}`], down: [`ALTER TABLE ${q(now.name)} RENAME CONSTRAINT ${q(c.name)} TO ${q(old.name)}`] });
     }
     const oldIdx = new Map(was.indexes.map(i => [indexKey(i), i]));
     for (const i of now.indexes) {
       const old = oldIdx.get(indexKey(i));
-      if (old && old.name !== i.name) step(4.2, { id: `rename-index:${display(now.key)}.${i.name}`, safety: 'safe', summary: `rename index ${old.name} to ${i.name}`, up: [`ALTER INDEX ${q(old.name)} RENAME TO ${q(i.name)}`], down: [`ALTER INDEX ${q(i.name)} RENAME TO ${q(old.name)}`] });
+      if (old && old.name !== i.name) tstep(now, 4.2, { id: `rename-index:${display(now.key)}.${i.name}`, safety: 'safe', summary: `rename index ${old.name} to ${i.name}`, up: [`ALTER INDEX ${q(old.name)} RENAME TO ${q(i.name)}`], down: [`ALTER INDEX ${q(i.name)} RENAME TO ${q(old.name)}`] });
     }
-    if (was.rlsPolicy && now.rlsPolicy && was.rlsPolicy !== now.rlsPolicy) step(4.2, { id: `rename-policy:${display(now.key)}`, safety: 'safe', summary: `rename policy ${was.rlsPolicy} to ${now.rlsPolicy}`, up: [`ALTER POLICY ${q(was.rlsPolicy)} ON ${q(now.name)} RENAME TO ${q(now.rlsPolicy)}`], down: [`ALTER POLICY ${q(now.rlsPolicy)} ON ${q(now.name)} RENAME TO ${q(was.rlsPolicy)}`] });
+    if (was.rlsPolicy && now.rlsPolicy && was.rlsPolicy !== now.rlsPolicy) tstep(now, 4.2, { id: `rename-policy:${display(now.key)}`, safety: 'safe', summary: `rename policy ${was.rlsPolicy} to ${now.rlsPolicy}`, up: [`ALTER POLICY ${q(was.rlsPolicy)} ON ${q(now.name)} RENAME TO ${q(now.rlsPolicy)}`], down: [`ALTER POLICY ${q(now.rlsPolicy)} ON ${q(now.name)} RENAME TO ${q(was.rlsPolicy)}`] });
   }
 
   // Phase 5: new tables with their inline constraints; their indexes, other constraints and RLS follow later.
   for (const t of newTables) {
-    step(5, { id: `create-table:${display(t.key)}`, safety: 'safe', summary: `create table ${t.name}`, up: [A.createTable(t)], down: [`DROP TABLE ${q(t.name)}`] });
+    tstep(t, 5, { id: `create-table:${display(t.key)}`, safety: 'safe', summary: `create table ${t.name}`, up: [A.createTable(t)], down: [`DROP TABLE ${q(t.name)}`] });
   }
 
   // Phase 6/7: columns of kept tables.
@@ -293,24 +324,24 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
       const old = was.columns.find(x => x.key === c.key);
       if (!old) {
         const risky = c.notNull && c.default === undefined;
-        step(6, { id: `add-column:${where}.${c.key}`, safety: risky ? 'may-fail' : 'safe', summary: `add column ${now.name}.${c.name}${risky ? ' (NOT NULL without a default: fails when the table has rows; give it a default or make it optional first)' : ''}`, up: [`ALTER TABLE ${q(now.name)} ADD COLUMN ${A.columnSql(c)}`], down: [`ALTER TABLE ${q(now.name)} DROP COLUMN ${q(c.name)}`] });
+        tstep(now, 6, { id: `add-column:${where}.${c.key}`, safety: risky ? 'may-fail' : 'safe', summary: `add column ${now.name}.${c.name}${risky ? ' (NOT NULL without a default: fails when the table has rows; give it a default or make it optional first)' : ''}`, up: [`ALTER TABLE ${q(now.name)} ADD COLUMN ${A.columnSql(c)}`], down: [`ALTER TABLE ${q(now.name)} DROP COLUMN ${q(c.name)}`] });
         continue;
       }
       const fromType = B.type(old); const toType = A.type(c);
       const enumSame = old.type.startsWith('enum:') && old.type === c.type;
       if (!enumSame && fromType !== toType) {
         const safety = typeChangeSafety(old.type, c.type);
-        step(7, { id: `alter-column-type:${where}.${c.key}`, kind: 'alter-column-type', safety, summary: `change ${now.name}.${c.name} from ${fromType} to ${toType}${safety === 'destructive' ? ' (narrowing or reinterpreting: values may not fit)' : ''}`,
+        tstep(now, 7, { id: `alter-column-type:${where}.${c.key}`, kind: 'alter-column-type', safety, summary: `change ${now.name}.${c.name} from ${fromType} to ${toType}${safety === 'destructive' ? ' (narrowing or reinterpreting: values may not fit)' : ''}`,
           up: [...(old.default !== undefined ? [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} DROP DEFAULT`] : []), `ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} TYPE ${toType} USING ${q(c.name)}::${toType}`, ...(c.default !== undefined ? [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} SET DEFAULT ${c.default}`] : [])],
           down: [...(c.default !== undefined ? [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} DROP DEFAULT`] : []), `ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} TYPE ${fromType} USING ${q(c.name)}::${fromType}`, ...(old.default !== undefined ? [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} SET DEFAULT ${old.default}`] : [])],
           ...(safety === 'destructive' ? { lossy: 'values converted to the narrower type are not restored exactly' } : {}) });
       } else if (old.default !== c.default) {
-        step(7, { id: `alter-column-default:${where}.${c.key}`, kind: 'alter-column-default', safety: 'safe', summary: `change the default of ${now.name}.${c.name}`,
+        tstep(now, 7, { id: `alter-column-default:${where}.${c.key}`, kind: 'alter-column-default', safety: 'safe', summary: `change the default of ${now.name}.${c.name}`,
           up: [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} ${c.default !== undefined ? `SET DEFAULT ${c.default}` : 'DROP DEFAULT'}`],
           down: [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} ${old.default !== undefined ? `SET DEFAULT ${old.default}` : 'DROP DEFAULT'}`] });
       }
-      if (!old.notNull && c.notNull) step(7.1, { id: `set-not-null:${where}.${c.key}`, safety: 'may-fail', summary: `make ${now.name}.${c.name} required (fails while rows hold NULL)`, up: [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} SET NOT NULL`], down: [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} DROP NOT NULL`] });
-      if (old.notNull && !c.notNull) step(7.1, { id: `drop-not-null:${where}.${c.key}`, safety: 'safe', summary: `make ${now.name}.${c.name} optional`, up: [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} DROP NOT NULL`], down: [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} SET NOT NULL`] });
+      if (!old.notNull && c.notNull) tstep(now, 7.1, { id: `set-not-null:${where}.${c.key}`, safety: 'may-fail', summary: `make ${now.name}.${c.name} required (fails while rows hold NULL)`, up: [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} SET NOT NULL`], down: [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} DROP NOT NULL`] });
+      if (old.notNull && !c.notNull) tstep(now, 7.1, { id: `drop-not-null:${where}.${c.key}`, safety: 'safe', summary: `make ${now.name}.${c.name} optional`, up: [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} DROP NOT NULL`], down: [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} SET NOT NULL`] });
     }
   }
 
@@ -322,12 +353,12 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
       if (!was && c.inline) continue; // in CREATE TABLE
       const old = oldCons.get(constraintKey(c));
       if (old && meaning(old) === meaning(c)) continue;
-      step(c.kind === 'fk' ? 8.1 : 8, { id: `add-constraint:${display(now.key)}.${c.name}`, safety: was ? 'may-fail' : 'safe', summary: `add ${c.kind === 'fk' ? 'foreign key' : c.kind} ${c.name} on ${now.name}${was ? ' (fails if existing rows violate it)' : ''}`, up: [`ALTER TABLE ${q(now.name)} ADD ${A.constraintSql(now, c)}`], down: [`ALTER TABLE ${q(now.name)} DROP CONSTRAINT ${q(c.name)}`] });
+      tstep(now, c.kind === 'fk' ? 8.1 : 8, { id: `add-constraint:${display(now.key)}.${c.name}`, safety: was ? 'may-fail' : 'safe', summary: `add ${c.kind === 'fk' ? 'foreign key' : c.kind} ${c.name} on ${now.name}${was ? ' (fails if existing rows violate it)' : ''}`, up: [`ALTER TABLE ${q(now.name)} ADD ${A.constraintSql(now, c)}`], down: [`ALTER TABLE ${q(now.name)} DROP CONSTRAINT ${q(c.name)}`] });
     }
     const oldIdx = new Set((was?.indexes ?? []).map(indexKey));
     for (const i of now.indexes) {
       if (oldIdx.has(indexKey(i))) continue;
-      step(9, { id: `create-index:${display(now.key)}.${i.name}`, safety: 'safe', summary: `create index ${i.name}`, up: [A.createIndex(now, i)], down: [`DROP INDEX ${q(i.name)}`] });
+      tstep(now, 9, { id: `create-index:${display(now.key)}.${i.name}`, safety: i.unique && was ? 'may-fail' : 'safe', summary: `create ${i.unique ? 'unique ' : ''}index ${i.name}${i.unique && was ? ' (fails if existing rows hold duplicates)' : ''}`, up: [A.createIndex(now, i)], down: [`DROP INDEX ${q(i.name)}`] });
     }
     if (now.rlsPolicy && !was?.rlsPolicy) step(10, { id: `enable-rls:${display(now.key)}`, safety: 'safe', summary: `row-level security on ${now.name}`, up: A.rlsUp(now), down: A.rlsDown(now) });
   }
@@ -337,7 +368,7 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
     const was = B.table(now.key);
     for (const old of was.columns) {
       if (now.columns.some(c => c.key === old.key)) continue;
-      step(11, { id: `drop-column:${display(now.key)}.${old.key}`, safety: 'destructive', summary: `drop column ${now.name}.${old.name} and its data`, up: [`ALTER TABLE ${q(now.name)} DROP COLUMN ${q(old.name)}`], down: [`ALTER TABLE ${q(now.name)} ADD COLUMN ${B.columnSql(old, { nullable: true })}`], lossy: 'the column comes back empty' });
+      tstep(now, 11, { id: `drop-column:${display(now.key)}.${old.key}`, safety: 'destructive', summary: `drop column ${now.name}.${old.name} and its data`, up: [`ALTER TABLE ${q(now.name)} DROP COLUMN ${q(old.name)}`], down: [`ALTER TABLE ${q(now.name)} ADD COLUMN ${B.columnSql(old, { nullable: true })}`], lossy: 'the column comes back empty' });
       const added = now.columns.filter(c => !was.columns.some(x => x.key === c.key) && A.type(c) === B.type(old));
       if (added.length === 1 && !old.key.includes('#')) hints.push(`${display(now.key)}.${old.key} is dropped and ${display(now.key)}.${added[0]!.key} is added with the same type: if it is a rename, rerun with --rename ${display(now.key)}.${old.key}=${added[0]!.key}`);
     }
@@ -345,7 +376,7 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
 
   // Phase 12: dropped tables (join tables first).
   for (const t of [...goneTables].reverse()) {
-    step(12, {
+    tstep(t, 12, {
       id: `drop-table:${display(t.key)}`, safety: 'destructive', summary: `drop table ${t.name} and all its rows`,
       up: [`DROP TABLE ${q(t.name)}`],
       down: [B.createTable(t), ...t.indexes.map(i => B.createIndex(t, i)), ...(t.rlsPolicy ? B.rlsUp(t) : [])],
@@ -366,3 +397,41 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
 export function migrationSql(steps: readonly MigrationStep[]): { up: string[]; down: string[] } {
   return { up: steps.flatMap(s => s.up), down: [...steps].reverse().flatMap(s => s.down) };
 }
+
+/** Advisory lock that serialises tenant schema DDL: provisioning a tenant and migrating every tenant schema. */
+export const TENANT_DDL_LOCK = "pg_advisory_xact_lock(hashtext('stackfoundry:tenant-schemas'))";
+
+/**
+ * The schema the model needs. Schema tenancy adds `provision_tenant_schema(uuid)`: a SECURITY DEFINER function,
+ * replaced by every migration that changes a tenant table, that creates a registered tenant's schema with the tenant
+ * tables at the current version. The API's role can call it without owning or creating anything itself.
+ */
+export function schemaOf(m: ProjectModel): DbSchema {
+  const base = baseSchemaOf(m);
+  if (base.tenancy !== 'schema') return base; // database tenancy: tenant databases are built by the tenant migrator
+  const control: DbSchema = { ...base, tables: base.tables.filter(t => t.placement !== 'tenant') };
+  const diff = diffSchemas(control, base);
+  if (diff.errors.length || diff.steps.some(x => x.scope !== 'tenant')) throw new Error(`tenant schema DDL: ${diff.errors.join('; ') || 'unexpected shared step'}`);
+  const ddl = diff.steps.flatMap(x => x.up);
+  const create = `CREATE OR REPLACE FUNCTION "provision_tenant_schema"(p_tenant uuid) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_catalog AS $fn$
+DECLARE
+  target text;
+BEGIN
+  -- Serialised with tenant migrations, so a new schema is always at the version the migrations leave behind.
+  PERFORM ${TENANT_DDL_LOCK};
+  SELECT t.schema_name INTO target FROM public.tenant t WHERE t.id = p_tenant;
+  IF target IS NULL THEN
+    RAISE EXCEPTION 'unknown tenant' USING ERRCODE = 'no_data_found';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = target) THEN
+    RETURN false;
+  END IF;
+  EXECUTE format('CREATE SCHEMA %I', target);
+  PERFORM set_config('search_path', format('%I, public, pg_catalog', target), true);
+${ddl.map(sql => `  EXECUTE ${lit(sql)};`).join('\n')}
+  RETURN true;
+END
+$fn$`;
+  return { ...base, routines: [...base.routines, { key: 'provision_tenant_schema', phase: 'post', create, drop: 'DROP FUNCTION IF EXISTS "provision_tenant_schema"(uuid)' }] };
+}
+

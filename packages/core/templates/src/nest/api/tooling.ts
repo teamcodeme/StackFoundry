@@ -23,6 +23,13 @@ export function apiPackageJson(m: ProjectModel, deps: PackageManifest): string {
       build: "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
       start: 'node dist/main.js',
       'migration:run': 'node dist/database/migrate.generated.js',
+      ...(m.tenancy.mode === 'database' ? {
+        'tenants:status': 'node dist/database/tenants.generated.js status',
+        'tenants:migrate': 'node dist/database/tenants.generated.js migrate',
+        'tenants:provision': 'node dist/database/tenants.generated.js provision',
+        'tenants:revert': 'node dist/database/tenants.generated.js revert',
+        'tenants:watch': 'node dist/database/tenants.generated.js watch',
+      } : {}),
       ...(m.identity ? {
         'user:create': 'node dist/identity/manage-users.generated.js create',
         'user:password': 'node dist/identity/manage-users.generated.js password',
@@ -37,9 +44,9 @@ export function apiPackageJson(m: ProjectModel, deps: PackageManifest): string {
       'test:security': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/security/**/*.test.js"',
       'test:dr': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/disaster-recovery/**/*.test.js"',
       ...(m.auth.mode === 'keycloak' ? { 'test:keycloak': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/security/keycloak.integration.test.js"' } : {}),
-      ...(m.tenancy.mode === 'shared' ? { 'test:tenancy': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/tenancy/**/*.test.js"' } : {}),
+      ...(m.tenancy.mode !== 'single' ? { 'test:tenancy': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/tenancy/**/*.test.js"' } : {}),
       'test:custom': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/custom/**/*.test.js"',
-      test: `npm run test:build && node --test --test-concurrency=1 "dist-test/apps/api/src/**/*.spec.js" "dist-test/tests/generated/contract/**/*.test.js" "dist-test/tests/generated/security/**/*.test.js"${m.tenancy.mode === 'shared' ? ' "dist-test/tests/generated/tenancy/**/*.test.js"' : ''}`,
+      test: `npm run test:build && node --test --test-concurrency=1 "dist-test/apps/api/src/**/*.spec.js" "dist-test/tests/generated/contract/**/*.test.js" "dist-test/tests/generated/security/**/*.test.js"${m.tenancy.mode !== 'single' ? ' "dist-test/tests/generated/tenancy/**/*.test.js"' : ''}`,
     },
     dependencies: sorted(deps.dependencies),
     devDependencies: sorted(deps.devDependencies),
@@ -131,34 +138,52 @@ export default [...generated];
  *   --status       print {"applied":n,"pending":n,"names":[…pending]} as JSON
  *   --revert <n>   run down() of the last n applied migrations, newest first
  */
-export function migrateScript(): string {
+export function migrateScript(m?: ProjectModel): string {
+  const perDatabase = m?.tenancy.mode === 'database';
   return file(`${GENERATED_TS}
 import 'reflect-metadata';
-import dataSource from './data-source.generated.js';
+import dataSource from './data-source.generated.js';${perDatabase ? `
+import { TENANT_MIGRATIONS, TenantMigrator } from './tenant-migrator.generated.js';
+
+// Database tenancy (ADR 0023): the control database first, then every tenant database (the [tenant] part of each
+// migration). --status counts tenant databases that are behind as one pending step; --revert reverts the same
+// migrations in the tenant databases first.` : ''}
 
 const [command, value] = process.argv.slice(2);
 // Never apply migrations as a side effect of connecting: --status must not change the schema (safe-migrate reads
 // it before taking the pre-migration backup).
 dataSource.setOptions({ migrationsRun: false });
-await dataSource.initialize();
+await dataSource.initialize();${perDatabase ? `
+const tenants = await TenantMigrator.open();` : ''}
 try {
   if (command === '--status') {
     const executed = await dataSource.query('SELECT name FROM migrations').catch(() => [] as { name: string }[]) as { name: string }[];
     const done = new Set(executed.map(r => r.name));
-    const pending = dataSource.migrations.map(m => m.name ?? m.constructor.name).filter(n => !done.has(n));
-    console.log(JSON.stringify({ applied: done.size, pending: pending.length, names: pending }));
+    const pending = dataSource.migrations.map(m => m.name ?? m.constructor.name).filter(n => !done.has(n));${perDatabase ? `
+    const registry = await tenants.status().catch(() => []);
+    const behind = registry.filter(t => t.status === 'provisioning' || t.version !== TENANT_MIGRATIONS.length).length;
+    if (!pending.length && behind) pending.push(\`\${behind} tenant database(s)\`);
+    console.log(JSON.stringify({ applied: done.size, pending: pending.length, names: pending, tenantsBehind: behind }));` : `
+    console.log(JSON.stringify({ applied: done.size, pending: pending.length, names: pending }));`}
   } else if (command === '--revert') {
     const count = Number(value);
-    if (!Number.isInteger(count) || count < 1) throw new Error('--revert needs a positive number of migrations');
+    if (!Number.isInteger(count) || count < 1) throw new Error('--revert needs a positive number of migrations');${perDatabase ? `
+    // The control migrations to revert, newest first: the same names are reverted in every tenant database first.
+    const executed = await dataSource.query('SELECT name FROM migrations ORDER BY id DESC LIMIT $1', [count]) as { name: string }[];
+    await tenants.revert(executed.map(r => r.name));` : ''}
     for (let i = 0; i < count; i++) await dataSource.undoLastMigration({ transaction: 'each' });
     console.log(\`Reverted \${count} migration(s).\`);
   } else if (command === undefined) {
     const applied = await dataSource.runMigrations({ transaction: 'each' });
-    console.log(\`Applied \${applied.length} migration(s).\`);
+    console.log(\`Applied \${applied.length} migration(s).\`);${perDatabase ? `
+    const result = await tenants.migrate();
+    console.log(\`Tenant databases: \${result.provisioned.length} provisioned, \${result.migrated.length} migrated, \${result.current} current, \${result.failed.length} failed.\`);
+    if (result.failed.length) throw new Error('tenant migration failed: ' + JSON.stringify(result.failed));` : ''}
   } else {
     throw new Error(\`unknown option \${command}; use --status or --revert <n>\`);
   }
-} finally {
+} finally {${perDatabase ? `
+  await tenants.close();` : ''}
   await dataSource.destroy();
 }
 `);

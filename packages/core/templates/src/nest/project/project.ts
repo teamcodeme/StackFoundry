@@ -20,7 +20,7 @@ export function rootPackageJson(m: ProjectModel): string {
       'test:contract': 'npm run test:contract -w apps/api',
       'test:security': 'npm run test:security -w apps/api',
       'test:dr': 'npm run test:dr -w apps/api',
-      ...(m.tenancy.mode === 'shared' ? { 'test:tenancy': 'npm run test:tenancy -w apps/api' } : {}),
+      ...(m.tenancy.mode !== 'single' ? { 'test:tenancy': 'npm run test:tenancy -w apps/api' } : {}),
       ...(m.auth.mode === 'keycloak' ? { 'test:keycloak': 'npm run test:keycloak -w apps/api' } : {}),
       'dr:backup': 'bash disaster-recovery/backup/backup.generated.sh',
       'dr:drill': 'bash disaster-recovery/drills/restore-drill.generated.sh',
@@ -52,6 +52,7 @@ export function gitignore(m?: ProjectModel): string {
     '# Your versions of files overwritten by `stackfoundry generate --force` (local recovery copies).',
     '.stackfoundry/backups/',
     'disaster-recovery/backups/',
+    'disaster-recovery/exports/',
     'disaster-recovery/drills/reports/',
     m?.frontend?.framework === 'angular' ? '# Angular build cache and Playwright results.\n.angular/\ntests/generated/e2e/results/' : undefined,
     m?.frontend?.framework === 'react' ? '# Vite cache and Playwright results.\napps/web/node_modules/.vite/\ntests/generated/e2e/results/' : undefined,
@@ -107,6 +108,16 @@ export function envExample(m: ProjectModel): string {
       m.auth.mode !== 'jwt' ? '# Public client (authorization code + PKCE, no secret) registered at the identity provider.\nWEB_OIDC_CLIENT_ID=' + m.name + '-web' : undefined,
       '',
     ) : undefined,
+    m.cache ? lines(
+      `# Response cache (${m.cache.provider}, ADR 0026). Unset CACHE_URL = no cache. Compose builds CACHE_URL from CACHE_PASSWORD.`,
+      '# Production needs a password and rediss:// (TLS) unless the cache is only on a private network.',
+      'CACHE_PASSWORD=',
+      'CACHE_URL=redis://:CHANGE_ME@localhost:6379',
+      '# 32 random bytes, base64 (openssl rand -base64 32): cached values are encrypted with AES-256-GCM.',
+      'CACHE_ENCRYPTION_KEY=',
+      'CACHE_TTL_SECONDS=60',
+      '',
+    ) : undefined,
     '# Backups (disaster-recovery/): age public key used to encrypt every backup; the private key is kept offline.',
     'BACKUP_AGE_RECIPIENT=',
     m.dr.offsite ? '# Offsite, immutable copy (S3 Object Lock bucket):\n# BACKUP_S3_URI=s3://my-backups/' + m.name : undefined,
@@ -140,7 +151,7 @@ export function readme(m: ProjectModel): string {
       m.identity
         ? 'Sign-in is built in: create a user with `STACKFOUNDRY_USER_PASSWORD=... npm run user:create -w apps/api -- alice ROLE_USER`.'
         : `Sign-in uses ${m.auth.mode === 'keycloak' ? 'Keycloak' : 'your OIDC provider'} (authorization code with PKCE); register a public client and set \`WEB_OIDC_*\` in .env.`,
-      m.tenancy.mode === 'shared' ? 'Users work in the tenants they are members of (platform API); the toolbar switches between them.' : undefined,
+      m.tenancy.mode !== 'single' ? 'Users work in the tenants they are members of (platform API); the toolbar switches between them.' : undefined,
       '',
     ) : undefined,
     '## Test',
@@ -255,6 +266,29 @@ export function compose(m: ProjectModel): string {
     '    security_opt:',
     '      - no-new-privileges:true',
     '',
+    m.cache ? lines(
+      '  cache:',
+      `    # ${m.cache.provider === 'valkey' ? 'Valkey' : 'Redis'}: response cache only (no persistence), password required, not published on the host.`,
+      `    image: ${m.cache.provider === 'valkey' ? 'valkey/valkey:8.1-alpine' : 'redis:8.2-alpine'}`,
+      '    restart: unless-stopped',
+      '    # The password is expanded inside the container, so it is not part of the compose file or docker inspect output.',
+      `    command: [sh, -c, 'exec ${m.cache.provider === 'valkey' ? 'valkey-server' : 'redis-server'} --requirepass "$$CACHE_PASSWORD" --save "" --appendonly no --maxmemory 256mb --maxmemory-policy allkeys-lru']`,
+      '    healthcheck:',
+      `      test: [CMD-SHELL, "${m.cache.provider === 'valkey' ? 'valkey-cli' : 'redis-cli'} --no-auth-warning -a \"$$CACHE_PASSWORD\" ping | grep -q PONG"]`,
+      '      interval: 5s',
+      '      timeout: 3s',
+      '      retries: 20',
+      '    environment:',
+      '      CACHE_PASSWORD: ${CACHE_PASSWORD:?set CACHE_PASSWORD}',
+      '    read_only: true',
+      '    tmpfs:',
+      '      - /data',
+      '    cap_drop:',
+      '      - ALL',
+      '    security_opt:',
+      '      - no-new-privileges:true',
+      '',
+    ) : undefined,
     '  migrate:',
     '    # One-shot: applies migrations as the schema owner, then exits. The api service never owns the schema.',
     '    build:',
@@ -266,6 +300,7 @@ export function compose(m: ProjectModel): string {
     `      DATABASE_URL: postgres://\${POSTGRES_USER:?set POSTGRES_USER}:\${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${db}`,
     '      DATABASE_SSL: "${DATABASE_SSL:-false}"',
     '      DATABASE_SSL_EXEMPT_PRIVATE_NETWORK: "${DATABASE_SSL_EXEMPT_PRIVATE_NETWORK:-true}"',
+    m.tenancy.mode === 'database' ? '    # Database tenancy: also brings every tenant database to the same version (ADR 0023).' : undefined,
     '    command: [node, dist/database/migrate.generated.js]',
     '    depends_on:',
     '      postgres:',
@@ -276,6 +311,34 @@ export function compose(m: ProjectModel): string {
     '    security_opt:',
     '      - no-new-privileges:true',
     '',
+    m.tenancy.mode === 'database' ? lines(
+      '  tenant-provisioner:',
+      '    # Creates the databases of tenants added through the platform API, with the owner role. No ports: the api',
+      '    # service never holds CREATEDB or DDL rights.',
+      '    build:',
+      '      context: ../..',
+      '      dockerfile: apps/api/Dockerfile.generated',
+      '    restart: unless-stopped',
+      '    env_file: ../../.env',
+      '    environment:',
+      '      NODE_ENV: production',
+      `      DATABASE_URL: postgres://\${POSTGRES_USER:?set POSTGRES_USER}:\${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${db}`,
+      '      DATABASE_SSL: "${DATABASE_SSL:-false}"',
+      '      DATABASE_SSL_EXEMPT_PRIVATE_NETWORK: "${DATABASE_SSL_EXEMPT_PRIVATE_NETWORK:-true}"',
+      '      TENANT_APP_ROLE: app',
+      '    command: [node, dist/database/tenants.generated.js, watch, "5"]',
+      '    healthcheck:',
+      '      disable: true',
+      '    depends_on:',
+      '      migrate:',
+      '        condition: service_completed_successfully',
+      '    read_only: true',
+      '    cap_drop:',
+      '      - ALL',
+      '    security_opt:',
+      '      - no-new-privileges:true',
+      '',
+    ) : undefined,
     '  api:',
     '    build:',
     '      context: ../..',
@@ -290,9 +353,15 @@ export function compose(m: ProjectModel): string {
     '      DATABASE_SSL_EXEMPT_PRIVATE_NETWORK: "${DATABASE_SSL_EXEMPT_PRIVATE_NETWORK:-true}"',
     '      DATABASE_MIGRATIONS_RUN: "false"',
     m.frontend ? '      # Behind the web container: client addresses (rate limits, audit) come from X-Forwarded-For.\n      TRUST_PROXY: "true"' : undefined,
+    m.cache ? lines(
+      '      # Response cache on the private compose network (ADR 0026); values are encrypted with CACHE_ENCRYPTION_KEY.',
+      '      CACHE_URL: redis://:${CACHE_PASSWORD:?set CACHE_PASSWORD}@cache:6379',
+      '      CACHE_TLS_EXEMPT_PRIVATE_NETWORK: "true"',
+    ) : undefined,
     '    depends_on:',
     '      migrate:',
     '        condition: service_completed_successfully',
+    m.cache ? '      cache:\n        condition: service_healthy' : undefined,
     '    ports:',
     '      - 127.0.0.1:3000:3000',
     '    read_only: true',
@@ -343,7 +412,7 @@ export function compose(m: ProjectModel): string {
 }
 
 /** Creates the least-privilege application role on first start of the database container. */
-export function postgresInit(): string {
+export function postgresInit(m?: ProjectModel): string {
   return file(`#!/usr/bin/env bash
 ${GENERATED_HASH}
 # Runs once when the database volume is created. The API connects as "app", which can read and write data but
@@ -357,7 +426,11 @@ SQL
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
 GRANT USAGE ON SCHEMA public TO app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO app;${m?.tenancy.mode === 'schema' ? `
+-- Schema tenancy: tenant schemas are created by the owner (provision_tenant_schema, migrations, tenant restore);
+-- "app" may use them and their data, but never owns or changes them.
+ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO app;
+ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app;` : ''}
 SQL
 `);
 }

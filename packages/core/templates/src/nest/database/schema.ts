@@ -8,7 +8,7 @@
  * RENAME, not a drop and an add.
  */
 import { createHash } from 'node:crypto';
-import { OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
+import { AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS, OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
 
 /** PostgreSQL identifiers are limited to 63 bytes: long names keep a readable prefix plus a stable hash. */
 export function pgName(name: string): string {
@@ -46,6 +46,10 @@ export interface DbConstraint {
 export interface DbIndex {
   readonly name: string;
   readonly columns: readonly string[];
+  /** A unique index (used instead of a UNIQUE constraint when uniqueness has a condition). */
+  readonly unique?: boolean | undefined;
+  /** Partial index predicate in SQL (fixed column names only, e.g. `"deleted_at" IS NULL`). */
+  readonly where?: string | undefined;
 }
 
 export interface DbTable {
@@ -57,6 +61,8 @@ export interface DbTable {
   readonly indexes: readonly DbIndex[];
   /** Shared tenancy: row-level security policy name (ENABLE + FORCE + policy on tenant_id). */
   readonly rlsPolicy?: string | undefined;
+  /** Schema/database tenancy: `tenant` tables exist once per tenant schema or database, the others once in `public`. */
+  readonly placement?: 'tenant' | undefined;
 }
 
 export interface DbEnum {
@@ -75,7 +81,7 @@ export interface DbRoutine {
 
 export interface DbSchema {
   readonly schemaVersion: typeof SCHEMA_SNAPSHOT_VERSION;
-  readonly tenancy: 'single' | 'shared';
+  readonly tenancy: 'single' | 'shared' | 'schema' | 'database';
   readonly routines: readonly DbRoutine[];
   readonly enums: readonly DbEnum[];
   readonly tables: readonly DbTable[];
@@ -84,7 +90,7 @@ export interface DbSchema {
 export const EMPTY_SCHEMA: DbSchema = { schemaVersion: SCHEMA_SNAPSHOT_VERSION, tenancy: 'single', routines: [], enums: [], tables: [] };
 
 export const constraintKey = (c: Pick<DbConstraint, 'kind' | 'columns' | 'suffix'>): string => `${c.kind}:${c.columns.join(',')}${c.suffix ? `:${c.suffix}` : ''}`;
-export const indexKey = (i: Pick<DbIndex, 'columns'>): string => `ix:${i.columns.join(',')}`;
+export const indexKey = (i: Pick<DbIndex, 'columns' | 'unique' | 'where'>): string => `ix:${i.columns.join(',')}${i.unique ? ':unique' : ''}${i.where ? `:${i.where}` : ''}`;
 
 const col = (key: string, name: string, type: string, notNull: boolean, def?: string): DbColumn => ({ key, name: pgName(name), type, notNull, ...(def !== undefined ? { default: def } : {}) });
 
@@ -112,10 +118,17 @@ function fieldChecks(e: EntityModel): DbConstraint[] {
 
 const TENANT_TABLE = '@tenant';
 
-/** The schema the model needs. Pure and deterministic. */
-export function schemaOf(m: ProjectModel): DbSchema {
+/**
+ * The schema the model needs, without the tenant provisioning routine of schema tenancy (schemaOf in schema-diff.ts
+ * adds it, since it is rendered from the tenant tables' DDL). Pure and deterministic.
+ */
+export function baseSchemaOf(m: ProjectModel): DbSchema {
   const shared = m.tenancy.mode === 'shared';
+  const multi = m.tenancy.mode !== 'single';
+  const perSchema = m.tenancy.mode === 'schema';
+  const perDatabase = m.tenancy.mode === 'database';
   const tenantOwned = (e: EntityModel) => shared && e.scope === 'tenant';
+  const placed = (e: EntityModel): { placement?: 'tenant' } => ((perSchema || perDatabase) && e.scope === 'tenant' ? { placement: 'tenant' } : {});
   const routines: DbRoutine[] = [];
   const tables: DbTable[] = [];
   const tenantCol = () => col('tenant_id', 'tenant_id', 'uuid', true, '"current_tenant_id"()');
@@ -126,15 +139,25 @@ export function schemaOf(m: ProjectModel): DbSchema {
     routines.push({ key: 'current_tenant_id', phase: 'pre', drop: 'DROP FUNCTION IF EXISTS "current_tenant_id"()', create: `CREATE OR REPLACE FUNCTION "current_tenant_id"() RETURNS uuid LANGUAGE sql STABLE AS $fn$
   SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid
 $fn$` });
+  }
+  if (multi) {
     // Tenant registry and membership (platform tables, no RLS: the tenant guard reads them before a tenant is set).
+    // Schema tenancy: the tenant's schema name is derived from its opaque id by the database, never chosen by a caller.
     tables.push({
       key: TENANT_TABLE, name: 'tenant', kind: 'platform',
-      columns: [col('id', 'id', 'uuid', true, 'gen_random_uuid()'), col('slug', 'slug', 'varchar(63)', true), col('name', 'name', 'varchar(200)', true), col('status', 'status', 'varchar(16)', true, "'active'"), col('created_at', 'created_at', 'timestamptz', true, 'now()')],
+      columns: [
+        col('id', 'id', 'uuid', true, 'gen_random_uuid()'), col('slug', 'slug', 'varchar(63)', true), col('name', 'name', 'varchar(200)', true), col('status', 'status', 'varchar(16)', true, "'active'"), col('created_at', 'created_at', 'timestamptz', true, 'now()'),
+        // Quotas (P4): most records per tenant-owned resource, set through the platform API; {} = no limits.
+        col('quotas', 'quotas', 'jsonb', true, "'{}'::jsonb"),
+        ...(perSchema ? [col('schema_name', 'schema_name', "varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED", false)] : []),
+        // Database tenancy: the tenant's database, and the migration its database is at (the tenant migrator sets it).
+        ...(perDatabase ? [col('database_name', 'database_name', "varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED", false), col('schema_version', 'schema_version', 'integer', true, '0')] : []),
+      ],
       constraints: [
         { kind: 'pk', name: 'pk_tenant', columns: ['id'], inline: true },
         { kind: 'unique', name: 'uq_tenant_slug', columns: ['slug'], inline: true },
         { kind: 'check', name: 'ck_tenant_slug', columns: ['slug'], suffix: 'format', check: "{0} ~ '^[a-z0-9][a-z0-9-]{1,62}$'", inline: true },
-        { kind: 'check', name: 'ck_tenant_status', columns: ['status'], suffix: 'values', check: "{0} IN ('active', 'suspended')", inline: true },
+        { kind: 'check', name: 'ck_tenant_status', columns: ['status'], suffix: 'values', check: perDatabase ? "{0} IN ('provisioning', 'active', 'suspended', 'failed')" : "{0} IN ('active', 'suspended')", inline: true },
       ],
       indexes: [],
     });
@@ -201,8 +224,31 @@ $fn$` });
     const constraints: DbConstraint[] = [{ kind: 'pk', name: pgName(`pk_${e.table}`), columns: ['id'], inline: true }];
     // In shared tenancy uniqueness is per tenant, and (tenant_id, id) is the target of tenant-scoped foreign keys.
     if (owned) constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_tenant_id_id`), columns: ['tenant_id', 'id'], inline: true }, tenantFk(e.table));
-    for (const f of e.fields.filter(x => x.unique)) constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_${f.column}`), columns: scoped(f.name), inline: true });
     const indexes: DbIndex[] = [];
+    // Soft-deleted rows and drafts (ADR 0025) do not hold unique values: uniqueness is a partial unique index over the
+    // live, published rows, so a draft can copy its original and a deleted value can be used again.
+    const live = [...(e.features.softDelete ? [`"${DELETED_COLUMN}" IS NULL`] : []), ...(e.features.draftable ? [`NOT "${DRAFT_COLUMNS.isDraft}"`] : [])].join(' AND ');
+    const unique = (column: string, key: string) => live
+      ? indexes.push({ name: pgName(`uq_${e.table}_${column}`), columns: scoped(key), unique: true, where: live })
+      : constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_${column}`), columns: scoped(key), inline: true });
+    for (const f of e.fields.filter(x => x.unique)) unique(f.column, f.name);
+    if (e.features.audited) {
+      // Stamped by the service from the caller's subject; the dates default to now() for rows inserted elsewhere.
+      for (const c of AUDIT_COLUMNS) columns.push(c.property.endsWith('By') ? col(c.property, c.column, 'varchar(255)', false) : col(c.property, c.column, 'timestamptz', true, 'now()'));
+    }
+    if (e.features.softDelete) {
+      columns.push(col('deletedAt', DELETED_COLUMN, 'timestamptz', false));
+      indexes.push({ name: pgName(`ix_${e.table}_${DELETED_COLUMN}`), columns: ['deletedAt'] });
+    }
+    if (e.features.draftable) {
+      columns.push(col('isDraft', DRAFT_COLUMNS.isDraft, 'boolean', true, 'false'), col('draftOfId', DRAFT_COLUMNS.draftOfId, 'uuid', false));
+      // A draft belongs to its original (same tenant): removing the original removes its drafts.
+      constraints.push(owned
+        ? { kind: 'fk', name: pgName(`fk_${e.table}_${DRAFT_COLUMNS.draftOfId}`), columns: ['tenant_id', 'draftOfId'], ref: { table: e.name, columns: ['tenant_id', 'id'] }, onDelete: 'CASCADE', inline: false }
+        : { kind: 'fk', name: pgName(`fk_${e.table}_${DRAFT_COLUMNS.draftOfId}`), columns: ['draftOfId'], ref: { table: e.name, columns: ['id'] }, onDelete: 'CASCADE', inline: false });
+      constraints.push({ kind: 'check', name: pgName(`ck_${e.table}_${DRAFT_COLUMNS.draftOfId}`), columns: ['draftOfId', 'isDraft', 'id'], suffix: 'draft', check: '{0} IS NULL OR ({1} AND {0} <> {2})', inline: true });
+      indexes.push({ name: pgName(`ix_${e.table}_${DRAFT_COLUMNS.draftOfId}`), columns: ['draftOfId'] });
+    }
     // rows: owner (ADR 0021): the creator's subject; every query of a caller without a bypass role filters on it.
     if (e.policy.rows === 'owner') {
       columns.push(col(OWNER_PROPERTY, OWNER_COLUMN, 'varchar(255)', false));
@@ -211,7 +257,7 @@ $fn$` });
     for (const r of e.relations) {
       if (!r.joinColumn) continue;
       columns.push(col(r.name, r.joinColumn, 'uuid', r.required));
-      if (r.side === 'one-to-one-owner') constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_${r.joinColumn}`), columns: scoped(r.name), inline: true });
+      if (r.side === 'one-to-one-owner') unique(r.joinColumn, r.name);
     }
     constraints.push(...fieldChecks(e));
     for (const r of e.relations) {
@@ -242,10 +288,31 @@ $fn$` });
           ],
           indexes: [{ name: pgName(`ix_${jt.name}_${jt.targetColumn}`), columns: [other] }],
           ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${jt.name}`) } : {}),
+          ...placed(e),
         });
       }
     }
-    tables.push({ key: e.name, name: pgName(e.table), kind: 'entity', columns, constraints, indexes, ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${e.table}`) } : {}) });
+    tables.push({ key: e.name, name: pgName(e.table), kind: 'entity', columns, constraints, indexes, ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${e.table}`) } : {}), ...placed(e) });
+    if (e.receiptTable) {
+      // Read receipts (trackViews): who was asked to read a record and when they first did. Removed with the record.
+      const rt = e.receiptTable;
+      joins.push({
+        key: `${e.name}.@read_receipt`, name: pgName(rt), kind: 'join',
+        columns: [
+          ...(owned ? [tenantCol()] : []), col('@record', 'record_id', 'uuid', true), col('@receiver', 'receiver_subject', 'varchar(255)', true),
+          col('@seen', 'is_seen', 'boolean', true, 'false'), col('@seenAt', 'seen_at', 'timestamptz', false), col('@createdAt', 'created_at', 'timestamptz', true, 'now()'),
+        ],
+        constraints: [
+          { kind: 'pk', name: pgName(`pk_${rt}`), columns: ['@record', '@receiver'], inline: true },
+          owned
+            ? { kind: 'fk', name: pgName(`fk_${rt}_record_id`), columns: ['tenant_id', '@record'], ref: { table: e.name, columns: ['tenant_id', 'id'] }, onDelete: 'CASCADE', inline: true }
+            : { kind: 'fk', name: pgName(`fk_${rt}_record_id`), columns: ['@record'], ref: { table: e.name, columns: ['id'] }, onDelete: 'CASCADE', inline: true },
+        ],
+        indexes: [{ name: pgName(`ix_${rt}_receiver_subject`), columns: ['@receiver'] }],
+        ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${rt}`) } : {}),
+        ...placed(e),
+      });
+    }
   }
   tables.push(...joins);
   tables.push({
@@ -254,7 +321,7 @@ $fn$` });
       col('id', 'id', 'bigint GENERATED ALWAYS AS IDENTITY', false),
       col('occurred_at', 'occurred_at', 'timestamptz', true, 'now()'),
       col('request_id', 'request_id', 'varchar(128)', false),
-      ...(shared ? [col('tenant_id', 'tenant_id', 'uuid', false)] : []),
+      ...(multi ? [col('tenant_id', 'tenant_id', 'uuid', false)] : []),
       col('actor', 'actor', 'varchar(255)', false),
       col('ip', 'ip', 'varchar(64)', false),
       col('action', 'action', 'varchar(64)', true),
@@ -268,10 +335,10 @@ $fn$` });
       { name: 'ix_audit_log_occurred_at', columns: ['occurred_at'] },
       // Audit history (GET /api/admin/audit): one record's history, and one tenant's trail.
       { name: 'ix_audit_log_resource', columns: ['resource', 'resource_id'] },
-      ...(shared ? [{ name: 'ix_audit_log_tenant_occurred_at', columns: ['tenant_id', 'occurred_at'] }] : []),
+      ...(multi ? [{ name: 'ix_audit_log_tenant_occurred_at', columns: ['tenant_id', 'occurred_at'] }] : []),
     ],
   });
-  return { schemaVersion: SCHEMA_SNAPSHOT_VERSION, tenancy: shared ? 'shared' : 'single', routines, enums, tables };
+  return { schemaVersion: SCHEMA_SNAPSHOT_VERSION, tenancy: m.tenancy.mode, routines, enums, tables };
 }
 
 export function isDbSchema(v: unknown): v is DbSchema {

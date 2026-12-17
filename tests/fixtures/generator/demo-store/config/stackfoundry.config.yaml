@@ -31,3 +31,6 @@ security:
 disasterRecovery:
   tier: standard
   restoreDrill: weekly
+integrations:
+  # Response cache (ADR 0026): keys namespaced per tenant, values encrypted.
+  cache: valkey

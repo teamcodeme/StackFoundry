@@ -198,7 +198,7 @@ export function StartGate({ children }: { readonly children: ReactNode }) {
 
 /** core/auth/auth-gate.generated.tsx — keeps signed-out users on the sign-in page (the React target's route loader). */
 export function authGate(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '// Wraps the signed-in pages. A convenience, not security: the API authorises every request.',

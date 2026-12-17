@@ -2,18 +2,19 @@ import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, file, q } from '../shared/code.js';
 
 /**
- * Shared-database tenancy (tenancy.mode: shared): tenant registry, membership, the tenant guard and the platform API.
- * Isolation itself is enforced by PostgreSQL row-level security (see the initial migration and the unit of work);
- * this code decides which tenant a request may act for.
+ * Multi-tenancy (tenancy.mode shared or schema): tenant registry, membership, the tenant guard and the platform API.
+ * Isolation itself is enforced by PostgreSQL: row-level security (shared) or one schema per tenant (schema), see the
+ * migrations and the unit of work. This code decides which tenant a request may act for.
  */
 
 /** apps/api/src/tenancy/tenant.entity.generated.ts */
-export function tenantEntities(): string {
+export function tenantEntities(m?: ProjectModel): string {
+  const perDatabase = m?.tenancy.mode === 'database';
   return file(`${GENERATED_TS}
 // Tenant registry and membership. Platform tables: no row-level security, written only through the platform API.
 import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
 
-export type TenantStatus = 'active' | 'suspended';
+export type TenantStatus = ${perDatabase ? "'provisioning' | 'active' | 'suspended' | 'failed'" : "'active' | 'suspended'"};
 
 @Entity({ name: 'tenant' })
 export class Tenant {
@@ -28,6 +29,10 @@ export class Tenant {
 
   @Column({ type: 'varchar', length: 16, default: 'active' })
   status!: TenantStatus;
+
+  /** Most records per tenant-owned resource (e.g. { "products": 1000 }); missing = no limit. */
+  @Column({ type: 'jsonb', default: () => "'{}'::jsonb" })
+  quotas!: Record<string, number>;
 
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
@@ -57,13 +62,13 @@ export function tenantGuard(m: ProjectModel): string {
 // Global guard after authentication, before authorization. Resolves the tenant named by the ${m.tenancy.header} header
 // against the registry and the caller's membership; the id is a selector, never proof of access. Unknown tenants,
 // suspended tenants and non-members get the same 403, so tenant ids cannot be probed.
-import { BadRequestException, type CanActivate, type ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, type CanActivate, type ExecutionContext, ForbiddenException, Injectable${m.tenancy.mode === 'database' ? ', ServiceUnavailableException' : ''} } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { IS_PUBLIC, TENANT_SCOPE } from '../security/decorators.generated.js';
 import { currentContext } from '../common/request-context/request-context.generated.js';
-import { AuditService } from '../audit/audit.service.generated.js';
+import { AuditService } from '../audit/audit.service.generated.js';${m.tenancy.mode === 'database' ? "\nimport { TENANT_SCHEMA_VERSION } from '../database/tenant-databases.generated.js';" : ''}
 
 export const TENANT_HEADER = ${q(m.tenancy.header.toLowerCase())};
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -90,8 +95,8 @@ export class TenantGuard implements CanActivate {
     const ctx = currentContext();
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets) === true;
     const subject = ctx?.principal?.subject ?? null;
-    const rows: { status: string; roles: string[] | null }[] = await this.dataSource.query(
-      'SELECT t.status, m.roles FROM tenant t LEFT JOIN tenant_member m ON m.tenant_id = t.id AND m.subject = $2 WHERE t.id = $1',
+    const rows: { status: string; quotas: Record<string, number>; roles: string[] | null${m.tenancy.mode === 'database' ? '; schema_version: number' : ''} }[] = await this.dataSource.query(
+      'SELECT t.status, t.quotas, ${m.tenancy.mode === 'database' ? 't.schema_version, ' : ''}m.roles FROM tenant t LEFT JOIN tenant_member m ON m.tenant_id = t.id AND m.subject = $2 WHERE t.id = $1',
       [tenantId, subject],
     );
     const row = rows[0];
@@ -100,8 +105,10 @@ export class TenantGuard implements CanActivate {
     if (!allowed) {
       await this.audit.security('tenant.denied', 'failure', { tenant: tenantId });
       throw new ForbiddenException('You are not a member of an active tenant with this id.');
-    }
-    ctx.tenant = { id: tenantId, roles: isPublic && !subject ? [] : [...(row.roles ?? [])] };
+    }${m.tenancy.mode === 'database' ? `
+    // Database tenancy: a tenant database that is behind (or ahead of) this build's migrations is not used.
+    if (row.schema_version !== TENANT_SCHEMA_VERSION) throw new ServiceUnavailableException('This tenant is being upgraded. Try again shortly.');` : ''}
+    ctx.tenant = { id: tenantId, roles: isPublic && !subject ? [] : [...(row.roles ?? [])], quotas: { ...row.quotas } };
     return true;
   }
 }
@@ -125,12 +132,28 @@ export class TenancyModule {}
 }
 
 /** apps/api/src/platform/dto/platform.dto.generated.ts */
-export function platformDtos(): string {
+export function platformDtos(m?: ProjectModel): string {
+  const statuses = m?.tenancy.mode === 'database' ? "'provisioning' | 'active' | 'suspended' | 'failed'" : "'active' | 'suspended'";
   return file(`${GENERATED_TS}
 import * as api from '@nestjs/swagger';
 import * as v from 'class-validator';
 
 export const ROLE_PATTERN = /^ROLE_[A-Z0-9_]{1,60}$/;
+
+/** Tenant-owned resources a quota can limit (records per tenant). */
+export const QUOTA_RESOURCES: readonly string[] = ${JSON.stringify((m?.entities ?? []).filter(e => e.scope === 'tenant' && e.actions.includes('create')).map(e => e.resource).sort()).replace(/"/g, "'").replace(/,/g, ', ')};
+export const MAX_QUOTA = 1_000_000_000;
+
+export class PutQuotasDto {
+  @api.ApiProperty({ type: 'object', additionalProperties: { type: 'integer', minimum: 0, maximum: 1_000_000_000 }, example: { [QUOTA_RESOURCES[0] ?? 'records']: 1000 }, description: 'Most records per resource; a resource left out has no limit. Replaces the current quotas.' })
+  @v.IsObject()
+  quotas!: Record<string, number>;
+}
+
+export class QuotasResponseDto {
+  @api.ApiProperty({ type: 'object', additionalProperties: { type: 'integer' } })
+  quotas!: Record<string, number>;
+}
 export const SUBJECT_PATTERN = /^[A-Za-z0-9._@:|+-]{1,255}$/;
 
 export class CreateTenantDto {
@@ -171,7 +194,7 @@ export class TenantResponseDto {
   @api.ApiProperty({ format: 'uuid' }) id!: string;
   @api.ApiProperty() slug!: string;
   @api.ApiProperty() name!: string;
-  @api.ApiProperty({ enum: ['active', 'suspended'] }) status!: 'active' | 'suspended';
+  @api.ApiProperty({ enum: [${statuses.replace(/ \| /g, ', ')}] }) status!: ${statuses};
   @api.ApiProperty({ format: 'date-time' }) createdAt!: string;
 }
 
@@ -184,16 +207,20 @@ export class MemberResponseDto {
 }
 
 /** apps/api/src/platform/platform.service.generated.ts */
-export function platformService(): string {
+export function platformService(m?: ProjectModel): string {
+  const schema = m?.tenancy.mode === 'schema';
+  const perDatabase = m?.tenancy.mode === 'database';
   return file(`${GENERATED_TS}
 // Tenant lifecycle and membership. Tenants are never deleted here: offboarding (export, per-tenant restore, purge)
-// is a reviewed procedure (P4). Every change is audited.
-import { Injectable, NotFoundException } from '@nestjs/common';
+// is a reviewed procedure. Every change is audited.${schema ? ' Schema tenancy: creating a tenant also creates its schema.' : ''}${perDatabase ? `
+// Database tenancy: a new tenant starts as provisioning; the tenant provisioner (owner credentials, not this API)
+// creates its database and activates it. With DATABASE_MIGRATIONS_RUN (development) the API does it right away.` : ''}
+import { BadRequestException, ${perDatabase ? 'ConflictException, ' : ''}Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
-import { AuditService } from '../audit/audit.service.generated.js';
+import { AuditService } from '../audit/audit.service.generated.js';${perDatabase ? "\nimport { loadDatabaseConfig } from '../config/configuration.generated.js';" : ''}
 import { Tenant, TenantMember } from '../tenancy/tenant.entity.generated.js';
-import type { CreateTenantDto, MemberResponseDto, PutMemberDto, TenantResponseDto, UpdateTenantDto } from './dto/platform.dto.generated.js';
+import { MAX_QUOTA, QUOTA_RESOURCES, type CreateTenantDto, type MemberResponseDto, type PutMemberDto, type PutQuotasDto, type QuotasResponseDto, type TenantResponseDto, type UpdateTenantDto } from './dto/platform.dto.generated.js';
 
 const toTenant = (t: Tenant): TenantResponseDto => ({ id: t.id, slug: t.slug, name: t.name, status: t.status, createdAt: t.createdAt.toISOString() });
 const toMember = (m: TenantMember): MemberResponseDto => ({ tenantId: m.tenantId, subject: m.subject, roles: [...m.roles] });
@@ -212,18 +239,50 @@ export class PlatformService {
   }
 
   async createTenant(dto: CreateTenantDto): Promise<TenantResponseDto> {
-    const saved = await this.dataSource.getRepository(Tenant).save(this.dataSource.getRepository(Tenant).create({ slug: dto.slug, name: dto.name, status: 'active' }));
-    await this.audit.change('create', 'tenant', saved.id);
+${schema ? `    // Registry row and schema in one transaction: a failure leaves neither, so retrying is safe. The database
+    // function creates the schema with the current tenant tables; this role needs no DDL rights of its own.
+    const saved = await this.dataSource.transaction(async manager => {
+      const tenant = await manager.getRepository(Tenant).save(manager.getRepository(Tenant).create({ slug: dto.slug, name: dto.name, status: 'active' }));
+      await manager.query('SELECT provision_tenant_schema($1)', [tenant.id]);
+      return tenant;
+    });` : `    const saved = await this.dataSource.getRepository(Tenant).save(this.dataSource.getRepository(Tenant).create({ slug: dto.slug, name: dto.name, status: ${perDatabase ? "'provisioning'" : "'active'"} }));`}
+    await this.audit.change('create', 'tenant', saved.id);${perDatabase ? `
+    if (loadDatabaseConfig().migrationsRun) {
+      const { TenantMigrator } = await import('../database/tenant-migrator.generated.js');
+      const migrator = await TenantMigrator.open();
+      try { await migrator.provision(saved.id); } finally { await migrator.close(); }
+    }` : ''}
     return this.getTenant(saved.id);
   }
 
   async updateTenant(id: string, dto: UpdateTenantDto): Promise<TenantResponseDto> {
-    const tenant = await this.load(id);
+    const tenant = await this.load(id);${perDatabase ? `
+    // Only the tenant migrator activates a tenant: its database must exist and be at this build's version.
+    if (dto.status !== undefined && (tenant.status === 'provisioning' || tenant.status === 'failed')) throw new ConflictException('The tenant database is not provisioned yet.');` : ''}
     if (dto.name !== undefined) tenant.name = dto.name;
     if (dto.status !== undefined) tenant.status = dto.status;
     await this.dataSource.getRepository(Tenant).save(tenant);
     await this.audit.change('update', 'tenant', id);
     return toTenant(tenant);
+  }
+
+  async getQuotas(id: string): Promise<QuotasResponseDto> {
+    return { quotas: { ...(await this.load(id)).quotas } };
+  }
+
+  /** Replaces the tenant's quotas. Lowering a limit below current usage blocks new records; nothing is deleted. */
+  async putQuotas(id: string, dto: PutQuotasDto): Promise<QuotasResponseDto> {
+    const tenant = await this.load(id);
+    const quotas: Record<string, number> = {};
+    for (const [resource, limit] of Object.entries(dto.quotas)) {
+      if (!QUOTA_RESOURCES.includes(resource)) throw new BadRequestException(\`Unknown resource \${resource.slice(0, 64)}; quotas apply to: \${QUOTA_RESOURCES.join(', ')}.\`);
+      if (!Number.isInteger(limit) || limit < 0 || limit > MAX_QUOTA) throw new BadRequestException(\`The quota for \${resource} must be an integer from 0 to \${MAX_QUOTA}.\`);
+      quotas[resource] = limit;
+    }
+    tenant.quotas = quotas;
+    await this.dataSource.getRepository(Tenant).save(tenant);
+    await this.audit.change('update', 'tenant_quota', id);
+    return { quotas };
   }
 
   async listMembers(tenantId: string): Promise<MemberResponseDto[]> {
@@ -266,7 +325,7 @@ import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Pa
 import * as api from '@nestjs/swagger';
 import { RequirePermission, TenantScope } from '../security/decorators.generated.js';
 import { PlatformService } from './platform.service.generated.js';
-import { CreateTenantDto, MemberResponseDto, PutMemberDto, SUBJECT_PATTERN, TenantResponseDto, UpdateTenantDto } from './dto/platform.dto.generated.js';
+import { CreateTenantDto, MemberResponseDto, PutMemberDto, PutQuotasDto, QuotasResponseDto, SUBJECT_PATTERN, TenantResponseDto, UpdateTenantDto } from './dto/platform.dto.generated.js';
 
 const PERMISSION = 'platform:tenants';
 const subjectOf = (raw: string): string => {
@@ -312,6 +371,21 @@ export class PlatformController {
     return this.platform.updateTenant(id, dto);
   }
 
+  @Get(':id/quotas')
+  @RequirePermission(PERMISSION)
+  @api.ApiOkResponse({ type: QuotasResponseDto })
+  quotas(@Param('id', new ParseUUIDPipe()) id: string): Promise<QuotasResponseDto> {
+    return this.platform.getQuotas(id);
+  }
+
+  @Put(':id/quotas')
+  @RequirePermission(PERMISSION)
+  @api.ApiOkResponse({ type: QuotasResponseDto })
+  @api.ApiBadRequestResponse({ description: 'Unknown resource or invalid limit' })
+  putQuotas(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: PutQuotasDto): Promise<QuotasResponseDto> {
+    return this.platform.putQuotas(id, dto);
+  }
+
   @Get(':id/members')
   @RequirePermission(PERMISSION)
   @api.ApiOkResponse({ type: [MemberResponseDto] })
@@ -333,6 +407,27 @@ export class PlatformController {
   removeMember(@Param('id', new ParseUUIDPipe()) id: string, @Param('subject') subject: string): Promise<void> {
     return this.platform.removeMember(id, subjectOf(subject));
   }
+}
+`);
+}
+
+/** apps/api/src/tenancy/quotas.generated.ts — per-tenant record quotas, enforced on create. */
+export function quotasFile(): string {
+  return file(`${GENERATED_TS}
+// Tenant quotas (P4): the platform API sets the most records a tenant may hold per resource; creating one more is
+// refused with 409. The check runs in the create's transaction, after a per-tenant, per-resource lock, so
+// concurrent creates cannot overshoot. The count is the tenant's own rows (row-level security, schema or database).
+import { ConflictException } from '@nestjs/common';
+import type { EntityManager, EntityTarget, ObjectLiteral } from 'typeorm';
+import { currentContext } from '../common/request-context/request-context.generated.js';
+
+export async function enforceQuota<T extends ObjectLiteral>(manager: EntityManager, resource: string, entity: EntityTarget<T>): Promise<void> {
+  const tenant = currentContext()?.tenant;
+  const limit = tenant?.quotas?.[resource];
+  if (!tenant || limit === undefined) return;
+  await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [\`quota:\${tenant.id}:\${resource}\`]);
+  const used = await manager.count(entity);
+  if (used >= limit) throw new ConflictException(\`This tenant has reached its quota for \${resource} (\${limit} records).\`);
 }
 `);
 }

@@ -20,7 +20,7 @@ const same = (f: FieldModel, a: string, b: string) => (f.kind === 'instant' || f
 /** tests/generated/contract/<entity>.contract.test.ts */
 export function contractTest(e: EntityModel, m: ProjectModel): string {
   // Shared reference data (global entities) is written with the platform role and no tenant header.
-  const platform = m.tenancy.mode === 'shared' && e.scope === 'global';
+  const platform = m.tenancy.mode !== 'single' && e.scope === 'global';
   const out = contractTestBody(e);
   return platform ? out.replace("admin = await t.admin();", 'admin = await t.platformAdmin();').replace(/\{ token: admin/g, '{ token: admin, tenant: null') : out;
 }
@@ -142,9 +142,9 @@ export function accessControlTest(m: ProjectModel): string {
     if (e.actions.includes('delete')) eps.push(['DELETE', `${base}/\${id}`, 'delete']);
     for (const [method, path, action] of eps) {
       const isPublic = e.publicActions.includes(action as never);
-      const platform = m.tenancy.mode === 'shared' && e.scope === 'global' && action !== 'read';
+      const platform = m.tenancy.mode !== 'single' && e.scope === 'global' && action !== 'read';
       const roles = (e.policy.roles[action as 'read'] ?? []).map(q).join(', ');
-      cases.push(`  { entity: ${q(e.name)}, method: ${q(method)}, path: (id: string) => \`${path}\`, action: ${q(action)}, public: ${isPublic}, roles: [${roles}]${m.tenancy.mode === 'shared' ? `, platform: ${platform}` : ''} },`);
+      cases.push(`  { entity: ${q(e.name)}, method: ${q(method)}, path: (id: string) => \`${path}\`, action: ${q(action)}, public: ${isPublic}, roles: [${roles}]${m.tenancy.mode !== 'single' ? `, platform: ${platform}` : ''} },`);
     }
   }
   return file(lines(
@@ -185,7 +185,7 @@ export function accessControlTest(m: ProjectModel): string {
     '      assert.equal((await t.request(ep.method, url, { body, token: await t.token([]) })).status, 403);',
     "      assert.equal((await t.request(ep.method, url, { body, token: await t.token(['ROLE_NOT_GRANTED']) })).status, 403);",
     "      if (!ep.roles.includes('ROLE_USER')) assert.equal((await t.request(ep.method, url, { body, token: await t.user() })).status, 403);",
-    m.tenancy.mode === 'shared' ? lines(
+    m.tenancy.mode !== 'single' ? lines(
       '      if (ep.platform) assert.equal((await t.request(ep.method, url, { body, token: await t.admin() })).status, 403, \'tenant admins cannot write shared reference data\');',
       '      const allowed = ep.platform',
       '        ? await t.request(ep.method, url, { body, token: await t.platformAdmin(), tenant: null })',

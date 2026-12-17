@@ -52,19 +52,24 @@ const nestRules: Record<string, CapabilityRule> = {
   'feature.readOnly': SUPPORTED, 'feature.filterable': SUPPORTED, 'feature.pagination': SUPPORTED,
   'feature.skipClient': notApplicable('API-only generation has no client'), 'feature.skipServer': planned('P4', 'client-only entities'),
   'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P4', 'server sessions'),
-  'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED,
+  'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'tenancy.schema': SUPPORTED, 'tenancy.database': SUPPORTED,
   'deployment.docker': SUPPORTED,
   // Full-stack mode (P4): the API side (account endpoints, built-in sign-in for jwt); the UI is the frontend provider's.
   'mode.fullstack': SUPPORTED,
   'storage.document': planned('P5', 'MongoDB and hybrid persistence'),
   'entity.embedded': planned('P5', 'embedded entities need document storage'),
   'type.object': planned('P5', 'nested documents need MongoDB'),
-  'tenancy.schema': planned('P4'), 'tenancy.database': planned('P4'), 'tenancy.hybrid': planned('P4'),
+  'tenancy.hybrid': planned('P5'),
   'tenancy.federation': planned('P5'), 'feature.federated': planned('P5'),
-  'feature.searchable': planned('P5'), 'integration.*': planned('P5'), 'integration.cache.redis': planned('P4'),
+  'feature.searchable': planned('P5'), 'integration.*': planned('P5'),
+  // Response cache with per-tenant key namespaces (P4, ADR 0026).
+  'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED,
   'api.graphql': planned('P5'), 'api.grpc': planned('P5'), 'deployment.kubernetes': planned('P5'),
-  'feature.audited': planned('P4'), 'feature.softDelete': planned('P4'), 'feature.draftable': planned('P4'),
-  'feature.trackViews': planned('P4'), 'feature.archiveStatus': planned('P4'), 'feature.activeStatus': planned('P4'),
+  // JDL service assignment is compiled (P5 part 1, ADR 0027); generating a gateway and services is the next P5 part.
+  'topology.gateway': planned('P5', 'gateway generation'), 'topology.microservice': planned('P5', 'one NestJS service per microservice'),
+  // go-duck entity features (P4, ADR 0025): generated and tested behaviour on NestJS.
+  'feature.audited': SUPPORTED, 'feature.softDelete': SUPPORTED, 'feature.draftable': SUPPORTED,
+  'feature.trackViews': SUPPORTED, 'feature.archiveStatus': SUPPORTED, 'feature.activeStatus': SUPPORTED,
   'feature.markedForDeletion': SUPPORTED, 'entity.tenancy': SUPPORTED,
   'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
   // Security baseline and PostgreSQL backup/restore ship with the first backend (P2); see docs/roadmap.md.
@@ -249,6 +254,9 @@ export function requiredCapabilities(ir: SchemaIR, config: ProjectConfig): Requi
     for (const f of e.fields) visitField(f, e.name);
   }
   for (const r of ir.relationships) need(`relationship.${r.kind}`, `${r.from.entity} -> ${r.to.entity}`, r.span);
+  for (const a of ir.applications ?? []) if (a.type !== 'monolith') need(`topology.${a.type}`, `application ${a.name}`, a.span);
+  for (const e of ir.entities) if (e.service && !ir.applications?.length) need('topology.microservice', `microservice ${e.name} with ${e.service}`, e.span);
+  for (const d of ir.deployments ?? []) need(d.type === 'kubernetes' ? 'deployment.kubernetes' : 'deployment.docker', `deployment ${d.type}`, d.span);
   need(`auth.${config.auth.mode}`, 'config auth.mode');
   need(`tenancy.${config.tenancy.mode}`, 'config tenancy.mode');
   if (config.tenancy.federation) need('tenancy.federation', 'config tenancy.federation');

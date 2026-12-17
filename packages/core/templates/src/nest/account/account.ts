@@ -10,7 +10,7 @@ import { GENERATED_TS, file, lines } from '../shared/code.js';
 
 /** apps/api/src/account/account.controller.generated.ts */
 export function accountController(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     "import { Controller, Get, UnauthorizedException } from '@nestjs/common';",

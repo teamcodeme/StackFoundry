@@ -28,8 +28,10 @@ relationships = "relationship" Kind "{" { side "to" side [ "with" Name ] [ "," ]
 side          = Entity [ "{" Field [ "(" DisplayField ")" ] [ "required" ] "}" ] ;
 option        = OptionName target { "," target } [ "with" Value ] [ "except" Entity { "," Entity } ] ;
 target        = "*" | "all" | Entity ;
-application   = "application" block ;   (* parsed, then rejected: NK4001 *)
-deployment    = "deployment" block ;    (* parsed, then rejected: NK4001 *)
+application   = "application" "{" { "config" config | option } "}" ;   (* `entities ...` is an option *)
+deployment    = "deployment" config ;
+config        = "{" { Key value [ "," ] } "}" ;
+value         = literal | Name { "." Name } | "[" [ value { "," value } ] "]" ;
 ```
 
 ## Field types
@@ -74,7 +76,7 @@ Annotations (`@dto(mapstruct)`) and option statements (`dto * with mapstruct`) a
 | `search` | `elasticsearch` | `features.searchable` |
 | `readOnly`, `filter`, `skipClient`, `skipServer`, `embedded` | none | `features.readOnly`, `features.filterable`, `features.skipClient`, `features.skipServer`, `embedded` |
 | `noFluentMethod`, `angularSuffix`, `clientRootFolder`, `changelogDate` | as JHipster | ignored with warning `NK4101` (Java/JHipster-UI specific) |
-| `microservice` | | `NK4001` until P5 |
+| `microservice` | service name | `service` (owning gateway/microservice; see below) |
 | go-duck annotations (`@Audited`, `@SoftDelete`, ...) and `@tenancy(...)` | see [gdl.md](gdl.md) | accepted in JDL too (StackFoundry extension) |
 
 Targets: `*` or `all` (every entity), or a comma list; `except` removes entities. Unknown option names are `NK4002`;
@@ -91,8 +93,23 @@ Kinds: `OneToOne`, `OneToMany`, `ManyToOne`, `ManyToMany` (case-sensitive). `A{b
 - `with builtInEntity` / `with jpaDerivedIdentifier` and relationship annotations are not supported yet (`NK4001` /
   syntax error). The built-in `User` entity is not implicit: declare it.
 
+## Applications, deployments and services (Phase 5, ADR 0027)
+
+`application { config { baseName store, applicationType microservice, serverPort 8081 } entities A, B }` becomes
+`applications[]` in the IR (`name` = `baseName`, letters and digits; `type` = `monolith` (default), `gateway` or
+`microservice`; `port` = `serverPort`; every config entry is kept in `config`). `entities` takes `*`, a list and
+`except`; other options inside the block (`dto * with mapstruct`) apply to that application's entities only.
+`deployment { deploymentType kubernetes appsFolders [gateway, store] }` becomes `deployments[]` (`docker-compose` or
+`kubernetes`; others are `NK4001`).
+
+Ownership (`entities[].service`): a microservice owns the entities it lists; a gateway owns the ones no microservice
+lists; `microservice A, B with store` assigns owners directly and must agree with the blocks (`NK3012`). With
+gateways or microservices declared, every entity needs an owner (`NK3018`), and a monolith cannot be mixed in.
+Relationships between entities of different services are refused (`NK3019`) until explicit federation lands.
+StackFoundry's project config still decides auth, database and the rest; JHipster settings such as
+`packageName` or `buildTool` are kept in `config` but not used.
+
 ## Not supported in IR v1
 
-`application { }` and `deployment { }` blocks (parsed and rejected with `NK4001`; the project config schema comes
-later in Phase 1), `microservice`, field annotations other than `@Version`, relationship annotations and options,
+`reactive` applications, `openshift` / `docker-swarm` deployments, field annotations other than `@Version`, relationship annotations and options,
 `use` / `deployment` shorthands, JDL constants.

@@ -9,11 +9,11 @@ export type { CompileResult, SourceInput } from './compile.js';
 export { parseSource, MAX_SOURCE_LENGTH, MAX_BRACE_DEPTH } from './parser/parse.js';
 export { MAX_OBJECT_DEPTH } from './ir/lower.js';
 export {
-  SchemaIRSchema, EntitySchema, FieldSchema, FieldTypeSchema, EnumSchema, RelationshipSchema, validateIR, irJsonSchema, canonicalize,
+  SchemaIRSchema, EntitySchema, FieldSchema, FieldTypeSchema, EnumSchema, RelationshipSchema, ApplicationSchema, DeploymentSchema, validateIR, irJsonSchema, canonicalize,
 } from './ir/schema.js';
 export type {
   SchemaIR, Entity, EntityFeatures, Field, FieldType, ScalarKind, EnumDef, Relationship, RelationshipKind, Constraints, DefaultValue, CrudAction,
-  IRValidation,
+  IRValidation, Application, Deployment, ConfigValue,
 } from './ir/schema.js';
 export { parseConfig, ProjectConfigSchema, SecurityConfigSchema, EntityPolicyConfigSchema, DisasterRecoveryConfigSchema, CONFIG_FILE_NAMES, DR_TIERS, recoveryTargets, durationMinutes } from './config/project-config.js';
 export type { ProjectConfig, ConfigResult } from './config/project-config.js';

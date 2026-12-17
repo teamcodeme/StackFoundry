@@ -126,3 +126,49 @@ test('schema diff: down() reverses up() step by step (applying both to the schem
   assert.ok(down.indexOf('ALTER TABLE "review" DROP CONSTRAINT "fk_review_book_id"') < down.indexOf('DROP TABLE "review"'));
   assert.ok(up.length > 0 && down.length > 0);
 });
+
+test('schema tenancy (ADR 0022): tenant tables are placed per tenant schema, migrations run there, provisioning follows', () => {
+  const T = 'tenancy: { mode: schema }';
+  const base = `
+entity Book { title String required }
+enum Genre { NOVEL, POETRY }
+@tenancy(global)
+entity Shelf { label String genre Genre }
+relationship ManyToOne { Book{shelf(label)} to Shelf }
+`;
+  const s1 = schema(base, T);
+  assert.equal(s1.tenancy, 'schema');
+  const table = key => s1.tables.find(t => t.key === key);
+  assert.equal(table('Book').placement, 'tenant');
+  assert.equal(table('Shelf').placement, undefined, 'global data stays in public');
+  assert.ok(!table('Book').columns.some(c => c.name === 'tenant_id') && !table('Book').rlsPolicy, 'no tenant column, no RLS');
+  assert.match(table('@tenant').columns.find(c => c.key === 'schema_name').type, /GENERATED ALWAYS AS \('t_' \|\| replace\(id::text, '-', ''\)\) STORED/);
+  const provision = s1.routines.find(r => r.key === 'provision_tenant_schema');
+  assert.match(provision.create, /SECURITY DEFINER SET search_path = public, pg_catalog/);
+  assert.match(provision.create, /pg_advisory_xact_lock/);
+  assert.match(provision.create, /EXECUTE 'CREATE TABLE "book"/);
+  assert.doesNotMatch(provision.create, /CREATE TABLE "shelf"/);
+
+  const initial = nest.diffSchemas({ ...nest.EMPTY_SCHEMA, tenancy: 'schema' }, s1);
+  const scopeOf = id => initial.steps.find(x => x.id === id)?.scope;
+  assert.equal(scopeOf('create-table:Book'), 'tenant');
+  assert.equal(scopeOf('add-constraint:Book.fk_book_shelf_id'), 'tenant', 'a tenant table may reference global data in public');
+  assert.equal(scopeOf('create-table:Shelf'), undefined);
+  assert.equal(scopeOf('create-enum:Genre'), undefined, 'enum types are shared, in public');
+  const file = nest.migrationFile({ seq: 1, slug: 'initial-schema' }, initial.steps);
+  assert.match(file, /import \{ inTenantSchemas \} from '\.\.\/tenant-schemas\.generated\.js';/);
+  assert.match(file, /await inTenantSchemas\(queryRunner, \[\n\s+`CREATE TABLE "book"/);
+
+  // A new tenant column runs in every tenant schema and replaces the provisioning function in the same migration.
+  const s2 = schema(base.replace('title String required', 'title String required\n  isbn String'), T);
+  const d = nest.diffSchemas(s1, s2);
+  assert.deepEqual(d.steps.map(x => `${x.scope ?? 'public'}:${x.id}`), ['tenant:add-column:Book.isbn', 'public:replace-routine:provision_tenant_schema']);
+  // Rebuilding an enum converts tenant columns in every tenant schema, between the shared type changes.
+  const s3 = schema(base.replace('@tenancy(global)\nentity Shelf', 'entity Shelf').replace('NOVEL, POETRY', 'POETRY, NOVEL'), T);
+  const reorder = nest.diffSchemas(s3, schema(base.replace('@tenancy(global)\nentity Shelf', 'entity Shelf'), T));
+  const swap = nest.migrationFile({ seq: 2, slug: 'schema-update' }, reorder.steps);
+  assert.match(swap, /ALTER TYPE "genre" RENAME TO "genre__old"`\);\n.*CREATE TYPE "genre"[^\n]*\n\s+await inTenantSchemas\(queryRunner, \[\n\s+`ALTER TABLE "shelf" ALTER COLUMN "genre" TYPE "genre"/);
+  // Moving an entity between public and the tenant schemas is a data migration, not a generated one.
+  assert.match(nest.diffSchemas(s1, s3).errors.join('\n'), /Shelf moves from public into every tenant schema/);
+});
+

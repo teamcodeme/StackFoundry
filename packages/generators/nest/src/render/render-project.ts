@@ -10,9 +10,10 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
+  const cache = m.cache ? { cache: m.cache.provider } : {};
   return m.frontend
-    ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode }
-    : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode };
+    ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
+    : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
 }
 
 /** Every file of the project except package manifests, keyed by path. Templates decide content, this decides paths. */
@@ -32,7 +33,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('docs/architecture.generated.md', t.architectureDoc(m));
   put('infrastructure/docker/compose.generated.yaml', t.compose(m));
   put('infrastructure/docker/compose.override.yaml', t.composeOverride());
-  put('infrastructure/docker/postgres-init.generated.sh', t.postgresInit(), true);
+  put('infrastructure/docker/postgres-init.generated.sh', t.postgresInit(m), true);
 
   // Contracts
   put('packages/contracts/openapi/openapi.generated.yaml', t.openapi(m));
@@ -71,18 +72,29 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'audit/audit.module.generated.ts', t.auditModule());
   put(src + 'audit/audit.service.generated.ts', t.auditService(m));
   put(src + 'audit/audit-log.entity.generated.ts', t.auditEntity(m));
+  if (m.cache) {
+    put(src + 'cache/cache.service.generated.ts', t.cacheService(m));
+    put(src + 'cache/cache.module.generated.ts', t.cacheModule());
+  }
   put(src + 'database/data-source.generated.ts', t.dataSource(m));
-  put(src + 'database/migrate.generated.ts', t.migrateScript());
+  put(src + 'database/migrate.generated.ts', t.migrateScript(m));
   put(src + 'database/unit-of-work.generated.ts', t.unitOfWork(m));
+  if (m.tenancy.mode === 'schema') put(src + 'database/tenant-schemas.generated.ts', t.tenantSchemasHelper());
+  if (m.tenancy.mode === 'database') {
+    put(src + 'database/tenant-databases.generated.ts', t.tenantDatabasesRuntime(m));
+    put(src + 'database/tenant-migrator.generated.ts', t.tenantMigrator(m));
+    put(src + 'database/tenants.generated.ts', t.tenantsCli());
+  }
   put(src + 'health/health.controller.generated.ts', t.healthController());
   put(src + 'health/health.module.generated.ts', t.healthModule());
-  if (m.tenancy.mode === 'shared') {
-    put(src + 'tenancy/tenant.entity.generated.ts', t.tenantEntities());
+  if (m.tenancy.mode !== 'single') {
+    put(src + 'tenancy/tenant.entity.generated.ts', t.tenantEntities(m));
     put(src + 'tenancy/tenant.guard.generated.ts', t.tenantGuard(m));
     put(src + 'tenancy/tenancy.module.generated.ts', t.tenancyModule());
+    put(src + 'tenancy/quotas.generated.ts', t.quotasFile());
     put(src + 'platform/platform.controller.generated.ts', t.platformController(m));
-    put(src + 'platform/platform.service.generated.ts', t.platformService());
-    put(src + 'platform/dto/platform.dto.generated.ts', t.platformDtos());
+    put(src + 'platform/platform.service.generated.ts', t.platformService(m));
+    put(src + 'platform/dto/platform.dto.generated.ts', t.platformDtos(m));
   }
 
   if (m.frontend) {
@@ -134,9 +146,11 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('disaster-recovery/backup/backup.generated.sh', t.backupScript(m), true);
   put('disaster-recovery/restore/restore-full.generated.sh', t.restoreFullScript(m), true);
   put('disaster-recovery/restore/restore-database.generated.sh', t.restoreDatabaseScript(m), true);
-  if (m.tenancy.mode === 'shared') {
-    put('disaster-recovery/restore/restore-tenant.generated.sh', t.restoreTenantScript(m), true);
+  if (m.tenancy.mode !== 'single') {
+    put('disaster-recovery/restore/restore-tenant.generated.sh', m.tenancy.mode === 'schema' ? t.restoreTenantSchemaScript(m) : m.tenancy.mode === 'database' ? t.restoreTenantDatabaseScript(m) : t.restoreTenantScript(m), true);
     put('disaster-recovery/runbooks/tenant-restore.md', t.tenantRestoreRunbook(m));
+    put('disaster-recovery/export/export-tenant.generated.sh', t.exportTenantScript(m), true);
+    put('disaster-recovery/runbooks/tenant-export.md', t.tenantExportRunbook(m));
   }
   put('disaster-recovery/drills/restore-drill.generated.sh', t.restoreDrillScript(m), true);
   put('disaster-recovery/migrations/safe-migrate.generated.sh', t.safeMigrateScript(m), true);
@@ -152,22 +166,28 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('tests/generated/support/test-app.ts', t.testApp(m));
   put('tests/generated/support/fixtures.generated.ts', t.fixtures(m));
   for (const e of m.entities) put(`tests/generated/contract/${e.kebab}.contract.test.ts`, t.contractTest(e, m));
+  // Entity features (ADR 0025): one suite per entity that declares any.
+  for (const e of m.entities.filter(t.hasEntityFeatures)) put(`tests/generated/contract/${e.kebab}.features.test.ts`, t.entityFeaturesTest(e, m));
   put('tests/generated/security/access-control.test.ts', t.accessControlTest(m));
   put('tests/generated/security/http-hardening.test.ts', t.hardeningTest(m));
   put('tests/generated/security/rate-limit.test.ts', t.rateLimitTest(m));
   put('tests/generated/security/audit-log.test.ts', t.auditTest(m));
   put('tests/generated/security/policies.test.ts', t.policiesTest(m));
+  if (m.cache) put('tests/generated/security/cache.test.ts', t.cacheTest(m));
   if (m.auth.mode === 'keycloak') put('tests/generated/security/keycloak.integration.test.ts', t.keycloakIntegrationTest(m));
   if (m.frontend) put('tests/generated/security/account.test.ts', t.accountTest(m));
   if (m.identity) put('tests/generated/security/identity.test.ts', t.identityTest(m));
   put('tests/generated/disaster-recovery/restore-drill.test.ts', t.drTest(m));
   put('tests/generated/disaster-recovery/point-in-time-recovery.test.ts', t.pointInTimeRecoveryTest(m));
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', t.migrationRollbackTest(m));
-  if (m.tenancy.mode === 'shared') {
+  if (m.tenancy.mode !== 'single') {
     put('tests/generated/tenancy/tenant-isolation.test.ts', t.tenantIsolationTest(m));
-    put('tests/generated/tenancy/row-level-security.test.ts', t.rowLevelSecurityTest(m));
+    if (m.tenancy.mode === 'schema') put('tests/generated/tenancy/tenant-schemas.test.ts', t.tenantSchemasTest(m));
+    else if (m.tenancy.mode === 'database') put('tests/generated/tenancy/tenant-databases.test.ts', t.tenantDatabasesTest(m));
+    else put('tests/generated/tenancy/row-level-security.test.ts', t.rowLevelSecurityTest(m));
     put('tests/generated/tenancy/platform-api.test.ts', t.platformApiTest(m));
     put('tests/generated/disaster-recovery/tenant-restore.test.ts', t.tenantRestoreTest(m));
+    put('tests/generated/disaster-recovery/tenant-export.test.ts', t.tenantExportTest(m));
   }
   put('tests/custom/.gitkeep', '');
 

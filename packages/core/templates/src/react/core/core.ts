@@ -145,7 +145,7 @@ export function useSearchParams(): [URLSearchParams, (next: URLSearchParams, opt
 
 /** core/api/api.generated.ts */
 export function apiFile(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '// The typed SDK (packages/contracts) bound to this app: same-origin /api, the in-memory access token,' + (shared ? ' the selected tenant,' : ''),
@@ -375,7 +375,7 @@ describe('safeReturnUrl (no open redirects)', () => {
 
 /** core/auth/require-auth.generated.ts */
 export function requireAuthFile(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '// Route loader that keeps signed-out users on the sign-in page. A convenience, not security: the API authorises',
@@ -546,7 +546,7 @@ export function LoginPage() {
 
 /** core/account/account-store.generated.ts */
 export function accountStore(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   return file(lines(
     GENERATED_TS,
     '// The signed-in caller and the permissions the API grants them' + (shared ? ' in the selected tenant' : '') + '. Display hints only.',

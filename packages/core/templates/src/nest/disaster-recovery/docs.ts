@@ -41,6 +41,7 @@ export function drPlan(m: ProjectModel): string {
     '- PostgreSQL database: ' + expectedTables(m).map(t => `\`${t}\``).join(', '),
     '- Configuration: `config/stackfoundry.config.yaml` and the schema (in Git)',
     '- Secrets: restored from ' + m.security.secretsProvider + ' (never in backups)',
+    m.cache ? `- Response cache (${m.cache.provider}): holds only copies that expire; it is not backed up. Flush it after any restore (see the runbooks).` : undefined,
     '- Not covered by default: files stored outside the database; add them in the custom zone below.',
     '',
     '## Backups',
@@ -59,12 +60,12 @@ export function drPlan(m: ProjectModel): string {
     '| Region or cluster loss | [region loss runbook](runbooks/region-loss.md) |',
     '| Ransomware or malicious change | [ransomware runbook](runbooks/ransomware-response.md) |',
     '| A schema migration went wrong | [rollback-migration](migrations/rollback-migration.generated.sh) + [migration rollback runbook](runbooks/migration-rollback.md) |',
-    m.tenancy.mode === 'shared' ? '| One tenant\'s data damaged | [restore-tenant](restore/restore-tenant.generated.sh) + [tenant restore runbook](runbooks/tenant-restore.md); other tenants are untouched |' : undefined,
+    m.tenancy.mode !== 'single' ? '| One tenant\'s data damaged | [restore-tenant](restore/restore-tenant.generated.sh) + [tenant restore runbook](runbooks/tenant-restore.md); other tenants are untouched |' : undefined,
     '',
     '## Drills',
     '',
     `A ${d.restoreDrill} automated restore drill ([drills/restore-drill.generated.sh](drills/restore-drill.generated.sh), workflow \`dr-drill.generated.yml\`) restores the newest backup into a scratch database, checks every table, the migration history and the audit log protection, and fails when the achieved RPO or RTO misses the target. Reports go to \`drills/reports/\`.`,
-    `CI also runs the DR tests on every change (\`npm run test:dr\`): the backup/restore drill${d.pointInTimeRecovery ? ', point-in-time recovery on a throwaway cluster (rows before the target time come back, rows after it do not)' : ''}${m.tenancy.mode === 'shared' ? ', and a single-tenant restore that leaves the other tenants\' newer data in place' : ''}.`,
+    `CI also runs the DR tests on every change (\`npm run test:dr\`): the backup/restore drill${d.pointInTimeRecovery ? ', point-in-time recovery on a throwaway cluster (rows before the target time come back, rows after it do not)' : ''}${m.tenancy.mode !== 'single' ? ', and a single-tenant restore that leaves the other tenants\' newer data in place' : ''}.`,
     'Verify backups by hand with the [backup verification runbook](runbooks/backup-verification.md).',
     '',
     '## Roles and contacts',
@@ -105,10 +106,13 @@ export function fullRestoreRunbook(m: ProjectModel): string {
     '2. Stop writes: scale the API to zero (`docker compose -f infrastructure/docker/compose.generated.yaml stop api`).',
     '3. Choose the restore point: the newest good backup, or a timestamp just before the damage (point-in-time).',
     '4. Fetch the backup (offsite copy if the host is lost) and the age private key from its secure store.',
-    '5. Logical restore into a fresh database: `BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-database.generated.sh <backup.age> <target-url>`.',
+    m.tenancy.mode === 'database'
+      ? '5. Logical restore into a fresh database: `RESTORE_TENANT_PREFIX= BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-database.generated.sh <backup.age> <target-url>`. The archive holds the control database and every tenant database; an empty `RESTORE_TENANT_PREFIX` puts the tenant databases back under their own names on the target server (a prefix makes a copy next to them).'
+      : '5. Logical restore into a fresh database: `BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-database.generated.sh <backup.age> <target-url>`.',
     m.dr.pointInTimeRecovery ? '   Point in time: `bash disaster-recovery/restore/restore-full.generated.sh <base.age> <empty-data-dir> <time>`, then start PostgreSQL on that directory.' : undefined,
     '6. Run migrations (`npm run migration:run`) so the schema matches the deployed version.',
     '7. Verify: row counts, the newest records, `audit_log` continuity, and the generated API tests against the restored database.',
+    m.cache ? '   Response cache: restores bypass the API, so flush its entries before starting the API: `redis-cli -u "$CACHE_URL" --scan --pattern "$CACHE_KEY_PREFIX:*" | xargs -r redis-cli -u "$CACHE_URL" del` (or deploy with a new `CACHE_KEY_PREFIX`).' : undefined,
     '8. Point the API at the restored database, start it, watch error rates, then close the incident.',
     `9. Record the achieved RPO and RTO against the targets (${m.dr.rpo} / ${m.dr.rto}).`,
   ].filter((s): s is string => s !== undefined), 'full-restore-notes');
@@ -155,10 +159,28 @@ export function tenantRestoreRunbook(m: ProjectModel): string {
     '1. Confirm the request: which tenant (its id, from `GET /api/platform/tenants`), what went wrong, and the last good time. Get written approval from the tenant owner, because their current data is replaced.',
     '2. Suspend the tenant so nobody writes during the restore: `PATCH /api/platform/tenants/<id>` with `{"status":"suspended"}`.',
     '3. Pick the newest logical backup taken before the damage, and fetch the age private key from its secure store.',
-    '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs a role that can create a scratch database and bypass row-level security (the owner). Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.',
+    m.tenancy.mode === 'database'
+      ? '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <control-database-url>`. The URL needs the schema owner with CREATEDB. The tenant\'s database dump is restored into a staging database and checked; then the tenant is held (the API answers 503 for it), its database is replaced, and the registry records the restored migration version. If the backup is older than the running code, run `npm run tenants:migrate -w apps/api` (as the owner) to bring it forward. Other tenants and the control database are not changed.'
+      : m.tenancy.mode === 'schema'
+      ? '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs the schema owner (the role that runs migrations) with CREATEDB: the tenant\'s schema is copied out of a scratch restore under a staging name and swapped in for the current one in one transaction, so the API role gets access through the same default privileges as a new tenant. Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.'
+      : '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs a role that can create a scratch database and bypass row-level security (the owner). Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.',
     '5. Verify with the tenant: row counts the script printed, the newest records, and a `dr.tenant_restore` entry in `audit_log`.',
+    m.cache ? '   Response cache: flush that tenant\'s entries before reactivating it: `redis-cli -u "$CACHE_URL" --scan --pattern "$CACHE_KEY_PREFIX:t:<id>:*" | xargs -r redis-cli -u "$CACHE_URL" del`.' : undefined,
     '6. Reactivate the tenant (`{"status":"active"}`), then record what was lost between the backup and the incident.',
-  ], 'tenant-restore-notes');
+  ].filter((s): s is string => s !== undefined), 'tenant-restore-notes');
+}
+
+/** disaster-recovery/runbooks/tenant-export.md (multi-tenant) */
+export function tenantExportRunbook(m: ProjectModel): string {
+  return runbook('tenant data export', m, [
+    'Use it for a tenant\'s data-portability request or before offboarding a tenant. The export holds only that tenant\'s data.',
+    '',
+    '1. Confirm the request with the tenant owner and get the age public key the archive should be encrypted to (theirs, or your offboarding key).',
+    '2. As the schema owner: `EXPORT_AGE_RECIPIENT=age1... bash disaster-recovery/export/export-tenant.generated.sh <tenant-id> <database-url>`. It writes `<project>-tenant-<id>-<time>.tar.age` and a `.json` manifest (row counts, sha256) to `disaster-recovery/exports/` (git-ignored) and records `dr.tenant_export` in the audit log.',
+    '3. Inside the archive: `tenant.json` (registry entry), `members.jsonl`, and one `<table>.jsonl` per tenant table, one JSON object per row. Binary columns are hex (`\\\\x…`).',
+    '4. Hand it over through an approved channel together with the sha256 from the manifest; never send the decryption key with it.',
+    '5. Offboarding: only after the tenant confirms receipt, suspend the tenant (`PATCH /api/platform/tenants/<id>` with `{"status":"suspended"}`); deleting its data is a separate, reviewed procedure.',
+  ], 'tenant-export-notes');
 }
 
 export function migrationRollbackRunbook(m: ProjectModel): string {

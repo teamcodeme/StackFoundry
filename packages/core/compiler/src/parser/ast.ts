@@ -126,9 +126,31 @@ export interface OptionNode {
   readonly span: SourceSpan;
 }
 
-/** Block the dialect recognises but Phase 1 does not model (e.g. JDL `application { ... }`). */
-export interface OpaqueBlockNode {
+/** A value in a JDL `config { }` or `deployment { }` block: a literal, a dotted name (`com.shop`) or a list. */
+export type ConfigValueNode =
+  | Literal
+  | { readonly kind: 'list'; readonly items: readonly Literal[]; readonly span: SourceSpan };
+
+/** `baseName store`, `serverPort 8081`, `appsFolders [gateway, store]`. */
+export interface ConfigEntryNode {
+  readonly key: Name;
+  readonly value: ConfigValueNode;
+  readonly span: SourceSpan;
+}
+
+/** JDL `application { config { ... } entities A, B ... }` (Phase 5 service assignment). */
+export interface ApplicationNode {
   readonly keyword: Name;
+  readonly config: readonly ConfigEntryNode[];
+  /** `entities` statements and any other option written inside the block (`dto * with mapstruct`). */
+  readonly options: readonly OptionNode[];
+  readonly span: SourceSpan;
+}
+
+/** JDL `deployment { deploymentType kubernetes appsFolders [...] }`. */
+export interface DeploymentNode {
+  readonly keyword: Name;
+  readonly config: readonly ConfigEntryNode[];
   readonly span: SourceSpan;
 }
 
@@ -139,5 +161,6 @@ export interface SchemaDocument {
   readonly enums: readonly EnumNode[];
   readonly relationships: readonly RelationshipNode[];
   readonly options: readonly OptionNode[];
-  readonly unsupported: readonly OpaqueBlockNode[];
+  readonly applications: readonly ApplicationNode[];
+  readonly deployments: readonly DeploymentNode[];
 }

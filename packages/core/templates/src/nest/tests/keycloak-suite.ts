@@ -8,7 +8,7 @@ import { GENERATED_TS, file, lines, q } from '../shared/code.js';
  * realm, or with a broken signature are refused. Skipped unless KEYCLOAK_TEST_URL is set.
  */
 export function keycloakIntegrationTest(m: ProjectModel): string {
-  const shared = m.tenancy.mode === 'shared';
+  const shared = m.tenancy.mode !== 'single';
   const e = m.entities.find(x => x.scope === 'tenant' && !x.exampleBlocker && x.actions.includes('create') && !x.publicActions.includes('read'))
     ?? m.entities.find(x => x.scope === 'tenant' && !x.exampleBlocker && x.actions.includes('create'));
   if (!e) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('Keycloak integration', () => {", "  it.skip('no entity with a valid example to probe with', () => {});", '});'));
