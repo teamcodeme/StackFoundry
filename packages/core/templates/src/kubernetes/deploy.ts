@@ -255,7 +255,8 @@ ${apis.map(c => `    --set components.${c.name}.env.DATABASE_SSL=false --set com
 
 check() {
   kubectl -n "$NS" port-forward svc/${k.entry} "$PORT:${entry.port}" >/tmp/${k.name}-port-forward.log 2>&1 &
-  local pf=$!; trap 'kill $pf 2>/dev/null || true' RETURN
+  # Global, not local: the EXIT trap runs after check() has returned (a RETURN trap would fire for every function).
+  PORT_FORWARD_PID=$!; trap 'kill "$PORT_FORWARD_PID" 2>/dev/null || true' EXIT
   for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 1; done
   local URL="http://127.0.0.1:$PORT" fail=0
   expect() { local name="$1" want="$2"; shift 2; local got; got="$(curl -s -o /dev/null -w '%{http_code}' "$@" || true)"
@@ -273,7 +274,8 @@ ${entry.database === undefined ? `  # ${entry.name} has no database: it must not
     3) echo "ok - # SKIP ${entry.name} has no nc to probe with" ;;
     *) echo "ok - ${entry.name} cannot reach the database" ;;
   esac
-` : ''}  return $fail
+` : ''}  kill "$PORT_FORWARD_PID" 2>/dev/null || true
+  return $fail
 }
 
 down() { kind delete cluster --name "$CLUSTER"; }
