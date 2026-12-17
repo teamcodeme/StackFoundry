@@ -7,7 +7,7 @@
 import { join } from 'node:path';
 import { canonicalize, type Application, type Entity, type FieldType, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
 import { PROJECT_LAYOUT_VERSION, planWrites, sha256, type GeneratedFile } from '@teamcodeme/stackfoundry-generator-core';
-import { buildModel } from '@teamcodeme/stackfoundry-generator-nest';
+import { KUBERNETES_IN_CONFIG, buildModel } from '@teamcodeme/stackfoundry-generator-nest';
 import { gateway as gw, kubernetes as k8s } from '@teamcodeme/stackfoundry-templates';
 import { ProjectFs } from '../utils/write-files.js';
 import { CONFIG_IN_PROJECT, GenerationError, planRegeneration, type PlanInput, type RegenerationPlan } from './pipeline.js';
@@ -109,7 +109,8 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     unused.push(new Set(plan.unusedApprovals));
     routes.push({ name, port, resources });
   });
-  const kubernetes = config.deployment.kubernetes || (input.ir.deployments ?? []).some(d => d.type === 'kubernetes');
+  const kubernetes = config.deployment.kubernetes;
+  if ((input.ir.deployments ?? []).some(d => d.type === 'kubernetes') && !kubernetes) errors.push(KUBERNETES_IN_CONFIG);
   // Kubernetes names (Services, labels, Secrets) are DNS labels: <service>-api must be one.
   if (kubernetes) for (const s of services) if (!/^[a-z]([a-z0-9-]{0,45}[a-z0-9])?$/.test(s.name)) errors.push(`services/${s.name}: on Kubernetes a service name must be lower-case letters, digits and '-' (it names the Service ${s.name}-api)`);
   if (errors.length) throw new GenerationError(errors);

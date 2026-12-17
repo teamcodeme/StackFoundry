@@ -9,8 +9,9 @@ secret stores, and prove it in CI on a kind cluster with smoke tests (roadmap ex
 (ADR 0013) applies: hardening is the default and cannot be switched off silently.
 
 ## Decision
-1. **One chart per project, generic templates.** `deployment.kubernetes: true` (or a JDL `deployment { deploymentType
-   kubernetes }`) generates `deploy/helm/<project>/`. The templates are the same for every project; the generated
+1. **One chart per project, generic templates.** `deployment.kubernetes: true` generates `deploy/helm/<project>/`. A
+   JDL `deployment { deploymentType kubernetes }` alone is refused with a hint: the config decides how secrets are
+   delivered, so Kubernetes is switched on there. The templates are the same for every project; the generated
    `values.yaml` lists the components: `api` (and `web` when full-stack) for a single application, `gateway` and one
    `<service>-api` per service for a gateway topology. Services of a topology get no chart of their own. The chart
    directory is a generator-owned tree: environment values live in the operator's own file, passed with `-f`.

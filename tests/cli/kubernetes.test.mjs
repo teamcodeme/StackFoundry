@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../packages/core/cli/dist/index.js';
@@ -95,6 +95,20 @@ test('kubernetes: external secret stores need Kubernetes; high security on Kuber
   assert.match(JSON.stringify(envOnK8s.diagnostics), /needs a secret store/);
   const ok = cfg('deployment:\n  kubernetes: true\nsecurity:\n  secrets:\n    provider: vault\n');
   assert.ok(ok.ok, JSON.stringify(ok.diagnostics));
+});
+
+test('kubernetes: a JDL kubernetes deployment alone is refused with a hint to switch it on in the config', () => {
+  const dir = project('micro-store');
+  try {
+    const config = read(dir, 'config/stackfoundry.config.yaml').replace('  kubernetes: true\n', '  kubernetes: false\n').replace(/  secrets:\n    provider: kubernetes\n/, '');
+    writeFileSync(at(dir, 'config/stackfoundry.config.yaml'), config);
+    const jdl = at(dir, 'jdl/store.jdl');
+    writeFileSync(jdl, readFileSync(jdl, 'utf8').replace('deploymentType docker-compose', 'deploymentType kubernetes'));
+    const out = cli(dir, 'generate');
+    assert.notEqual(out.exitCode, 0);
+    assert.match(out.stderr, /set deployment\.kubernetes: true/);
+    assert.equal(existsSync(at(dir, 'deploy')), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('kubernetes: the chart renders and refuses unsafe settings', { skip: helm ? false : 'helm is not installed' }, () => {
