@@ -91,7 +91,7 @@ test('observability: tracing exports OTLP spans with no private data and carries
     assert.match(sql, /substring\(current_setting\('stackfoundry\.traceparent', true\) FROM '\^00-\[0-9a-f\]\{32\}-\[0-9a-f\]\{16\}-\[0-9a-f\]\{2\}\$'\)/);
     assert.match(read(dir, 'apps/api/src/database/unit-of-work.generated.ts'), /await recordTraceparent\(manager\)/);
     const relay = read(dir, 'apps/api/src/messaging/outbox-relay.generated.ts');
-    assert.match(relay, /traceparent: row\.traceparent/);
+    assert.match(read(dir, 'apps/api/src/messaging/events.generated.ts'), /traceparent: row\.traceparent/);
     assert.match(relay, /withPublishSpan\(/);
     assert.match(read(dir, 'packages/contracts/asyncapi/asyncapi.generated.yaml'), /traceparent: \{ type: string, pattern:/);
     assert.match(read(dir, 'docs/observability.generated.md'), /## Tracing/);

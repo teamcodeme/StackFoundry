@@ -85,7 +85,9 @@ test('messaging: shared tenancy publishes on tenant subjects and records the ten
     assert.match(events, /\[base\(prefix\), \.\.\.\(tenantId \? \['t', tenantId\] : \['global'\]\), token, action\]\.join\(SEP\)/);
     assert.match(events, /const SEP = '\/';/, 'tenant-store uses MQTT');
     const controller = read(dir, 'apps/api/src/messaging/events.controller.generated.ts');
-    assert.match(controller, /event\.data\.tenantId !== null && event\.data\.tenantId !== tenant/, 'never another tenant\'s events');
+    assert.match(controller, /event\.data\.tenantId === null \|\| event\.data\.tenantId === tenant/, 'never another tenant\'s events');
+    assert.match(controller, /WHERE event_id = \$1 AND \(tenant_id IS NULL OR tenant_id = \$2\)/, 'a resume anchor from another tenant is unknown');
+    assert.match(controller, /WHERE id > \$1 AND \(tenant_id IS NULL OR tenant_id = \$2\)/, 'a resume replays only this tenant\'s and shared events');
     assert.match(read(dir, 'packages/contracts/asyncapi/asyncapi.generated.yaml'), /\/t\/\{tenantId\}\//);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
