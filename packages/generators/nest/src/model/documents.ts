@@ -67,10 +67,10 @@ function example(kind: string, f: Field, en: EnumDef | undefined, second: boolea
 function mapDocField(f: Field, enums: readonly EnumDef[], owner: string, path: string, depth: number, errors: string[]): DocumentFieldModel | undefined {
   const where = `${path}.${f.name}`;
   if (f.name.startsWith('$') || f.name.includes('.')) { errors.push(`${where}: field names may not start with $ or contain a dot`); return undefined; }
-  if (f.version) errors.push(`${where}: @Version is not supported on document entities yet`);
+  if (f.version && (depth > 0 || f.type.kind !== 'scalar' || (f.type.scalar !== 'integer' && f.type.scalar !== 'long'))) errors.push(`${where}: @Version needs a top-level integer or long field`);
   if (f.default !== undefined) errors.push(`${where}: default values are not supported on document entities yet`);
   const base = {
-    name: f.name, required: f.required, unique: f.unique,
+    name: f.name, required: f.version ? true : f.required, unique: f.unique, ...(f.version ? { version: true } : {}),
     minLength: f.constraints.minLength, maxLength: f.constraints.maxLength,
     min: f.constraints.min !== undefined ? Number(f.constraints.min) : undefined,
     max: f.constraints.max !== undefined ? Number(f.constraints.max) : undefined,
@@ -138,12 +138,14 @@ export function buildDocumentEntity(input: DocumentInput, errors: string[]): nes
   const publicActions = [...e.publicActions].filter(a => actions.includes(a)).sort((a, b) => actions.indexOf(a) - actions.indexOf(b));
   const access = entityPolicy({ name: e.name, scope: input.scope, actions, publicActions, fields: [], relations: [] }, input.policyConfig, { shared: input.shared, platformRole: input.platformRole }, errors);
   if (input.policyConfig?.fields) errors.push(`${e.name}: field policies are not supported on document entities yet`);
-  const filters = fields.filter(f => FILTERS[f.kind]).map(f => ({ name: f.name, kind: LIST_KIND[f.kind]!, ops: FILTERS[f.kind]!, enumValues: f.enumValues }));
+  const versions = fields.filter(f => f.version);
+  if (versions.length > 1) errors.push(`${e.name}: only one @Version field is allowed`);
+  const filters = fields.filter(f => FILTERS[f.kind] && !f.version).map(f => ({ name: f.name, kind: LIST_KIND[f.kind]!, ops: FILTERS[f.kind]!, enumValues: f.enumValues }));
   const sortable = ['id', ...fields.filter(f => f.kind !== 'object' && f.kind !== 'list' && f.kind !== 'text').map(f => f.name), ...(e.features['audited'] === true ? ['createdDate', 'lastModifiedDate'] : [])];
   return {
     name: e.name, kebab: kebab(e.name), camel: camel(e.name), scope: input.scope, resource: plural(kebab(e.name)),
     collection: e.tableName ?? snake(e.name), doc: e.doc, actions, publicActions, policy: access.policy,
-    audited: e.features['audited'] === true, fields, filters, sortable,
+    audited: e.features['audited'] === true, versionField: versions[0]?.name, fields, filters, sortable,
     dir: `apps/api/src/modules/${input.domain}/documents/${kebab(e.name)}`,
   };
 }
