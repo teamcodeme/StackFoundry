@@ -36,10 +36,11 @@ Relationships with document entities (store the other record's id in a uuid fiel
 delete, drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
 screens, Helm and microservice topologies, and schema/database tenancy.
 
-Known gap (next part): in shared tenancy, `restore-tenant` and `export-tenant` cover the tenant's PostgreSQL rows
-only. One tenant's documents can be recovered from a full archive restored beside the live data
-(`RESTORE_TARGET_DATABASE`) and copied back by `tenantId`; the runbook says so until per-tenant document export and
-restore are generated.
+Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON
+per collection, counted in the manifest), and `restore-tenant-documents.generated.sh` restores an archive beside the
+live data, replaces only that tenant's documents and drops the side database (`RESTORE_CONFIRM=<tenant>` required).
+Without a replica set this is delete-then-insert per collection, not one transaction: a failure leaves the tenant's
+documents missing, never mixed with another tenant's, and the restore can be run again.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

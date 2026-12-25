@@ -1,5 +1,6 @@
 import type { EntityModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { tenantCollections } from '../documents/documents.js';
 
 /**
  * Disaster recovery suites beyond the logical restore drill: point-in-time recovery on a throwaway PostgreSQL cluster,
@@ -346,7 +347,12 @@ describe('tenant export', () => {
     const ids = rows(${q(e.table)}).map(r => String(r.id)).sort();
     assert.deepEqual(ids, [a1.id, a2.id].map(String).sort(), 'exactly the tenant\\'s rows');
     assert.ok(!ids.includes(String(b1.id)), 'no row of another tenant');
-    assert.equal(manifest.rowCounts[${q(e.table)}], 2);
+    assert.equal(manifest.rowCounts[${q(e.table)}], 2);${tenantCollections(m).length ? `
+    // Document entities (ADR 0044): the tenant's documents travel in the same archive.
+    for (const c of ${JSON.stringify(tenantCollections(m))}) {
+      assert.equal(typeof manifest.documentCounts[c], 'number', c);
+      assert.equal(readFileSync(join(plain, 'documents', c + '.jsonl'), 'utf8').split('\\n').filter(Boolean).length, manifest.documentCounts[c]);
+    }` : ''}
     assert.equal(JSON.parse(readFileSync(join(plain, 'tenant.json'), 'utf8')).id, a);
     assert.ok(readFileSync(join(plain, 'members.jsonl'), 'utf8').includes('export-member-'));
     const audit = await t.dataSource.query("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_export' ORDER BY id DESC LIMIT 1");
