@@ -52,6 +52,7 @@ export function deriveDependencies(sources: readonly Source[]): Dependencies {
   };
   close(runtime, 'runtime');
   for (const pkg of IMPLIED.always.dev) dev.add(pkg);
+  for (const pkg of runtime) for (const types of IMPLIED.types[pkg] ?? []) dev.add(types);
   close(dev, 'dev');
   for (const pkg of runtime) dev.delete(pkg);
   const unknown = [...runtime, ...dev].filter(p => !(p in CATALOG));

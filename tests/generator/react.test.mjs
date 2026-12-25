@@ -92,7 +92,7 @@ test('nginx serves a strict CSP with a per-request nonce and Trusted Types locke
   const conf = files['apps/web/nginx/default.generated.conf.template'].content;
   const script = files['apps/web/nginx/runtime-config.generated.sh'].content;
   assert.match(conf, /sub_filter "__CSP_NONCE__" "\$request_id"/);
-  const locations = conf.split(/\n\s*location /).slice(1).filter(l => !l.startsWith('/api/'));
+  const locations = conf.split(/\n\s*location /).slice(1).filter(l => !l.startsWith('/api/') && !l.startsWith('= /api/'));
   for (const l of locations) assert.match(l, /security-headers\.conf;[\s\S]*csp\.conf;/, l.split('\n')[0]);
   for (const d of ["object-src 'none'", "frame-ancestors 'none'", "require-trusted-types-for 'script'", "trusted-types 'none'", "script-src 'self' 'nonce-"]) assert.ok(script.includes(d), d);
   assert.doesNotMatch(script, /unsafe-inline|unsafe-eval|angular#bundler/);

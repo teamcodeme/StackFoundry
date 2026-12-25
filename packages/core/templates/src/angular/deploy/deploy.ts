@@ -89,6 +89,21 @@ server {
     return 200 "ok\\n";
   }
 
+  # Live events over WebSocket (ADR 0041): the upgrade is passed through; the API pings every 25 s.
+  location = /api/events/ws {
+    proxy_pass \${API_UPSTREAM};
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Request-Id $request_id;
+    proxy_read_timeout 60s;
+    proxy_buffering off;
+  }
+
   # Same-origin API: the browser never talks to another origin for data.
   location /api/ {
     proxy_pass \${API_UPSTREAM};

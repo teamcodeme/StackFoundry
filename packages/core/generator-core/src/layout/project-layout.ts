@@ -148,6 +148,8 @@ const NEST_MESSAGING: readonly LayoutEntry[] = [
   g('apps/api/src/messaging/broker.generated.ts'),
   g('apps/api/src/messaging/outbox-relay.generated.ts'),
   g('apps/api/src/messaging/events.controller.generated.ts'),
+  g('apps/api/src/messaging/live-feed.generated.ts'),
+  g('apps/api/src/messaging/events-socket.generated.ts'),
   g('apps/api/src/messaging/messaging.module.generated.ts'),
   g('packages/contracts/asyncapi/asyncapi.generated.yaml'),
   g('disaster-recovery/messaging/replay-events.generated.sh'),
@@ -155,7 +157,7 @@ const NEST_MESSAGING: readonly LayoutEntry[] = [
   g('tests/generated/messaging/'),
 ];
 
-/** Event consumers (ADR 0039, NATS): the consumer runner and your handlers. */
+/** Event consumers (ADR 0039, 0040): the consumer runner and your handlers. */
 const NEST_CONSUMERS: readonly LayoutEntry[] = [
   g('apps/api/src/messaging/event-consumer.generated.ts'),
   c('apps/api/src/messaging/event-handlers.ts'),

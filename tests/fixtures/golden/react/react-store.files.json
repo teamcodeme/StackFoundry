@@ -165,7 +165,7 @@
   "apps/web/Dockerfile.generated": "generated e5af018ac3eb632a736166834388f8087e23b542603366e2a122dc09096584fd",
   "apps/web/Dockerfile.generated.dockerignore": "generated d83985757de603660864bb3e31093c7c2174ab7ea6f5e7e2db8267465c9dd974",
   "apps/web/index.html": "shared f8b275e42bd6557fb805b63ebc0e762afc920418544d972fadbe797951f8f177",
-  "apps/web/nginx/default.generated.conf.template": "generated 4e9d089cb70ffe4bf999211f9e6ff866d1a89013277ea9c2528cb0cc7ef92ddc",
+  "apps/web/nginx/default.generated.conf.template": "generated 9c579b4e67a4dad6d740f2b271363350a27dab717f26503d56569e7a3c513bc5",
   "apps/web/nginx/runtime-config.generated.sh": "generated 5d49f0c4ea9765835c8d8a80ad24c52d5b361d52df0d353022c95be1fe91d94e",
   "apps/web/nginx/security-headers.generated.conf": "generated 65f672fa0fa359cb57b3d8c5e515cab39739811ba1a40d931699353ad393ebe1",
   "apps/web/package.json": "shared 67cd9273b9f267c7d3b855a4ca4cf2c75c68a51e9885adba545967788dd9b59a",
