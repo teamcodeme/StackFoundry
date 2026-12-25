@@ -42,7 +42,9 @@ import { ${shared ? 'createHash, ' : ''}randomBytes, randomUUID } from 'node:cry
 ${mode === 'jwt' ? '' : "import { createServer, type Server } from 'node:http';\nimport type { AddressInfo } from 'node:net';"}
 ${mode === 'jwt' ? "import { SignJWT, type JWTPayload } from 'jose';" : "import { SignJWT, exportJWK, generateKeyPair, type JWTPayload } from 'jose';"}
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
-import type { DataSource } from 'typeorm';
+import type { DataSource } from 'typeorm';${m.documents ? `
+import { MongoStore } from '../../../apps/api/src/documents/mongo-store.generated.js';
+import { DOCUMENT_COLLECTIONS } from '../../../apps/api/src/documents/collections.generated.js';` : ''}
 
 export interface Response {
   readonly status: number;
@@ -117,7 +119,11 @@ export async function startTestApp(env: Record<string, string> = {}): Promise<Te
   // The broker is on only for the suites that ask for it (messaging/outbox.test.ts); the outbox records events anyway.
   delete process.env['MESSAGING_URL'];` : ''}${m.search ? `
   // The search engine is on only for the suites that ask for it (search/search.test.ts); the queue records changes anyway.
-  delete process.env['SEARCH_URL'];` : ''}
+  delete process.env['SEARCH_URL'];` : ''}${m.documents ? `
+  // Document entities (ADR 0044) live in MongoDB: every test app gets its own database, dropped on close.
+  process.env['MONGO_URL'] = process.env['TEST_MONGO_URL'] ?? process.env['MONGO_URL'] ?? '';
+  if (!process.env['MONGO_URL']) throw new Error('TEST_MONGO_URL must point at a disposable MongoDB');
+  process.env['MONGO_DATABASE'] = 'sftest_' + randomUUID().replace(/-/g, '').slice(0, 16);` : ''}
   Object.assign(process.env, env);
 ${mode === 'jwt' ? `  const secret = randomBytes(48).toString('base64');
   process.env['JWT_SECRET'] = secret;
@@ -268,9 +274,11 @@ ${perSchema ? `      // Global tables in public and the default tenant's tables 
       const control = ENTITY_TABLES.filter(t => !TENANT_TABLES.has(t)).map(t => '"' + t + '"');
       const tenant = ENTITY_TABLES.filter(t => TENANT_TABLES.has(t)).map(t => '"' + t + '"');
       if (control.length) await dataSource.query(\`TRUNCATE \${control.join(', ')} CASCADE\`);
-      if (tenant.length) await (await tenantDataSource()).query(\`TRUNCATE \${tenant.join(', ')} CASCADE\`);` : `      if (ENTITY_TABLES.length) await dataSource.query(\`TRUNCATE \${ENTITY_TABLES.map(t => '"' + t + '"').join(', ')} CASCADE\`);`}
+      if (tenant.length) await (await tenantDataSource()).query(\`TRUNCATE \${tenant.join(', ')} CASCADE\`);` : `      if (ENTITY_TABLES.length) await dataSource.query(\`TRUNCATE \${ENTITY_TABLES.map(t => '"' + t + '"').join(', ')} CASCADE\`);`}${m.documents ? `
+      for (const c of DOCUMENT_COLLECTIONS) await app.get(MongoStore).collection(c.name).deleteMany({});` : ''}
     },
-    close: async () => {
+    close: async () => {${m.documents ? `
+      await app.get(MongoStore).db.dropDatabase().catch(() => undefined);` : ''}
       await app.close();${perDatabase ? `
       await Promise.allSettled([...tenantSources.values()].map(source => source.then(ds => ds.destroy())));
       await migrator.close();` : ''}${shared ? `

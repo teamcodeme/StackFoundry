@@ -55,6 +55,63 @@ export interface ProjectModel {
    * database stays on the service's private network. Undefined = a standalone project.
    */
   readonly topology?: TopologyModel | undefined;
+  /**
+   * Document entities (P5, ADR 0044): `@Document` entities stored in MongoDB next to the relational ones. PostgreSQL
+   * keeps everything else (identity, tenants, audit log). Undefined = no document entities.
+   */
+  readonly documents?: DocumentsModel | undefined;
+}
+
+export interface DocumentsModel {
+  readonly provider: 'mongodb';
+  readonly entities: readonly DocumentEntityModel[];
+}
+
+export type DocumentFieldKind =
+  | 'string' | 'text' | 'integer' | 'long' | 'float' | 'double' | 'boolean' | 'date' | 'instant' | 'uuid' | 'enum' | 'list' | 'object';
+
+/** A field of a document: a scalar, an enum, a list of scalars or enums, or a nested object of further fields. */
+export interface DocumentFieldModel {
+  readonly name: string;
+  readonly kind: DocumentFieldKind;
+  readonly required: boolean;
+  readonly unique: boolean;
+  readonly minLength?: number | undefined;
+  readonly maxLength?: number | undefined;
+  readonly min?: number | undefined;
+  readonly max?: number | undefined;
+  readonly pattern?: string | undefined;
+  readonly enumName?: string | undefined;
+  readonly enumValues?: readonly string[] | undefined;
+  /** List element (scalar or enum). */
+  readonly element?: DocumentFieldModel | undefined;
+  /** Nested object: its fields and the DTO class generated for it. */
+  readonly fields?: readonly DocumentFieldModel[] | undefined;
+  readonly className?: string | undefined;
+  /** A valid example as a TypeScript/JSON literal, and a second different one. */
+  readonly example: string;
+  readonly example2: string;
+  readonly doc?: string | undefined;
+}
+
+export interface DocumentEntityModel {
+  readonly name: string;
+  readonly kebab: string;
+  readonly camel: string;
+  readonly scope: 'tenant' | 'global';
+  readonly resource: string;
+  readonly collection: string;
+  readonly doc?: string | undefined;
+  readonly actions: readonly CrudAction[];
+  readonly publicActions: readonly CrudAction[];
+  readonly policy: EntityPolicyModel;
+  /** @Audited: createdBy/createdDate/lastModifiedBy/lastModifiedDate stamped by the service. */
+  readonly audited: boolean;
+  readonly fields: readonly DocumentFieldModel[];
+  /** Top-level fields usable as list filters (`field.op=value`) and their operators. */
+  readonly filters: readonly { readonly name: string; readonly kind: string; readonly ops: readonly FilterOp[]; readonly enumValues?: readonly string[] | undefined }[];
+  readonly sortable: readonly string[];
+  readonly dir: string;
 }
 
 export interface TopologyModel {

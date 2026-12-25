@@ -434,7 +434,7 @@ exists="$("$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -c "SELECT count(*) FRO
 # Copy the tenant's rows out of the scratch database (superuser or BYPASSRLS, or the tenant setting, sees them).
 "$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT * FROM tenant WHERE id = '$tenant') TO '$work/tenant.copy'"
 "$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT * FROM tenant_member WHERE tenant_id = '$tenant') TO '$work/tenant_member.copy'"
-for table in ${all.join(' ')}; do
+${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n' : ''}for table in ${all.join(' ')}; do
   "$PSQL" "$scratch_url" -AtX -q -v ON_ERROR_STOP=1 -c "BEGIN" -c "SELECT set_config('app.tenant_id', '$tenant', true)" \\
     -c "\\copy (SELECT * FROM \\"$table\\" WHERE tenant_id = '$tenant') TO '$work/$table.copy'" -c "COMMIT" >/dev/null
 done
@@ -444,20 +444,20 @@ done
   echo "\\set ON_ERROR_STOP 1"
   echo "BEGIN;"
   echo "SELECT set_config('app.tenant_id', '$tenant', true);"
-${cyclic ? '  echo "SET LOCAL session_replication_role = replica;"\n' : ''}  for table in ${[...all].reverse().join(' ')}; do echo "DELETE FROM \\"$table\\" WHERE tenant_id = '$tenant';"; done
+${cyclic ? '  echo "SET LOCAL session_replication_role = replica;"\n' : ''}  ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n  ' : ''}for table in ${[...all].reverse().join(' ')}; do echo "DELETE FROM \\"$table\\" WHERE tenant_id = '$tenant';"; done
   echo "DELETE FROM tenant_member WHERE tenant_id = '$tenant';"
   echo "CREATE TEMP TABLE restore_tenant (LIKE tenant) ON COMMIT DROP;"
   echo "\\copy restore_tenant FROM '$work/tenant.copy'"
   echo "INSERT INTO tenant SELECT * FROM restore_tenant ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, status = EXCLUDED.status;"
   echo "\\copy tenant_member FROM '$work/tenant_member.copy'"
-  for table in ${all.join(' ')}; do echo "\\copy \\"$table\\" FROM '$work/$table.copy'"; done
+  ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n  ' : ''}for table in ${all.join(' ')}; do echo "\\copy \\"$table\\" FROM '$work/$table.copy'"; done
   echo "INSERT INTO audit_log (action, resource, resource_id, outcome, details${m.tenancy.mode !== 'single' ? ', tenant_id' : ''}) VALUES ('dr.tenant_restore', 'tenant', '$tenant', 'success', json_build_object('backup', '$(basename "$backup")')${m.tenancy.mode !== 'single' ? ", '$tenant'" : ''});"
   echo "COMMIT;"
 } > "$work/load.sql"
 "$PSQL" "$target" -X -q -f "$work/load.sql"
 
 # Verify: the target now holds exactly the backed-up row count for this tenant in every table.
-for table in ${all.join(' ')}; do
+${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n' : ''}for table in ${all.join(' ')}; do
   want="$(wc -l < "$work/$table.copy" | tr -d ' ')"
   got="$("$PSQL" "$target" -AtX -q -v ON_ERROR_STOP=1 -c "BEGIN" -c "SELECT set_config('app.tenant_id', '$tenant', true)" \\
     -c "SELECT count(*) FROM \\"$table\\" WHERE tenant_id = '$tenant'" -c "COMMIT" | grep -E '^[0-9]+$' | tail -n 1)"
@@ -692,7 +692,7 @@ mkdir -p "$work/export"
 "$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT row_to_json(x) FROM (SELECT id, slug, name, status, created_at FROM tenant WHERE id = '$tenant') x" > "$work/export/tenant.json"
 "$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT row_to_json(x) FROM (SELECT subject, roles, created_at FROM tenant_member WHERE tenant_id = '$tenant' ORDER BY subject) x" > "$work/export/members.jsonl"
 counts=""
-for table in ${all.join(' ')}; do
+${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n' : ''}for table in ${all.join(' ')}; do
   # One statement per table: a consistent snapshot of it.${mode === 'shared' ? ' The session tenant makes row-level security apply too.' : ''}
   ${mode === 'shared' ? `PGOPTIONS="-c app.tenant_id=$tenant" ` : ''}"$PSQL" "$source_url" -AtX -v ON_ERROR_STOP=1 -c "${query}" > "$work/export/$table.jsonl"
   n="$(wc -l < "$work/export/$table.jsonl" | tr -d ' ')"

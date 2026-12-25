@@ -32,6 +32,7 @@ CI against real servers; "StackFoundry CI" means a job in this repository's own 
 | Gateway (0028, 0043) | One service down | Its routes answer 503 problem+json with `Retry-After` within the 5 s connect timeout; other services keep answering | Isolation per service; recovery without restarting the gateway | Generated `gateway/partial-failure.generated.sh`; StackFoundry CI `generated-microservices` stops each service in turn and reruns the smoke test after restarting it |
 | Cache (0026) | Cache down or failing | Reads go to the database | Version counters: a write makes old entries unreachable; restores flush keys | Generated `security/cache.test.ts` |
 | Search (0034) | Engine down | Writes succeed; changes wait in `search_queue`; search answers 503 | The indexer reads the current row, so replays and duplicates are harmless | Generated `search/search.test.ts` |
+| Document store (0044) | MongoDB down | The API does not start; running requests answer 503 | Writes acknowledged by a majority and journaled; no cross-store transactions (ids only) | Generated `documents/documents.test.ts`, `disaster-recovery/documents-restore.test.ts` |
 | Database (DR plan) | Primary lost | Restore or promote the standby | RPO/RTO targets from `disasterRecovery.tier` | Generated `test:dr` suite, StackFoundry CI drills |
 
 ## Known gaps

@@ -1,0 +1,991 @@
+/**
+ * Document entities (P5, ADR 0044): `@Document` entities stored in MongoDB next to the relational entities in
+ * PostgreSQL. Each collection gets a `$jsonSchema` validator generated from the schema (strict, no extra properties),
+ * so the server refuses what the API would refuse too. The REST API follows the relational conventions: the same
+ * permissions and row policies, the same list query (`page`, `size`, `sort`, `field.op=value`), problem+json errors,
+ * and the audit log in PostgreSQL. Queries are built only from typed, whitelisted values: no request value can become
+ * a query operator.
+ */
+import type { DocumentEntityModel, DocumentFieldModel, ProjectModel } from '../model.js';
+import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+
+const SRC_FROM_DOC = '../../../../../';
+const docs = (m: ProjectModel): readonly DocumentEntityModel[] => m.documents?.entities ?? [];
+const tenantScoped = (m: ProjectModel, d: DocumentEntityModel): boolean => m.tenancy.mode !== 'single' && d.scope === 'tenant';
+const UP = (d: DocumentEntityModel) => d.name.toUpperCase();
+const UUID_PATTERN = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+const DATE_PATTERN = '^\\d{4}-\\d{2}-\\d{2}$';
+const MAX_LIST = 1000;
+
+/** Every nested object class of a document, deepest first (so each class is declared before it is used). */
+function objectClasses(fields: readonly DocumentFieldModel[]): DocumentFieldModel[] {
+  const out: DocumentFieldModel[] = [];
+  const walk = (fs: readonly DocumentFieldModel[]) => { for (const f of fs) if (f.kind === 'object') { walk(f.fields!); out.push(f); } };
+  walk(fields);
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// $jsonSchema validators
+// ---------------------------------------------------------------------------------------------------------------
+
+function scalarSchema(f: DocumentFieldModel): Record<string, unknown> {
+  switch (f.kind) {
+    case 'string': case 'text': return {
+      bsonType: 'string', ...(f.minLength !== undefined ? { minLength: f.minLength } : {}), maxLength: f.maxLength ?? (f.kind === 'text' ? 65535 : 255),
+      ...(f.pattern ? { pattern: f.pattern } : {}),
+    };
+    case 'integer': case 'long': return { bsonType: ['int', 'long', 'double'], multipleOf: 1, ...(f.min !== undefined ? { minimum: f.min } : {}), ...(f.max !== undefined ? { maximum: f.max } : {}) };
+    case 'float': case 'double': return { bsonType: ['double', 'int', 'long'], ...(f.min !== undefined ? { minimum: f.min } : {}), ...(f.max !== undefined ? { maximum: f.max } : {}) };
+    case 'boolean': return { bsonType: 'bool' };
+    case 'date': return { bsonType: 'string', pattern: DATE_PATTERN };
+    case 'instant': return { bsonType: 'date' };
+    case 'uuid': return { bsonType: 'string', pattern: UUID_PATTERN };
+    case 'enum': return { enum: [...(f.enumValues ?? [])] };
+    case 'list': return { bsonType: 'array', maxItems: MAX_LIST, items: scalarSchema(f.element!) };
+    case 'object': return objectSchema(f.fields!, {});
+  }
+}
+
+function objectSchema(fields: readonly DocumentFieldModel[], extra: Record<string, unknown>, extraRequired: readonly string[] = []): Record<string, unknown> {
+  const required = [...extraRequired, ...fields.filter(f => f.required).map(f => f.name)];
+  return {
+    bsonType: 'object',
+    ...(required.length ? { required } : {}),
+    additionalProperties: false,
+    properties: { ...extra, ...Object.fromEntries(fields.map(f => [f.name, scalarSchema(f)])) },
+  };
+}
+
+/** The collection's validator: every stored property, nothing else. */
+export function documentValidator(d: DocumentEntityModel, m: ProjectModel): Record<string, unknown> {
+  const extra: Record<string, unknown> = { _id: { bsonType: 'string', pattern: UUID_PATTERN } };
+  const req = ['_id'];
+  if (tenantScoped(m, d)) { extra['tenantId'] = { bsonType: 'string', pattern: UUID_PATTERN }; req.push('tenantId'); }
+  if (d.policy.rows === 'owner') { extra['ownerSubject'] = { bsonType: 'string', maxLength: 255 }; req.push('ownerSubject'); }
+  if (d.audited) {
+    extra['createdBy'] = { bsonType: ['string', 'null'], maxLength: 255 };
+    extra['createdDate'] = { bsonType: 'date' };
+    extra['lastModifiedBy'] = { bsonType: ['string', 'null'], maxLength: 255 };
+    extra['lastModifiedDate'] = { bsonType: 'date' };
+    req.push('createdDate', 'lastModifiedDate');
+  }
+  return { $jsonSchema: objectSchema(d.fields, extra, req) };
+}
+
+/** Indexes: unique fields (per tenant in shared tenancy; only documents that have the value), tenant and owner. */
+export function documentIndexes(d: DocumentEntityModel, m: ProjectModel): { name: string; key: Record<string, 1>; unique?: true; partialFilterExpression?: Record<string, unknown> }[] {
+  const tenant = tenantScoped(m, d);
+  const out: { name: string; key: Record<string, 1>; unique?: true; partialFilterExpression?: Record<string, unknown> }[] = [];
+  if (tenant) out.push({ name: 'tenant', key: { tenantId: 1 } });
+  if (d.policy.rows === 'owner') out.push({ name: 'owner', key: tenant ? { tenantId: 1, ownerSubject: 1 } : { ownerSubject: 1 } });
+  for (const f of d.fields.filter(x => x.unique)) {
+    out.push({ name: `unique_${f.name}`, key: tenant ? { tenantId: 1, [f.name]: 1 } : { [f.name]: 1 }, unique: true, ...(f.required ? {} : { partialFilterExpression: { [f.name]: { $exists: true } } }) });
+  }
+  return out;
+}
+
+/** apps/api/src/documents/collections.generated.ts — collections, validators and indexes. */
+export function documentCollections(m: ProjectModel): string {
+  return file(lines(
+    GENERATED_TS,
+    "import type { Document, IndexDescription } from 'mongodb';",
+    '',
+    'export interface CollectionSpec {',
+    '  readonly name: string;',
+    '  readonly validator: Document;',
+    '  readonly indexes: readonly (IndexDescription & { readonly name: string })[];',
+    '}',
+    '',
+    '/** One entry per @Document entity. The store applies them at start-up (create, or collMod when they changed). */',
+    'export const DOCUMENT_COLLECTIONS: readonly CollectionSpec[] = [',
+    ...docs(m).map(d => `  { name: ${q(d.collection)}, validator: ${JSON.stringify(documentValidator(d, m))}, indexes: ${JSON.stringify(documentIndexes(d, m))} },`),
+    '];',
+  ));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Store
+// ---------------------------------------------------------------------------------------------------------------
+
+/** apps/api/src/documents/mongo-store.generated.ts — the MongoDB client, collection set-up and error mapping. */
+export function mongoStore(m: ProjectModel): string {
+  return file(`${GENERATED_TS}
+import { BadRequestException, ConflictException, Injectable, Logger, ServiceUnavailableException, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
+import { MongoClient, MongoServerError, type Collection, type Db, type Document } from 'mongodb';
+import { loadConfig } from '../config/configuration.generated.js';
+import { DOCUMENT_COLLECTIONS } from './collections.generated.js';
+
+/** Thrown for a write that breaks a unique index. */
+const DUPLICATE_KEY = 11000;
+/** Thrown when a document breaks the collection's validator (the DTOs should have caught it). */
+const DOCUMENT_VALIDATION_FAILURE = 121;
+
+@Injectable()
+export class MongoStore implements OnModuleInit, OnApplicationShutdown {
+  private readonly config = loadConfig().documents;
+  private readonly logger = new Logger('MongoStore');
+  readonly client = new MongoClient(this.config.url, {
+    appName: ${q(m.name + '-api')},
+    serverSelectionTimeoutMS: this.config.timeoutMs,
+    connectTimeoutMS: this.config.timeoutMs,
+    socketTimeoutMS: this.config.timeoutMs * 6,
+    maxPoolSize: this.config.maxPoolSize,
+    retryWrites: true,
+    // DTO classes declare every optional property; an absent value is left out, never stored as null.
+    ignoreUndefined: true,
+    // Acknowledged by a majority and journaled: a write the API confirms survives a node failure.
+    writeConcern: { w: 'majority', journal: true },
+    ...(this.config.caFile ? { tlsCAFile: this.config.caFile } : {}),
+  });
+
+  get db(): Db {
+    return this.client.db(this.config.database);
+  }
+
+  collection<T extends Document>(name: string): Collection<T> {
+    return this.db.collection<T>(name);
+  }
+
+  /** Connects and brings every collection's validator and indexes up to date. The API does not start without it. */
+  async onModuleInit(): Promise<void> {
+    await this.client.connect();
+    const existing = new Set((await this.db.listCollections({}, { nameOnly: true }).toArray()).map(c => c.name));
+    for (const spec of DOCUMENT_COLLECTIONS) {
+      if (existing.has(spec.name)) {
+        await this.db.command({ collMod: spec.name, validator: spec.validator, validationLevel: 'strict', validationAction: 'error' });
+      } else {
+        await this.db.createCollection(spec.name, { validator: spec.validator, validationLevel: 'strict', validationAction: 'error' });
+      }
+      if (spec.indexes.length) await this.db.collection(spec.name).createIndexes([...spec.indexes]);
+    }
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.client.close();
+  }
+
+  /** Readiness: the server answers. */
+  async ping(): Promise<boolean> {
+    try {
+      await this.db.command({ ping: 1 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Maps driver errors to API errors: duplicates to 409, an unreachable server to 503. Others propagate (500). */
+  translate(err: unknown): never {
+    if (err instanceof MongoServerError && err.code === DUPLICATE_KEY) throw new ConflictException('A record with the same unique value already exists.');
+    if (err instanceof MongoServerError && err.code === DOCUMENT_VALIDATION_FAILURE) throw new BadRequestException('The document does not match the schema.');
+    const name = (err as { name?: string } | undefined)?.name ?? '';
+    if (/^Mongo(ServerSelection|Network|NetworkTimeout|NotConnected|Topology)/.test(name)) {
+      this.logger.warn(\`MongoDB unavailable: \${name}\`);
+      throw new ServiceUnavailableException('The document store is not available.');
+    }
+    throw err;
+  }
+}
+
+/** Shape of the fields that hold instants (stored as BSON dates, sent as ISO strings), for nested conversion. */
+export type InstantShape = { readonly [field: string]: true | 'list' | InstantShape };
+
+/** Converts the ISO strings of \`shape\` to Dates, in place. */
+export function toDates(value: Record<string, unknown>, shape: InstantShape): Record<string, unknown> {
+  for (const [key, s] of Object.entries(shape)) {
+    const v = value[key];
+    if (v === undefined || v === null) continue;
+    if (s === true && typeof v === 'string') value[key] = new Date(v);
+    else if (s === 'list' && Array.isArray(v)) value[key] = v.map(x => (typeof x === 'string' ? new Date(x) : x));
+    else if (typeof s === 'object' && typeof v === 'object') toDates(v as Record<string, unknown>, s);
+  }
+  return value;
+}
+
+/** A stored document as plain JSON: Dates become ISO strings, \`_id\` becomes \`id\`. */
+export function toJson(value: unknown): unknown {
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.map(toJson);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k === '_id' ? 'id' : k] = toJson(v);
+    return out;
+  }
+  return value;
+}
+`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// DTOs
+// ---------------------------------------------------------------------------------------------------------------
+
+function tsType(f: DocumentFieldModel): string {
+  switch (f.kind) {
+    case 'string': case 'text': case 'date': case 'instant': case 'uuid': return 'string';
+    case 'integer': case 'long': case 'float': case 'double': return 'number';
+    case 'boolean': return 'boolean';
+    case 'enum': return f.enumValues!.map(v => q(v)).join(' | ');
+    case 'list': return `(${tsType(f.element!)})[]`;
+    case 'object': return f.className!;
+  }
+}
+
+function openapi(f: DocumentFieldModel): string {
+  const base = (x: DocumentFieldModel): string => {
+    switch (x.kind) {
+      case 'string': case 'text': return `type: 'string'${x.minLength !== undefined ? `, minLength: ${x.minLength}` : ''}, maxLength: ${x.maxLength ?? (x.kind === 'text' ? 65535 : 255)}${x.pattern ? `, pattern: ${q(x.pattern)}` : ''}`;
+      case 'integer': case 'long': return `type: 'integer'${x.min !== undefined ? `, minimum: ${x.min}` : ''}${x.max !== undefined ? `, maximum: ${x.max}` : ''}`;
+      case 'float': case 'double': return `type: 'number'${x.min !== undefined ? `, minimum: ${x.min}` : ''}${x.max !== undefined ? `, maximum: ${x.max}` : ''}`;
+      case 'boolean': return "type: 'boolean'";
+      case 'date': return "type: 'string', format: 'date'";
+      case 'instant': return "type: 'string', format: 'date-time'";
+      case 'uuid': return "type: 'string', format: 'uuid'";
+      case 'enum': return `enum: [${x.enumValues!.map(q).join(', ')}]`;
+      default: return '';
+    }
+  };
+  const doc = f.doc ? `, description: ${q(f.doc)}` : '';
+  if (f.kind === 'object') return `type: () => ${f.className}${doc}`;
+  if (f.kind === 'list') return `type: 'array', maxItems: ${MAX_LIST}, items: { ${base(f.element!)} }${doc}`;
+  return base(f) + doc;
+}
+
+function validators(f: DocumentFieldModel, each = false): string[] {
+  const e = each ? '{ each: true }' : '';
+  const opt = (x: string) => (each ? (x ? `, ${x}` : '') : x);
+  const out: string[] = [];
+  switch (f.kind) {
+    case 'string': case 'text':
+      out.push(`@v.IsString(${e})`);
+      if (f.minLength !== undefined) out.push(`@v.MinLength(${f.minLength}${opt(e)})`);
+      out.push(`@v.MaxLength(${f.maxLength ?? (f.kind === 'text' ? 65535 : 255)}${opt(e)})`);
+      if (f.pattern) out.push(`@v.Matches(new RegExp(${q(f.pattern)})${opt(e)})`);
+      break;
+    case 'integer': case 'long': out.push(`@v.IsInt(${e})`); break;
+    case 'float': case 'double': out.push(`@v.IsNumber({ allowNaN: false, allowInfinity: false }${opt(e)})`); break;
+    case 'boolean': out.push(`@v.IsBoolean(${e})`); break;
+    case 'date': out.push(`@v.Matches(/${DATE_PATTERN.replace(/\//g, '\\/')}/${opt(e)})`, `@v.IsDateString({ strict: true }${opt(e)})`); break;
+    case 'instant': out.push(`@v.IsISO8601({ strict: true }${opt(e)})`); break;
+    case 'uuid': out.push(`@v.IsUUID('all'${opt(e)})`); break;
+    case 'enum': out.push(`@v.IsIn([${f.enumValues!.map(q).join(', ')}]${opt(e)})`); break;
+    case 'list':
+      out.push('@v.IsArray()', `@v.ArrayMaxSize(${MAX_LIST})`, ...validators(f.element!, true));
+      break;
+    case 'object':
+      out.push('@v.IsObject()', '@v.ValidateNested()', `@Type(() => ${f.className})`);
+      break;
+  }
+  if (!each && (f.kind === 'integer' || f.kind === 'long' || f.kind === 'float' || f.kind === 'double')) {
+    if (f.min !== undefined) out.push(`@v.Min(${f.min})`);
+    if (f.max !== undefined) out.push(`@v.Max(${f.max})`);
+  }
+  return out;
+}
+
+function property(f: DocumentFieldModel, optional: boolean): string[] {
+  const required = f.required && !optional;
+  return [
+    `  @api.${required ? 'ApiProperty' : 'ApiPropertyOptional'}({ ${openapi(f)} })`,
+    // PATCH may leave a required field out but never clear it; optional fields accept null (removes the value).
+    required ? '  @v.IsDefined()' : f.required ? '  @v.ValidateIf((_o: unknown, value: unknown) => value !== undefined)' : '  @v.IsOptional()',
+    ...validators(f).map(x => `  ${x}`),
+    `  ${f.name}${required ? '!' : '?'}: ${tsType(f)};`,
+  ];
+}
+
+function responseProperty(f: DocumentFieldModel): string[] {
+  return [`  @api.${f.required ? 'ApiProperty' : 'ApiPropertyOptional'}({ ${openapi(f)} })`, `  ${f.name}${f.required ? '!' : '?'}: ${tsType(f)};`];
+}
+
+/** modules/core/documents/<entity>/dto/<entity>.dto.generated.ts — request, response and page DTOs. */
+export function documentDto(d: DocumentEntityModel, m: ProjectModel): string {
+  const classes = objectClasses(d.fields);
+  return file(lines(
+    GENERATED_TS,
+    "import * as api from '@nestjs/swagger';",
+    classes.length ? "import { Type } from 'class-transformer';" : undefined,
+    "import * as v from 'class-validator';",
+    '',
+    ...classes.flatMap(c => [
+      `/** ${c.doc ?? `Nested object ${c.name} of ${d.name}.`} Unknown properties are refused. */`,
+      `export class ${c.className} {`,
+      ...c.fields!.flatMap(f => property(f, false)),
+      '}',
+      '',
+    ]),
+    `/** Body of POST and PUT: the whole document. */`,
+    `export class Create${d.name}Dto {`,
+    ...d.fields.flatMap(f => property(f, false)),
+    '}',
+    '',
+    '/** Body of PATCH: the top-level fields to change. A nested object is replaced as a whole. */',
+    `export class Update${d.name}Dto {`,
+    ...d.fields.flatMap(f => property(f, true)),
+    '}',
+    '',
+    `export class ${d.name}ResponseDto {`,
+    "  @api.ApiProperty({ type: 'string', format: 'uuid' })",
+    '  id!: string;',
+    ...d.fields.flatMap(responseProperty),
+    ...(d.audited ? [
+      "  @api.ApiPropertyOptional({ type: 'string', nullable: true })", '  createdBy?: string | null;',
+      "  @api.ApiProperty({ type: 'string', format: 'date-time' })", '  createdDate!: string;',
+      "  @api.ApiPropertyOptional({ type: 'string', nullable: true })", '  lastModifiedBy?: string | null;',
+      "  @api.ApiProperty({ type: 'string', format: 'date-time' })", '  lastModifiedDate!: string;',
+    ] : []),
+    '}',
+    '',
+    `export class ${d.name}PageDto {`,
+    `  @api.ApiProperty({ type: () => [${d.name}ResponseDto] })`,
+    `  items!: ${d.name}ResponseDto[];`,
+    "  @api.ApiProperty({ type: 'integer' })",
+    '  page!: number;',
+    "  @api.ApiProperty({ type: 'integer' })",
+    '  size!: number;',
+    "  @api.ApiProperty({ type: 'integer' })",
+    '  total!: number;',
+    '}',
+    '',
+    '/** Fields that hold instants, at every depth (stored as BSON dates). */',
+    `export const ${UP(d)}_INSTANTS = ${instantShape(d.fields)} as const;`,
+    '',
+    `export const ${UP(d)}_PERMISSIONS = {`,
+    ...d.actions.map(a => `  ${a}: ${q(`${d.kebab}:${a}`)},`),
+    '} as const;',
+    '',
+    `export const ${UP(d)}_COLLECTION = ${q(d.collection)};`,
+    `export const ${UP(d)}_RESOURCE = ${q(d.resource)};`,
+    `/** Key of this entity in the access policies (security/policies/policies.generated.ts). */`,
+    `export const ${UP(d)}_POLICY = ${q(d.kebab)};`,
+    `export const ${UP(d)}_LIST_SPEC = {`,
+    `  alias: ${q(d.camel)},`,
+    '  filters: {',
+    "    id: { column: '_id', kind: 'uuid', ops: ['equals', 'in'] },",
+    ...d.filters.map(f => `    ${f.name}: { column: ${q(f.name)}, kind: ${q(f.kind)}, ops: [${f.ops.map(q).join(', ')}]${f.enumValues ? `, enumValues: [${f.enumValues.map(q).join(', ')}]` : ''} },`),
+    '  },',
+    `  sortable: { ${d.sortable.map(s => `${s}: ${q(s === 'id' ? '_id' : s)}`).join(', ')} },`,
+    "  defaultSort: 'id',",
+    `  maxPageSize: ${m.security.maxPageSize},`,
+    '} as const;',
+  ));
+}
+
+function instantShape(fields: readonly DocumentFieldModel[]): string {
+  const parts = fields.flatMap(f => {
+    if (f.kind === 'instant') return [`${f.name}: true`];
+    if (f.kind === 'list' && f.element!.kind === 'instant') return [`${f.name}: 'list'`];
+    if (f.kind === 'object') { const inner = instantShape(f.fields!); return inner === '{}' ? [] : [`${f.name}: ${inner}`]; }
+    return [];
+  });
+  return parts.length ? `{ ${parts.join(', ')} }` : '{}';
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Service and controller
+// ---------------------------------------------------------------------------------------------------------------
+
+/** modules/core/documents/<entity>/services/<entity>.service.generated.ts */
+export function documentService(d: DocumentEntityModel, m: ProjectModel): string {
+  const tenant = tenantScoped(m, d);
+  const owner = d.policy.rows === 'owner';
+  const writes = d.actions.includes('create');
+  return file(lines(
+    GENERATED_TS,
+    "import { Injectable, NotFoundException } from '@nestjs/common';",
+    "import { randomUUID } from 'node:crypto';",
+    "import type { Filter, Sort } from 'mongodb';",
+    `import { MongoStore, toDates, toJson } from '${SRC_FROM_DOC}documents/mongo-store.generated.js';`,
+    `import type { ListQuery, Page } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
+    `import { AuditService } from '${SRC_FROM_DOC}audit/audit.service.generated.js';`,
+    tenant || owner || d.audited ? `import { currentContext } from '${SRC_FROM_DOC}common/request-context/request-context.generated.js';` : undefined,
+    owner ? `import { currentRowOwner } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
+    writes ? `import type { Create${d.name}Dto, Update${d.name}Dto } from '../dto/${d.kebab}.dto.generated.js';` : undefined,
+    `import { ${UP(d)}_COLLECTION, ${UP(d)}_INSTANTS, ${owner ? `${UP(d)}_POLICY, ` : ''}${UP(d)}_RESOURCE, type ${d.name}ResponseDto } from '../dto/${d.kebab}.dto.generated.js';`,
+    '',
+    'type Stored = { _id: string } & Record<string, unknown>;',
+    '',
+    'const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\\]\\\\]/g, \'\\\\$&\');',
+    '',
+    '/** Translates a parsed list query (typed, whitelisted values) to a MongoDB filter. */',
+    "function toFilter(where: ListQuery['where']): Filter<Stored> {",
+    '  const and: Record<string, unknown>[] = [];',
+    '  for (const w of where) {',
+    '    const c = w.column;',
+    '    switch (w.op) {',
+    "      case 'equals': and.push({ [c]: { $eq: w.value } }); break;",
+    "      case 'notEquals': and.push({ [c]: { $ne: w.value } }); break;",
+    "      case 'in': and.push({ [c]: { $in: w.value as unknown[] } }); break;",
+    "      case 'contains': and.push({ [c]: { $regex: escapeRegex(String(w.value)), $options: 'i' } }); break;",
+    "      case 'gt': and.push({ [c]: { $gt: w.value } }); break;",
+    "      case 'gte': and.push({ [c]: { $gte: w.value } }); break;",
+    "      case 'lt': and.push({ [c]: { $lt: w.value } }); break;",
+    "      case 'lte': and.push({ [c]: { $lte: w.value } }); break;",
+    "      case 'specified': and.push(w.value ? { [c]: { $exists: true, $ne: null } } : { $or: [{ [c]: { $exists: false } }, { [c]: null }] }); break;",
+    '    }',
+    '  }',
+    '  return (and.length ? { $and: and } : {}) as Filter<Stored>;',
+    '}',
+    '',
+    `const VISIBLE = (doc: Stored): ${d.name}ResponseDto => {`,
+    `  const { ${[tenant ? 'tenantId' : '', owner ? 'ownerSubject' : ''].filter(Boolean).map(k => `${k}: _${k}`).join(', ')}${tenant || owner ? ', ' : ''}...rest } = doc;`,
+    `  return toJson(rest) as ${d.name}ResponseDto;`,
+    '};',
+    '',
+    '@Injectable()',
+    `export class ${d.name}DocumentService {`,
+    '  constructor(private readonly store: MongoStore, private readonly audit: AuditService) {}',
+    '',
+    '  private get collection() {',
+    `    return this.store.collection<Stored>(${UP(d)}_COLLECTION);`,
+    '  }',
+    '',
+    `  /** Every query is limited to ${[tenant ? 'the request\'s tenant' : '', owner ? 'the caller\'s own documents (unless a bypass role applies)' : ''].filter(Boolean).join(' and ') || 'the collection'}. */`,
+    "  private scope(action: 'read' | 'create' | 'update' | 'delete'): Record<string, unknown> {",
+    tenant ? lines(
+      '    const tenantId = currentContext()?.tenant?.id;',
+      "    // Fail closed: without a tenant nothing matches (the tenant guard refuses such requests earlier).",
+      "    if (!tenantId) throw new NotFoundException('Not found.');",
+    ) : undefined,
+    owner ? `    const ownerSubject = currentRowOwner(${UP(d)}_POLICY, action);` : '    void action;',
+    `    return { ${[tenant ? 'tenantId' : '', owner ? '...(ownerSubject !== undefined ? { ownerSubject } : {})' : ''].filter(Boolean).join(', ')} };`,
+    '  }',
+    '',
+    `  async findAll(query: ListQuery): Promise<Page<${d.name}ResponseDto>> {`,
+    "    const filter = { ...toFilter(query.where), ...this.scope('read') } as Filter<Stored>;",
+    "    const sort: Sort = Object.fromEntries([...query.sort.map(s => [s.column, s.direction === 'ASC' ? 1 : -1] as const), ['_id', 1] as const]);",
+    '    try {',
+    '      const [items, total] = await Promise.all([',
+    '        this.collection.find(filter).sort(sort).skip(query.page * query.size).limit(query.size).toArray(),',
+    '        this.collection.countDocuments(filter),',
+    '      ]);',
+    '      return { items: items.map(VISIBLE), page: query.page, size: query.size, total };',
+    '    } catch (err) { return this.store.translate(err); }',
+    '  }',
+    '',
+    `  async findOne(id: string): Promise<${d.name}ResponseDto> {`,
+    '    let doc: Stored | null;',
+    "    try { doc = await this.collection.findOne({ _id: id, ...this.scope('read') } as Filter<Stored>); } catch (err) { return this.store.translate(err); }",
+    "    if (!doc) throw new NotFoundException('Not found.');",
+    '    return VISIBLE(doc);',
+    '  }',
+    ...(writes ? [
+      '',
+      `  async create(dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      '    const id = randomUUID();',
+      d.audited ? "    const now = new Date();\n    const actor = currentContext()?.principal?.subject ?? null;" : undefined,
+      '    const doc: Stored = {',
+      '      _id: id,',
+      `      ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS),`,
+      tenant ? "      tenantId: currentContext()!.tenant!.id," : undefined,
+      owner ? "      ownerSubject: currentContext()?.principal?.subject ?? '',"  : undefined,
+      d.audited ? '      createdBy: actor, createdDate: now, lastModifiedBy: actor, lastModifiedDate: now,' : undefined,
+      '    };',
+      "    try { await this.collection.insertOne(doc); } catch (err) { return this.store.translate(err); }",
+      `    await this.audit.change('create', ${UP(d)}_RESOURCE, id);`,
+      '    return VISIBLE(doc);',
+      '  }',
+      '',
+      `  /** PUT: replaces the document's fields (id${tenant ? ', tenant' : ''}${owner ? ', owner' : ''}${d.audited ? ' and creation stamps' : ''} are kept). */`,
+      `  async replace(id: string, dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      "    const current = await this.load(id, 'update');",
+      `    const next: Stored = { _id: id, ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} };`,
+      "    try { await this.collection.replaceOne({ _id: id, ...this.scope('update') } as Filter<Stored>, next); } catch (err) { return this.store.translate(err); }",
+      `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
+      '    return VISIBLE(next);',
+      '  }',
+      '',
+      '  /** PATCH: sets the top-level fields given; null removes an optional field. */',
+      `  async update(id: string, dto: Update${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      "    await this.load(id, 'update');",
+      '    const set: Record<string, unknown> = {};',
+      '    const unset: Record<string, true> = {};',
+      `    for (const [k, value] of Object.entries(toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS))) {`,
+      '      if (value === undefined) continue;',
+      '      if (value === null) unset[k] = true; else set[k] = value;',
+      '    }',
+      d.audited ? "    set['lastModifiedBy'] = currentContext()?.principal?.subject ?? null;\n    set['lastModifiedDate'] = new Date();" : undefined,
+      '    let doc: Stored | null;',
+      '    try {',
+      "      doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { returnDocument: 'after' });",
+      '    } catch (err) { return this.store.translate(err); }',
+      "    if (!doc) throw new NotFoundException('Not found.');",
+      `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
+      '    return VISIBLE(doc);',
+      '  }',
+      '',
+      '  async remove(id: string): Promise<void> {',
+      '    let deleted: number;',
+      "    try { deleted = (await this.collection.deleteOne({ _id: id, ...this.scope('delete') } as Filter<Stored>)).deletedCount; } catch (err) { return this.store.translate(err); }",
+      "    if (!deleted) throw new NotFoundException('Not found.');",
+      `    await this.audit.change('delete', ${UP(d)}_RESOURCE, id);`,
+      '  }',
+      '',
+      "  private async load(id: string, action: 'update' | 'delete'): Promise<Stored> {",
+      '    let doc: Stored | null;',
+      '    try { doc = await this.collection.findOne({ _id: id, ...this.scope(action) } as Filter<Stored>); } catch (err) { return this.store.translate(err); }',
+      "    if (!doc) throw new NotFoundException('Not found.');",
+      '    return doc;',
+      '  }',
+    ] : []),
+    '}',
+  ));
+}
+
+/** modules/core/documents/<entity>/controllers/<entity>.controller.generated.ts */
+export function documentController(d: DocumentEntityModel, m: ProjectModel): string {
+  const shared = m.tenancy.mode !== 'single';
+  const P = `${UP(d)}_PERMISSIONS`;
+  const guard = (a: string) => d.publicActions.includes(a as never) ? '  @Public()' : `  @RequirePermission(${P}.${a})`;
+  const writes = d.actions.includes('create');
+  const resp = [
+    "  @api.ApiBadRequestResponse({ description: 'Invalid input' })",
+    ...(d.publicActions.length === d.actions.length ? [] : ["  @api.ApiUnauthorizedResponse({ description: 'Missing or invalid token' })", "  @api.ApiForbiddenResponse({ description: 'Not allowed' })"]),
+    "  @api.ApiServiceUnavailableResponse({ description: 'Document store not available' })",
+  ];
+  const idPipe = "@Param('id', new ParseUUIDPipe()) id: string";
+  const security = [d.publicActions.length ? 'Public' : '', d.publicActions.length < d.actions.length ? 'RequirePermission' : '', shared && d.scope === 'global' ? 'TenantScope' : ''].filter(Boolean).join(', ');
+  const params = [
+    "  @api.ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 0, default: 0 } })",
+    `  @api.ApiQuery({ name: 'size', required: false, schema: { type: 'integer', minimum: 1, maximum: ${m.security.maxPageSize}, default: ${Math.min(20, m.security.maxPageSize)} } })`,
+    `  @api.ApiQuery({ name: 'sort', required: false, isArray: true, description: ${q('field,asc|desc; sortable: ' + d.sortable.join(', '))} })`,
+    ...d.filters.flatMap(f => f.ops.map(op => `  @api.ApiQuery({ name: ${q(`${f.name}.${op}`)}, required: false, schema: { type: 'string' } })`)),
+  ];
+  return file(lines(
+    GENERATED_TS,
+    `import { ${['Body', 'Controller', writes ? 'Delete' : '', 'Get', writes ? 'HttpCode' : '', 'Param', 'ParseUUIDPipe', writes ? 'Patch' : '', writes ? 'Post' : '', writes ? 'Put' : '', 'Query'].filter(x => x && (writes || x !== 'Body')).join(', ')} } from '@nestjs/common';`,
+    "import * as api from '@nestjs/swagger';",
+    `import { ${security} } from '${SRC_FROM_DOC}security/decorators.generated.js';`,
+    `import { parseListQuery, type ListSpec } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
+    `import { ${d.name}DocumentService } from '../services/${d.kebab}.service.generated.js';`,
+    `import { ${[writes ? `Create${d.name}Dto, Update${d.name}Dto, ` : '']}${d.name}PageDto, ${d.name}ResponseDto, ${UP(d)}_LIST_SPEC${d.publicActions.length < d.actions.length ? `, ${P}` : ''} } from '../dto/${d.kebab}.dto.generated.js';`,
+    '',
+    `@api.ApiTags(${q(d.name)})`,
+    d.publicActions.length === d.actions.length ? undefined : '@api.ApiBearerAuth()',
+    shared ? (d.scope === 'global'
+      ? `@api.ApiHeader({ name: ${q(m.tenancy.header)}, required: false, description: 'Tenant id; optional for shared reference data' })\n@TenantScope('global')`
+      : `@api.ApiHeader({ name: ${q(m.tenancy.header)}, required: true, description: 'Tenant id (a tenant you are a member of)' })`) : undefined,
+    `@Controller(${q(d.resource)})`,
+    `export class ${d.name}DocumentController {`,
+    `  constructor(private readonly service: ${d.name}DocumentService) {}`,
+    '',
+    '  @Get()',
+    guard('read'),
+    ...params,
+    `  @api.ApiOkResponse({ type: ${d.name}PageDto })`,
+    ...resp,
+    `  findAll(@Query() query: Record<string, unknown>): Promise<${d.name}PageDto> {`,
+    `    return this.service.findAll(parseListQuery(query, ${UP(d)}_LIST_SPEC as unknown as ListSpec)) as Promise<${d.name}PageDto>;`,
+    '  }',
+    '',
+    "  @Get(':id')",
+    guard('read'),
+    `  @api.ApiOkResponse({ type: ${d.name}ResponseDto })`,
+    "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+    ...resp,
+    `  findOne(${idPipe}): Promise<${d.name}ResponseDto> {`,
+    '    return this.service.findOne(id);',
+    '  }',
+    ...(writes ? [
+      '',
+      '  @Post()',
+      guard('create'),
+      `  @api.ApiCreatedResponse({ type: ${d.name}ResponseDto })`,
+      "  @api.ApiConflictResponse({ description: 'Duplicate unique value' })",
+      ...resp,
+      `  create(@Body() dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      '    return this.service.create(dto);',
+      '  }',
+      '',
+      "  @Put(':id')",
+      guard('update'),
+      `  @api.ApiOkResponse({ type: ${d.name}ResponseDto })`,
+      "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+      "  @api.ApiConflictResponse({ description: 'Duplicate unique value' })",
+      ...resp,
+      `  replace(${idPipe}, @Body() dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      '    return this.service.replace(id, dto);',
+      '  }',
+      '',
+      "  @Patch(':id')",
+      guard('update'),
+      `  @api.ApiOkResponse({ type: ${d.name}ResponseDto })`,
+      "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+      "  @api.ApiConflictResponse({ description: 'Duplicate unique value' })",
+      ...resp,
+      `  update(${idPipe}, @Body() dto: Update${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      '    return this.service.update(id, dto);',
+      '  }',
+      '',
+      "  @Delete(':id')",
+      guard('delete'),
+      '  @HttpCode(204)',
+      "  @api.ApiNoContentResponse({ description: 'Deleted' })",
+      "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+      ...resp,
+      `  remove(${idPipe}): Promise<void> {`,
+      '    return this.service.remove(id);',
+      '  }',
+    ] : []),
+    '}',
+  ));
+}
+
+/** apps/api/src/documents/documents.module.generated.ts — the store and every document entity's API. */
+export function documentsModule(m: ProjectModel): string {
+  const base = (d: DocumentEntityModel) => `../modules/${m.domain}/documents/${d.kebab}`;
+  return file(lines(
+    GENERATED_TS,
+    "import { Global, Module } from '@nestjs/common';",
+    "import { MongoStore } from './mongo-store.generated.js';",
+    ...docs(m).flatMap(d => [
+      `import { ${d.name}DocumentController } from '${base(d)}/controllers/${d.kebab}.controller.generated.js';`,
+      `import { ${d.name}DocumentService } from '${base(d)}/services/${d.kebab}.service.generated.js';`,
+    ]),
+    '',
+    '@Global()',
+    '@Module({',
+    `  controllers: [${docs(m).map(d => `${d.name}DocumentController`).join(', ')}],`,
+    `  providers: [MongoStore, ${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
+    `  exports: [MongoStore, ${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
+    '})',
+    'export class DocumentsModule {}',
+  ));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Infrastructure and disaster recovery
+// ---------------------------------------------------------------------------------------------------------------
+
+/** infrastructure/docker/mongo-init.generated.js — creates the API's user, limited to readWrite on its database. */
+export function mongoInit(m: ProjectModel): string {
+  return file(lines(
+    '// GENERATED by StackFoundry. Runs once, when the MongoDB volume is empty (docker-entrypoint-initdb.d).',
+    '// The API connects as its own user with readWrite on its database only; root stays for operators.',
+    "const database = process.env.MONGO_DATABASE || " + q(m.name.replace(/[^A-Za-z0-9_-]/g, '_')) + ';',
+    "const user = process.env.MONGO_APP_USER || 'api';",
+    'const password = process.env.MONGO_APP_PASSWORD;',
+    "if (!password || password.length < 16) throw new Error('MONGO_APP_PASSWORD must be set (at least 16 characters)');",
+    "db.getSiblingDB(database).createUser({ user, pwd: password, roles: [{ role: 'readWrite', db: database }] });",
+    'const backupPassword = process.env.MONGO_BACKUP_PASSWORD;',
+    "if (!backupPassword || backupPassword.length < 16) throw new Error('MONGO_BACKUP_PASSWORD must be set (at least 16 characters)');",
+    "db.getSiblingDB('admin').createUser({ user: 'backup', pwd: backupPassword, roles: [{ role: 'backup', db: 'admin' }, { role: 'restore', db: 'admin' }] });",
+  ));
+}
+
+/** disaster-recovery/mongodb/backup-mongodb.generated.sh — an encrypted, checksummed mongodump archive. */
+export function mongoBackupScript(m: ProjectModel): string {
+  return file(`#!/usr/bin/env bash
+# GENERATED by StackFoundry. Backs up the document store (ADR 0044): mongodump of ${q(m.name)}'s database as one
+# gzip archive, encrypted with age to BACKUP_AGE_RECIPIENT, with a SHA-256 checksum. Plain archives never touch disk.
+set -euo pipefail
+: "\${MONGO_BACKUP_URL:?MONGO_BACKUP_URL (a user with the backup role) is required}"
+: "\${BACKUP_AGE_RECIPIENT:?BACKUP_AGE_RECIPIENT (age public key) is required}"
+database="\${MONGO_DATABASE:-${m.name.replace(/[^A-Za-z0-9_-]/g, '_')}}"
+dir="\${BACKUP_DIR:-./backups}/mongodb"
+mkdir -p "$dir"
+umask 077
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+out="$dir/$database-$stamp.archive.gz.age"
+mongodump --uri="$MONGO_BACKUP_URL" --db="$database" --archive --gzip | age -r "$BACKUP_AGE_RECIPIENT" > "$out.partial"
+mv "$out.partial" "$out"
+sha256sum "$out" > "$out.sha256"
+echo "$out"
+`);
+}
+
+/** disaster-recovery/mongodb/restore-mongodb.generated.sh — verifies and restores an archive (drops what it replaces). */
+export function mongoRestoreScript(m: ProjectModel): string {
+  return file(`#!/usr/bin/env bash
+# GENERATED by StackFoundry. Restores the document store from an archive made by backup-mongodb.generated.sh:
+# checks the SHA-256, decrypts with BACKUP_AGE_IDENTITY and restores into MONGO_DATABASE (or
+# RESTORE_TARGET_DATABASE, to restore beside the live data first). Collections in the archive replace the target's.
+set -euo pipefail
+archive="\${1:?usage: restore-mongodb.generated.sh <archive.gz.age>}"
+: "\${MONGO_RESTORE_URL:?MONGO_RESTORE_URL (a user with the restore role) is required}"
+: "\${BACKUP_AGE_IDENTITY:?BACKUP_AGE_IDENTITY (age private key file) is required}"
+source_db="\${MONGO_DATABASE:-${m.name.replace(/[^A-Za-z0-9_-]/g, '_')}}"
+target_db="\${RESTORE_TARGET_DATABASE:-$source_db}"
+[[ "$target_db" =~ ^[A-Za-z0-9_-]{1,63}$ ]] || { echo "invalid target database" >&2; exit 2; }
+if [[ -f "$archive.sha256" ]]; then sha256sum -c --status "$archive.sha256" || { echo "checksum mismatch: $archive" >&2; exit 3; }
+else echo "no checksum next to $archive" >&2; exit 3; fi
+age -d -i "$BACKUP_AGE_IDENTITY" "$archive" | mongorestore --uri="$MONGO_RESTORE_URL" --archive --gzip --drop \\
+  --nsFrom="$source_db.*" --nsTo="$target_db.*" --nsInclude="$source_db.*"
+echo "restored $archive into $target_db"
+`);
+}
+
+/** disaster-recovery/runbooks/mongodb-recovery.md (scaffold, yours to adapt). */
+export function mongoRunbook(m: ProjectModel): string {
+  return file(lines(
+    `# MongoDB recovery (${m.name})`,
+    '',
+    `The @Document entities (${docs(m).map(d => d.name).join(', ')}) live in MongoDB; everything else is in PostgreSQL.`,
+    'Back up both stores on the same schedule. The audit log (PostgreSQL) records document changes, not their contents.',
+    '',
+    '## Backup',
+    '',
+    '`disaster-recovery/mongodb/backup-mongodb.generated.sh` writes `<database>-<UTC time>.archive.gz.age` and its',
+    '`.sha256`. It needs `MONGO_BACKUP_URL` (the `backup` user) and `BACKUP_AGE_RECIPIENT`. Copy both files off-site.',
+    '',
+    '## Restore',
+    '',
+    '1. Stop the API (or scale it to zero) so no writes land during the restore.',
+    '2. Optionally restore beside the live data first: `RESTORE_TARGET_DATABASE=<name>_check` and inspect it.',
+    '3. `disaster-recovery/mongodb/restore-mongodb.generated.sh <archive>` with `MONGO_RESTORE_URL` and',
+    '   `BACKUP_AGE_IDENTITY`. The checksum is verified first; collections in the archive replace the live ones.',
+    '4. Start the API: it re-applies validators and indexes at start-up and refuses to start if MongoDB is unreachable.',
+    '5. If PostgreSQL was restored to another point in time, records that reference documents by id may point at',
+    '   documents that did not exist then (there are no cross-store foreign keys). Reconcile from the audit log.',
+    '',
+    '## Drill',
+    '',
+    '`npm run test:dr` includes a document-store drill: back up, delete, restore and compare document counts.',
+    ...(m.tenancy.mode !== 'single' ? [
+      '',
+      '## One tenant',
+      '',
+      '`restore-tenant` and `export-tenant` cover the tenant\'s PostgreSQL rows only (for now). To recover one tenant\'s',
+      'documents, restore the archive beside the live data (`RESTORE_TARGET_DATABASE=<name>_restore`), then copy that',
+      'tenant\'s documents back by `tenantId` (delete the live ones with that `tenantId` first), and drop the side database.',
+    ] : []),
+  ));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Generated tests
+// ---------------------------------------------------------------------------------------------------------------
+
+function bodyLiteral(fields: readonly DocumentFieldModel[], second: boolean): string {
+  return `{ ${fields.map(f => `${f.name}: ${second ? f.example2 : f.example}`).join(', ')} }`;
+}
+
+/** tests/generated/documents/documents.test.ts — the document API against a real MongoDB (TEST_MONGO_URL). */
+export function documentsTest(m: ProjectModel): string {
+  const shared = m.tenancy.mode !== 'single';
+  const d = docs(m).find(x => x.actions.includes('create'));
+  if (!d) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('documents', () => {", "  it.skip('needs a document entity that can be written', () => {});", '});'));
+  const uniq = d.fields.find(f => f.unique && (f.kind === 'string' || f.kind === 'uuid' || f.kind === 'integer' || f.kind === 'long'));
+  const others = d.fields.filter(f => f.unique && f !== uniq);
+  const uniqExpr = (n: string) => !uniq ? '' : uniq.kind === 'uuid' ? `${uniq.name}: randomUUID()` : uniq.kind === 'string'
+    ? `${uniq.name}: (${uniq.example} + '-' + ${n}).slice(${uniq.maxLength && uniq.maxLength < 12 ? `-${uniq.maxLength}` : 0})`
+    : `${uniq.name}: ${uniq.min ?? 1} + ${n}`;
+  const nested = d.fields.find(f => f.kind === 'object');
+  const scalar = d.fields.find(f => f.required && (f.kind === 'string' || f.kind === 'text') && !f.unique && !f.pattern);
+  const filterable = d.filters.find(f => f.ops.includes('equals') && f.kind === 'string' && !d.fields.find(x => x.name === f.name)!.unique && !d.fields.find(x => x.name === f.name)!.pattern);
+  const needsToken = !d.publicActions.includes('read');
+  const createRole = d.publicActions.includes('create') ? undefined : d.policy.roles['create'];
+  return file(lines(
+    GENERATED_TS,
+    `// Document entities (ADR 0044) against a real MongoDB in TEST_MONGO_URL: the REST API round-trips nested documents,`,
+    '// refuses unknown properties and operator-like values at every depth, applies permissions' + (shared ? ' and tenancy' : '') + ', and the',
+    "// collection's own validator refuses what the API would refuse.",
+    "import assert from 'node:assert/strict';",
+    "import { randomUUID } from 'node:crypto';",
+    "import { after, before, describe, it } from 'node:test';",
+    "import { startTestApp, type TestApp } from '../support/test-app.js';",
+    "import { MongoStore } from '../../../apps/api/src/documents/mongo-store.generated.js';",
+    '',
+    `const BASE = '/api/${d.resource}';`,
+    "// CI must run this suite: there a missing TEST_MONGO_URL fails instead of skipping.",
+    "const SKIP = process.env['TEST_MONGO_URL'] || process.env['CI'] === 'true' ? false : 'set TEST_MONGO_URL to a disposable MongoDB';",
+    'let n = 0;',
+    `const body = (): Record<string, unknown> => ({ ...${bodyLiteral(d.fields, false)}${uniq ? `, ${uniqExpr('++n')}` : ''} });`,
+    `const pick = (value: unknown, keys: string[]) => Object.fromEntries(keys.map(k => [k, (value as Record<string, unknown>)[k]]));`,
+    '',
+    "describe('documents', { skip: SKIP }, () => {",
+    '  let t: TestApp;',
+    '  let admin: string;',
+    '  const create = async (b = body(), token?: string) => t.request(\'POST\', BASE, { token: token ?? admin, body: b });',
+    '',
+    '  before(async () => {',
+    "    assert.ok(process.env['TEST_MONGO_URL'], 'TEST_MONGO_URL is required in CI');",
+    '    t = await startTestApp();',
+    '    await t.reset();',
+    '    admin = await t.admin();',
+    '  });',
+    '',
+    '  after(async () => {',
+    '    await t?.close();',
+    '  });',
+    '',
+    "  it('creates, reads, lists, patches, replaces and deletes a document', async () => {",
+    '    const b = body();',
+    '    const created = await create(b);',
+    '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+    '    const id = (created.body as { id: string }).id;',
+    '    assert.match(id, /^[0-9a-f-]{36}$/);',
+    '    assert.deepEqual(pick(created.body, Object.keys(b)), b);',
+    '    const read = await t.request(\'GET\', `${BASE}/${id}`, { token: admin });',
+    '    assert.equal(read.status, 200);',
+    '    assert.deepEqual(pick(read.body, Object.keys(b)), b);',
+    d.audited ? "    assert.ok((read.body as { createdDate?: string }).createdDate, 'audited documents carry their stamps');" : undefined,
+    '    const list = await t.request(\'GET\', `${BASE}?page=0&size=5&sort=id,asc`, { token: admin });',
+    '    assert.equal(list.status, 200, JSON.stringify(list.body));',
+    '    assert.ok((list.body as { items: { id: string }[] }).items.some(i => i.id === id));',
+    filterable ? lines(
+      `    const filtered = await t.request('GET', \`\${BASE}?${filterable.name}.equals=\${encodeURIComponent(String(b[${q(filterable.name)}]))}\`, { token: admin });`,
+      '    assert.equal(filtered.status, 200);',
+      "    assert.ok((filtered.body as { items: { id: string }[]; total: number }).items.some(i => i.id === id));",
+      `    const none = await t.request('GET', \`\${BASE}?${filterable.name}.equals=no-such-value-\${randomUUID()}\`, { token: admin });`,
+      '    assert.equal((none.body as { total: number }).total, 0);',
+    ) : undefined,
+    scalar ? lines(
+      `    const patched = await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: { ${scalar.name}: ${scalar.example2} } });`,
+      '    assert.equal(patched.status, 200, JSON.stringify(patched.body));',
+      `    assert.equal((patched.body as Record<string, unknown>)[${q(scalar.name)}], ${scalar.example2});`,
+      `    const cleared = await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: { ${scalar.name}: null } });`,
+      "    assert.equal(cleared.status, 400, 'a required field cannot be cleared');",
+    ) : undefined,
+    `    const replacement = { ...${bodyLiteral(d.fields, true)}${uniq ? `, ${uniqExpr('++n')}` : ''} };`,
+    '    const replaced = await t.request(\'PUT\', `${BASE}/${id}`, { token: admin, body: replacement });',
+    '    assert.equal(replaced.status, 200, JSON.stringify(replaced.body));',
+    '    assert.deepEqual(pick(replaced.body, Object.keys(replacement)), replacement);',
+    '    assert.equal((replaced.body as { id: string }).id, id);',
+    '    assert.equal((await t.request(\'DELETE\', `${BASE}/${id}`, { token: admin })).status, 204);',
+    '    assert.equal((await t.request(\'GET\', `${BASE}/${id}`, { token: admin })).status, 404);',
+    '    assert.equal((await t.request(\'DELETE\', `${BASE}/${id}`, { token: admin })).status, 404);',
+    '  });',
+    '',
+    "  it('refuses unknown properties and operator-like values at every depth', async () => {",
+    "    assert.equal((await create({ ...body(), $where: 'sleep(1000)' })).status, 400);",
+    "    assert.equal((await create({ ...body(), extra: 1 })).status, 400);",
+    scalar ? `    assert.equal((await create({ ...body(), ${scalar.name}: { $ne: null } })).status, 400);` : undefined,
+    nested ? lines(
+      `    const inner = body()[${q(nested.name)}] as Record<string, unknown>;`,
+      `    assert.equal((await create({ ...body(), ${nested.name}: { ...inner, $gt: '' } })).status, 400);`,
+      `    assert.equal((await create({ ...body(), ${nested.name}: { ...inner, unknown: true } })).status, 400);`,
+      `    assert.equal((await create({ ...body(), ${nested.name}: 'not an object' })).status, 400);`,
+    ) : undefined,
+    "    const query = await t.request('GET', `${BASE}?$where=1`, { token: admin });",
+    '    assert.equal(query.status, 400);',
+    '  });',
+    '',
+    "  it('keeps the collection validator in force (the store refuses invalid documents too)', async () => {",
+    '    const store = t.app.get(MongoStore);',
+    `    const coll = store.collection(${q(d.collection)});`,
+    '    await assert.rejects(coll.insertOne({ _id: randomUUID(), unexpected: true } as never), (err: { code?: number }) => err.code === 121);',
+    `    const info = await store.db.listCollections({ name: ${q(d.collection)} }).toArray();`,
+    "    assert.equal((info[0] as { options?: { validationAction?: string } }).options?.validationAction, 'error');",
+    '  });',
+    '',
+    ...(needsToken ? [
+      "  it('needs a token' + (" + (createRole ? 'true' : 'false') + " ? ' and a granting role' : ''), async () => {",
+      "    assert.equal((await t.request('GET', BASE)).status, 401);",
+      createRole && !createRole.includes('ROLE_USER') ? "    assert.equal((await create(body(), await t.user())).status, 403);" : undefined,
+      '  });',
+      '',
+    ].filter((x): x is string => x !== undefined) : []),
+    ...(uniq && others.length === 0 ? [
+      "  it('answers 409 for a duplicate unique value', async () => {",
+      '    const b = body();',
+      '    assert.equal((await create(b)).status, 201);',
+      "    const dup = await create({ ...body(), " + `${uniq.name}: b[${q(uniq.name)}]` + ' });',
+      '    assert.equal(dup.status, 409, JSON.stringify(dup.body));',
+      '  });',
+      '',
+    ] : []),
+    ...(shared && d.scope === 'tenant' ? [
+      "  it('keeps each tenant to its own documents', async () => {",
+      '    const created = await create();',
+      '    assert.equal(created.status, 201);',
+      '    const id = (created.body as { id: string }).id;',
+      '    const other = await t.createTenant();',
+      "    const outsider = await t.token(t.adminRoles, { member: other });",
+      "    assert.equal((await t.request('GET', `${BASE}/${id}`, { token: outsider, tenant: other })).status, 404);",
+      "    const list = await t.request('GET', BASE, { token: outsider, tenant: other });",
+      '    assert.equal((list.body as { total: number }).total, 0);',
+      "    assert.equal((await t.request('DELETE', `${BASE}/${id}`, { token: outsider, tenant: other })).status, 404);",
+      "    assert.equal((await t.request('GET', `${BASE}/${id}`, { token: admin })).status, 200);",
+      '  });',
+      '',
+    ] : []),
+    '});',
+  ));
+}
+
+/** tests/generated/disaster-recovery/documents-restore.test.ts — backup, loss and restore of the document store. */
+export function documentsDrTest(m: ProjectModel): string {
+  const d = docs(m).find(x => x.actions.includes('create'));
+  if (!d) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('document store recovery', () => {", "  it.skip('needs a document entity that can be written', () => {});", '});'));
+  return file(`${GENERATED_TS}
+// Document store recovery (ADR 0044): an encrypted mongodump archive survives the loss of the collection and restores
+// every document; a tampered archive is refused before anything is touched. Needs mongodump, mongorestore, age,
+// age-keygen and TEST_MONGO_URL (a user that may back up and restore).
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { startTestApp, type TestApp } from '../support/test-app.js';
+import { MongoStore } from '../../../apps/api/src/documents/mongo-store.generated.js';
+
+const dir = join(resolve(process.cwd(), '../..'), 'disaster-recovery', 'mongodb');
+const has = (cmd: string) => spawnSync('bash', ['-c', \`command -v \${cmd}\`]).status === 0;
+const ready = ['mongodump', 'mongorestore', 'age', 'age-keygen'].every(has) && !!process.env['TEST_MONGO_URL'];
+
+describe('document store recovery', { skip: ready ? false : 'needs mongodump, mongorestore, age and TEST_MONGO_URL' }, () => {
+  let t: TestApp;
+  const work = mkdtempSync(join(tmpdir(), 'mongo-dr-'));
+  const key = join(work, 'key.txt');
+  let env: NodeJS.ProcessEnv;
+  let archive: string;
+  const ids: string[] = [];
+
+  before(async () => {
+    t = await startTestApp();
+    await t.reset();
+    const admin = await t.admin();
+    for (let i = 0; i < 3; i++) {
+      const res = await t.request('POST', '/api/${d.resource}', { token: admin, body: { ...${bodyLiteral(d.fields, false)}${(() => { const u = d.fields.find(f => f.unique); return !u ? '' : u.kind === 'uuid' ? `, ${u.name}: crypto.randomUUID()` : u.kind === 'string' ? `, ${u.name}: ${u.example} + '-' + i` : `, ${u.name}: ${u.min ?? 1} + i`; })()} } });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      ids.push((res.body as { id: string }).id);
+    }
+    execFileSync('age-keygen', ['-o', key], { stdio: 'ignore' });
+    const recipient = readFileSync(key, 'utf8').split('\\n').find(l => l.startsWith('# public key: '))!.slice('# public key: '.length).trim();
+    env = {
+      ...process.env, MONGO_DATABASE: process.env['MONGO_DATABASE'], BACKUP_DIR: join(work, 'backups'), BACKUP_AGE_RECIPIENT: recipient, BACKUP_AGE_IDENTITY: key,
+      MONGO_BACKUP_URL: process.env['TEST_MONGO_URL'], MONGO_RESTORE_URL: process.env['TEST_MONGO_URL'],
+    };
+  });
+
+  after(async () => {
+    await t?.close();
+    rmSync(work, { recursive: true, force: true });
+  });
+
+  it('backs up into an encrypted, checksummed archive', () => {
+    const run = spawnSync('bash', [join(dir, 'backup-mongodb.generated.sh')], { env, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    archive = run.stdout.trim().split('\\n').pop()!;
+    assert.match(archive, /\\.archive\\.gz\\.age$/);
+    assert.ok(readFileSync(archive).subarray(0, 21).toString().startsWith('age-encryption.org/'), 'the archive must be encrypted');
+    assert.match(readFileSync(archive + '.sha256', 'utf8'), /^[0-9a-f]{64} /);
+  });
+
+  it('restores every document after the collection is lost', async () => {
+    const coll = t.app.get(MongoStore).collection(${q(d.collection)});
+    await coll.drop();
+    assert.equal(await coll.countDocuments(), 0);
+    const run = spawnSync('bash', [join(dir, 'restore-mongodb.generated.sh'), archive], { env, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(await coll.countDocuments(), ids.length);
+    const admin = await t.admin();
+    for (const id of ids) assert.equal((await t.request('GET', \`/api/${d.resource}/\${id}\`, { token: admin })).status, 200);
+  });
+
+  it('refuses a tampered archive before touching the data', async () => {
+    const bad = join(work, 'tampered.archive.gz.age');
+    const bytes = readFileSync(archive);
+    bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 0xff;
+    writeFileSync(bad, bytes);
+    writeFileSync(bad + '.sha256', readFileSync(archive + '.sha256', 'utf8').replace(archive, bad));
+    const run = spawnSync('bash', [join(dir, 'restore-mongodb.generated.sh'), bad], { env, encoding: 'utf8' });
+    assert.equal(run.status, 3, run.stderr);
+    assert.equal(await t.app.get(MongoStore).collection(${q(d.collection)}).countDocuments(), ids.length);
+  });
+});
+`);
+}

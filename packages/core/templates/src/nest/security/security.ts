@@ -172,7 +172,9 @@ export const ADMIN_PERMISSIONS = ['admin:audit', 'admin:policies'] as const;
 /** apps/api/src/security/policies/policies.generated.ts — RBAC, row and field policies from the IR and config. */
 export function policies(m: ProjectModel): string {
   const shared = m.tenancy.mode !== 'single';
-  const rows = m.entities.flatMap(e => e.actions.map(a => {
+  // Document entities (ADR 0044) take the same permission and row policies as relational ones.
+  const policyEntities = [...m.entities, ...(m.documents?.entities ?? [])];
+  const rows = policyEntities.flatMap(e => e.actions.map(a => {
     const isPublic = e.publicActions.includes(a);
     return `  ${q(`${e.kebab}:${a}`)}: { public: ${isPublic}, roles: [${(e.policy.roles[a] ?? []).map(q).join(', ')}] },`;
   }));
@@ -185,9 +187,9 @@ export function policies(m: ProjectModel): string {
   if (m.graphql) rows.push(`  'graphql:query': { public: false, roles: [${[...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort().map(q).join(', ')}] },`);
   if (shared) rows.push(`  'platform:tenants': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
   const platformPermissions = shared
-    ? ['platform:tenants', ...m.entities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
+    ? ['platform:tenants', ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
     : [];
-  const rowPolicies = m.entities.filter(e => e.policy.rows === 'owner')
+  const rowPolicies = policyEntities.filter(e => e.policy.rows === 'owner')
     .map(e => `  ${q(e.kebab)}: { rows: 'owner', bypass: [${e.policy.rowsBypass.map(q).join(', ')}] },`);
   const fieldPolicies = m.entities.filter(e => e.fields.some(f => f.access)).map(e => lines(
     `  ${q(e.kebab)}: {`,

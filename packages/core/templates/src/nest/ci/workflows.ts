@@ -139,7 +139,9 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
       # The messaging suite (tests/generated/messaging/outbox.test.ts) runs against this disposable ${m.messaging.provider === 'mqtt' ? 'MQTT' : 'NATS'} server.
       TEST_MESSAGING_URL: ${m.messaging.provider === 'mqtt' ? 'mqtt://ci:ci-only-password@localhost:1883' : 'nats://ci:ci-only-password@localhost:4222'}` : ''}${m.search ? `
       # The search suite (tests/generated/search/search.test.ts) runs against this disposable Elasticsearch.
-      TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200` : ''}
+      TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200` : ''}${m.documents ? `
+      # Document entities (ADR 0044) and their recovery drill run against this disposable MongoDB.
+      TEST_MONGO_URL: mongodb://ci:ci-only-password@localhost:27017/?authSource=admin` : ''}
     steps:
       - uses: ${CHECKOUT}
         with:
@@ -162,6 +164,12 @@ ${m.search ? `      - name: Elasticsearch (security on, single node)
         run: |
           docker run -d --name search -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e ELASTIC_PASSWORD=ci-only-password -e xpack.security.http.ssl.enabled=false -e ES_JAVA_OPTS="-Xms512m -Xmx512m" elasticsearch:9.6.0
           for i in $(seq 1 90); do curl -fsS -u elastic:ci-only-password 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' >/dev/null 2>&1 && break; sleep 2; done
+` : ''}${m.documents ? `      - name: MongoDB (authentication on) and its database tools
+        run: |
+          docker run -d --name mongo -p 127.0.0.1:27017:27017 -e MONGO_INITDB_ROOT_USERNAME=ci -e MONGO_INITDB_ROOT_PASSWORD=ci-only-password mongo:8.2
+          for i in $(seq 1 60); do docker exec mongo mongosh --quiet --norc --eval 'db.adminCommand({ ping: 1 }).ok' >/dev/null 2>&1 && break; sleep 2; done
+          # mongodump/mongorestore for the recovery drill, the same version as the server.
+          command -v mongodump >/dev/null || { sudo docker cp mongo:/usr/bin/mongodump /usr/local/bin/ && sudo docker cp mongo:/usr/bin/mongorestore /usr/local/bin/; }
 ` : ''}      - name: Unit, API contract${m.tenancy.mode !== 'single' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
         run: npm test
 ${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' ? keycloak + '\n' : ''}${pgTools}
