@@ -31,6 +31,8 @@ function apiSecretKeys(m: ProjectModel): string[] {
     ...(m.auth.mode === 'jwt' ? ['JWT_SECRET'] : ['OIDC_ISSUER_URL']),
     ...(m.cache ? ['CACHE_URL', 'CACHE_ENCRYPTION_KEY'] : []),
     ...(m.messaging ? ['MESSAGING_URL'] : []),
+    // Search (ADR 0034): empty = no engine (changes wait in search_queue, search answers 503).
+    ...(m.search ? ['SEARCH_URL', 'SEARCH_API_KEY'] : []),
   ];
 }
 
@@ -49,6 +51,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     ...(m.observability.metrics ? { metricsPort: 9464 } : {}),
     ...(m.observability.tracing ? { tracing: true } : {}),
     identityProvider: m.auth.mode !== 'jwt',
+    ...(m.search ? { search: true } : {}),
     upstreams: [],
     memory: '512Mi',
     cpu: '100m',

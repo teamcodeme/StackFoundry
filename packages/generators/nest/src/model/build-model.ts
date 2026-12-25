@@ -44,9 +44,6 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     const taken = new Set(['Query', 'Mutation', 'Subscription', 'Reference', 'String', 'Int', 'Float', 'Boolean', 'ID']);
     for (const e of ir.entities) if (taken.has(e.name) || ir.entities.some(o => o.name + 'Page' === e.name)) errors.push(`${e.name}: the name is taken in the GraphQL schema (api.graphql); rename the entity`);
   }
-  if (config.integrations.search && ir.entities.some(e => e.features.searchable === true) && config.deployment.kubernetes) {
-    errors.push('@Searchable entities are not wired into the Helm chart yet (secret and egress to the engine); generate without deployment.kubernetes or drop integrations.search');
-  }
   if (config.backend.language !== 'nodejs' || config.backend.framework !== 'nestjs' || config.backend.provider !== 'native') errors.push('the NestJS generator needs backend nodejs/nestjs/native');
   const frontend = config.mode === 'fullstack' ? config.frontend : undefined;
   if (frontend && frontend.framework !== 'angular' && frontend.framework !== 'react' && frontend.framework !== 'nextjs') errors.push(`frontend.framework ${frontend.framework} is not supported; use angular, react or nextjs, or mode: api`);
