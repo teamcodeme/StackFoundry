@@ -32,8 +32,8 @@ security and disaster-recovery guarantees when a second store holds data.
    drill: back up, drop the collection, restore, compare, and refuse a tampered archive. Readiness checks MongoDB.
 
 ## Not yet (refused with a reason)
-Relationships with document entities (store the other record's id in a uuid field), defaults, soft
-delete, drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
+Relationships with document entities (store the other record's id in a uuid field), defaults,
+drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
 screens, Helm and microservice topologies, and schema/database tenancy.
 
 Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON
@@ -47,6 +47,13 @@ to 1 on create. A PATCH body must send the version last read (an integer of at l
 so the check and the change are one atomic step, and the stored value goes up by one. A stale version answers 409.
 PUT is a full replacement, as for relational entities: it does not check the version and still bumps it. The field is
 never a list filter and never comes from a create body.
+
+Part 4 (soft delete): `@SoftDelete` on a document entity stores `deletedAt` (null while live). `DELETE` stamps it and
+keeps the document, so backups, tenant export and tenant restore still carry it. Every read, list, change and delete
+filters on `deletedAt: null` (documents written before the annotation have no field, which MongoDB matches as null,
+so adding it needs no data migration). `POST /{id}/restore` (delete permission, audited as `restore`) brings one
+back. Unique indexes cover live documents only, so a deleted value can be used again, and a restore that would
+duplicate it answers 409. Responses never show `deletedAt`.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

@@ -70,17 +70,19 @@ export function documentValidator(d: DocumentEntityModel, m: ProjectModel): Reco
     extra['lastModifiedDate'] = { bsonType: 'date' };
     req.push('createdDate', 'lastModifiedDate');
   }
+  // Not required: documents written before @SoftDelete was added have no deletedAt, and MongoDB treats missing as null.
+  if (d.softDelete) extra['deletedAt'] = { bsonType: ['date', 'null'] };
   return { $jsonSchema: objectSchema(d.fields, extra, req) };
 }
 
-/** Indexes: unique fields (per tenant in shared tenancy; only documents that have the value), tenant and owner. */
+/** Indexes: unique fields (per tenant in shared tenancy; only documents that have the value and, with @SoftDelete, only live ones), tenant and owner. */
 export function documentIndexes(d: DocumentEntityModel, m: ProjectModel): { name: string; key: Record<string, 1>; unique?: true; partialFilterExpression?: Record<string, unknown> }[] {
   const tenant = tenantScoped(m, d);
   const out: { name: string; key: Record<string, 1>; unique?: true; partialFilterExpression?: Record<string, unknown> }[] = [];
   if (tenant) out.push({ name: 'tenant', key: { tenantId: 1 } });
   if (d.policy.rows === 'owner') out.push({ name: 'owner', key: tenant ? { tenantId: 1, ownerSubject: 1 } : { ownerSubject: 1 } });
   for (const f of d.fields.filter(x => x.unique)) {
-    out.push({ name: `unique_${f.name}`, key: tenant ? { tenantId: 1, [f.name]: 1 } : { [f.name]: 1 }, unique: true, ...(f.required ? {} : { partialFilterExpression: { [f.name]: { $exists: true } } }) });
+    out.push({ name: `unique_${f.name}`, key: tenant ? { tenantId: 1, [f.name]: 1 } : { [f.name]: 1 }, unique: true, ...(f.required && !d.softDelete ? {} : { partialFilterExpression: { ...(f.required ? {} : { [f.name]: { $exists: true } }), ...(d.softDelete ? { deletedAt: null } : {}) } }) });
   }
   return out;
 }
@@ -436,7 +438,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     '}',
     '',
     `const VISIBLE = (doc: Stored): ${d.name}ResponseDto => {`,
-    `  const { ${[tenant ? 'tenantId' : '', owner ? 'ownerSubject' : ''].filter(Boolean).map(k => `${k}: _${k}`).join(', ')}${tenant || owner ? ', ' : ''}...rest } = doc;`,
+    `  const { ${[tenant ? 'tenantId' : '', owner ? 'ownerSubject' : '', d.softDelete ? 'deletedAt' : ''].filter(Boolean).map(k => `${k}: _${k}`).join(', ')}${tenant || owner || d.softDelete ? ', ' : ''}...rest } = doc;`,
     `  return toJson(rest) as ${d.name}ResponseDto;`,
     '};',
     '',
@@ -448,7 +450,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     `    return this.store.collection<Stored>(${UP(d)}_COLLECTION);`,
     '  }',
     '',
-    `  /** Every query is limited to ${[tenant ? 'the request\'s tenant' : '', owner ? 'the caller\'s own documents (unless a bypass role applies)' : ''].filter(Boolean).join(' and ') || 'the collection'}. */`,
+    `  /** Every query is limited to ${[tenant ? 'the request\'s tenant' : '', owner ? 'the caller\'s own documents (unless a bypass role applies)' : '', d.softDelete ? 'documents that are not deleted' : ''].filter(Boolean).join(' and ') || 'the collection'}. */`,
     "  private scope(action: 'read' | 'create' | 'update' | 'delete'): Record<string, unknown> {",
     tenant ? lines(
       '    const tenantId = currentContext()?.tenant?.id;',
@@ -456,7 +458,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       "    if (!tenantId) throw new NotFoundException('Not found.');",
     ) : undefined,
     owner ? `    const ownerSubject = currentRowOwner(${UP(d)}_POLICY, action);` : '    void action;',
-    `    return { ${[tenant ? 'tenantId' : '', owner ? '...(ownerSubject !== undefined ? { ownerSubject } : {})' : ''].filter(Boolean).join(', ')} };`,
+    `    return { ${[tenant ? 'tenantId' : '', owner ? '...(ownerSubject !== undefined ? { ownerSubject } : {})' : '', d.softDelete ? 'deletedAt: null' : ''].filter(Boolean).join(', ')} };`,
     '  }',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${d.name}ResponseDto>> {`,
@@ -488,6 +490,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       tenant ? "      tenantId: currentContext()!.tenant!.id," : undefined,
       owner ? "      ownerSubject: currentContext()?.principal?.subject ?? '',"  : undefined,
       d.versionField ? `      ${d.versionField}: 1,` : undefined,
+      d.softDelete ? '      deletedAt: null,' : undefined,
       d.audited ? '      createdBy: actor, createdDate: now, lastModifiedBy: actor, lastModifiedDate: now,' : undefined,
       '    };',
       "    try { await this.collection.insertOne(doc); } catch (err) { return this.store.translate(err); }",
@@ -498,7 +501,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       `  /** PUT: replaces the document's fields (id${tenant ? ', tenant' : ''}${owner ? ', owner' : ''}${d.audited ? ' and creation stamps' : ''} are kept). */`,
       `  async replace(id: string, dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
       "    const current = await this.load(id, 'update');",
-      `    const next: Stored = { _id: id, ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''} };`,
+      `    const next: Stored = { _id: id, ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''}${d.softDelete ? ', deletedAt: null' : ''} };`,
       "    try { await this.collection.replaceOne({ _id: id, ...this.scope('update') } as Filter<Stored>, next); } catch (err) { return this.store.translate(err); }",
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(next);',
@@ -525,12 +528,31 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       '    return VISIBLE(doc);',
       '  }',
       '',
-      '  async remove(id: string): Promise<void> {',
-      '    let deleted: number;',
-      "    try { deleted = (await this.collection.deleteOne({ _id: id, ...this.scope('delete') } as Filter<Stored>)).deletedCount; } catch (err) { return this.store.translate(err); }",
-      "    if (!deleted) throw new NotFoundException('Not found.');",
-      `    await this.audit.change('delete', ${UP(d)}_RESOURCE, id);`,
-      '  }',
+      ...(d.softDelete ? [
+        '  /** Soft delete: the document stays (backups, tenant export and restore keep it) but every read leaves it out. */',
+        '  async remove(id: string): Promise<void> {',
+        '    let deleted: number;',
+        `    try { deleted = (await this.collection.updateOne({ _id: id, ...this.scope('delete') } as Filter<Stored>, { $set: { deletedAt: new Date()${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} } })).modifiedCount; } catch (err) { return this.store.translate(err); }`,
+        "    if (!deleted) throw new NotFoundException('Not found.');",
+        `    await this.audit.change('delete', ${UP(d)}_RESOURCE, id);`,
+        '  }',
+        '',
+        '  /** Brings a deleted document back (delete permission). A unique value taken in the meantime answers 409. */',
+        `  async restore(id: string): Promise<${d.name}ResponseDto> {`,
+        '    let doc: Stored | null;',
+        `    try { doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('delete'), deletedAt: { $ne: null } } as Filter<Stored>, { $set: { deletedAt: null${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} } }, { returnDocument: 'after' }); } catch (err) { return this.store.translate(err); }`,
+        "    if (!doc) throw new NotFoundException('Not found.');",
+        `    await this.audit.change('restore', ${UP(d)}_RESOURCE, id);`,
+        '    return VISIBLE(doc);',
+        '  }',
+      ] : [
+        '  async remove(id: string): Promise<void> {',
+        '    let deleted: number;',
+        "    try { deleted = (await this.collection.deleteOne({ _id: id, ...this.scope('delete') } as Filter<Stored>)).deletedCount; } catch (err) { return this.store.translate(err); }",
+        "    if (!deleted) throw new NotFoundException('Not found.');",
+        `    await this.audit.change('delete', ${UP(d)}_RESOURCE, id);`,
+        '  }',
+      ]),
       '',
       "  private async load(id: string, action: 'update' | 'delete'): Promise<Stored> {",
       '    let doc: Stored | null;',
@@ -637,6 +659,19 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
       `  remove(${idPipe}): Promise<void> {`,
       '    return this.service.remove(id);',
       '  }',
+      ...(d.softDelete ? [
+        '',
+        "  @Post(':id/restore')",
+        guard('delete'),
+        '  @HttpCode(200)',
+        `  @api.ApiOkResponse({ type: ${d.name}ResponseDto })`,
+        "  @api.ApiNotFoundResponse({ description: 'Not found or not deleted' })",
+        "  @api.ApiConflictResponse({ description: 'Duplicate unique value' })",
+        ...resp,
+        `  restore(${idPipe}): Promise<${d.name}ResponseDto> {`,
+        '    return this.service.restore(id);',
+        '  }',
+      ] : []),
     ] : []),
     '}',
   ));
@@ -905,6 +940,33 @@ export function documentsTest(m: ProjectModel): string {
       '    assert.equal((await create(b)).status, 201);',
       "    const dup = await create({ ...body(), " + `${uniq.name}: b[${q(uniq.name)}]` + ' });',
       '    assert.equal(dup.status, 409, JSON.stringify(dup.body));',
+      '  });',
+      '',
+    ] : []),
+    ...(d.softDelete ? [
+      "  it('soft-deletes: reads leave the document out, restore brings it back', async () => {",
+      '    const b = body();',
+      '    const created = await create(b);',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      "    assert.equal((await t.request('DELETE', `${BASE}/${id}`, { token: admin })).status, 204);",
+      "    assert.equal((await t.request('GET', `${BASE}/${id}`, { token: admin })).status, 404);",
+      "    const list = await t.request('GET', `${BASE}?size=100`, { token: admin });",
+      "    assert.ok(!(list.body as { items: { id: string }[] }).items.some(i => i.id === id), 'lists leave deleted documents out');",
+      `    assert.equal((await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: {${d.versionField ? ` ${d.versionField}: 1 ` : ''}} })).status, 404, 'a deleted document cannot be changed');`,
+      "    const stored = await t.app.get(MongoStore).collection(" + q(d.collection) + ").findOne({ _id: id } as never);",
+      "    assert.ok(stored && stored['deletedAt'] instanceof Date, 'the document is kept, stamped');",
+      "    const restored = await t.request('POST', `${BASE}/${id}/restore`, { token: admin });",
+      '    assert.equal(restored.status, 200, JSON.stringify(restored.body));',
+      "    assert.equal((restored.body as Record<string, unknown>)['deletedAt'], undefined, 'responses never show deletedAt');",
+      "    assert.equal((await t.request('GET', `${BASE}/${id}`, { token: admin })).status, 200);",
+      "    assert.equal((await t.request('POST', `${BASE}/${id}/restore`, { token: admin })).status, 404, 'only a deleted document can be restored');",
+      ...(uniq && others.length === 0 ? [
+        "    assert.equal((await t.request('DELETE', `${BASE}/${id}`, { token: admin })).status, 204);",
+        `    const reuse = await create({ ...body(), ${uniq.name}: b[${q(uniq.name)}] });`,
+        "    assert.equal(reuse.status, 201, 'a deleted document frees its unique values: ' + JSON.stringify(reuse.body));",
+        "    assert.equal((await t.request('POST', `${BASE}/${id}/restore`, { token: admin })).status, 409, 'a restore that would duplicate a unique value is refused');",
+      ] : []),
       '  });',
       '',
     ] : []),

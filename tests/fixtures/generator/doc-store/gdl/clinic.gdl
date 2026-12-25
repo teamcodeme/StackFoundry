@@ -3,7 +3,7 @@
 enum Severity { LOW, MEDIUM, HIGH }
 
 /** A patient record: a MongoDB document with nested data. */
-@Document @Audited
+@Document @Audited @SoftDelete
 entity Patient {
     string(120) name required
     string(40)  mrn required unique

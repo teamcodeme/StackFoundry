@@ -109,6 +109,8 @@ export interface DocumentEntityModel {
   readonly policy: EntityPolicyModel;
   /** @Audited: createdBy/createdDate/lastModifiedBy/lastModifiedDate stamped by the service. */
   readonly audited: boolean;
+  /** @SoftDelete: DELETE stamps deletedAt, reads leave such documents out, POST /{id}/restore brings one back. */
+  readonly softDelete?: boolean | undefined;
   /** The @Version field, if any (top level). */
   readonly versionField?: string | undefined;
   readonly fields: readonly DocumentFieldModel[];

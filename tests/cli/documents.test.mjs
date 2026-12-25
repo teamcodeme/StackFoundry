@@ -43,7 +43,11 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(versioned, /if \(expected !== current\['revision'\]\) throw new ConflictException/, '@Version: a stale version is refused');
     assert.match(versioned, /findOneAndUpdate\(\{ _id: id, revision: expected,/, '@Version: check and change are one atomic step');
     assert.match(dto, /export class UpdatePatientDto \{[\s\S]*?@v\.IsInt\(\)\n {2}@v\.Min\(1\)\n {2}revision!: number;/, 'PATCH must send the version');
+    assert.match(versioned, /return \{ tenantId, deletedAt: null \};/, '@SoftDelete: every query leaves deleted documents out');
+    assert.match(versioned, /updateOne\(\{ _id: id, \.\.\.this\.scope\('delete'\) \} as Filter<Stored>, \{ \$set: \{ deletedAt: new Date\(\)/, '@SoftDelete: DELETE keeps the document');
+    assert.match(collections, /"name":"unique_mrn","key":\{"tenantId":1,"mrn":1\},"unique":true,"partialFilterExpression":\{"deletedAt":null\}/, '@SoftDelete: unique among live documents');
     const controller = read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts');
+    assert.match(read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts'), /@Post\(':id\/restore'\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.delete\)/, 'restore needs the delete permission');
     assert.match(controller, /@Post\(\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.create\)/);
     const policies = read(dir, 'apps/api/src/security/policies/policies.generated.ts');
     assert.match(policies, /'visit:create': \{ public: false, roles: \['ROLE_ADMIN', 'ROLE_USER'\] \}/);
@@ -87,7 +91,7 @@ test('documents: unsupported combinations are refused with a reason', () => {
     [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  document: mongodb\n', '')), /[Dd]ocument entities need `persistence\.document: mongodb`/],
     [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: shared', 'mode: schema')), /document entities support tenancy single and shared for now/],
     [d => editFile(d, 'jdl/store.jdl', s => s + '\nrelationship ManyToOne { Clinic{patient} to Patient }\n'), /document entities cannot take part in relationships yet/],
-    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @SoftDelete\nentity Visit {')), /Visit: @SoftDelete is not supported on document entities yet/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @Draftable\nentity Visit {')), /Visit: @Draftable is not supported on document entities yet/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    string  ownerSubject')), /Visit\.ownerSubject: the name is reserved/],
   ];
   for (const [edit, message] of cases) {
