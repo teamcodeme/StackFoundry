@@ -32,7 +32,7 @@ security and disaster-recovery guarantees when a second store holds data.
    drill: back up, drop the collection, restore, compare, and refuse a tampered archive. Readiness checks MongoDB.
 
 ## Not yet (refused with a reason)
-Relationships with document entities (store the other record's id in a uuid field), `@Version`, defaults, soft
+Relationships with document entities (store the other record's id in a uuid field), defaults, soft
 delete, drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
 screens, Helm and microservice topologies, and schema/database tenancy.
 
@@ -41,6 +41,12 @@ per collection, counted in the manifest), and `restore-tenant-documents.generate
 live data, replaces only that tenant's documents and drops the side database (`RESTORE_CONFIRM=<tenant>` required).
 Without a replica set this is delete-then-insert per collection, not one transaction: a failure leaves the tenant's
 documents missing, never mixed with another tenant's, and the restore can be run again.
+
+Part 3 (optimistic locking): one top-level integer or long `@Version` field per document entity. The service sets it
+to 1 on create. A PATCH body must send the version last read (an integer of at least 1); the update filter includes it,
+so the check and the change are one atomic step, and the stored value goes up by one. A stale version answers 409.
+PUT is a full replacement, as for relational entities: it does not check the version and still bumps it. The field is
+never a list filter and never comes from a create body.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

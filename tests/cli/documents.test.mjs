@@ -24,7 +24,7 @@ test('documents: collections, strict validators, the REST API, compose and recov
     const out = cli(dir, 'generate');
     assert.equal(out.exitCode, 0, out.stderr);
     const collections = read(dir, 'apps/api/src/documents/collections.generated.ts');
-    assert.match(collections, /name: 'patient', validator: \{"\$jsonSchema":\{"bsonType":"object","required":\["_id","tenantId","createdDate","lastModifiedDate","name","mrn"\],"additionalProperties":false/);
+    assert.match(collections, /name: 'patient', validator: \{"\$jsonSchema":\{"bsonType":"object","required":\["_id","tenantId","createdDate","lastModifiedDate","name","mrn","revision"\],"additionalProperties":false/);
     assert.match(collections, /"clinicalData":\{"bsonType":"object","additionalProperties":false,"properties":\{"vitals":\{"bsonType":"object","additionalProperties":false,"properties":\{"bpm":\{"bsonType":\["int","long","double"\],"multipleOf":1,"minimum":20,"maximum":250\}/);
     assert.match(collections, /"name":"unique_mrn","key":\{"tenantId":1,"mrn":1\},"unique":true/, 'unique values are unique per tenant');
     assert.match(collections, /name: 'visit'.*"ownerSubject":\{"bsonType":"string"/, 'rows: owner stores the creator');
@@ -39,6 +39,10 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(service, /const ownerSubject = currentRowOwner\(VISIT_POLICY, action\);/);
     assert.match(service, /if \(!tenantId\) throw new NotFoundException/, 'fail closed without a tenant');
     assert.match(service, /\$regex: escapeRegex\(String\(w\.value\)\)/, 'contains never becomes a regular expression from input');
+    const versioned = read(dir, 'apps/api/src/modules/core/documents/patient/services/patient.service.generated.ts');
+    assert.match(versioned, /if \(expected !== current\['revision'\]\) throw new ConflictException/, '@Version: a stale version is refused');
+    assert.match(versioned, /findOneAndUpdate\(\{ _id: id, revision: expected,/, '@Version: check and change are one atomic step');
+    assert.match(dto, /export class UpdatePatientDto \{[\s\S]*?@v\.IsInt\(\)\n {2}@v\.Min\(1\)\n {2}revision!: number;/, 'PATCH must send the version');
     const controller = read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts');
     assert.match(controller, /@Post\(\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.create\)/);
     const policies = read(dir, 'apps/api/src/security/policies/policies.generated.ts');

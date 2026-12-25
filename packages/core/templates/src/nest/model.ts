@@ -76,6 +76,8 @@ export interface DocumentFieldModel {
   readonly kind: DocumentFieldKind;
   readonly required: boolean;
   readonly unique: boolean;
+  /** @Version: optimistic lock, set by the service (1 on create, +1 on each change), required by PATCH. */
+  readonly version?: boolean | undefined;
   readonly minLength?: number | undefined;
   readonly maxLength?: number | undefined;
   readonly min?: number | undefined;
@@ -107,6 +109,8 @@ export interface DocumentEntityModel {
   readonly policy: EntityPolicyModel;
   /** @Audited: createdBy/createdDate/lastModifiedBy/lastModifiedDate stamped by the service. */
   readonly audited: boolean;
+  /** The @Version field, if any (top level). */
+  readonly versionField?: string | undefined;
   readonly fields: readonly DocumentFieldModel[];
   /** Top-level fields usable as list filters (`field.op=value`) and their operators. */
   readonly filters: readonly { readonly name: string; readonly kind: string; readonly ops: readonly FilterOp[]; readonly enumValues?: readonly string[] | undefined }[];

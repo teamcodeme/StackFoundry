@@ -9,6 +9,7 @@ entity Patient {
     string(40)  mrn required unique
     date        birthDate
     uuid        clinicId
+    @Version long revision
     clinicalData {
         vitals {
             int bpm min(20) max(250)

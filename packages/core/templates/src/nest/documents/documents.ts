@@ -317,12 +317,19 @@ export function documentDto(d: DocumentEntityModel, m: ProjectModel): string {
     ]),
     `/** Body of POST and PUT: the whole document. */`,
     `export class Create${d.name}Dto {`,
-    ...d.fields.flatMap(f => property(f, false)),
+    ...d.fields.filter(f => !f.version).flatMap(f => property(f, false)),
     '}',
     '',
     '/** Body of PATCH: the top-level fields to change. A nested object is replaced as a whole. */',
     `export class Update${d.name}Dto {`,
-    ...d.fields.flatMap(f => property(f, true)),
+    ...d.fields.filter(f => !f.version).flatMap(f => property(f, true)),
+    ...(d.versionField ? [
+      '  /** Optimistic lock: the version you last read. A stale version is rejected with 409. */',
+      "  @api.ApiProperty({ type: 'integer', minimum: 1 })",
+      '  @v.IsInt()',
+      '  @v.Min(1)',
+      `  ${d.versionField}!: number;`,
+    ] : []),
     '}',
     '',
     `export class ${d.name}ResponseDto {`,
@@ -393,7 +400,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
   const writes = d.actions.includes('create');
   return file(lines(
     GENERATED_TS,
-    "import { Injectable, NotFoundException } from '@nestjs/common';",
+    `import { ${d.versionField && writes ? 'ConflictException, ' : ''}Injectable, NotFoundException } from '@nestjs/common';`,
     "import { randomUUID } from 'node:crypto';",
     "import type { Filter, Sort } from 'mongodb';",
     `import { MongoStore, toDates, toJson } from '${SRC_FROM_DOC}documents/mongo-store.generated.js';`,
@@ -480,6 +487,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       `      ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS),`,
       tenant ? "      tenantId: currentContext()!.tenant!.id," : undefined,
       owner ? "      ownerSubject: currentContext()?.principal?.subject ?? '',"  : undefined,
+      d.versionField ? `      ${d.versionField}: 1,` : undefined,
       d.audited ? '      createdBy: actor, createdDate: now, lastModifiedBy: actor, lastModifiedDate: now,' : undefined,
       '    };',
       "    try { await this.collection.insertOne(doc); } catch (err) { return this.store.translate(err); }",
@@ -490,7 +498,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       `  /** PUT: replaces the document's fields (id${tenant ? ', tenant' : ''}${owner ? ', owner' : ''}${d.audited ? ' and creation stamps' : ''} are kept). */`,
       `  async replace(id: string, dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
       "    const current = await this.load(id, 'update');",
-      `    const next: Stored = { _id: id, ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} };`,
+      `    const next: Stored = { _id: id, ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''} };`,
       "    try { await this.collection.replaceOne({ _id: id, ...this.scope('update') } as Filter<Stored>, next); } catch (err) { return this.store.translate(err); }",
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(next);',
@@ -498,19 +506,21 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       '',
       '  /** PATCH: sets the top-level fields given; null removes an optional field. */',
       `  async update(id: string, dto: Update${d.name}Dto): Promise<${d.name}ResponseDto> {`,
-      "    await this.load(id, 'update');",
+      d.versionField ? `    const current = await this.load(id, 'update');\n    const { ${d.versionField}: expected, ...changes } = dto;\n    if (expected !== current[${q(d.versionField)}]) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : "    await this.load(id, 'update');",
       '    const set: Record<string, unknown> = {};',
       '    const unset: Record<string, true> = {};',
-      `    for (const [k, value] of Object.entries(toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS))) {`,
+      `    for (const [k, value] of Object.entries(toDates(structuredClone({ ...${d.versionField ? 'changes' : 'dto'} }) as Record<string, unknown>, ${UP(d)}_INSTANTS))) {`,
       '      if (value === undefined) continue;',
       '      if (value === null) unset[k] = true; else set[k] = value;',
       '    }',
       d.audited ? "    set['lastModifiedBy'] = currentContext()?.principal?.subject ?? null;\n    set['lastModifiedDate'] = new Date();" : undefined,
       '    let doc: Stored | null;',
       '    try {',
-      "      doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { returnDocument: 'after' });",
+      d.versionField
+        ? `      set[${q(d.versionField)}] = expected + 1;\n      // The version in the filter makes the check and the change one atomic step: a concurrent change loses.\n      doc = await this.collection.findOneAndUpdate({ _id: id, ${d.versionField}: expected, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { returnDocument: 'after' });`
+        : "      doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { returnDocument: 'after' });",
       '    } catch (err) { return this.store.translate(err); }',
-      "    if (!doc) throw new NotFoundException('Not found.');",
+      d.versionField ? "    if (!doc) throw new ConflictException('The record was changed by someone else; reload it and retry.');" : "    if (!doc) throw new NotFoundException('Not found.');",
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(doc);',
       '  }',
@@ -763,7 +773,7 @@ export function mongoRunbook(m: ProjectModel): string {
 // ---------------------------------------------------------------------------------------------------------------
 
 function bodyLiteral(fields: readonly DocumentFieldModel[], second: boolean): string {
-  return `{ ${fields.map(f => `${f.name}: ${second ? f.example2 : f.example}`).join(', ')} }`;
+  return `{ ${fields.filter(f => !f.version).map(f => `${f.name}: ${second ? f.example2 : f.example}`).join(', ')} }`;
 }
 
 /** tests/generated/documents/documents.test.ts — the document API against a real MongoDB (TEST_MONGO_URL). */
@@ -837,11 +847,18 @@ export function documentsTest(m: ProjectModel): string {
       '    assert.equal((none.body as { total: number }).total, 0);',
     ) : undefined,
     scalar ? lines(
-      `    const patched = await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: { ${scalar.name}: ${scalar.example2} } });`,
+      `    const patched = await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: { ${scalar.name}: ${scalar.example2}${d.versionField ? `, ${d.versionField}: 1` : ''} } });`,
       '    assert.equal(patched.status, 200, JSON.stringify(patched.body));',
       `    assert.equal((patched.body as Record<string, unknown>)[${q(scalar.name)}], ${scalar.example2});`,
-      `    const cleared = await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: { ${scalar.name}: null } });`,
+      `    const cleared = await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: { ${scalar.name}: null${d.versionField ? `, ${d.versionField}: 2` : ''} } });`,
       "    assert.equal(cleared.status, 400, 'a required field cannot be cleared');",
+      d.versionField ? lines(
+        `    assert.equal((patched.body as Record<string, unknown>)[${q(d.versionField)}], 2, 'each change bumps the version');`,
+        `    const stale = await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: { ${scalar.name}: ${scalar.example}, ${d.versionField}: 1 } });`,
+        "    assert.equal(stale.status, 409, 'a stale version is refused');",
+        `    const noVersion = await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: { ${scalar.name}: ${scalar.example} } });`,
+        "    assert.equal(noVersion.status, 400, 'PATCH needs the version');",
+      ) : undefined,
     ) : undefined,
     `    const replacement = { ...${bodyLiteral(d.fields, true)}${uniq ? `, ${uniqExpr('++n')}` : ''} };`,
     '    const replaced = await t.request(\'PUT\', `${BASE}/${id}`, { token: admin, body: replacement });',
