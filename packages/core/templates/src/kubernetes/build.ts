@@ -42,7 +42,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     database: over.database ?? m.name,
     tenantProvisioner: m.tenancy.mode === 'database',
     cache: m.cache?.provider,
-    messaging: m.messaging !== undefined,
+    messaging: m.messaging?.provider,
     ...(m.observability.metrics ? { metricsPort: 9464 } : {}),
     identityProvider: m.auth.mode !== 'jwt',
     upstreams: [],

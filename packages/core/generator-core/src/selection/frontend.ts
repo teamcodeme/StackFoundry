@@ -14,7 +14,7 @@ export type GenerationSelection = (
   | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection; readonly auth?: AuthMode; readonly tenancy?: TenancySelection; readonly cache?: CacheSelection; readonly messaging?: MessagingSelection; readonly metrics?: boolean; readonly kubernetes?: boolean };
 
 /** Messaging (P5, ADR 0031): NATS JetStream with a transactional outbox. */
-export type MessagingSelection = 'nats';
+export type MessagingSelection = 'nats' | 'mqtt';
 
 /** Response cache (P4, ADR 0026): Redis or Valkey, keys namespaced per tenant. */
 export type CacheSelection = 'redis' | 'valkey';
@@ -36,7 +36,7 @@ export interface FrontendDelegation {
 export function validateSelection(value: unknown): GenerationSelection {
   const selection = readSelection(value, ['mode', 'frontend', 'frontendGenerator', 'backend', 'auth', 'tenancy', 'cache', 'messaging', 'metrics', 'kubernetes'], 'generation selection');
   if (selection.metrics !== undefined && typeof selection.metrics !== 'boolean') throw new Error('Unsupported metrics selection');
-  if (selection.messaging !== undefined && selection.messaging !== 'nats') throw new Error('Unsupported messaging selection');
+  if (selection.messaging !== undefined && selection.messaging !== 'nats' && selection.messaging !== 'mqtt') throw new Error('Unsupported messaging selection');
   if (selection.kubernetes !== undefined && typeof selection.kubernetes !== 'boolean') throw new Error('Unsupported kubernetes selection');
   if (selection.cache !== undefined && selection.cache !== 'redis' && selection.cache !== 'valkey') throw new Error('Unsupported cache selection');
   if (selection.tenancy !== undefined && selection.tenancy !== 'single' && selection.tenancy !== 'shared' && selection.tenancy !== 'schema' && selection.tenancy !== 'database') throw new Error('Unsupported tenancy selection');

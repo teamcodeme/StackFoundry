@@ -123,10 +123,10 @@ export function envExample(m: ProjectModel): string {
       '',
     ) : undefined,
     m.messaging ? lines(
-      '# Messaging (NATS JetStream, ADR 0031). Compose builds MESSAGING_URL from MESSAGING_PASSWORD. Production needs',
-      '# credentials and tls:// unless the broker is only on a private network. Unset MESSAGING_URL = events wait in the outbox.',
+      `# Messaging (${m.messaging.provider === 'mqtt' ? 'MQTT 5' : 'NATS JetStream'}, ADR 0031). Compose builds MESSAGING_URL from MESSAGING_PASSWORD. Production needs`,
+      `# credentials and ${m.messaging.provider === 'mqtt' ? 'mqtts://' : 'tls://'} unless the broker is only on a private network. Unset MESSAGING_URL = events wait in the outbox.`,
       'MESSAGING_PASSWORD=',
-      'MESSAGING_URL=nats://api:CHANGE_ME@localhost:4222',
+      m.messaging.provider === 'mqtt' ? 'MESSAGING_URL=mqtt://api:CHANGE_ME@localhost:1883' : 'MESSAGING_URL=nats://api:CHANGE_ME@localhost:4222',
       `MESSAGING_SUBJECT_PREFIX=${subjectPrefix(m)}`,
       '',
     ) : undefined,
@@ -278,7 +278,33 @@ export function compose(m: ProjectModel): string {
     '      - no-new-privileges:true',
     '',
     standbyCompose(m),
-    m.messaging ? lines(
+    m.messaging?.provider === 'mqtt' ? lines(
+      '  mqtt:',
+      '    # Eclipse Mosquitto, MQTT 5 (ADR 0031): change events. Password required, anonymous access off, not published on',
+      '    # the host. Retained state lives in the data volume, but the outbox table is the system of record.',
+      '    image: eclipse-mosquitto:2.0',
+      '    restart: unless-stopped',
+      '    user: "1883:1883"',
+      '    # The password file and config are written to tmpfs at start, so the password is not in the compose file or the image.',
+      `    command: [sh, -c, 'umask 077 && mosquitto_passwd -b -c /tmp/passwd api "$$MESSAGING_PASSWORD" && printf "listener 1883\\nallow_anonymous false\\npassword_file /tmp/passwd\\npersistence true\\npersistence_location /mosquitto/data/\\n" > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf']`,
+      '    healthcheck:',
+      `      test: [CMD-SHELL, "mosquitto_sub -h 127.0.0.1 -u api -P \\"$$MESSAGING_PASSWORD\\" -t '$$SYS/broker/version' -C 1 -W 3"]`,
+      '      interval: 5s',
+      '      timeout: 5s',
+      '      retries: 20',
+      '    environment:',
+      '      MESSAGING_PASSWORD: ${MESSAGING_PASSWORD:?set MESSAGING_PASSWORD}',
+      '    volumes:',
+      '      - mqtt-data:/mosquitto/data',
+      '    tmpfs:',
+      '      - /tmp',
+      '    read_only: true',
+      '    cap_drop:',
+      '      - ALL',
+      '    security_opt:',
+      '      - no-new-privileges:true',
+      '',
+    ) : m.messaging ? lines(
       '  nats:',
       '    # NATS with JetStream (ADR 0031): change events. Password required, not published on the host; the data volume',
       '    # holds the stream, but the outbox table is the system of record (disaster-recovery/runbooks/messaging-recovery.md).',
@@ -396,8 +422,10 @@ export function compose(m: ProjectModel): string {
       '      CACHE_TLS_EXEMPT_PRIVATE_NETWORK: "true"',
     ) : undefined,
     m.messaging ? lines(
-      '      # Change events (ADR 0031) to NATS on the private compose network.',
-      '      MESSAGING_URL: nats://api:${MESSAGING_PASSWORD:?set MESSAGING_PASSWORD}@nats:4222',
+      `      # Change events (ADR 0031) to ${m.messaging.provider === 'mqtt' ? 'MQTT' : 'NATS'} on the private compose network.`,
+      m.messaging.provider === 'mqtt'
+        ? '      MESSAGING_URL: mqtt://api:${MESSAGING_PASSWORD:?set MESSAGING_PASSWORD}@mqtt:1883'
+        : '      MESSAGING_URL: nats://api:${MESSAGING_PASSWORD:?set MESSAGING_PASSWORD}@nats:4222',
       '      MESSAGING_TLS_EXEMPT_PRIVATE_NETWORK: "true"',
     ) : undefined,
     m.observability.metrics ? '      # Prometheus metrics on 9464 (ADR 0032): reachable only on the compose network, never published on the host.\n      METRICS_AUTH_EXEMPT_PRIVATE_NETWORK: "true"' : undefined,
@@ -405,7 +433,7 @@ export function compose(m: ProjectModel): string {
     '      migrate:',
     '        condition: service_completed_successfully',
     m.cache ? '      cache:\n        condition: service_healthy' : undefined,
-    m.messaging ? '      nats:\n        condition: service_healthy' : undefined,
+    m.messaging ? `      ${m.messaging.provider}:\n        condition: service_healthy` : undefined,
     m.topology ? lines(
       `    # Reached only through the gateway (${m.topology.gateway}), on the shared edge network (start the root compose file first).`,
       '    networks:',
@@ -465,7 +493,7 @@ export function compose(m: ProjectModel): string {
     '  pgdata:',
     ...(m.dr.pointInTimeRecovery ? ['  wal-archive:'] : []),
     ...(hasStandby(m) ? ['  pgdata-standby:'] : []),
-    ...(m.messaging ? ['  nats-data:'] : []),
+    ...(m.messaging ? [`  ${m.messaging.provider}-data:`] : []),
   ));
 }
 

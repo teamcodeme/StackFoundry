@@ -49,10 +49,25 @@ roll back. The audit service writes on its own connection, so it cannot carry ev
    writes and pending events while publishing fails, order, subjects, deduplication on replay, and the SSE stream
    with a refused caller. The generated and repository CI start NATS.
 
+## MQTT (addendum, P5 part 7)
+`integrations.messaging: mqtt` reuses everything above except the broker client. The outbox, the relay, the SSE
+endpoint, the replay script and the tests are the same; only `broker.generated.ts` changes:
+- MQTT 5 over `mqtt.js` 5.18.1 (`mqtt://` or `mqtts://`, CA via `MESSAGING_TLS_CA_FILE`, certificates verified).
+- QoS 1 publishes with the event id as a user property, timed out by `MESSAGING_PUBLISH_TIMEOUT_MS`; offline publishes
+  are refused rather than queued in memory, because the outbox is the queue.
+- Topics are the subjects with `/` as the level separator (`sf/<project>/<resource>/<action>`, shared tenancy
+  `.../t/<tenant>/...` and `.../global/...`); the CloudEvents `type` keeps the dotted form for both providers.
+- MQTT has no broker-side deduplication or history, so consumers deduplicate on the CloudEvents id and use persistent
+  sessions; a replay republishes the same ids in order (the generated test checks this).
+- Production needs credentials and `mqtts://` unless `MESSAGING_TLS_EXEMPT_PRIVATE_NETWORK=true`. Compose runs
+  `eclipse-mosquitto:2.0` as uid 1883 with anonymous access off, a password file written to tmpfs at start, a
+  read-only root file system, no capabilities and no host port; Helm opens egress on 1883; kind gets a throwaway
+  Mosquitto. Fixture tenant-store uses MQTT, so CI covers both providers.
+
 ## Scope and follow-ups
-Supported: `native-nestjs` with tenancy `single` or `shared`, Compose and Kubernetes. Schema and database tenancy
-are refused for now (tenant tables live outside one outbox; a per-tenant outbox relay is a follow-up). MQTT stays
-planned; Kafka stays unsupported on the native generator. Sagas, consumer handlers, WebSockets, Last-Event-ID resume
+Supported: `native-nestjs` with tenancy `single` or `shared`, Compose and Kubernetes, NATS JetStream or MQTT 5.
+Schema and database tenancy are refused for now (tenant tables live outside one outbox; a per-tenant outbox relay is
+a follow-up). Kafka stays unsupported on the native generator. Sagas, consumer handlers, WebSockets, Last-Event-ID resume
 and per-tenant broker accounts are follow-ups of #38.
 
 ## Consequences

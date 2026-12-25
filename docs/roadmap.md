@@ -208,7 +208,8 @@ Part 4 ([ADR 0030](adr/0030-standby-cluster-loss.md)): warm/hot standby through 
 promote scripts and a generated failover test, a cluster-loss drill on kind in CI, an optional Velero schedule and
 zone spreading. Part 5 ([ADR 0031](adr/0031-messaging-outbox.md)): a transactional outbox recorded by triggers, a relay to
 NATS JetStream, live events over SSE and an AsyncAPI contract, with a replay script for broker loss. Part 6 ([ADR 0032](adr/0032-observability-metrics.md)): Prometheus metrics on
-their own port and alert rules for the API and its recovery signals. Next: discovery and tracing.
+their own port and alert rules for the API and its recovery signals. Part 7: the same outbox over MQTT 5
+(Mosquitto). Next: discovery and tracing.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

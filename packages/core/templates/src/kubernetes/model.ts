@@ -30,8 +30,8 @@ export interface KubeComponent {
   /** Database tenancy: the tenant provisioner runs next to the API with the owner role (ADR 0023). */
   readonly tenantProvisioner?: boolean | undefined;
   readonly cache?: 'redis' | 'valkey' | undefined;
-  /** Messaging (ADR 0031): the API publishes change events to NATS, so it needs egress to the broker. */
-  readonly messaging?: boolean | undefined;
+  /** Messaging (ADR 0031): the API publishes change events to NATS or MQTT, so it needs egress to the broker. */
+  readonly messaging?: 'nats' | 'mqtt' | undefined;
   /** Observability (ADR 0032): Prometheus metrics port (scraped from the monitoring namespace only). */
   readonly metricsPort?: number | undefined;
   /** Verifies tokens against an external identity provider (keycloak/oidc), so it needs egress to it. */

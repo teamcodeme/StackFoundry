@@ -47,7 +47,7 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     cachePeers: c.cache ? [{ podSelector: { matchLabels: { 'stackfoundry.io/cache': c.name } } }] : [],
     cachePort: 6379,
     messagingPeers: c.messaging ? [{ podSelector: { matchLabels: { 'stackfoundry.io/messaging': c.name } } }] : [],
-    messagingPort: 4222,
+    messagingPort: c.messaging === 'mqtt' ? 1883 : 4222,
     metricsPort: c.metricsPort ?? 0,
     identityProvider: c.identityProvider === true,
     callers: c.callers,
