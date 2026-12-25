@@ -223,7 +223,10 @@ inbox table, with retries and parking of events a handler keeps failing on. Part
 ([ADR 0040](adr/0040-mqtt-event-consumers.md)): the same consumers on MQTT, through persistent QoS 1 sessions held by
 one instance per handler. Part 16 ([ADR 0041](adr/0041-live-events-websocket.md)): live events over WebSocket with
 single-use tickets, sharing the access rules and resume of the event stream. Part 17 ([ADR 0042](adr/0042-sagas.md)): orchestrated sagas
-with durable state, leases, retries and reverse compensation.
+with durable state, leases, retries and reverse compensation. Part 18
+([ADR 0043](adr/0043-partial-failure-gateway.md)): the gateway answers 503 for a service that is down, a generated
+partial-failure test proves the others keep working, and [consistency.md](architecture/consistency.md) maps every
+feature's failure behaviour to its test.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.
