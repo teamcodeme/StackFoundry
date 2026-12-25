@@ -38,7 +38,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (config.api.graphql && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) {
     errors.push(`api.graphql supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the GraphQL endpoint yet`);
   }
-  if (config.api.grpc && config.tenancy.mode !== 'single') errors.push(`api.grpc supports tenancy single for now; tenancy ${config.tenancy.mode} needs the tenant selection on the gRPC listener`);
+  if (config.api.grpc && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) errors.push(`api.grpc supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the gRPC listener yet`);
   if (config.api.grpc && config.deployment.kubernetes) errors.push('api.grpc is not wired into the Helm chart yet (Service port and NetworkPolicy); generate without deployment.kubernetes or drop api.grpc');
   if (config.api.graphql) {
     const taken = new Set(['Query', 'Mutation', 'Subscription', 'Reference', 'String', 'Int', 'Float', 'Boolean', 'ID']);

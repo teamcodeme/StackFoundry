@@ -45,13 +45,13 @@ test('grpc: the contract, the guarded listener, and field numbers that survive n
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('grpc: off by default, refused with shared tenancy and on Kubernetes', () => {
+test('grpc: off by default, refused with schema tenancy and on Kubernetes', () => {
   const off = project('react-store');
   try {
     assert.equal(cli(off, 'generate').exitCode, 0);
     assert.equal(existsSync(at(off, 'apps/api/src/grpc')), false);
   } finally { rmSync(off, { recursive: true, force: true }); }
-  for (const [name, why] of [['tenant-store', /api\.grpc supports tenancy single/], ['kube-store', /api\.grpc is not wired into the Helm chart/]]) {
+  for (const [name, why] of [['schema-store', /api\.grpc supports tenancy single and shared/], ['kube-store', /api\.grpc is not wired into the Helm chart/]]) {
     const dir = project(name, d => writeFileSync(config(d), readFileSync(config(d), 'utf8') + 'api:\n  grpc: true\n'));
     try {
       const r = cli(dir, 'generate');

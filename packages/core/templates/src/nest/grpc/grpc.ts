@@ -132,6 +132,8 @@ export function grpcDefinitionFile(m: ProjectModel): string {
 /** apps/api/src/grpc/grpc.server.generated.ts */
 export function grpcServerFile(m: ProjectModel): string {
   const c = grpcContract(m);
+  const shared = m.tenancy.mode === 'shared';
+  const header = m.tenancy.header.toLowerCase();
   const entities = grpcEntities(m);
   const SPEC = (e: EntityModel) => `${e.name.toUpperCase()}_LIST_SPEC`;
   const mapper = (e: EntityModel) => lines(
@@ -157,6 +159,7 @@ export function grpcServerFile(m: ProjectModel): string {
     "import { readFileSync } from 'node:fs';",
     "import { Injectable, HttpException, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';",
     "import { ModuleRef } from '@nestjs/core';",
+    shared ? "import { DataSource } from 'typeorm';" : undefined,
     "import { Server, ServerCredentials, status, type Metadata, type ServerUnaryCall, type sendUnaryData, type UntypedServiceImplementation } from '@grpc/grpc-js';",
     "import { loadConfig } from '../config/configuration.generated.js';",
     "import { currentContext, requestIdFrom, runWithContext } from '../common/request-context/request-context.generated.js';",
@@ -232,13 +235,13 @@ export function grpcServerFile(m: ProjectModel): string {
     ...entities.map(e => `    const ${e.camel} = this.modules.get(${e.name}Service, { strict: false });`),
     '    return {',
     ...c.methods.map(x => x.kind === 'get'
-      ? `      ${x.name}: this.unary(${q(`${x.entity.kebab}:read`)}, async req => to${x.entity.name}Message(await ${x.entity.camel}.findOne(uuid(req['id'])))),`
-      : `      ${x.name}: this.unary(${q(`${x.entity.kebab}:read`)}, async req => { const p = await ${x.entity.camel}.findAll(parseListQuery(listArgs(req), ${SPEC(x.entity)})); return { items: p.items.map(to${x.entity.name}Message), page: p.page, size: p.size, total: p.total }; }),`),
+      ? `      ${x.name}: this.unary(${q(`${x.entity.kebab}:read`)}, ${q(x.entity.scope)}, async req => to${x.entity.name}Message(await ${x.entity.camel}.findOne(uuid(req['id'])))),`
+      : `      ${x.name}: this.unary(${q(`${x.entity.kebab}:read`)}, ${q(x.entity.scope)}, async req => { const p = await ${x.entity.camel}.findAll(parseListQuery(listArgs(req), ${SPEC(x.entity)})); return { items: p.items.map(to${x.entity.name}Message), page: p.page, size: p.size, total: p.total }; }),`),
     '    };',
     '  }',
     '',
     '  /** Wraps a read: limit, authenticate, authorize, run in a request context, map errors to gRPC status codes. */',
-    '  private unary(permission: string, handle: (req: Msg) => Promise<Msg>) {',
+    "  private unary(permission: string, scope: 'tenant' | 'global', handle: (req: Msg) => Promise<Msg>) {",
     '    return (call: ServerUnaryCall<Msg, Msg>, callback: sendUnaryData<Msg>): void => {',
     "      const ip = call.getPeer().replace(/:\\d+$/, '').replace(/^ipv[46]:/, '').replace(/^\\[|\\]$/g, '');",
     "      const requestId = requestIdFrom(call.metadata.get('x-request-id')[0]);",
@@ -246,6 +249,7 @@ export function grpcServerFile(m: ProjectModel): string {
     '        try {',
     "          if (!this.allow(ip)) throw new GrpcError(status.RESOURCE_EXHAUSTED, 'Too many requests.');",
     '          currentContext()!.principal = await this.authenticate(call.metadata);',
+    shared ? "          await this.selectTenant(call.metadata, scope, PUBLIC_READS.has(permission));" : "          void scope; // single tenancy: every entity is in the one database",
     '          if (!PUBLIC_READS.has(permission) && !isAllowed(currentRoles(permission), permission)) {',
     "            await this.modules.get(AuditService, { strict: false }).security('authorization.denied', 'failure', { permission, transport: 'grpc' });",
     "            throw new GrpcError(status.PERMISSION_DENIED, 'You do not have permission to perform this action.');",
@@ -258,6 +262,28 @@ export function grpcServerFile(m: ProjectModel): string {
     '    };',
     '  }',
     '',
+    shared ? lines(
+      `  /** Shared tenancy: the ${m.tenancy.header} metadata selects the tenant, with the same membership check as the REST TenantGuard. */`,
+      "  private async selectTenant(metadata: Metadata, scope: 'tenant' | 'global', isPublic: boolean): Promise<void> {",
+      `    const raw = metadata.get(${q(header)})[0];`,
+      "    if (raw === undefined && scope === 'global') return;",
+      `    if (typeof raw !== 'string' || !UUID.test(raw)) throw new GrpcError(status.INVALID_ARGUMENT, ${q(`Send the ${header} metadata with the id of your tenant.`)});`,
+      '    const tenantId = raw.toLowerCase();',
+      '    const ctx = currentContext()!;',
+      '    const subject = ctx.principal?.subject ?? null;',
+      '    const rows: { status: string; quotas: Record<string, number>; roles: string[] | null }[] = await this.modules.get(DataSource, { strict: false }).query(',
+      "      'SELECT t.status, t.quotas, m.roles FROM tenant t LEFT JOIN tenant_member m ON m.tenant_id = t.id AND m.subject = $2 WHERE t.id = $1',",
+      '      [tenantId, subject],',
+      '    );',
+      '    const row = rows[0];',
+      "    if (!row || row.status !== 'active' || (!isPublic && row.roles === null)) {",
+      "      await this.modules.get(AuditService, { strict: false }).security('tenant.denied', 'failure', { tenant: tenantId, transport: 'grpc' });",
+      "      throw new GrpcError(status.PERMISSION_DENIED, 'You are not a member of an active tenant with this id.');",
+      '    }',
+      '    ctx.tenant = { id: tenantId, roles: [...(row.roles ?? [])], quotas: { ...row.quotas } };',
+      '  }',
+      '',
+    ) : undefined,
     '  private async authenticate(metadata: Metadata) {',
     "    const header = metadata.get('authorization')[0];",
     "    const match = typeof header === 'string' ? /^Bearer ([A-Za-z0-9._~+/=-]+)$/.exec(header) : null;",
@@ -359,9 +385,10 @@ export function grpcTest(m: ProjectModel): string {
     '  let t: TestApp;',
     '  let client: Client;',
     '  let admin: string;',
-    '  const call = (method: string, req: Msg, token?: string): Promise<Msg> => new Promise((resolve, reject) => {',
+    `  const call = (method: string, req: Msg, token?: string${m.tenancy.mode === 'shared' ? ', tenant: string | null = t.tenantId' : ''}): Promise<Msg> => new Promise((resolve, reject) => {`,
     '    const md = new Metadata();',
     "    if (token) md.set('authorization', `Bearer ${token}`);",
+    m.tenancy.mode === 'shared' ? `    if (tenant) md.set(${q(m.tenancy.header.toLowerCase())}, tenant);` : undefined,
     '    (client as unknown as Record<string, (r: Msg, m: Metadata, cb: (e: ServiceError | null, v: Msg) => void) => void>)[method]!(req, md, (err, value) => (err ? reject(err) : resolve(value)));',
     '  });',
     '  const code = async (p: Promise<unknown>): Promise<number> => { try { await p; return status.OK; } catch (e) { return (e as ServiceError).code; } };',
@@ -398,6 +425,19 @@ export function grpcTest(m: ProjectModel): string {
     `    assert.equal(await code(call(${q(get)}, { id: 'not-a-uuid' }, admin)), status.INVALID_ARGUMENT);`,
     `    assert.equal(await code(call(${q(list)}, { size: 100000 }, admin)), status.INVALID_ARGUMENT);`,
     '  });',
+    m.tenancy.mode === 'shared' && e.scope === 'tenant' ? lines(
+      '',
+      "  it('selects the tenant from metadata, with the REST membership rules', async () => {",
+      `    const row = await insert${e.name}(t.dataSource);`,
+      `    assert.equal(await code(call(${q(list)}, {}, admin, null)), status.INVALID_ARGUMENT);`,
+      '    const other = await t.createTenant();',
+      guarded ? `    assert.equal(await code(call(${q(guarded)}, {}, admin, other)), status.PERMISSION_DENIED, 'not a member of the other tenant');` : undefined,
+      '    const outsider = await t.admin({ member: other });',
+      `    const page = await call(${q(list)}, { size: 50 }, outsider, other);`,
+      '    assert.equal((page.items ?? []).some((x: Msg) => x.id === row.id), false);',
+      `    assert.equal(await code(call(${q(get)}, { id: row.id }, outsider, other)), status.NOT_FOUND);`,
+      '  });',
+    ) : undefined,
     hidden ? lines(
       '',
       `  it('leaves out ${hidden.e.name}.${hidden.f.name}, which ${hidden.role} may not read', async () => {`,

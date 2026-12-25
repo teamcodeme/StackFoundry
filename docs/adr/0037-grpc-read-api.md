@@ -28,12 +28,14 @@ contract, so they must never change once published.
    `GRPC_TLS_EXEMPT_PRIVATE_NETWORK=true` (behind a TLS-terminating proxy). Requests are capped at 64 KiB and 100
    concurrent streams. Compose publishes 50051 on the host loopback only. The server loads the same contract from an
    embedded JSON descriptor, so no `.proto` file has to ship next to the build.
-6. **Scope.** Tenancy single only (the tenant selection and membership check are not on the listener yet);
+6. **Tenancy.** Single and shared. In shared tenancy the `x-tenant-id` metadata selects the tenant with the same
+   rules as the REST `TenantGuard` (active tenant, membership unless the read is public, roles from the membership;
+   optional for global entities), and RLS applies through the service. Schema and database tenancy are refused;
    Kubernetes (no Service port or NetworkPolicy yet) and gateway topologies (the gateway routes HTTP only) are refused.
 7. **Tests.** Generated `tests/generated/grpc/grpc.test.ts` runs a real gRPC client against the listener: same
    record as REST, 401/403 equivalents with missing, foreign and under-privileged tokens, NOT_FOUND, bad ids and page
-   sizes, and a field behind a read policy left out.
+   sizes, a field behind a read policy left out, and (shared tenancy) tenant selection and isolation.
 
 ## Consequences
 gRPC clients get a stable typed read API with the REST rules. Writes, streaming of change events (ADR 0031), the
-gRPC health and reflection services, multi-tenancy, Helm wiring and gateway routing are follow-ups.
+gRPC health and reflection services, schema and database tenancy, Helm wiring and gateway routing are follow-ups.

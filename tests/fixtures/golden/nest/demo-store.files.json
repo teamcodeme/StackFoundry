@@ -32,7 +32,7 @@
   "apps/api/src/graphql/graphql.schema.generated.ts": "generated fec743c82893fd6c9a4354173ff8affae19611f0776b6fd17b8a0298b6a45de6",
   "apps/api/src/grpc/grpc.definition.generated.ts": "generated 0b949a381e38721cfd8af79f714df8e6f509ede4c1fedc21168dcef3b2c92270",
   "apps/api/src/grpc/grpc.module.generated.ts": "generated 5afdfec0a804fad2bf1c4d2ef83314ccf58bdf52fbe2e81efde8b938d30d12ab",
-  "apps/api/src/grpc/grpc.server.generated.ts": "generated b7a5163d69fe392bf422ea90b3724a2d627b56eb0558003a42a72be888df8533",
+  "apps/api/src/grpc/grpc.server.generated.ts": "generated 9221daf58ed970c6ee1bd3cfaddc907c33b9bc91c93279e500a485a24ef9f602",
   "apps/api/src/health/health.controller.generated.ts": "generated 3c5141629966c1f5ee82109f6ffa466053a369d0a89689622685130f7561a34b",
   "apps/api/src/health/health.module.generated.ts": "generated b99741a468f83b530e131d3302c2e56baf4b4a743a39ed985354f182f8bc8a45",
   "apps/api/src/main.ts": "custom 349a2ca6b4188e0c2e50bd3b455ffd05e1b13e96f87210f4a088fdda5d9dfd8a",
