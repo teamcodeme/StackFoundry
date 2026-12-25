@@ -8,7 +8,6 @@ entity Patient {
     string(120) name required
     string(40)  mrn required unique
     date        birthDate
-    uuid        clinicId
     @Version long revision
     clinicalData {
         vitals {
@@ -24,8 +23,13 @@ entity Patient {
 /** A visit note, private to whoever wrote it (rows: owner). */
 @Document
 entity Visit {
-    uuid    patientId required
     instant visitedAt required
     text    note
     tags    List(String)
+}
+
+// References from documents (ADR 0044 part 5): stored as clinicId / patientId, checked on every write.
+relationship ManyToOne {
+    Patient{clinic} to Clinic
+    Visit{patient required} to Patient
 }

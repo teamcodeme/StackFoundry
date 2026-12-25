@@ -85,17 +85,35 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     if (config.mode === 'fullstack') errors.push('document entities need mode: api for now (the web screens do not render nested documents yet)');
     if (config.api.graphql || config.api.grpc) errors.push('document entities are not exposed through GraphQL or gRPC yet; drop api.graphql / api.grpc');
     if (config.integrations.messaging) errors.push('document entities do not publish change events yet; drop integrations.messaging or the @Document entities');
+    // A document entity may hold ManyToOne references (`Doc{field} to Target`): stored as `<field>Id`.
+    const refs = new Map<string, { field: Field; reference: nest.DocumentReferenceModel }[]>();
     for (const r of ir.relationships) {
-      if (docNames.has(r.from.entity) || docNames.has(r.to.entity)) errors.push(`relationship ${r.from.entity} -> ${r.to.entity}: document entities cannot take part in relationships yet; store the other record's id in a uuid field`);
+      if (!docNames.has(r.from.entity) && !docNames.has(r.to.entity)) continue;
+      const where = `relationship ${r.kind} ${r.from.entity} -> ${r.to.entity}`;
+      if (!docNames.has(r.from.entity)) { errors.push(`${where}: a relational entity cannot refer to a document entity; put the reference on the document (${r.to.entity}{...} to ${r.from.entity})`); continue; }
+      if (r.kind !== 'ManyToOne') { errors.push(`${where}: document entities support ManyToOne references only (the document stores the other record's id)`); continue; }
+      // The inverse side (GDL names one by default) is not generated: a document stores the id, the target has no list of documents.
+      if (!r.from.field) { errors.push(`${where}: name the reference on the document, as ${r.from.entity}{name} to ${r.to.entity}`); continue; }
+      if (r.from.entity === r.to.entity) { errors.push(`${where}: a document entity cannot refer to itself yet`); continue; }
+      if (!ir.entities.some(x => x.name === r.to.entity)) continue;
+      const field: Field = { name: `${r.from.field}Id`, type: { kind: 'scalar', scalar: 'uuid' }, required: r.from.required, unique: false, version: false, constraints: {}, doc: `Id of the ${r.to.entity} this ${r.from.entity} refers to.` };
+      const list = refs.get(r.from.entity) ?? [];
+      list.push({ field, reference: { entity: r.to.entity, kebab: kebab(r.to.entity), document: docNames.has(r.to.entity) } });
+      refs.set(r.from.entity, list);
+    }
+    for (const [from, list] of refs) for (const { reference } of list) {
+      if (reference.document && refs.get(reference.entity)?.some(x => x.reference.entity === from)) errors.push(`${from} and ${reference.entity} refer to each other; document references cannot form a cycle`);
     }
     for (const e of ir.entities.filter(x => x.storage === 'document')) {
+      const own = refs.get(e.name) ?? [];
+      for (const { field } of own) if (e.fields.some(f => f.name === field.name)) errors.push(`${e.name}.${field.name}: the field clashes with the reference of the same name; remove the uuid field`);
       const d = buildDocumentEntity({
-        entity: { name: e.name, tableName: e.tableName, doc: e.doc, fields: e.fields, publicActions: [...e.publicActions], features: e.features as Record<string, unknown> },
+        entity: { name: e.name, tableName: e.tableName, doc: e.doc, fields: [...e.fields, ...own.map(x => x.field)], publicActions: [...e.publicActions], features: e.features as Record<string, unknown> },
         scope: scopeOf(e.name), shared, platformRole: PLATFORM_ROLE, enums: ir.enums, policyConfig: config.security.policies?.[e.name], domain: DOMAIN,
       }, errors);
-      if (d) documentEntities.push(d);
+      if (d) documentEntities.push({ ...d, fields: d.fields.map(f => { const r = own.find(x => x.field.name === f.name); return r ? { ...f, reference: r.reference } : f; }) });
     }
-    ir = { ...ir, entities: ir.entities.filter(e => e.storage !== 'document') };
+    ir = { ...ir, entities: ir.entities.filter(e => e.storage !== 'document'), relationships: ir.relationships.filter(r => !docNames.has(r.from.entity) && !docNames.has(r.to.entity)) };
   } else if (config.persistence.document) {
     errors.push('persistence.document is set but no entity is a @Document entity');
   }
