@@ -58,6 +58,9 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(drill, /lost the marker document/);
     assert.match(versioned, /withDefaults\(\{ \.\.\.dto \}, PATIENT_DEFAULTS\)/, 'create and PUT fill schema defaults');
     assert.match(dto, /export const PATIENT_DEFAULTS: Readonly<Record<string, unknown>> = \{ active: true \};/);
+    assert.match(versioned, /return redact\(toJson\(rest\) as PatientResponseDto, hiddenFields\('patient', currentRoles\('patient:read'\)\)\);/, 'field policies: hidden fields never leave the service');
+    assert.match(versioned, /dto = await this\.writable\(dto, 'create'\);/, 'field policies: values the caller may not set are dropped and audited');
+    assert.match(read(dir, 'apps/api/src/security/policies/policies.generated.ts'), /'patient': \{\n {4}birthDate: \{ read: \['ROLE_ADMIN'\], write: \['ROLE_ADMIN'\] \},/);
     const controller = read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts');
     assert.match(read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts'), /@Post\(':id\/restore'\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.delete\)/, 'restore needs the delete permission');
     assert.match(controller, /@Post\(\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.create\)/);

@@ -33,7 +33,7 @@ security and disaster-recovery guarantees when a second store holds data.
 
 ## Not yet (refused with a reason)
 Relationships other than a ManyToOne from a document (see part 5), defaults on nested
-or list fields, drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
+or list fields, drafts, read receipts, search, embedded entities, messaging, GraphQL/gRPC, full-stack
 screens, microservice topologies, and schema/database tenancy.
 
 Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON
@@ -77,6 +77,11 @@ change needs that role granted once by an operator (`createRole` and `grantRoles
 Part 7 (defaults): a `default=` on a top-level scalar or enum field of a document entity makes the property optional
 on create (OpenAPI shows the default), and create and PUT store the default when the body leaves it out. PATCH never
 applies defaults. Defaults on nested or list fields are refused.
+
+Part 8 (field policies): `security.policies.<Document>.fields` works as for relational entities, on top-level fields
+(a nested object is hidden or protected as a whole) with the same config checks. Fields the caller may not read are
+left out of every response and cannot be filtered or sorted on (400). Values the caller may not set are dropped and
+audited (`policy.fields.ignored`), and a PUT keeps their stored value.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

@@ -426,6 +426,8 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
   const refs = writes ? d.fields.filter(f => f.reference) : [];
   const targets = [...new Map(refs.map(f => [f.reference!.entity, f.reference!])).values()];
   const checks = (from: string) => refs.length ? `    await this.checkReferences(${from});` : undefined;
+  const fieldPolicy = d.fields.some(f => f.access);
+  const guardWrite = (action: 'create' | 'update') => fieldPolicy && writes ? `    dto = await this.writable(dto, '${action}');` : undefined;
   return file(lines(
     GENERATED_TS,
     `import { ${refs.length ? 'BadRequestException, ' : ''}${d.versionField && writes ? 'ConflictException, ' : ''}Injectable, NotFoundException } from '@nestjs/common';`,
@@ -438,7 +440,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     `import type { ListQuery, Page } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
     `import { AuditService } from '${SRC_FROM_DOC}audit/audit.service.generated.js';`,
     tenant || owner || d.audited ? `import { currentContext } from '${SRC_FROM_DOC}common/request-context/request-context.generated.js';` : undefined,
-    owner ? `import { currentRowOwner } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
+    owner || fieldPolicy ? `import { ${[fieldPolicy ? 'currentRoles' : '', owner ? 'currentRowOwner' : '', fieldPolicy ? 'hiddenFields' : '', fieldPolicy && writes ? 'readOnlyFields' : '', fieldPolicy ? 'redact' : '', fieldPolicy && writes ? 'writable' : ''].filter(Boolean).join(', ')} } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
     writes ? `import type { Create${d.name}Dto, Update${d.name}Dto } from '../dto/${d.kebab}.dto.generated.js';` : undefined,
     `import { ${UP(d)}_COLLECTION, ${writes && d.fields.some(f => f.tsDefault !== undefined) ? `${UP(d)}_DEFAULTS, ` : ''}${UP(d)}_INSTANTS, ${owner ? `${UP(d)}_POLICY, ` : ''}${UP(d)}_RESOURCE, type ${d.name}ResponseDto } from '../dto/${d.kebab}.dto.generated.js';`,
     '',
@@ -468,7 +470,9 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     '',
     `const VISIBLE = (doc: Stored): ${d.name}ResponseDto => {`,
     `  const { ${[tenant ? 'tenantId' : '', owner ? 'ownerSubject' : '', d.softDelete ? 'deletedAt' : ''].filter(Boolean).map(k => `${k}: _${k}`).join(', ')}${tenant || owner || d.softDelete ? ', ' : ''}...rest } = doc;`,
-    `  return toJson(rest) as ${d.name}ResponseDto;`,
+    fieldPolicy
+      ? `  // Field policies: fields the caller may not read are left out of every response.\n  return redact(toJson(rest) as ${d.name}ResponseDto, hiddenFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:read`)})));`
+      : `  return toJson(rest) as ${d.name}ResponseDto;`,
     '};',
     '',
     '@Injectable()',
@@ -511,6 +515,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     ...(writes ? [
       '',
       `  async create(dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      guardWrite('create'),
       checks('dto'),
       '    const id = randomUUID();',
       d.audited ? "    const now = new Date();\n    const actor = currentContext()?.principal?.subject ?? null;" : undefined,
@@ -531,8 +536,10 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       `  /** PUT: replaces the document's fields (id${tenant ? ', tenant' : ''}${owner ? ', owner' : ''}${d.audited ? ' and creation stamps' : ''} are kept). */`,
       `  async replace(id: string, dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
       "    const current = await this.load(id, 'update');",
+      guardWrite('update'),
       checks('dto'),
       `    const next: Stored = { _id: id, ...toDates(structuredClone(${values(d)}) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''}${d.softDelete ? ', deletedAt: null' : ''} };`,
+      fieldPolicy ? `    // Fields the caller may not set keep their stored value: they are neither cleared nor reset to a default.\n    for (const k of readOnlyFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:update`)}))) { if (current[k] === undefined) delete next[k]; else next[k] = current[k]; }` : undefined,
       "    try { await this.collection.replaceOne({ _id: id, ...this.scope('update') } as Filter<Stored>, next); } catch (err) { return this.store.translate(err); }",
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(next);',
@@ -540,6 +547,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       '',
       '  /** PATCH: sets the top-level fields given; null removes an optional field. */',
       `  async update(id: string, dto: Update${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      guardWrite('update'),
       d.versionField ? `    const current = await this.load(id, 'update');\n    const { ${d.versionField}: expected, ...changes } = dto;\n    if (expected !== current[${q(d.versionField)}]) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : "    await this.load(id, 'update');",
       checks('dto'),
       '    const set: Record<string, unknown> = {};',
@@ -600,6 +608,15 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
         '  }',
         '',
       ] : []),
+      ...(fieldPolicy ? [
+        '  /** Drops the fields the caller may not set (field policies) and audits the attempt; the stored values are kept. */',
+        "  private async writable<T extends object>(dto: T, action: 'create' | 'update'): Promise<T> {",
+        `    const result = writable(dto, readOnlyFields(${q(d.kebab)}, currentRoles(\`${d.kebab}:\${action}\`)));`,
+        `    if (result.ignored.length) await this.audit.security('policy.fields.ignored', 'failure', { resource: ${UP(d)}_RESOURCE, fields: result.ignored });`,
+        '    return result.dto;',
+        '  }',
+        '',
+      ] : []),
       "  private async load(id: string, action: 'update' | 'delete'): Promise<Stored> {",
       '    let doc: Stored | null;',
       '    try { doc = await this.collection.findOne({ _id: id, ...this.scope(action) } as Filter<Stored>); } catch (err) { return this.store.translate(err); }',
@@ -636,6 +653,7 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
     "import * as api from '@nestjs/swagger';",
     `import { ${security} } from '${SRC_FROM_DOC}security/decorators.generated.js';`,
     `import { parseListQuery, type ListSpec } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
+    d.fields.some(f => f.access) ? `import { currentRoles, hiddenFields } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
     `import { ${d.name}DocumentService } from '../services/${d.kebab}.service.generated.js';`,
     `import { ${[writes ? `Create${d.name}Dto, Update${d.name}Dto, ` : '']}${d.name}PageDto, ${d.name}ResponseDto, ${UP(d)}_LIST_SPEC${d.publicActions.length < d.actions.length ? `, ${P}` : ''} } from '../dto/${d.kebab}.dto.generated.js';`,
     '',
@@ -654,7 +672,9 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
     `  @api.ApiOkResponse({ type: ${d.name}PageDto })`,
     ...resp,
     `  findAll(@Query() query: Record<string, unknown>): Promise<${d.name}PageDto> {`,
-    `    return this.service.findAll(parseListQuery(query, ${UP(d)}_LIST_SPEC as unknown as ListSpec)) as Promise<${d.name}PageDto>;`,
+    d.fields.some(f => f.access)
+      ? `    // Fields hidden from the caller cannot be filtered or sorted on (that would reveal their values).\n    return this.service.findAll(parseListQuery(query, ${UP(d)}_LIST_SPEC as unknown as ListSpec, hiddenFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:read`)})))) as Promise<${d.name}PageDto>;`
+      : `    return this.service.findAll(parseListQuery(query, ${UP(d)}_LIST_SPEC as unknown as ListSpec)) as Promise<${d.name}PageDto>;`,
     '  }',
     '',
     "  @Get(':id')",
@@ -862,6 +882,9 @@ function testedDocument(m: ProjectModel): DocumentEntityModel | undefined {
   return docs(m).find(x => x.actions.includes('create') && !x.fields.some(f => f.reference && f.required));
 }
 
+/** Whether a field of the document can be filtered on (a list filter exists for it). */
+const FILTERS_OF = (d: DocumentEntityModel, name: string): boolean => d.filters.some(x => x.name === name && x.ops.includes('equals'));
+
 /** A request body from the field examples. References are left out (the tests add a real id where they need one). */
 function bodyLiteral(fields: readonly DocumentFieldModel[], second: boolean): string {
   return `{ ${fields.filter(f => !f.version && !f.reference).map(f => `${f.name}: ${second ? f.example2 : f.example}`).join(', ')} }`;
@@ -999,6 +1022,23 @@ export function documentsTest(m: ProjectModel): string {
       '  });',
       '',
     ] : []),
+    ...d.fields.filter(f => f.access?.read && !f.access.read.includes('ROLE_USER') && (d.policy.roles['read'] ?? []).includes('ROLE_USER') && FILTERS_OF(d, f.name)).map(f => lines(
+      `  it('hides ${f.name} from callers outside its field policy, in reads and filters', async () => {`,
+      '    const created = await create();',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      `    assert.ok(${q(f.name)} in (created.body as object), 'an admin sees the field');`,
+      '    const user = await t.user();',
+      "    const seen = await t.request('GET', `${BASE}/${id}`, { token: user });",
+      '    assert.equal(seen.status, 200, JSON.stringify(seen.body));',
+      `    assert.equal((seen.body as Record<string, unknown>)[${q(f.name)}], undefined, 'the field is left out');`,
+      "    const list = await t.request('GET', `${BASE}?size=100`, { token: user });",
+      `    assert.ok((list.body as { items: Record<string, unknown>[] }).items.every(i => !(${q(f.name)} in i)), 'lists leave it out too');`,
+      `    const probe = await t.request('GET', \`\${BASE}?${f.name}.equals=\${encodeURIComponent(String(${f.example}))}\`, { token: user });`,
+      "    assert.equal(probe.status, 400, 'a hidden field cannot be filtered on');",
+      '  });',
+      '',
+    )),
     ...d.fields.filter(f => f.tsDefault !== undefined).map(f => lines(
       `  it('fills the default of ${f.name} when a create or PUT leaves it out', async () => {`,
       `    const { ${f.name}: _left, ...rest } = body();`,
