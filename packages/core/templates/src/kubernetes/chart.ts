@@ -46,6 +46,8 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     tenantProvisioner: c.tenantProvisioner === true,
     cachePeers: c.cache ? [{ podSelector: { matchLabels: { 'stackfoundry.io/cache': c.name } } }] : [],
     cachePort: 6379,
+    messagingPeers: c.messaging ? [{ podSelector: { matchLabels: { 'stackfoundry.io/messaging': c.name } } }] : [],
+    messagingPort: 4222,
     identityProvider: c.identityProvider === true,
     callers: c.callers,
     upstreams: c.upstreams,
@@ -207,6 +209,9 @@ spec:
         {{- end }}
         {{- if $c.cachePeers }}
         stackfoundry.io/cache-client: {{ $name }}
+        {{- end }}
+        {{- if $c.messagingPeers }}
+        stackfoundry.io/messaging-client: {{ $name }}
         {{- end }}
     spec:
       serviceAccountName: {{ $name }}
@@ -523,6 +528,12 @@ spec:
         {{- toYaml . | nindent 8 }}
       ports:
         - { protocol: TCP, port: {{ $c.cachePort }} }
+    {{- end }}
+    {{- with $c.messagingPeers }}
+    - to:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ $c.messagingPort }} }
     {{- end }}
     {{- if $c.identityProvider }}
     - to:

@@ -126,6 +126,19 @@ const NEST_CACHE: readonly LayoutEntry[] = [
   g('apps/api/src/cache/cache.module.generated.ts'),
 ];
 
+/** Messaging (ADR 0031): NATS broker, outbox relay, live events, AsyncAPI contract, replay script and runbook. */
+const NEST_MESSAGING: readonly LayoutEntry[] = [
+  g('apps/api/src/messaging/events.generated.ts'),
+  g('apps/api/src/messaging/broker.generated.ts'),
+  g('apps/api/src/messaging/outbox-relay.generated.ts'),
+  g('apps/api/src/messaging/events.controller.generated.ts'),
+  g('apps/api/src/messaging/messaging.module.generated.ts'),
+  g('packages/contracts/asyncapi/asyncapi.generated.yaml'),
+  g('disaster-recovery/messaging/replay-events.generated.sh'),
+  s('disaster-recovery/runbooks/messaging-recovery.md'),
+  g('tests/generated/messaging/'),
+];
+
 /**
  * Kubernetes (ADR 0029): the Helm chart is a generator-owned tree (keep environment values outside it), plus the
  * namespace with Pod Security labels, the kind test setup, its workflow and the operator guide.
@@ -381,7 +394,7 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   // Native NestJS is the only backend with a designed renderer layout. External providers own apps/api; other
   // native targets keep their documented framework idioms and get paths once their renderer is designed.
   if (backend.ownership === 'native-layout') {
-    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []));
+    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []));
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));
   }
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));

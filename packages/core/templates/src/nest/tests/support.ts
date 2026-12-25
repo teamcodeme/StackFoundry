@@ -99,7 +99,9 @@ export async function startTestApp(env: Record<string, string> = {}): Promise<Te
   process.env['RATE_LIMIT_PER_MINUTE'] ??= '100000';${m.identity ? "\n  process.env['RATE_LIMIT_LOGIN_PER_MINUTE'] ??= '10000';" : ''}
   process.env['API_DOCS_ENABLED'] = 'false';${m.cache ? `
   // The response cache is on only for the suites that ask for it (cache.test.ts): fixtures write to the database directly.
-  delete process.env['CACHE_URL'];` : ''}
+  delete process.env['CACHE_URL'];` : ''}${m.messaging ? `
+  // The broker is on only for the suites that ask for it (messaging/outbox.test.ts); the outbox records events anyway.
+  delete process.env['MESSAGING_URL'];` : ''}
   Object.assign(process.env, env);
 ${mode === 'jwt' ? `  const secret = randomBytes(48).toString('base64');
   process.env['JWT_SECRET'] = secret;

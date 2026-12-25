@@ -1,0 +1,106 @@
+// Messaging (P5, ADR 0031): a transactional outbox recorded by triggers, a relay to NATS JetStream, live events over
+// server-sent events, an AsyncAPI contract and a replay script for broker loss.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { run } from '../../packages/core/cli/dist/index.js';
+import { parseConfig } from '../../packages/core/compiler/dist/index.js';
+
+const cli = (cwd, ...args) => run(args, '0.0.0', { cwd });
+const at = (dir, path) => join(dir, ...path.split('/'));
+const read = (dir, path) => readFileSync(at(dir, path), 'utf8');
+function project(name, edit) {
+  const dir = mkdtempSync(join(tmpdir(), 'stackfoundry-messaging-'));
+  cpSync(new URL(`../fixtures/generator/${name}/`, import.meta.url), dir, { recursive: true });
+  if (edit) {
+    const config = at(dir, 'config/stackfoundry.config.yaml');
+    writeFileSync(config, edit(readFileSync(config, 'utf8')));
+  }
+  return dir;
+}
+const migrations = dir => readdirSync(at(dir, 'apps/api/src/database/migrations')).filter(f => /^\d{4}-.*\.generated\.ts$/.test(f)).map(f => read(dir, `apps/api/src/database/migrations/${f}`)).join('\n');
+
+test('messaging: every entity table records its changes in the outbox, in the same transaction', () => {
+  const dir = project('demo-store');
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    const sql = migrations(dir);
+    assert.match(sql, /CREATE TABLE "outbox_event"/);
+    assert.match(sql, /"event_id" uuid NOT NULL DEFAULT gen_random_uuid\(\)/, 'a random event id survives a restore that rewinds the sequence');
+    assert.match(sql, /CREATE INDEX "ix_outbox_event_pending" ON "outbox_event" \("id"\) WHERE "published_at" IS NULL/);
+    assert.match(sql, /CREATE OR REPLACE FUNCTION "outbox_record"\(\) RETURNS trigger/);
+    assert.match(sql, /CREATE TRIGGER "outbox_product_order" AFTER INSERT OR UPDATE OR DELETE ON "product_order" FOR EACH ROW EXECUTE FUNCTION "outbox_record"\('ProductOrder'\)/);
+    assert.doesNotMatch(sql, /'(created|updated|deleted)'.*field|to_jsonb\(NEW\)->'name'/, 'thin events: ids only');
+
+    for (const f of ['broker', 'outbox-relay', 'events.controller', 'events', 'messaging.module']) assert.ok(existsSync(at(dir, `apps/api/src/messaging/${f}.generated.ts`)), f);
+    const relay = read(dir, 'apps/api/src/messaging/outbox-relay.generated.ts');
+    assert.match(relay, /pg_try_advisory_xact_lock/, 'one relay at a time keeps commit order');
+    assert.match(relay, /ORDER BY id LIMIT \$1 FOR UPDATE SKIP LOCKED/);
+    assert.match(relay, /msgID|row\.event_id, JSON\.stringify/, 'published with the event id for deduplication');
+    const broker = read(dir, 'apps/api/src/messaging/broker.generated.ts');
+    assert.match(broker, /duplicate_window/);
+    const events = read(dir, 'apps/api/src/messaging/events.controller.generated.ts');
+    assert.match(events, /@RequirePermission\('events:read'\)/);
+    assert.match(events, /rowOwner\(r\.token, roles, subject\) === undefined/, 'owner-scoped resources only for callers who see every row');
+    assert.match(read(dir, 'apps/api/src/security/policies/policies.generated.ts'), /'events:read': \{ public: false, roles: \[/);
+
+    const config = read(dir, 'apps/api/src/config/configuration.generated.ts');
+    assert.match(config, /MESSAGING_URL needs a user and password in production/);
+    assert.match(config, /MESSAGING_URL must use tls:\/\/ in production/);
+    assert.match(config, /if \(production && !url\)/, 'production needs a broker');
+
+    const compose = read(dir, 'infrastructure/docker/compose.generated.yaml');
+    assert.match(compose, /^ {2}nats:$/m);
+    assert.match(compose, /nats-server -js -sd \/data -m 8222 --user api --pass "\$\$MESSAGING_PASSWORD"/);
+    assert.match(compose, /MESSAGING_URL: nats:\/\/api:\$\{MESSAGING_PASSWORD:\?set MESSAGING_PASSWORD\}@nats:4222/);
+    assert.doesNotMatch(compose.split(/^ {2}nats:$/m)[1].split(/^ {2}\S/m)[0], /ports:/, 'the broker is not published on the host');
+    assert.match(read(dir, '.env.example'), /^MESSAGING_PASSWORD=$/m);
+
+    const asyncapi = read(dir, 'packages/contracts/asyncapi/asyncapi.generated.yaml');
+    assert.match(asyncapi, /^asyncapi: '3\.0\.0'$/m);
+    assert.match(asyncapi, /address: sf\.demo-store\.product-order\.created/);
+
+    const replay = at(dir, 'disaster-recovery/messaging/replay-events.generated.sh');
+    assert.ok(statSync(replay).mode & 0o100);
+    const refused = spawnSync('bash', [replay, "x'; DROP TABLE product"], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /UTC ISO 8601/);
+    assert.match(read(dir, 'disaster-recovery/runbooks/messaging-recovery.md'), /replay-events\.generated\.sh/);
+    assert.match(read(dir, 'tests/generated/messaging/outbox.test.ts'), /TEST_MESSAGING_URL/);
+    assert.match(read(dir, '.github/workflows/ci.generated.yml'), /TEST_MESSAGING_URL: nats:\/\/ci:/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('messaging: shared tenancy publishes on tenant subjects and records the tenant of each change', () => {
+  const dir = project('tenant-store');
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.match(migrations(dir), /\(rec->>'tenant_id'\)::uuid, TG_ARGV\[0\]/);
+    const events = read(dir, 'apps/api/src/messaging/events.generated.ts');
+    assert.match(events, /`\$\{prefix\}\.t\.\$\{tenantId\}\.\$\{token\}\.\$\{action\}`/);
+    const controller = read(dir, 'apps/api/src/messaging/events.controller.generated.ts');
+    assert.match(controller, /event\.data\.tenantId !== null && event\.data\.tenantId !== tenant/, 'never another tenant\'s events');
+    assert.match(read(dir, 'packages/contracts/asyncapi/asyncapi.generated.yaml'), /\.t\.\{tenantId\}\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('messaging: refused where one outbox cannot see every tenant table, and off by default', () => {
+  const base = readFileSync(new URL('../fixtures/generator/demo-store/config/stackfoundry.config.yaml', import.meta.url), 'utf8');
+  const schema = parseConfig(base.replace(/^tenancy:\n(?: {2}.*\n)*/m, '').concat('tenancy:\n  mode: schema\n'));
+  assert.equal(schema.ok, false);
+  assert.match(JSON.stringify(schema.diagnostics ?? schema.errors ?? schema), /messaging \(transactional outbox\) supports tenancy single and shared/);
+
+  const dir = project('demo-store', text => text.replace(/^ {2}messaging: nats\n/m, ''));
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.doesNotMatch(migrations(dir), /outbox/);
+    assert.ok(!existsSync(at(dir, 'apps/api/src/messaging')));
+    assert.doesNotMatch(read(dir, 'infrastructure/docker/compose.generated.yaml'), /nats/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

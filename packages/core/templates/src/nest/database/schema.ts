@@ -315,6 +315,47 @@ $fn$` });
     }
   }
   tables.push(...joins);
+  if (m.messaging) {
+    // Transactional outbox (ADR 0031): a trigger on every entity table records each change in the same transaction, so
+    // an event exists exactly when its change committed. Thin events: ids only, no field values (readers fetch through
+    // the API, where policies apply). The relay publishes pending rows in id order and marks them published.
+    tables.push({
+      key: '@outbox_event', name: 'outbox_event', kind: 'platform',
+      columns: [
+        // id orders delivery; event_id is the event's identity for consumers. It is random, not the sequence value, so a
+        // restore that rewinds the sequence never reuses an id that consumers already saw.
+        col('id', 'id', 'bigint GENERATED ALWAYS AS IDENTITY', false),
+        col('event_id', 'event_id', 'uuid', true, 'gen_random_uuid()'),
+        col('occurred_at', 'occurred_at', 'timestamptz', true, 'now()'),
+        ...(multi ? [col('tenant_id', 'tenant_id', 'uuid', false)] : []),
+        col('resource', 'resource', 'varchar(128)', true),
+        col('action', 'action', 'varchar(16)', true),
+        col('resource_id', 'resource_id', 'uuid', true),
+        col('published_at', 'published_at', 'timestamptz', false),
+        col('attempts', 'attempts', 'integer', true, '0'),
+        col('last_error', 'last_error', 'varchar(500)', false),
+      ],
+      constraints: [
+        { kind: 'pk', name: 'pk_outbox_event', columns: ['id'], inline: true },
+        { kind: 'unique', name: 'uq_outbox_event_event_id', columns: ['event_id'], inline: true },
+        { kind: 'check', name: 'ck_outbox_event_action', columns: ['action'], suffix: 'values', check: "{0} IN ('created', 'updated', 'deleted')", inline: true },
+      ],
+      indexes: [{ name: 'ix_outbox_event_pending', columns: ['id'], where: '"published_at" IS NULL' }, { name: 'ix_outbox_event_published_at', columns: ['published_at'] }],
+    });
+    routines.push({ key: 'outbox_record', phase: 'pre', drop: 'DROP FUNCTION IF EXISTS "outbox_record"()', create: `CREATE OR REPLACE FUNCTION "outbox_record"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $fn$
+DECLARE
+  rec jsonb := to_jsonb(CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END);
+BEGIN
+  INSERT INTO "outbox_event" (${multi ? '"tenant_id", ' : ''}"resource", "action", "resource_id")
+  VALUES (${multi ? "(rec->>'tenant_id')::uuid, " : ''}TG_ARGV[0], CASE TG_OP WHEN 'INSERT' THEN 'created' WHEN 'UPDATE' THEN 'updated' ELSE 'deleted' END, (rec->>'id')::uuid);
+  RETURN NULL;
+END
+$fn$` });
+    for (const e of m.entities) {
+      const trigger = pgName(`outbox_${e.table}`);
+      routines.push({ key: `outbox:${e.name}`, phase: 'post', drop: `DROP TRIGGER IF EXISTS "${trigger}" ON "${pgName(e.table)}"`, create: `CREATE TRIGGER "${trigger}" AFTER INSERT OR UPDATE OR DELETE ON "${pgName(e.table)}" FOR EACH ROW EXECUTE FUNCTION "outbox_record"('${e.name}')` });
+    }
+  }
   tables.push({
     key: '@audit_log', name: 'audit_log', kind: 'platform',
     columns: [
