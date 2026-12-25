@@ -392,7 +392,13 @@ jobs:
         run: |
           helm lint deploy/helm/${k.name} --set global.imageTag=ci
           helm template ${k.name} deploy/helm/${k.name} -n ${k.name} --kube-version 1.33.0 --set global.imageTag=ci > /tmp/rendered.yaml
-          /tmp/kubeconform -strict -summary -skip ExternalSecret /tmp/rendered.yaml deploy/kubernetes/namespace.generated.yaml
+          # Schemas for the rendered Kubernetes version, cached between attempts: only a failed download is retried.
+          for attempt in 1 2 3; do
+            /tmp/kubeconform -strict -summary -kubernetes-version 1.33.0 -cache "\${RUNNER_TEMP}" -skip ExternalSecret /tmp/rendered.yaml deploy/kubernetes/namespace.generated.yaml > /tmp/kubeconform.log 2>&1 && { cat /tmp/kubeconform.log; break; }
+            cat /tmp/kubeconform.log
+            grep -q 'failed downloading schema' /tmp/kubeconform.log && [ "$attempt" -lt 3 ] || exit 1
+            sleep 10
+          done
       - name: The chart refuses unsafe settings
         run: |
           if helm template x deploy/helm/${k.name} --kube-version 1.33.0 --set global.imageTag=latest >/dev/null 2>&1; then echo "the chart accepted an unsafe setting: --set global.imageTag=latest"; exit 1; fi
