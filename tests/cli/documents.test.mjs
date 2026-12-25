@@ -50,6 +50,12 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(versioned, /throw new BadRequestException\('clinicId: no Clinic with that id'\)/);
     assert.match(read(dir, 'apps/api/src/documents/documents.module.generated.ts'), /imports: \[ClinicModule\]/);
     assert.match(read(dir, 'apps/api/src/modules/core/documents/visit/services/visit.service.generated.ts'), /private readonly patientRefs: PatientDocumentService/);
+    const values = read(dir, 'deploy/helm/doc-store/values.yaml');
+    assert.match(values, /documentPeers:\n\s+- podSelector:\n\s+matchLabels:\n\s+"stackfoundry\.io\/documents": api/, 'the API reaches only its MongoDB');
+    assert.match(values, /api-secrets: DATABASE_URL, JWT_SECRET, MONGO_URL/);
+    const drill = read(dir, 'deploy/kind/cluster-loss-drill.generated.sh');
+    assert.match(drill, /mongodump --quiet .* --db doc-store --archive --gzip' \| age -r "\$BACKUP_AGE_RECIPIENT"/, 'the drill backs MongoDB up encrypted');
+    assert.match(drill, /lost the marker document/);
     const controller = read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts');
     assert.match(read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts'), /@Post\(':id\/restore'\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.delete\)/, 'restore needs the delete permission');
     assert.match(controller, /@Post\(\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.create\)/);
@@ -66,7 +72,8 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(svc, /cap_drop:\n {6}- ALL/);
     assert.doesNotMatch(svc, /ports:/, 'MongoDB is not published on the host');
     assert.match(compose, /MONGO_URL: mongodb:\/\/api:\$\{MONGO_APP_PASSWORD:\?set MONGO_APP_PASSWORD\}@mongo:27017\/doc-store\?authSource=doc-store/);
-    assert.match(read(dir, 'infrastructure/docker/mongo-init.generated.js'), /roles: \[\{ role: 'readWrite', db: database \}\]/);
+    assert.match(read(dir, 'infrastructure/docker/mongo-init.generated.js'), /roles: \[\{ role: 'readWrite', db: database \}, \{ role: 'schemaValidator', db: database \}\]/);
+    assert.match(read(dir, 'infrastructure/docker/mongo-init.generated.js'), /privileges: \[\{ resource: \{ db: database, collection: '' \}, actions: \['collMod'\] \}\]/, 'collMod on its own database only (validators at start-up)');
     assert.match(read(dir, 'apps/api/src/health/health.controller.generated.ts'), /this\.documents\.ping\(\)/);
     for (const f of ['disaster-recovery/mongodb/backup-mongodb.generated.sh', 'disaster-recovery/mongodb/restore-mongodb.generated.sh', 'disaster-recovery/runbooks/mongodb-recovery.md',
       'tests/generated/documents/documents.test.ts', 'tests/generated/disaster-recovery/documents-restore.test.ts']) assert.ok(existsSync(at(dir, f)), f);

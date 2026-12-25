@@ -334,7 +334,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [micro-store, kube-store]
+        fixture: [micro-store, kube-store, doc-store]
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
     steps:

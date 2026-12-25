@@ -12,6 +12,9 @@ export const KIND_SHA256 = 'eb244cbafcc157dff60cf68693c14c9a75c4e6e6fedaf9cd71c5
 export const KUBECONFORM_VERSION = 'v0.7.0';
 export const KUBECONFORM_SHA256 = 'c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3';
 const POSTGRES_IMAGE = 'postgres:17-alpine';
+const MONGO_IMAGE = 'mongo:8.2';
+/** The MongoDB database the API uses (MONGO_DATABASE's default in the generated config). */
+const mongoDatabase = (k: KubernetesModel): string => k.name.replace(/[^A-Za-z0-9_-]/g, '_');
 
 /** deploy/kubernetes/namespace.generated.yaml — Pod Security "restricted" is enforced, not just audited. */
 export function namespaceYaml(k: KubernetesModel): string {
@@ -230,12 +233,70 @@ export function kindDatabases(k: KubernetesModel): string {
       `      ports: [{ protocol: TCP, port: ${port} }]`,
     );
   });
+  const documentStores = k.components.filter(c => c.documents).map(c => lines(
+    '---',
+    'apiVersion: apps/v1',
+    'kind: Deployment',
+    'metadata:',
+    `  name: documents-${c.name}`,
+    `  labels: { stackfoundry.io/documents: ${c.name}, stackfoundry.io/test-only: "true" }`,
+    'spec:',
+    '  replicas: 1',
+    `  selector: { matchLabels: { stackfoundry.io/documents: ${c.name} } }`,
+    '  template:',
+    `    metadata: { labels: { stackfoundry.io/documents: ${c.name}, stackfoundry.io/test-only: "true" } }`,
+    '    spec:',
+    '      automountServiceAccountToken: false',
+    '      enableServiceLinks: false',
+    '      securityContext: { runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999, seccompProfile: { type: RuntimeDefault } }',
+    '      containers:',
+    '        - name: mongo',
+    `          image: ${MONGO_IMAGE}`,
+    '          imagePullPolicy: IfNotPresent',
+    // The same init script as Compose: the API gets its own readWrite user on its database, root stays for operators.
+    `          envFrom: [{ secretRef: { name: documents-${c.name} } }]`,
+    `          env: [{ name: MONGO_DATABASE, value: ${mongoDatabase(k)} }]`,
+    '          ports: [{ name: mongo, containerPort: 27017 }]',
+    '          readinessProbe: { exec: { command: [mongosh, --quiet, --norc, --eval, "db.adminCommand({ ping: 1 }).ok"] }, periodSeconds: 5, timeoutSeconds: 5 }',
+    '          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }',
+    '          resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 1Gi } }',
+    '          volumeMounts:',
+    '            - { name: data, mountPath: /data/db }',
+    '            - { name: config, mountPath: /data/configdb }',
+    '            - { name: tmp, mountPath: /tmp }',
+    '            - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }',
+    '      volumes:',
+    '        - { name: data, emptyDir: {} }',
+    '        - { name: config, emptyDir: {} }',
+    '        - { name: tmp, emptyDir: {} }',
+    `        - { name: init, configMap: { name: documents-${c.name}-init, defaultMode: 0444 } }`,
+    '---',
+    'apiVersion: v1',
+    'kind: Service',
+    'metadata:',
+    `  name: documents-${c.name}`,
+    'spec:',
+    `  selector: { stackfoundry.io/documents: ${c.name} }`,
+    '  ports: [{ name: mongo, port: 27017, targetPort: mongo }]',
+    '---',
+    'apiVersion: networking.k8s.io/v1',
+    'kind: NetworkPolicy',
+    'metadata:',
+    `  name: documents-${c.name}`,
+    'spec:',
+    `  podSelector: { matchLabels: { stackfoundry.io/documents: ${c.name} } }`,
+    '  policyTypes: [Ingress, Egress]',
+    '  ingress:',
+    `    - from: [{ podSelector: { matchLabels: { stackfoundry.io/documents-client: ${c.name} } } }]`,
+    '      ports: [{ protocol: TCP, port: 27017 }]',
+  ));
   return file(lines(
     GENERATED_HASH,
     '# TEST ONLY (kind): throwaway stores with no persistence or backups. Never use these in a real environment.',
     ...docs,
     ...caches,
     ...brokers,
+    ...documentStores,
   ));
 }
 
@@ -251,6 +312,7 @@ function kindSecrets(k: KubernetesModel): string {
         if (key === 'CACHE_URL') return `CACHE_URL="redis://:$cache_pw@cache-${c.name}:6379"`;
         if (key === 'CACHE_ENCRYPTION_KEY') return 'CACHE_ENCRYPTION_KEY="$(openssl rand -base64 32)"';
         if (key === 'MESSAGING_URL') return c.messaging === 'mqtt' ? `MESSAGING_URL="mqtt://api:$broker_pw@mqtt-${c.name}:1883"` : `MESSAGING_URL="nats://api:$broker_pw@nats-${c.name}:4222"`;
+        if (key === 'MONGO_URL') return `MONGO_URL="mongodb://api:$mongo_pw@documents-${c.name}:27017/${mongoDatabase(k)}?authSource=${mongoDatabase(k)}"`;
         if (key === 'OIDC_ISSUER_URL') return `OIDC_ISSUER_URL="\${OIDC_ISSUER_URL:-https://idp.example.invalid/realms/${k.name}}"`;
         return `${key}="\${${key}:-}"`;
       }),
@@ -260,11 +322,16 @@ function kindSecrets(k: KubernetesModel): string {
       '  owner_pw="$(rand 24)"; app_pw="$(rand 24)"',
       c.cache ? '  cache_pw="$(rand 24)"' : undefined,
       c.messaging ? '  broker_pw="$(rand 24)"' : undefined,
+      c.documents ? '  mongo_pw="$(rand 24)"' : undefined,
       `  kubectl -n "$NS" create configmap postgres-${db}-init --from-file=10-app-role.sh=${k.databases.find(d => d.name === db)!.initScript} --dry-run=client -o yaml | kubectl apply -f -`,
       `  secret postgres-${db} POSTGRES_USER=postgres POSTGRES_PASSWORD="$owner_pw" APP_DB_PASSWORD="$app_pw"`,
       `  secret ${c.name}-migrate-secrets DATABASE_URL="postgres://postgres:$owner_pw@postgres-${db}:5432/${dbName}"`,
       c.cache ? `  secret cache-${c.name} CACHE_PASSWORD="$cache_pw"` : undefined,
       c.messaging ? `  secret ${c.messaging}-${c.name} MESSAGING_PASSWORD="$broker_pw"` : undefined,
+      c.documents ? lines(
+        `  kubectl -n "$NS" create configmap documents-${c.name}-init --from-file=10-app-user.js=infrastructure/docker/mongo-init.generated.js --dry-run=client -o yaml | kubectl apply -f -`,
+        `  secret documents-${c.name} MONGO_INITDB_ROOT_USERNAME=root MONGO_INITDB_ROOT_PASSWORD="$(rand 24)" MONGO_APP_PASSWORD="$mongo_pw" MONGO_BACKUP_PASSWORD="$(rand 24)"`,
+      ) : undefined,
       `  secret ${c.name}-secrets ${pairs.join(' ')}`,
     );
   }).join('\n');
@@ -321,7 +388,7 @@ ${kindSecrets(k)}
   kubectl -n "$NS" wait --for=condition=available deploy -l stackfoundry.io/test-only=true --timeout=180s
   helm upgrade --install "$RELEASE" deploy/helm/${k.name} -n "$NS" \\
     --set global.imageTag="$TAG" --set global.singleReplica=true \\
-${apis.map(c => `    --set components.${c.name}.env.DATABASE_SSL=false --set components.${c.name}.env.DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true${c.cache ? ` --set components.${c.name}.env.CACHE_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''}${c.messaging ? ` --set components.${c.name}.env.MESSAGING_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''} \\`).join('\n')}
+${apis.map(c => `    --set components.${c.name}.env.DATABASE_SSL=false --set components.${c.name}.env.DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true${c.cache ? ` --set components.${c.name}.env.CACHE_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''}${c.messaging ? ` --set components.${c.name}.env.MESSAGING_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''}${c.documents ? ` --set components.${c.name}.env.MONGO_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''} \\`).join('\n')}
     --wait --timeout 6m
   check
 }
@@ -450,7 +517,7 @@ export function kubernetesDoc(k: KubernetesModel): string {
     '',
     '| Component | Role | Port | Reached by | Reaches |',
     '| --- | --- | --- | --- | --- |',
-    ...k.components.map(c => `| ${c.name} | ${c.role} | ${c.port} | ${[c.exposed && c.name === k.entry ? 'ingress' : undefined, ...c.callers].filter(Boolean).join(', ') || '-'} | ${[...c.upstreams.map(u => u.component), c.database ? `database ${c.database}` : undefined, c.cache ? 'cache' : undefined, c.identityProvider ? 'identity provider (443)' : undefined].filter(Boolean).join(', ') || '-'} |`),
+    ...k.components.map(c => `| ${c.name} | ${c.role} | ${c.port} | ${[c.exposed && c.name === k.entry ? 'ingress' : undefined, ...c.callers].filter(Boolean).join(', ') || '-'} | ${[...c.upstreams.map(u => u.component), c.database ? `database ${c.database}` : undefined, c.cache ? 'cache' : undefined, c.documents ? 'MongoDB (27017)' : undefined, c.identityProvider ? 'identity provider (443)' : undefined].filter(Boolean).join(', ') || '-'} |`),
     '',
     '## Install',
     '',
@@ -522,11 +589,36 @@ export function kubernetesDoc(k: KubernetesModel): string {
  */
 export function clusterLossDrill(k: KubernetesModel): string {
   const dbs = k.databases.map(db => `${db.name}:${db.name.replace(/-/g, '_')}:${db.tenancy}`).join(' ');
+  const mongo = k.components.filter(c => c.documents).map(c => c.name);
+  const mongoDb = mongoDatabase(k);
+  const mongoHelpers = mongo.length ? `
+mongo_in() { # component script -- runs mongosh as root inside the test MongoDB pod
+  kubectl -n "$NS" exec -i "deploy/documents-$1" -- sh -c 'mongosh --quiet --norc -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin "$0" --eval "$1"' ${mongoDb} "$2"
+}
+DOCUMENT_STORES="${mongo.join(' ')}"
+` : '';
+  const mongoDump = mongo.length ? `for name in $DOCUMENT_STORES; do
+  # MongoDB (ADR 0044): a marker document, then an encrypted archive of the API's database (users are recreated by the init script).
+  mongo_in "$name" "db.stackfoundry_drill.insertOne({ _id: '$MARKER', writtenAt: new Date() })" >/dev/null
+  kubectl -n "$NS" exec "deploy/documents-$name" -- sh -c 'mongodump --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --db ${mongoDb} --archive --gzip' | age -r "$BACKUP_AGE_RECIPIENT" > "$WORK/documents-$name.archive.age"
+  [ -s "$WORK/documents-$name.archive.age" ] || { echo "not ok - backup of documents-$name is empty" >&2; exit 1; }
+  echo "ok - documents-$name: marker written, encrypted backup $(wc -c < "$WORK/documents-$name.archive.age") bytes"
+done
+` : '';
+  const mongoRestore = mongo.length ? `for name in $DOCUMENT_STORES; do
+  age -d -i "$BACKUP_AGE_IDENTITY" "$WORK/documents-$name.archive.age" | kubectl -n "$NS" exec -i "deploy/documents-$name" -- sh -c 'mongorestore --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --archive --gzip --drop --nsInclude "${mongoDb}.*"'
+  if [ "$(mongo_in "$name" "db.stackfoundry_drill.countDocuments({ _id: '$MARKER' })")" = 1 ]; then
+    echo "ok - documents-$name restored with the marker document"
+  else
+    echo "not ok - documents-$name lost the marker document"; fail=1
+  fi
+done
+` : '';
   return file(`#!/usr/bin/env bash
 ${GENERATED_HASH}
 # Cluster-loss drill for ${k.title} (tier ${k.tier}: RPO ${k.rpo}, RTO ${k.rto}) on kind:
-#   1. writes a marker row to every database (tenant databases included), then takes an age-encrypted pg_dump of each
-#      to the host (the backup);
+#   1. writes a marker row to every database (tenant databases included${mongo.length ? ' and MongoDB' : ''}), then takes an age-encrypted dump of
+#      each to the host (the backup);
 #   2. deletes the whole cluster (the disaster);
 #   3. rebuilds it with deploy/kind/up.generated.sh (images, chart, secrets: everything comes from Git);
 #   4. restores every database from the encrypted backup and checks the marker rows and the smoke checks.
@@ -553,7 +645,7 @@ kubectl config use-context "kind-$CLUSTER" >/dev/null
 psql_in() { # database-name db -- runs psql as the superuser inside the database pod (local socket)
   kubectl -n "$NS" exec -i "deploy/postgres-$1" -- psql -U postgres -d "$2" -v ON_ERROR_STOP=1 -AtqX "\${@:3}"
 }
-
+${mongoHelpers}
 MARKER="drill-$(openssl rand -hex 8)"
 mark_and_dump() { # database-name db [--create]
   psql_in "$1" "$2" -c "CREATE TABLE IF NOT EXISTS stackfoundry_drill (marker text PRIMARY KEY, written_at timestamptz NOT NULL DEFAULT now()); INSERT INTO stackfoundry_drill (marker) VALUES ('$MARKER')"
@@ -573,7 +665,7 @@ for entry in $DATABASES; do
     done
   fi
 done
-backup_at=$(date +%s)
+${mongoDump}backup_at=$(date +%s)
 
 echo "# losing the cluster"
 lost_at=$(date +%s)
@@ -600,7 +692,7 @@ for entry in $DATABASES; do
     restored "$name" "$tenant"
   done < "$WORK/$name.tenants"
 done
-kubectl -n "$NS" rollout restart deploy -l app.kubernetes.io/instance=${k.name} >/dev/null
+${mongoRestore}kubectl -n "$NS" rollout restart deploy -l app.kubernetes.io/instance=${k.name} >/dev/null
 kubectl -n "$NS" rollout status deploy -l app.kubernetes.io/instance=${k.name} --timeout=5m >/dev/null
 bash deploy/kind/up.generated.sh check || fail=1
 recovered_at=$(date +%s)

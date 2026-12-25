@@ -48,6 +48,9 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     cachePort: 6379,
     messagingPeers: c.messaging ? [{ podSelector: { matchLabels: { 'stackfoundry.io/messaging': c.name } } }] : [],
     messagingPort: c.messaging === 'mqtt' ? 1883 : 4222,
+    // MongoDB for document entities (ADR 0044). For a managed MongoDB, replace with an ipBlock peer (and its port).
+    documentPeers: c.documents ? [{ podSelector: { matchLabels: { 'stackfoundry.io/documents': c.name } } }] : [],
+    documentPort: 27017,
     metricsPort: c.metricsPort ?? 0,
     // OTLP/HTTP collector port in the monitoring namespace (0 = no tracing egress).
     tracingPort: c.tracing ? 4318 : 0,
@@ -221,6 +224,9 @@ spec:
         {{- end }}
         {{- if $c.messagingPeers }}
         stackfoundry.io/messaging-client: {{ $name }}
+        {{- end }}
+        {{- if $c.documentPeers }}
+        stackfoundry.io/documents-client: {{ $name }}
         {{- end }}
     spec:
       serviceAccountName: {{ $name }}
@@ -555,6 +561,13 @@ spec:
         {{- toYaml . | nindent 8 }}
       ports:
         - { protocol: TCP, port: {{ $c.messagingPort }} }
+    {{- end }}
+    {{- with $c.documentPeers }}
+    # MongoDB for document entities (ADR 0044).
+    - to:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ $c.documentPort }} }
     {{- end }}
     {{- if $c.tracingPort }}
     # Traces to the OpenTelemetry collector in the monitoring namespace (ADR 0033).

@@ -33,6 +33,8 @@ function apiSecretKeys(m: ProjectModel): string[] {
     ...(m.messaging ? ['MESSAGING_URL'] : []),
     // Search (ADR 0034): empty = no engine (changes wait in search_queue, search answers 503).
     ...(m.search ? ['SEARCH_URL', 'SEARCH_API_KEY'] : []),
+    // Document entities (ADR 0044): TLS and credentials are required in production (MONGO_TLS_EXEMPT_PRIVATE_NETWORK opts out).
+    ...(m.documents ? ['MONGO_URL'] : []),
   ];
 }
 
@@ -52,6 +54,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     ...(m.observability.tracing ? { tracing: true } : {}),
     identityProvider: m.auth.mode !== 'jwt',
     ...(m.search ? { search: true } : {}),
+    ...(m.documents ? { documents: true } : {}),
     upstreams: [],
     memory: '512Mi',
     cpu: '100m',

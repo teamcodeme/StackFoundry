@@ -81,7 +81,6 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     if (config.persistence.document !== 'mongodb') errors.push('document entities need `persistence.document: mongodb` in the config');
     if (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database') errors.push(`document entities support tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into MongoDB yet`);
     if (options.topology) errors.push('document entities are not supported in microservice topologies yet');
-    if (config.deployment.kubernetes) errors.push('document entities are not wired into the Helm chart yet; generate without deployment.kubernetes');
     if (config.mode === 'fullstack') errors.push('document entities need mode: api for now (the web screens do not render nested documents yet)');
     if (config.api.graphql || config.api.grpc) errors.push('document entities are not exposed through GraphQL or gRPC yet; drop api.graphql / api.grpc');
     if (config.integrations.messaging) errors.push('document entities do not publish change events yet; drop integrations.messaging or the @Document entities');
