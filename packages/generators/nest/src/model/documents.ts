@@ -122,7 +122,7 @@ export interface DocumentInput {
 }
 
 const UNSUPPORTED_FEATURES: readonly [string, string][] = [
-  ['softDelete', '@SoftDelete'], ['draftable', '@Draftable'], ['trackViews', '@TrackViews'], ['searchable', '@Searchable'],
+  ['draftable', '@Draftable'], ['trackViews', '@TrackViews'], ['searchable', '@Searchable'],
   ['archiveStatus', '@ArchiveStatus'], ['activeStatus', '@ActiveStatus'],
 ];
 
@@ -145,7 +145,7 @@ export function buildDocumentEntity(input: DocumentInput, errors: string[]): nes
   return {
     name: e.name, kebab: kebab(e.name), camel: camel(e.name), scope: input.scope, resource: plural(kebab(e.name)),
     collection: e.tableName ?? snake(e.name), doc: e.doc, actions, publicActions, policy: access.policy,
-    audited: e.features['audited'] === true, versionField: versions[0]?.name, fields, filters, sortable,
+    audited: e.features['audited'] === true, ...(e.features['softDelete'] === true ? { softDelete: true } : {}), versionField: versions[0]?.name, fields, filters, sortable,
     dir: `apps/api/src/modules/${input.domain}/documents/${kebab(e.name)}`,
   };
 }
