@@ -742,6 +742,14 @@ export function mongoRunbook(m: ProjectModel): string {
     '## Drill',
     '',
     '`npm run test:dr` includes a document-store drill: back up, delete, restore and compare document counts.',
+    ...(m.tenancy.mode !== 'single' ? [
+      '',
+      '## One tenant',
+      '',
+      '`restore-tenant` and `export-tenant` cover the tenant\'s PostgreSQL rows only (for now). To recover one tenant\'s',
+      'documents, restore the archive beside the live data (`RESTORE_TARGET_DATABASE=<name>_restore`), then copy that',
+      'tenant\'s documents back by `tenantId` (delete the live ones with that `tenantId` first), and drop the side database.',
+    ] : []),
   ));
 }
 
