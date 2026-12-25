@@ -10,6 +10,7 @@ export * from './audit/audit.js';
 export * from './cache/cache.js';
 export * from './messaging/messaging.js';
 export * from './observability/observability.js';
+export * from './observability/tracing.js';
 export * from './security/security.js';
 export * from './security/docs.js';
 export * from './security/admin.js';

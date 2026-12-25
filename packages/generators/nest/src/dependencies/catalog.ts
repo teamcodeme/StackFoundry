@@ -24,6 +24,13 @@ export const CATALOG: Readonly<Record<string, string>> = {
   mqtt: '5.18.1',
   // Prometheus metrics (observability.metrics, ADR 0032).
   'prom-client': '15.1.3',
+  // OpenTelemetry tracing over OTLP/HTTP (observability.tracing, ADR 0033). api 1.10 pairs with the 3.x SDK.
+  '@opentelemetry/api': '1.10.0',
+  '@opentelemetry/context-async-hooks': '3.2.0',
+  '@opentelemetry/core': '3.2.0',
+  '@opentelemetry/exporter-trace-otlp-http': '0.303.0',
+  '@opentelemetry/resources': '3.2.0',
+  '@opentelemetry/sdk-trace': '3.2.0',
   'class-transformer': '0.5.1',
   // Same version @nestjs/platform-fastify pins; imported for request/reply types (identity cookies).
   fastify: '5.12.8',

@@ -142,7 +142,9 @@ export const ProjectConfigSchema = z.strictObject({
   // Prometheus metrics on a separate port, with alert rules for the API and its recovery signals (ADR 0032).
   observability: z.strictObject({
     metrics: z.boolean().default(true),
-  }).default({ metrics: true }),
+    // OpenTelemetry traces over OTLP/HTTP (ADR 0033), off by default: spans leave the process only when enabled.
+    tracing: z.boolean().default(false),
+  }).default({ metrics: true, tracing: false }),
   deployment: z.strictObject({
     docker: z.boolean().default(true),
     kubernetes: z.boolean().default(false),

@@ -334,6 +334,8 @@ $fn$` });
         col('published_at', 'published_at', 'timestamptz', false),
         col('attempts', 'attempts', 'integer', true, '0'),
         col('last_error', 'last_error', 'varchar(500)', false),
+        // W3C traceparent of the request that made the change (ADR 0033), so consumers can join the trace.
+        ...(m.observability.tracing ? [col('traceparent', 'traceparent', 'varchar(55)', false)] : []),
       ],
       constraints: [
         { kind: 'pk', name: 'pk_outbox_event', columns: ['id'], inline: true },
@@ -346,8 +348,10 @@ $fn$` });
 DECLARE
   rec jsonb := to_jsonb(CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END);
 BEGIN
-  INSERT INTO "outbox_event" (${multi ? '"tenant_id", ' : ''}"resource", "action", "resource_id")
-  VALUES (${multi ? "(rec->>'tenant_id')::uuid, " : ''}TG_ARGV[0], CASE TG_OP WHEN 'INSERT' THEN 'created' WHEN 'UPDATE' THEN 'updated' ELSE 'deleted' END, (rec->>'id')::uuid);
+  INSERT INTO "outbox_event" (${multi ? '"tenant_id", ' : ''}"resource", "action", "resource_id"${m.observability.tracing ? ', "traceparent"' : ''})
+  VALUES (${multi ? "(rec->>'tenant_id')::uuid, " : ''}TG_ARGV[0], CASE TG_OP WHEN 'INSERT' THEN 'created' WHEN 'UPDATE' THEN 'updated' ELSE 'deleted' END, (rec->>'id')::uuid${m.observability.tracing ? `,
+    -- Set per transaction by the unit of work; anything that is not a well-formed traceparent is dropped.
+    substring(current_setting('stackfoundry.traceparent', true) FROM '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$')` : ''});
   RETURN NULL;
 END
 $fn$` });

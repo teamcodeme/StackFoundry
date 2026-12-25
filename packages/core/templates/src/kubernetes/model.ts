@@ -34,6 +34,8 @@ export interface KubeComponent {
   readonly messaging?: 'nats' | 'mqtt' | undefined;
   /** Observability (ADR 0032): Prometheus metrics port (scraped from the monitoring namespace only). */
   readonly metricsPort?: number | undefined;
+  /** Tracing (ADR 0033): OTLP/HTTP export to a collector in the monitoring namespace (port 4318). */
+  readonly tracing?: boolean | undefined;
   /** Verifies tokens against an external identity provider (keycloak/oidc), so it needs egress to it. */
   readonly identityProvider?: boolean | undefined;
   /** Components allowed to call this one (NetworkPolicy ingress). */

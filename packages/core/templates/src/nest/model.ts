@@ -42,7 +42,7 @@ export interface ProjectModel {
    */
   readonly messaging?: { readonly provider: 'nats' | 'mqtt' } | undefined;
   /** Observability (P5, ADR 0032): Prometheus metrics on METRICS_PORT (never the API port), alert rules. */
-  readonly observability: { readonly metrics: boolean };
+  readonly observability: { readonly metrics: boolean; readonly tracing: boolean };
   /**
    * Microservice mode (P5, ADR 0028): this project is one service of a gateway topology, generated into
    * `services/<service>/`. Its API joins the shared edge network as `<service>-api` and publishes no host port; the

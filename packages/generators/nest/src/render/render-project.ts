@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -80,8 +80,9 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.observability.metrics) {
     put(src + 'observability/metrics.generated.ts', t.metricsFile(m));
     put('infrastructure/monitoring/alerts.generated.yaml', t.alertRules(m));
-    put('docs/observability.generated.md', t.observabilityDoc(m));
   }
+  if (m.observability.tracing) put(src + 'observability/tracing.generated.ts', t.tracingFile(m));
+  if (m.observability.metrics || m.observability.tracing) put('docs/observability.generated.md', t.observabilityDoc(m));
   if (m.messaging) {
     put(src + 'messaging/events.generated.ts', t.messagingEvents(m));
     put(src + 'messaging/broker.generated.ts', t.messagingBroker(m));
@@ -195,6 +196,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.cache) put('tests/generated/security/cache.test.ts', t.cacheTest(m));
   if (m.messaging) put('tests/generated/messaging/outbox.test.ts', t.messagingTest(m));
   if (m.observability.metrics) put('tests/generated/security/metrics.test.ts', t.metricsTest(m));
+  if (m.observability.tracing) put('tests/generated/security/tracing.test.ts', t.tracingTest(m));
   if (m.auth.mode === 'keycloak') put('tests/generated/security/keycloak.integration.test.ts', t.keycloakIntegrationTest(m));
   if (m.frontend) put('tests/generated/security/account.test.ts', t.accountTest(m));
   if (m.identity) put('tests/generated/security/identity.test.ts', t.identityTest(m));
