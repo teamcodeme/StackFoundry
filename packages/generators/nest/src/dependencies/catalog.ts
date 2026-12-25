@@ -26,6 +26,7 @@ export const CATALOG: Readonly<Record<string, string>> = {
   ws: '8.23.4',
   // Elasticsearch client (integrations.search, ADR 0034).
   '@elastic/elasticsearch': '9.6.1',
+  mongodb: '8.0.0',
   graphql: '17.1.0',
   '@grpc/grpc-js': '1.14.7',
   '@grpc/proto-loader': '0.8.1',

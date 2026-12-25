@@ -28,6 +28,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.cache ? "import { CacheModule } from './cache/cache.module.generated.js';" : undefined,
     m.messaging ? "import { MessagingModule } from './messaging/messaging.module.generated.js';" : undefined,
     m.search ? "import { SearchModule } from './search/search.module.generated.js';" : undefined,
+    m.documents ? "import { DocumentsModule } from './documents/documents.module.generated.js';" : undefined,
     m.graphql ? "import { GraphqlModule } from './graphql/graphql.module.generated.js';" : undefined,
     m.grpc ? "import { GrpcModule } from './grpc/grpc.module.generated.js';" : undefined,
     m.topology?.references?.length ? "import { FederationModule } from './federation/federation.module.generated.js';" : undefined,
@@ -45,6 +46,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.cache ? '    CacheModule,' : undefined,
     m.messaging ? '    MessagingModule,' : undefined,
     m.search ? '    SearchModule,' : undefined,
+    m.documents ? '    DocumentsModule,' : undefined,
     m.topology?.references?.length ? '    FederationModule,' : undefined,
     m.graphql ? '    GraphqlModule,' : undefined,
     m.grpc ? '    GrpcModule,' : undefined,
@@ -213,20 +215,20 @@ export function dataSource(m: ProjectModel): string {
 }
 
 /** health/health.controller.generated.ts + health.module.generated.ts */
-export function healthController(): string {
+export function healthController(documents = false): string {
   return file(`${GENERATED_TS}
 // Liveness and readiness probes. Public, and they reveal nothing beyond up/down.
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { ApiTags } from '@nestjs/swagger';
 import type { DataSource } from 'typeorm';
-import { Public, TenantScope } from '../security/decorators.generated.js';
+import { Public, TenantScope } from '../security/decorators.generated.js';${documents ? "\nimport { MongoStore } from '../documents/mongo-store.generated.js';" : ''}
 
 @ApiTags('Health')
 @TenantScope('none')
 @Controller('health')
 export class HealthController {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(@InjectDataSource() private readonly dataSource: DataSource${documents ? ', private readonly documents: MongoStore' : ''}) {}
 
   @Get('live')
   @Public()
@@ -238,7 +240,7 @@ export class HealthController {
   @Public()
   async ready(): Promise<{ status: 'up' }> {
     try {
-      await this.dataSource.query('SELECT 1');
+      await this.dataSource.query('SELECT 1');${documents ? "\n      if (!(await this.documents.ping())) throw new Error('document store down');" : ''}
       return { status: 'up' };
     } catch {
       throw new ServiceUnavailableException('Not ready.');

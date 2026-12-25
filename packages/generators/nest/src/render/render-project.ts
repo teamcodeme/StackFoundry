@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -73,6 +73,23 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'audit/audit.module.generated.ts', t.auditModule());
   put(src + 'audit/audit.service.generated.ts', t.auditService(m));
   put(src + 'audit/audit-log.entity.generated.ts', t.auditEntity(m));
+  if (m.documents) {
+    put(src + 'documents/mongo-store.generated.ts', t.mongoStore(m));
+    put(src + 'documents/collections.generated.ts', t.documentCollections(m));
+    put(src + 'documents/documents.module.generated.ts', t.documentsModule(m));
+    for (const d of m.documents.entities) {
+      const base = `${src}modules/${m.domain}/documents/${d.kebab}/`;
+      put(`${base}dto/${d.kebab}.dto.generated.ts`, t.documentDto(d, m));
+      put(`${base}services/${d.kebab}.service.generated.ts`, t.documentService(d, m));
+      put(`${base}controllers/${d.kebab}.controller.generated.ts`, t.documentController(d, m));
+    }
+    put('infrastructure/docker/mongo-init.generated.js', t.mongoInit(m));
+    put('disaster-recovery/mongodb/backup-mongodb.generated.sh', t.mongoBackupScript(m), true);
+    put('disaster-recovery/mongodb/restore-mongodb.generated.sh', t.mongoRestoreScript(m), true);
+    put('disaster-recovery/runbooks/mongodb-recovery.md', t.mongoRunbook(m));
+    put('tests/generated/documents/documents.test.ts', t.documentsTest(m));
+    put('tests/generated/disaster-recovery/documents-restore.test.ts', t.documentsDrTest(m));
+  }
   if (m.cache) {
     put(src + 'cache/cache.service.generated.ts', t.cacheService(m));
     put(src + 'cache/cache.module.generated.ts', t.cacheModule());
@@ -137,7 +154,7 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'database/tenant-migrator.generated.ts', t.tenantMigrator(m));
     put(src + 'database/tenants.generated.ts', t.tenantsCli());
   }
-  put(src + 'health/health.controller.generated.ts', t.healthController());
+  put(src + 'health/health.controller.generated.ts', t.healthController(m.documents !== undefined));
   put(src + 'health/health.module.generated.ts', t.healthModule());
   if (m.tenancy.mode !== 'single') {
     put(src + 'tenancy/tenant.entity.generated.ts', t.tenantEntities(m));

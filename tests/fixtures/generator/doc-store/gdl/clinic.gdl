@@ -1,0 +1,30 @@
+// Document entities (ADR 0044); the relational Clinic is in ../jdl/store.jdl.
+
+enum Severity { LOW, MEDIUM, HIGH }
+
+/** A patient record: a MongoDB document with nested data. */
+@Document @Audited
+entity Patient {
+    string(120) name required
+    string(40)  mrn required unique
+    date        birthDate
+    uuid        clinicId
+    clinicalData {
+        vitals {
+            int bpm min(20) max(250)
+            float temp
+            instant measuredAt
+        }
+        allergies [String]
+        severity Severity
+    }
+}
+
+/** A visit note, private to whoever wrote it (rows: owner). */
+@Document
+entity Visit {
+    uuid    patientId required
+    instant visitedAt required
+    text    note
+    tags    List(String)
+}

@@ -56,9 +56,9 @@ const nestRules: Record<string, CapabilityRule> = {
   'deployment.docker': SUPPORTED,
   // Full-stack mode (P4): the API side (account endpoints, built-in sign-in for jwt); the UI is the frontend provider's.
   'mode.fullstack': SUPPORTED,
-  'storage.document': planned('P5', 'MongoDB and hybrid persistence'),
-  'entity.embedded': planned('P5', 'embedded entities need document storage'),
-  'type.object': planned('P5', 'nested documents need MongoDB'),
+  // @Document entities in MongoDB next to PostgreSQL, with nested object fields (P5, ADR 0044).
+  'storage.document': SUPPORTED, 'persistence.mongodb': SUPPORTED, 'type.object': SUPPORTED,
+  'entity.embedded': planned('P5', 'embedded entities: use a nested object field of the document instead'),
   'tenancy.hybrid': planned('P5'),
   'tenancy.federation': planned('P5'), 'feature.federated': planned('P5'),
   'integration.*': planned('P5'),
@@ -88,7 +88,7 @@ const nestRules: Record<string, CapabilityRule> = {
   'security.secrets.gcp-secret-manager': SUPPORTED, 'security.secrets.azure-key-vault': SUPPORTED,
   'dr.backup.postgresql': SUPPORTED, 'dr.pointInTimeRecovery': SUPPORTED, 'dr.offsite': SUPPORTED, 'dr.immutable': SUPPORTED,
   'dr.restore': SUPPORTED, 'dr.restoreDrill': SUPPORTED, 'dr.runbooks': SUPPORTED,
-  'dr.backup.mongodb': planned('P5'), 'dr.standby.warm': SUPPORTED, 'dr.standby.hot': SUPPORTED, 'dr.tenantRestore': SUPPORTED,
+  'dr.backup.mongodb': SUPPORTED, 'dr.standby.warm': SUPPORTED, 'dr.standby.hot': SUPPORTED, 'dr.tenantRestore': SUPPORTED,
 };
 
 /** What the native Angular and React generators (P4) produce and test: the UI-facing capabilities. */

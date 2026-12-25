@@ -106,9 +106,9 @@ export function entityPolicy(
 }
 
 /** Checks that need every entity: policies for unknown entities and hidden fields used as display fields elsewhere. */
-export function checkPolicyReferences(entities: readonly nest.EntityModel[], config: ProjectConfig['security']['policies'], errors: string[]): void {
+export function checkPolicyReferences(entities: readonly nest.EntityModel[], config: ProjectConfig['security']['policies'], errors: string[], documents: readonly string[] = []): void {
   for (const name of Object.keys(config ?? {})) {
-    if (!entities.some(e => e.name === name)) errors.push(`security.policies.${name}: there is no entity ${name}`);
+    if (!entities.some(e => e.name === name) && !documents.includes(name)) errors.push(`security.policies.${name}: there is no entity ${name}`);
   }
   for (const e of entities) {
     for (const r of e.relations) {

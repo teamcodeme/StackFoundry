@@ -1,0 +1,91 @@
+// Document entities (P5, ADR 0044): @Document entities are stored in MongoDB next to PostgreSQL, with a strict
+// $jsonSchema validator per collection, the relational API conventions and their own backup, restore and drill.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { run } from '../../packages/core/cli/dist/index.js';
+
+const cli = (cwd, ...args) => run(args, '0.0.0', { cwd });
+const at = (dir, path) => join(dir, ...path.split('/'));
+const read = (dir, path) => readFileSync(at(dir, path), 'utf8');
+function project(edit) {
+  const dir = mkdtempSync(join(tmpdir(), 'stackfoundry-documents-'));
+  cpSync(new URL('../fixtures/generator/doc-store/', import.meta.url), dir, { recursive: true });
+  if (edit) edit(dir);
+  return dir;
+}
+const editFile = (dir, path, fn) => writeFileSync(at(dir, path), fn(read(dir, path)));
+
+test('documents: collections, strict validators, the REST API, compose and recovery', () => {
+  const dir = project();
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    const collections = read(dir, 'apps/api/src/documents/collections.generated.ts');
+    assert.match(collections, /name: 'patient', validator: \{"\$jsonSchema":\{"bsonType":"object","required":\["_id","tenantId","createdDate","lastModifiedDate","name","mrn"\],"additionalProperties":false/);
+    assert.match(collections, /"clinicalData":\{"bsonType":"object","additionalProperties":false,"properties":\{"vitals":\{"bsonType":"object","additionalProperties":false,"properties":\{"bpm":\{"bsonType":\["int","long","double"\],"multipleOf":1,"minimum":20,"maximum":250\}/);
+    assert.match(collections, /"name":"unique_mrn","key":\{"tenantId":1,"mrn":1\},"unique":true/, 'unique values are unique per tenant');
+    assert.match(collections, /name: 'visit'.*"ownerSubject":\{"bsonType":"string"/, 'rows: owner stores the creator');
+    const store = read(dir, 'apps/api/src/documents/mongo-store.generated.ts');
+    assert.match(store, /writeConcern: \{ w: 'majority', journal: true \}/);
+    assert.match(store, /validationLevel: 'strict', validationAction: 'error'/);
+    const dto = read(dir, 'apps/api/src/modules/core/documents/patient/dto/patient.dto.generated.ts');
+    assert.match(dto, /export class PatientClinicalDataVitals \{/);
+    assert.match(dto, /@v\.ValidateNested\(\)\n {2}@Type\(\(\) => PatientClinicalData\)/);
+    assert.match(dto, /@v\.ValidateIf\(\(_o: unknown, value: unknown\) => value !== undefined\)\n {2}@v\.IsString\(\)/, 'PATCH cannot clear a required field');
+    const service = read(dir, 'apps/api/src/modules/core/documents/visit/services/visit.service.generated.ts');
+    assert.match(service, /const ownerSubject = currentRowOwner\(VISIT_POLICY, action\);/);
+    assert.match(service, /if \(!tenantId\) throw new NotFoundException/, 'fail closed without a tenant');
+    assert.match(service, /\$regex: escapeRegex\(String\(w\.value\)\)/, 'contains never becomes a regular expression from input');
+    const controller = read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts');
+    assert.match(controller, /@Post\(\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.create\)/);
+    const policies = read(dir, 'apps/api/src/security/policies/policies.generated.ts');
+    assert.match(policies, /'visit:create': \{ public: false, roles: \['ROLE_ADMIN', 'ROLE_USER'\] \}/);
+    assert.match(policies, /'visit': \{ rows: 'owner'/);
+    const config = read(dir, 'apps/api/src/config/configuration.generated.ts');
+    assert.match(config, /MONGO_URL must use tls=true in production/);
+    assert.match(config, /MONGO_URL may not turn off certificate checks/);
+    const compose = read(dir, 'infrastructure/docker/compose.generated.yaml');
+    const svc = compose.split(/^ {2}mongo:$/m)[1].split(/^ {2}\S/m)[0];
+    assert.match(svc, /image: mongo:8\.2/);
+    assert.match(svc, /read_only: true/);
+    assert.match(svc, /cap_drop:\n {6}- ALL/);
+    assert.doesNotMatch(svc, /ports:/, 'MongoDB is not published on the host');
+    assert.match(compose, /MONGO_URL: mongodb:\/\/api:\$\{MONGO_APP_PASSWORD:\?set MONGO_APP_PASSWORD\}@mongo:27017\/doc-store\?authSource=doc-store/);
+    assert.match(read(dir, 'infrastructure/docker/mongo-init.generated.js'), /roles: \[\{ role: 'readWrite', db: database \}\]/);
+    assert.match(read(dir, 'apps/api/src/health/health.controller.generated.ts'), /this\.documents\.ping\(\)/);
+    for (const f of ['disaster-recovery/mongodb/backup-mongodb.generated.sh', 'disaster-recovery/mongodb/restore-mongodb.generated.sh', 'disaster-recovery/runbooks/mongodb-recovery.md',
+      'tests/generated/documents/documents.test.ts', 'tests/generated/disaster-recovery/documents-restore.test.ts']) assert.ok(existsSync(at(dir, f)), f);
+    assert.match(read(dir, 'disaster-recovery/mongodb/backup-mongodb.generated.sh'), /mongodump --uri="\$MONGO_BACKUP_URL" --db="\$database" --archive --gzip \| age -r/);
+    assert.match(read(dir, 'disaster-recovery/mongodb/restore-mongodb.generated.sh'), /sha256sum -c --status/);
+    assert.match(read(dir, '.github/workflows/ci.generated.yml'), /mongo:8\.2/);
+    assert.match(read(dir, 'apps/api/package.json'), /"mongodb": "8\.0\.0"/);
+    const again = cli(dir, 'generate');
+    assert.equal(again.exitCode, 0, again.stderr);
+    assert.match(again.stdout, /Nothing changed\./);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('documents: unsupported combinations are refused with a reason', () => {
+  const cases = [
+    [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  document: mongodb\n', '')), /[Dd]ocument entities need `persistence\.document: mongodb`/],
+    [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: shared', 'mode: schema')), /document entities support tenancy single and shared for now/],
+    [d => editFile(d, 'jdl/store.jdl', s => s + '\nrelationship ManyToOne { Clinic{patient} to Patient }\n'), /document entities cannot take part in relationships yet/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @SoftDelete\nentity Visit {')), /Visit: @SoftDelete is not supported on document entities yet/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    string  ownerSubject')), /Visit\.ownerSubject: the name is reserved/],
+  ];
+  for (const [edit, message] of cases) {
+    const dir = project(edit);
+    try {
+      const out = cli(dir, 'generate');
+      assert.notEqual(out.exitCode, 0, String(message));
+      assert.match(out.stderr + out.stdout, message);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});

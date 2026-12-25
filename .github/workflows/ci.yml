@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [demo-store, tenant-store, schema-store, db-store, fullstack-store, react-store, next-store]
+        fixture: [demo-store, tenant-store, schema-store, db-store, fullstack-store, react-store, next-store, doc-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -83,6 +83,8 @@ jobs:
       # tenant-store uses MQTT (Mosquitto), the others NATS JetStream.
       # Search suite (ADR 0034) of the fixtures with integrations.search; Elasticsearch starts in a step below.
       TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200
+      # Document entities (ADR 0044) of doc-store: API suite and recovery drill; MongoDB starts in a step below.
+      TEST_MONGO_URL: mongodb://ci:ci-only-password@localhost:27017/?authSource=admin
       TEST_MESSAGING_URL: ${{ matrix.fixture == 'tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
@@ -129,6 +131,12 @@ jobs:
         run: |
           docker run -d --name search -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e ELASTIC_PASSWORD=ci-only-password -e xpack.security.http.ssl.enabled=false -e ES_JAVA_OPTS="-Xms512m -Xmx512m" elasticsearch:9.6.0
           for i in $(seq 1 90); do curl -fsS -u elastic:ci-only-password 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' >/dev/null 2>&1 && break; sleep 2; done
+      - name: MongoDB and its database tools (document fixtures only)
+        if: matrix.fixture == 'doc-store'
+        run: |
+          docker run -d --name mongo -p 127.0.0.1:27017:27017 -e MONGO_INITDB_ROOT_USERNAME=ci -e MONGO_INITDB_ROOT_PASSWORD=ci-only-password mongo:8.2
+          for i in $(seq 1 60); do docker exec mongo mongosh --quiet --norc --eval 'db.adminCommand({ ping: 1 }).ok' >/dev/null 2>&1 && break; sleep 2; done
+          command -v mongodump >/dev/null || { sudo docker cp mongo:/usr/bin/mongodump /usr/local/bin/ && sudo docker cp mongo:/usr/bin/mongorestore /usr/local/bin/; }
       - name: Migrate and test
         working-directory: ${{ env.APP_DIR }}
         run: |

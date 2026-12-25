@@ -1,0 +1,6 @@
+/** A clinic: relational, in PostgreSQL. Patients refer to it by id (clinicId). */
+entity Clinic {
+  name String required maxlength(120) unique
+  address String maxlength(200)
+  phone String maxlength(30)
+}

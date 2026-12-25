@@ -226,7 +226,9 @@ single-use tickets, sharing the access rules and resume of the event stream. Par
 with durable state, leases, retries and reverse compensation. Part 18
 ([ADR 0043](adr/0043-partial-failure-gateway.md)): the gateway answers 503 for a service that is down, a generated
 partial-failure test proves the others keep working, and [consistency.md](architecture/consistency.md) maps every
-feature's failure behaviour to its test.
+feature's failure behaviour to its test. Part 19 ([ADR 0044](adr/0044-mongodb-document-entities.md)): `@Document` entities in
+MongoDB next to PostgreSQL, with strict collection validators, the relational API conventions, and their own
+encrypted backup, restore and drill.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

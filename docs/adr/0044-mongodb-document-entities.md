@@ -1,0 +1,42 @@
+# ADR 0044 — MongoDB document entities (Phase 5, part 1)
+
+Status: proposed, 2026-12-25 (Phase 5). Part of #37 (MongoDB/hybrid stores).
+
+## Context
+GDL `@Document` entities and nested object fields (`data { vitals { int bpm } }`) were parsed but refused by every
+generator. go-duck stores them in MongoDB next to the relational entities. The generated applications must keep their
+security and disaster-recovery guarantees when a second store holds data.
+
+## Decision
+1. **Hybrid persistence.** `persistence.document: mongodb` plus `@Document` entities. Document entities live in
+   MongoDB 8 (official `mongodb` driver); relational entities, identity, tenants and the audit log stay in PostgreSQL.
+2. **Strict collections.** Each collection gets a `$jsonSchema` validator generated from the schema, with
+   `additionalProperties: false` at every depth, `validationLevel: strict` and `validationAction: error`. The API
+   applies validators and indexes at start-up (`createCollection` or `collMod`) and does not start without MongoDB.
+   Unique fields get unique indexes (per tenant in shared tenancy; only documents that have the value).
+3. **Same API conventions.** `GET/POST /api/<resource>`, `GET/PUT/PATCH/DELETE /api/<resource>/:id`, the same
+   permissions (`<entity>:<action>`), row policy (`rows: owner`), list query (`page`, `size`, `sort`,
+   `field.op=value` on top-level fields) and problem+json errors. PATCH replaces top-level fields (a nested object
+   as a whole); `null` removes an optional field and is refused for a required one. Changes go to the audit log.
+4. **No query injection.** Request bodies are DTO classes with `whitelist` and `forbidNonWhitelisted` at every depth,
+   so `$` keys and unknown properties are refused; filter values are typed by the list parser and only ever placed
+   under a fixed operator; `contains` escapes its value before it becomes a regular expression.
+5. **Tenancy.** Single and shared. In shared tenancy every query and write carries the request's `tenantId` and fails
+   closed without one. Schema and database tenancy are refused for now.
+6. **Secure by default.** `MONGO_URL` needs credentials and `tls=true` in production (or
+   `MONGO_TLS_EXEMPT_PRIVATE_NETWORK=true`), and may not disable certificate checks. Writes use
+   `w: majority, j: true`. Compose runs `mongo:8.2` with authentication, a readWrite-only API user, a separate
+   backup user, a read-only root filesystem, no capabilities and no host port.
+7. **Disaster recovery.** `backup-mongodb.generated.sh` (mongodump archive, gzip, age-encrypted, SHA-256) and
+   `restore-mongodb.generated.sh` (checksum first, optional side-by-side target database). `npm run test:dr` runs a
+   drill: back up, drop the collection, restore, compare, and refuse a tampered archive. Readiness checks MongoDB.
+
+## Not yet (refused with a reason)
+Relationships with document entities (store the other record's id in a uuid field), `@Version`, defaults, soft
+delete, drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
+screens, Helm and microservice topologies, and schema/database tenancy.
+
+## Consequences
+Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no
+cross-store foreign keys). The fixture `doc-store` runs the generated suites, the regeneration cycle and the drill
+against a real MongoDB in CI.

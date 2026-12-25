@@ -2,6 +2,7 @@ import { recoveryTargets, durationMinutes, type Field, type ProjectConfig, type 
 import { LAYOUT_VERSION, PROJECT_LAYOUT_VERSION } from '@teamcodeme/stackfoundry-generator-core';
 import { nest } from '@teamcodeme/stackfoundry-templates';
 import { FieldError, mapField } from './fields.js';
+import { buildDocumentEntity } from './documents.js';
 import { checkPolicyReferences, entityPolicy } from './policies.js';
 import { ENTITY_CLASS_SUFFIXES, RESERVED_FIELD_NAMES, RESERVED_TABLE_NAMES, RESERVED_TYPE_NAMES, camel, kebab, plural, singular, snake } from './naming.js';
 
@@ -69,9 +70,34 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   }
   for (const e of ir.entities) {
     for (const s of ENTITY_CLASS_SUFFIXES) if (ir.entities.some(o => o.name === e.name + s)) errors.push(`entity '${e.name + s}' collides with the generated class of '${e.name}'`);
-    if (e.storage === 'document') errors.push(`${e.name}: document storage is planned for P5`);
     if (e.embedded) errors.push(`${e.name}: embedded entities are planned for P5`);
     if (e.tenancy !== 'inherit' && !shared) errors.push(`${e.name}: @tenancy(${e.tenancy}) needs tenancy.mode shared or schema`);
+  }
+
+  // Document entities (ADR 0044) go to MongoDB; everything below builds the relational ones.
+  const documentEntities: nest.DocumentEntityModel[] = [];
+  const docNames = new Set(ir.entities.filter(e => e.storage === 'document').map(e => e.name));
+  if (docNames.size) {
+    if (config.persistence.document !== 'mongodb') errors.push('document entities need `persistence.document: mongodb` in the config');
+    if (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database') errors.push(`document entities support tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into MongoDB yet`);
+    if (options.topology) errors.push('document entities are not supported in microservice topologies yet');
+    if (config.deployment.kubernetes) errors.push('document entities are not wired into the Helm chart yet; generate without deployment.kubernetes');
+    if (config.mode === 'fullstack') errors.push('document entities need mode: api for now (the web screens do not render nested documents yet)');
+    if (config.api.graphql || config.api.grpc) errors.push('document entities are not exposed through GraphQL or gRPC yet; drop api.graphql / api.grpc');
+    if (config.integrations.messaging) errors.push('document entities do not publish change events yet; drop integrations.messaging or the @Document entities');
+    for (const r of ir.relationships) {
+      if (docNames.has(r.from.entity) || docNames.has(r.to.entity)) errors.push(`relationship ${r.from.entity} -> ${r.to.entity}: document entities cannot take part in relationships yet; store the other record's id in a uuid field`);
+    }
+    for (const e of ir.entities.filter(x => x.storage === 'document')) {
+      const d = buildDocumentEntity({
+        entity: { name: e.name, tableName: e.tableName, doc: e.doc, fields: e.fields, publicActions: [...e.publicActions], features: e.features as Record<string, unknown> },
+        scope: scopeOf(e.name), shared, platformRole: PLATFORM_ROLE, enums: ir.enums, policyConfig: config.security.policies?.[e.name], domain: DOMAIN,
+      }, errors);
+      if (d) documentEntities.push(d);
+    }
+    ir = { ...ir, entities: ir.entities.filter(e => e.storage !== 'document') };
+  } else if (config.persistence.document) {
+    errors.push('persistence.document is set but no entity is a @Document entity');
   }
 
   const entityTables = new Map<string, string>();
@@ -246,7 +272,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     return reason;
   };
   const finalEntities = entities.map(e => ({ ...e, exampleBlocker: blocker(e.name) }));
-  checkPolicyReferences(finalEntities, config.security.policies, errors);
+  checkPolicyReferences(finalEntities, config.security.policies, errors, documentEntities.map(d => d.name));
 
   const largest = Math.max(0, ...finalEntities.flatMap(e => e.fields.map(f => (f.kind === 'blob' || f.kind === 'imageBlob' ? Math.ceil((f.maxBytes ?? 1_048_576) / 3) * 4 : f.kind === 'json' ? (f.maxBytes ?? 65_536) : 0))));
   const sec = config.security;
@@ -310,6 +336,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     messaging: config.integrations.messaging === 'nats' || config.integrations.messaging === 'mqtt' ? { provider: config.integrations.messaging } : undefined,
     observability: { metrics: config.observability.metrics, tracing: config.observability.tracing },
     ...(options.topology ? { topology: options.topology } : {}),
+    ...(documentEntities.length ? { documents: { provider: 'mongodb' as const, entities: documentEntities } } : {}),
   };
   if (model.grpc) {
     // Stable gRPC field numbers come from field names (ADR 0037); two names that hash alike must be renamed.
