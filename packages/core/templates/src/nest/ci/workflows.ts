@@ -150,7 +150,7 @@ ${install}
       - run: npm run build${m.messaging?.provider === 'mqtt' ? `
       - name: Mosquitto MQTT 5 broker (service containers cannot pass a command)
         run: |
-          docker run -d --name mqtt -p 127.0.0.1:1883:1883 eclipse-mosquitto:2.0 sh -c 'mosquitto_passwd -b -c /tmp/passwd ci ci-only-password && printf "listener 1883\\nallow_anonymous false\\npassword_file /tmp/passwd\\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
+          docker run -d --name mqtt --user 1883:1883 -p 127.0.0.1:1883:1883 eclipse-mosquitto:2.0 sh -c 'mosquitto_passwd -b -c /tmp/passwd ci ci-only-password && printf "listener 1883\\nallow_anonymous false\\npassword_file /tmp/passwd\\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
           for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/1883) 2>/dev/null && break; sleep 1; done` : m.messaging ? `
       - name: NATS with JetStream (service containers cannot pass server flags)
         run: |
