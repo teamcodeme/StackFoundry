@@ -282,6 +282,7 @@ jobs:
               REFERENCE_CATALOG_URL=http://127.0.0.1:8081 REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK=true \
               METRICS_PORT=$((port + 1000)) METRICS_AUTH_EXEMPT_PRIVATE_NETWORK=true \
               nohup node dist/main.js > "/tmp/api-$s.log" 2>&1 &
+            echo $! > "/tmp/api-$s.pid"
             for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:$port/api/health/live" >/dev/null && break; sleep 1; done
             port=$((port + 1))
           done
@@ -292,6 +293,23 @@ jobs:
             -e CATALOG_UPSTREAM=http://127.0.0.1:8081 -e ORDERS_UPSTREAM=http://127.0.0.1:8082 micro-store-gateway:ci
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
           GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh
+      - name: Partial failure (one service down at a time) and recovery
+        run: |
+          cd "$APP_DIR"
+          port=8081
+          for s in catalog orders; do
+            kill "$(cat /tmp/api-$s.pid)"; sleep 1
+            GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/partial-failure.generated.sh "$s"
+            (cd "services/$s/apps/api" && NODE_ENV=production PORT=$port HOST=127.0.0.1 TRUST_PROXY=true DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true \
+              DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_$s" \
+              OIDC_ISSUER_URL=https://issuer.example.com/realms/micro-store OIDC_AUDIENCE=$s-api KEYCLOAK_CLIENT_ID=$s-api \
+              REFERENCE_CATALOG_URL=http://127.0.0.1:8081 REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK=true \
+              METRICS_PORT=$((port + 1000)) METRICS_AUTH_EXEMPT_PRIVATE_NETWORK=true \
+              nohup node dist/main.js >> "/tmp/api-$s.log" 2>&1 &)
+            for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:$port/api/health/live" >/dev/null && break; sleep 1; done
+            GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh
+            port=$((port + 1))
+          done
       - name: Logs
         if: failure()
         run: |

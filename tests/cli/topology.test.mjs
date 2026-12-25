@@ -25,7 +25,7 @@ test('topology: generates the gateway, one project per service, and changes noth
     assert.match(first.stdout, /^Generated \. \(gateway \+ 2 NestJS services, stackfoundry-project-v1\)/);
     for (const f of [
       'apps/gateway/Dockerfile.generated', 'apps/gateway/nginx/gateway.generated.conf.template', 'infrastructure/docker/compose.generated.yaml',
-      'infrastructure/docker/topology.generated.sh', 'tests/generated/gateway/smoke.generated.sh', 'docs/topology.generated.md',
+      'infrastructure/docker/topology.generated.sh', 'tests/generated/gateway/smoke.generated.sh', 'tests/generated/gateway/partial-failure.generated.sh', 'docs/topology.generated.md',
       '.github/workflows/gateway.generated.yml', '.github/workflows/catalog-ci.generated.yml', '.github/workflows/orders-dr-drill.generated.yml',
       '.stackfoundry/manifest.json',
     ]) assert.ok(existsSync(at(dir, f)), f);
@@ -59,6 +59,14 @@ test('topology: routes, edge network and service workflows', () => {
     }
     assert.match(nginx, /return 404 '\{"type":"about:blank"/);
     assert.match(nginx, /resolver \$\{GATEWAY_RESOLVER\}/);
+    // Partial failure (ADR 0043): an unreachable service answers 503 problem+json with Retry-After; its own errors pass through.
+    assert.match(nginx, /error_page 502 504 = @service_unavailable;/);
+    assert.match(nginx, /location @service_unavailable \{[\s\S]*?add_header Retry-After 5 always;[\s\S]*?return 503 '\{"type":"about:blank","title":"Service Unavailable"/);
+    assert.match(nginx, /proxy_intercept_errors off;/);
+    const pf = read(dir, 'tests/generated/gateway/partial-failure.generated.sh');
+    assert.match(pf, /check 'products answers 503 quickly while catalog is down' 503/);
+    assert.match(pf, /check 'orders stays healthy through the gateway' 200/);
+    assert.match(pf, /check 'purchase-orders is still routed to orders' 401/);
     const compose = read(dir, 'services/catalog/infrastructure/docker/compose.generated.yaml');
     assert.match(compose, /aliases: \[catalog-api\]/);
     assert.match(compose, /name: micro-store-edge\n    external: true/);

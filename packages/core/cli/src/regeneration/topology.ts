@@ -185,6 +185,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     { path: 'infrastructure/docker/compose.generated.yaml', ownership: 'generated', content: gw.gatewayCompose(model) },
     { path: 'infrastructure/docker/topology.generated.sh', ownership: 'generated', content: gw.topologyScript(model), executable: true },
     { path: 'tests/generated/gateway/smoke.generated.sh', ownership: 'generated', content: gw.gatewaySmokeTest(model), executable: true },
+    { path: 'tests/generated/gateway/partial-failure.generated.sh', ownership: 'generated', content: gw.gatewayPartialFailureTest(model), executable: true },
     { path: 'docs/topology.generated.md', ownership: 'generated', content: gw.topologyDoc(model) },
     { path: '.github/workflows/gateway.generated.yml', ownership: 'generated', content: gw.gatewayWorkflow(model) },
     ...workflows,

@@ -119,6 +119,16 @@ export function gatewayNginxTemplate(g: GatewayModel): string {
     '  resolver ${GATEWAY_RESOLVER} valid=10s ipv6=off;',
     `  client_max_body_size ${g.bodyLimitBytes};`,
     '  proxy_intercept_errors off;',
+    '  # A service that cannot be reached (down, restarting, not resolvable) answers 503 problem+json with Retry-After;',
+    '  # the other services keep working. Errors a service returns itself pass through unchanged.',
+    '  error_page 502 504 = @service_unavailable;',
+    '',
+    '  location @service_unavailable {',
+    '    default_type application/problem+json;',
+    '    include /etc/nginx/stackfoundry/security-headers.conf;',
+    '    add_header Retry-After 5 always;',
+    `    return 503 '{"type":"about:blank","title":"Service Unavailable","status":503,"detail":"The service behind this route is unavailable. Try again later."}';`,
+    '  }',
     '',
     '  location = /healthz {',
     '    access_log off;',
@@ -254,6 +264,48 @@ exit $fail
 `);
 }
 
+/** tests/generated/gateway/partial-failure.generated.sh — run while one service is down. */
+export function gatewayPartialFailureTest(g: GatewayModel): string {
+  const cases = g.services.map(s => {
+    const own = s.resources.map(r => `      check '${r} answers 503 quickly while ${s.name} is down' 503 "$URL/api/${r}"`);
+    const others = g.services.filter(o => o.name !== s.name).flatMap(o => [
+      `      check '${o.name} stays healthy through the gateway' 200 "$URL/api/services/${o.name}/health/live"`,
+      ...o.resources.map(r => `      check '${r} is still routed to ${o.name}' 401 "$URL/api/${r}"`),
+    ]);
+    return [`    ${s.name})`, `      check '${s.name} health reports it down' 503 "$URL/api/services/${s.name}/health/live"`, ...own, ...others, '      ;;'].join('\n');
+  }).join('\n');
+  return file(`#!/usr/bin/env bash
+${GENERATED_HASH}
+# Partial failure through the gateway (ADR 0043). Stop one service, then run:
+#   GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/partial-failure.generated.sh <service>
+# The stopped service's routes must fail fast with 503 problem+json and Retry-After; every other service must keep
+# answering. Start the service again and run smoke.generated.sh to check recovery.
+set -euo pipefail
+URL="\${GATEWAY_URL:-http://127.0.0.1:8080}"
+DOWN="\${1:?usage: partial-failure.generated.sh <${g.services.map(s => s.name).join('|')}>}"
+fail=0
+check() { # name expected-status url
+  local name="$1" want="$2" url="$3"
+  local out got took
+  out="$(curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time 15 "$url" || true)"
+  got="\${out%% *}"; took="\${out##* }"
+  # Fast means well under the 60 s read timeout: the gateway gives up on connecting after 5 s.
+  if [ "$got" = "$want" ] && awk -v t="$took" 'BEGIN { exit !(t < 7) }'; then echo "ok - $name ($took s)"; else echo "not ok - $name (got $got in $took s, want $want)"; fail=1; fi
+}
+case "$DOWN" in
+${cases}
+    *) echo "unknown service $DOWN" >&2; exit 64 ;;
+esac
+body="$(curl -s -D /tmp/partial-failure.headers "$URL/api/services/$DOWN/health/live" || true)"
+if grep -q '"status":503' <<<"$body" && grep -qi '^Retry-After: 5' /tmp/partial-failure.headers && grep -qi '^Content-Type: application/problem+json' /tmp/partial-failure.headers; then
+  echo "ok - the 503 is problem+json with Retry-After"
+else
+  echo "not ok - the 503 is problem+json with Retry-After"; fail=1
+fi
+exit $fail
+`);
+}
+
 /** docs/topology.generated.md */
 export function topologyDoc(g: GatewayModel): string {
   return file(lines(
@@ -278,6 +330,8 @@ export function topologyDoc(g: GatewayModel): string {
     '1. For each service: `cp services/<service>/.env.example services/<service>/.env` and fill in its secrets.',
     '2. `bash infrastructure/docker/topology.generated.sh up` (the gateway and edge network first, then every service).',
     '3. `GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh`.',
+    '4. Partial failure: stop one service, run `bash tests/generated/gateway/partial-failure.generated.sh <service>` (its',
+    '   routes answer 503 with Retry-After, the others keep working), start it again and rerun the smoke test.',
   ));
 }
 
@@ -316,6 +370,6 @@ jobs:
           docker build -f apps/gateway/Dockerfile.generated -t ${g.name}-gateway:ci .
           docker run --rm ${g.name}-gateway:ci sh -c '/docker-entrypoint.sh nginx -t'
       - name: Shell scripts
-        run: shellcheck -S warning infrastructure/docker/topology.generated.sh tests/generated/gateway/smoke.generated.sh
+        run: shellcheck -S warning infrastructure/docker/topology.generated.sh tests/generated/gateway/smoke.generated.sh tests/generated/gateway/partial-failure.generated.sh
 `);
 }
