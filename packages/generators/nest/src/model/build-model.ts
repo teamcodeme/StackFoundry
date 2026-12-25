@@ -35,6 +35,13 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (config.integrations.search && ir.entities.some(e => e.features.searchable === true) && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) {
     errors.push(`@Searchable entities support tenancy single and shared for now; tenancy ${config.tenancy.mode} keeps tenant tables outside one search queue`);
   }
+  if (config.api.graphql && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) {
+    errors.push(`api.graphql supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the GraphQL endpoint yet`);
+  }
+  if (config.api.graphql) {
+    const taken = new Set(['Query', 'Mutation', 'Subscription', 'Reference', 'String', 'Int', 'Float', 'Boolean', 'ID']);
+    for (const e of ir.entities) if (taken.has(e.name) || ir.entities.some(o => o.name + 'Page' === e.name)) errors.push(`${e.name}: the name is taken in the GraphQL schema (api.graphql); rename the entity`);
+  }
   if (config.integrations.search && ir.entities.some(e => e.features.searchable === true) && config.deployment.kubernetes) {
     errors.push('@Searchable entities are not wired into the Helm chart yet (secret and egress to the engine); generate without deployment.kubernetes or drop integrations.search');
   }
@@ -298,6 +305,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     ...(frontend ? { frontend: { framework: frontend.framework as 'angular' | 'react' | 'nextjs', provider: 'native' as const, basePath: '/' as const } } : {}),
     identity: frontend !== undefined && config.auth.mode === 'jwt',
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
+    ...(config.api.graphql ? { graphql: true } : {}),
     search: config.integrations.search && ir.entities.some(e => e.features.searchable === true) ? { provider: config.integrations.search } : undefined,
     messaging: config.integrations.messaging === 'nats' || config.integrations.messaging === 'mqtt' ? { provider: config.integrations.messaging } : undefined,
     observability: { metrics: config.observability.metrics, tracing: config.observability.tracing },

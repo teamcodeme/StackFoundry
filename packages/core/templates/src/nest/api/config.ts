@@ -1,6 +1,7 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 import { referencesConfigLoader } from '../federation/references.js';
+import { graphqlConfigLoader } from '../graphql/graphql.js';
 import { subjectPrefix } from '../messaging/messaging.js';
 
 /** apps/api/src/config/configuration.generated.ts — typed, validated runtime config. Secrets only from the environment. */
@@ -50,6 +51,7 @@ export function configuration(m: ProjectModel): string {
       `  /** Response cache (${m.cache.provider}, ADR 0026). url undefined = no cache; key encrypts cached values (AES-256-GCM). */`,
       '  readonly cache: { readonly url: string | undefined; readonly ttlSeconds: number; readonly prefix: string; readonly key: Buffer | undefined };',
     ) : undefined,
+    m.graphql ? '  /** Read-only GraphQL (ADR 0036): introspection and document limits. */\n  readonly graphql: { readonly introspection: boolean; readonly maxLength: number; readonly maxDepth: number; readonly maxFields: number; readonly maxRootFields: number };' : undefined,
     m.topology?.references?.length ? '  /** Other services this one references (ADR 0035): base URL per service, and the timeout of each check. */\n  readonly references: { readonly services: Readonly<Record<string, string>>; readonly timeoutMs: number };' : undefined,
     m.search ? lines(
       '  /** Search engine (Elasticsearch, ADR 0034). url undefined = no engine: changes wait in search_queue, search answers 503. */',
@@ -198,6 +200,7 @@ export function configuration(m: ProjectModel): string {
       '',
     ) : undefined,
     m.topology?.references?.length ? referencesConfigLoader(m) : undefined,
+    m.graphql ? graphqlConfigLoader() : undefined,
     m.search ? lines(
       "function loadSearchConfig(env: NodeJS.ProcessEnv, production: boolean): AppConfig['search'] {",
       "  const raw = env['SEARCH_URL'] || undefined;",
@@ -308,6 +311,7 @@ export function configuration(m: ProjectModel): string {
     m.observability.tracing ? `    tracing: loadTracingConfig(env, production),` : undefined,
     m.search ? `    search: loadSearchConfig(env, production),` : undefined,
     m.topology?.references?.length ? `    references: loadReferencesConfig(env, production),` : undefined,
+    m.graphql ? `    graphql: loadGraphqlConfig(env, production),` : undefined,
     '  };',
     auth === 'jwt' ? lines(
       '  if (!config.auth.secret && !config.auth.jwksUrl) throw new ConfigError(\'Set JWT_SECRET (HS256, at least 32 bytes) or JWT_JWKS_URL\');',
