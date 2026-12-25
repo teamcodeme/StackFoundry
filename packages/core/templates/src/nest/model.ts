@@ -40,7 +40,7 @@ export interface ProjectModel {
    * Messaging (P5, ADR 0031): `integrations.messaging`. Every entity write adds a change event to `outbox_event` in the
    * same transaction (a trigger); the relay publishes it to NATS JetStream; `GET /api/events` streams it (SSE).
    */
-  readonly messaging?: { readonly provider: 'nats' } | undefined;
+  readonly messaging?: { readonly provider: 'nats' | 'mqtt' } | undefined;
   /** Observability (P5, ADR 0032): Prometheus metrics on METRICS_PORT (never the API port), alert rules. */
   readonly observability: { readonly metrics: boolean };
   /**

@@ -65,7 +65,7 @@ const nestRules: Record<string, CapabilityRule> = {
   // Response cache with per-tenant key namespaces (P4, ADR 0026).
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED,
   // Transactional outbox to NATS JetStream with SSE change streams and AsyncAPI (P5, ADR 0031).
-  'integration.messaging.nats': SUPPORTED,
+  'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED,
   'api.graphql': planned('P5'), 'api.grpc': planned('P5'),
   // Helm chart with Pod Security restricted and default-deny NetworkPolicies (P5, ADR 0029).
   'deployment.kubernetes': SUPPORTED,

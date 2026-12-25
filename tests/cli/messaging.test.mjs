@@ -82,10 +82,11 @@ test('messaging: shared tenancy publishes on tenant subjects and records the ten
     assert.equal(out.exitCode, 0, out.stderr);
     assert.match(migrations(dir), /\(rec->>'tenant_id'\)::uuid, TG_ARGV\[0\]/);
     const events = read(dir, 'apps/api/src/messaging/events.generated.ts');
-    assert.match(events, /`\$\{prefix\}\.t\.\$\{tenantId\}\.\$\{token\}\.\$\{action\}`/);
+    assert.match(events, /\[base\(prefix\), \.\.\.\(tenantId \? \['t', tenantId\] : \['global'\]\), token, action\]\.join\(SEP\)/);
+    assert.match(events, /const SEP = '\/';/, 'tenant-store uses MQTT');
     const controller = read(dir, 'apps/api/src/messaging/events.controller.generated.ts');
     assert.match(controller, /event\.data\.tenantId !== null && event\.data\.tenantId !== tenant/, 'never another tenant\'s events');
-    assert.match(read(dir, 'packages/contracts/asyncapi/asyncapi.generated.yaml'), /\.t\.\{tenantId\}\./);
+    assert.match(read(dir, 'packages/contracts/asyncapi/asyncapi.generated.yaml'), /\/t\/\{tenantId\}\//);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -103,4 +104,44 @@ test('messaging: refused where one outbox cannot see every tenant table, and off
     assert.ok(!existsSync(at(dir, 'apps/api/src/messaging')));
     assert.doesNotMatch(read(dir, 'infrastructure/docker/compose.generated.yaml'), /nats/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('messaging: mqtt publishes the same outbox over MQTT 5 with / topics and a hardened Mosquitto', () => {
+  const dir = project('demo-store', c => c.replace('messaging: nats', 'messaging: mqtt'));
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.match(migrations(dir), /CREATE TABLE "outbox_event"/, 'the outbox is provider-neutral');
+    const broker = read(dir, 'apps/api/src/messaging/broker.generated.ts');
+    assert.match(broker, /from 'mqtt'/);
+    assert.match(broker, /protocolVersion: 5/);
+    assert.match(broker, /qos: 1/, 'at least once');
+    assert.match(broker, /'event-id': id/, 'the event id travels with the message for deduplication');
+    assert.match(broker, /queueQoSZero: false/, 'the outbox, not the client, queues while offline');
+    assert.doesNotMatch(broker, /@nats-io/);
+    const events = read(dir, 'apps/api/src/messaging/events.generated.ts');
+    assert.match(events, /const SEP = '\/';/);
+    assert.match(events, /const ALL = '#';/);
+    const config = read(dir, 'apps/api/src/config/configuration.generated.ts');
+    assert.match(config, /MESSAGING_URL must be an mqtt:\/\/ or mqtts:\/\/ URL/);
+    assert.match(config, /MESSAGING_URL must use mqtts:\/\/ in production/);
+    const compose = read(dir, 'infrastructure/docker/compose.generated.yaml');
+    assert.match(compose, /^ {2}mqtt:$/m);
+    assert.doesNotMatch(compose, /^ {2}nats:$/m);
+    const svc = compose.split(/^ {2}mqtt:$/m)[1].split(/^ {2}\S/m)[0];
+    assert.match(svc, /allow_anonymous false/);
+    assert.match(svc, /user: "1883:1883"/);
+    assert.match(svc, /read_only: true/);
+    assert.doesNotMatch(svc, /ports:/, 'the broker is not published on the host');
+    assert.match(compose, /MESSAGING_URL: mqtt:\/\/api:\$\{MESSAGING_PASSWORD:\?set MESSAGING_PASSWORD\}@mqtt:1883/);
+    assert.match(compose, /^ {2}mqtt-data:$/m);
+    const api = read(dir, 'packages/contracts/asyncapi/asyncapi.generated.yaml');
+    assert.match(api, /protocol: mqtt/);
+    assert.match(api, /address: sf\/demo-store\/product-order\/created/);
+    assert.match(read(dir, '.github/workflows/ci.generated.yml'), /eclipse-mosquitto:2\.0/);
+    assert.match(read(dir, 'apps/api/package.json'), /"mqtt": "5\.18\.1"/);
+    assert.doesNotMatch(read(dir, 'apps/api/package.json'), /@nats-io/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

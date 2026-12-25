@@ -19,12 +19,13 @@ const tenantScoped = (m: ProjectModel, e: EntityModel): boolean => m.tenancy.mod
 /** apps/api/src/messaging/events.generated.ts — event shape, subjects and the resource catalogue. */
 export function messagingEvents(m: ProjectModel): string {
   const multi = m.tenancy.mode !== 'single';
+  const mqtt = m.messaging?.provider === 'mqtt';
   return file(lines(
     GENERATED_TS,
-    '// Change events (ADR 0031): CloudEvents 1.0 (structured JSON) on NATS subjects',
-    multi
+    `// Change events (ADR 0031): CloudEvents 1.0 (structured JSON) on ${mqtt ? 'MQTT topics' : 'NATS subjects'}`,
+    (multi
       ? '// <prefix>.t.<tenant id>.<resource>.<action> for tenant data and <prefix>.global.<resource>.<action> for shared data.'
-      : '// <prefix>.<resource>.<action>.',
+      : '// <prefix>.<resource>.<action>.') + (mqtt ? ' On MQTT the dots are / (topic levels).' : ''),
     '',
     "export type ChangeAction = 'created' | 'updated' | 'deleted';",
     '',
@@ -55,23 +56,51 @@ export function messagingEvents(m: ProjectModel): string {
     '',
     `export const EVENT_ACTIONS: readonly ChangeAction[] = [${ACTIONS.map(q).join(', ')}];`,
     '',
-    '/** The subject an event is published on. */',
+    mqtt
+      ? lines(
+        '/** MQTT topics: the prefix\'s dots become levels (sf.shop -> sf/shop), and levels are separated by /. */',
+        "const SEP = '/';",
+        "const ALL = '#';",
+        "const base = (prefix: string): string => prefix.split('.').join('/');",
+      )
+      : lines(
+        '/** NATS subjects: tokens separated by dots. */',
+        "const SEP = '.';",
+        "const ALL = '>';",
+        'const base = (prefix: string): string => prefix;',
+      ),
+    '',
+    '/** The subject (topic) an event is published on. */',
     multi
       ? lines(
         'export function eventSubject(prefix: string, token: string, action: ChangeAction, tenantId: string | null): string {',
-        '  return tenantId ? `${prefix}.t.${tenantId}.${token}.${action}` : `${prefix}.global.${token}.${action}`;',
+        "  return [base(prefix), ...(tenantId ? ['t', tenantId] : ['global']), token, action].join(SEP);",
+        '}',
+        '',
+        '/** Subscriptions for one tenant\'s events and shared data. */',
+        'export function tenantSubscriptions(prefix: string, tenantId: string | undefined): string[] {',
+        "  return [[base(prefix), 'global', ALL].join(SEP), ...(tenantId ? [[base(prefix), 't', tenantId, ALL].join(SEP)] : [])];",
         '}',
       )
       : lines(
         'export function eventSubject(prefix: string, token: string, action: ChangeAction): string {',
-        '  return `${prefix}.${token}.${action}`;',
+        '  return [base(prefix), token, action].join(SEP);',
+        '}',
+        '',
+        '/** The subscription for every event of the project. */',
+        'export function allSubscriptions(prefix: string): string[] {',
+        '  return [[base(prefix), ALL].join(SEP)];',
         '}',
       ),
   ));
 }
 
-/** apps/api/src/messaging/broker.generated.ts — the NATS connection and the JetStream stream. */
+/** apps/api/src/messaging/broker.generated.ts — the broker connection (NATS JetStream or MQTT 5). */
 export function messagingBroker(m: ProjectModel): string {
+  return m.messaging?.provider === 'mqtt' ? mqttBroker(m) : natsBroker(m);
+}
+
+function natsBroker(m: ProjectModel): string {
   return file(lines(
     GENERATED_TS,
     '// NATS JetStream connection (ADR 0031). The broker is not a system of record: the outbox table is. When the broker is',
@@ -159,6 +188,134 @@ export function messagingBroker(m: ProjectModel): string {
     '      this.connection = connection;',
     '      this.js = jetstream(connection);',
     "      void connection.closed().then(() => { this.js = undefined; this.connection = undefined; });",
+    '    } catch (err) {',
+    "      this.logger.warn({ msg: 'messaging broker unavailable; events wait in the outbox', error: err instanceof Error ? err.message : String(err) });",
+    '    }',
+    '  }',
+    '}',
+  ));
+}
+
+function mqttBroker(m: ProjectModel): string {
+  return file(lines(
+    GENERATED_TS,
+    '// MQTT 5 connection (ADR 0031). The broker is not a system of record: the outbox table is. Events are published with',
+    '// QoS 1 (at least once) and the event id as a user property; MQTT has no broker-side deduplication, so consumers',
+    '// deduplicate on the CloudEvents id. When the broker is unset or unreachable, events wait in the outbox.',
+    "import { readFileSync } from 'node:fs';",
+    "import { Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';",
+    "import { connectAsync, type MqttClient } from 'mqtt';",
+    "import { loadConfig } from '../config/configuration.generated.js';",
+    '',
+    'type Handler = (topic: string, payload: string) => void;',
+    '',
+    '/** MQTT topic filter match (+ one level, # the rest). */',
+    'function matches(filter: string, topic: string): boolean {',
+    "  const f = filter.split('/');",
+    "  const t = topic.split('/');",
+    '  for (let i = 0; i < f.length; i++) {',
+    "    if (f[i] === '#') return true;",
+    "    if (i >= t.length || (f[i] !== '+' && f[i] !== t[i])) return false;",
+    '  }',
+    '  return f.length === t.length;',
+    '}',
+    '',
+    '@Injectable()',
+    'export class MessagingBroker implements OnModuleInit, OnApplicationShutdown {',
+    '  private readonly config = loadConfig().messaging;',
+    "  private readonly logger = new Logger('Messaging');",
+    '  private client: MqttClient | undefined;',
+    '  private connecting: Promise<void> | undefined;',
+    '  private closed = false;',
+    '  private readonly handlers = new Map<string, Set<Handler>>();',
+    '',
+    '  get configured(): boolean {',
+    '    return this.config.url !== undefined;',
+    '  }',
+    '',
+    '  get ready(): boolean {',
+    '    return this.client?.connected === true;',
+    '  }',
+    '',
+    '  get prefix(): string {',
+    '    return this.config.prefix;',
+    '  }',
+    '',
+    '  onModuleInit(): void {',
+    '    void this.ensure();',
+    '  }',
+    '',
+    '  ensure(): Promise<void> {',
+    '    if (!this.configured || this.closed || this.client) return Promise.resolve();',
+    '    this.connecting ??= this.open().finally(() => { this.connecting = undefined; });',
+    '    return this.connecting;',
+    '  }',
+    '',
+    '  /** QoS 1 publish; throws when not connected or not acknowledged within MESSAGING_PUBLISH_TIMEOUT_MS. */',
+    '  async publish(topic: string, id: string, payload: string): Promise<void> {',
+    '    await this.ensure();',
+    '    const client = this.client;',
+    "    if (!client?.connected) throw new Error('broker unavailable');",
+    '    let timer: NodeJS.Timeout | undefined;',
+    '    try {',
+    '      await Promise.race([',
+    "        client.publishAsync(topic, payload, { qos: 1, properties: { contentType: 'application/cloudevents+json', userProperties: { 'event-id': id } } }),",
+    "        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('publish not acknowledged in time')), this.config.publishTimeoutMs); }),",
+    '      ]);',
+    '    } finally {',
+    '      if (timer) clearTimeout(timer);',
+    '    }',
+    '  }',
+    '',
+    '  /** Live subscription (QoS 0, no replay). Undefined when the broker is not connected. */',
+    '  subscribe(filter: string, onMessage: Handler): { unsubscribe(): void } | undefined {',
+    '    const client = this.client;',
+    '    if (!client?.connected) return undefined;',
+    '    let set = this.handlers.get(filter);',
+    '    if (!set) {',
+    '      set = new Set();',
+    '      this.handlers.set(filter, set);',
+    "      client.subscribe(filter, { qos: 0 }, err => { if (err) this.logger.warn({ msg: 'subscribe failed', error: err.message }); });",
+    '    }',
+    '    set.add(onMessage);',
+    '    return {',
+    '      unsubscribe: () => {',
+    '        const current = this.handlers.get(filter);',
+    '        current?.delete(onMessage);',
+    '        if (current && current.size === 0) {',
+    '          this.handlers.delete(filter);',
+    '          if (this.client?.connected) this.client.unsubscribe(filter);',
+    '        }',
+    '      },',
+    '    };',
+    '  }',
+    '',
+    '  async onApplicationShutdown(): Promise<void> {',
+    '    this.closed = true;',
+    '    await this.client?.endAsync().catch(() => undefined);',
+    '  }',
+    '',
+    '  private async open(): Promise<void> {',
+    '    const c = this.config;',
+    '    try {',
+    '      const client = await connectAsync(c.url!, {',
+    '        protocolVersion: 5,',
+    `        clientId: ${q(m.name + '-api-')} + Math.random().toString(16).slice(2, 10),`,
+    '        ...(c.user !== undefined ? { username: c.user, password: c.pass } : {}),',
+    '        ...(c.caFile ? { ca: readFileSync(c.caFile) } : {}),',
+    '        rejectUnauthorized: true,',
+    '        connectTimeout: 2000,',
+    '        reconnectPeriod: 2000,',
+    '        // Never queue while offline: the outbox is the queue.',
+    '        queueQoSZero: false,',
+    '      }, false);',
+    '      client.on(\'message\', (topic, payload) => {',
+    "        const text = payload.toString('utf8');",
+    '        for (const [filter, set] of this.handlers) if (matches(filter, topic)) for (const h of set) h(topic, text);',
+    '      });',
+    "      client.on('error', err => this.logger.warn({ msg: 'messaging broker error', error: err.message }));",
+    "      client.on('connect', () => { for (const filter of this.handlers.keys()) client.subscribe(filter, { qos: 0 }); });",
+    '      this.client = client;',
     '    } catch (err) {',
     "      this.logger.warn({ msg: 'messaging broker unavailable; events wait in the outbox', error: err instanceof Error ? err.message : String(err) });",
     '    }',
@@ -328,7 +485,7 @@ export function eventsController(m: ProjectModel): string {
     "import { RequirePermission } from '../security/decorators.generated.js';",
     "import { POLICIES, currentRoles, isAllowed, rowOwner } from '../security/policies/policies.generated.js';",
     "import { MessagingBroker } from './broker.generated.js';",
-    "import { EVENT_RESOURCES, type ChangeEvent } from './events.generated.js';",
+    `import { EVENT_RESOURCES, ${multi ? 'tenantSubscriptions' : 'allSubscriptions'}, type ChangeEvent } from './events.generated.js';`,
     '',
     'const HEARTBEAT_MS = 25_000;',
     '',
@@ -361,9 +518,9 @@ export function eventsController(m: ProjectModel): string {
     multi
       ? lines(
         '    const tenant = ctx?.tenant?.id;',
-        '    const subjects = [`${prefix}.global.>`, ...(tenant ? [`${prefix}.t.${tenant}.>`] : [])];',
+        '    const subjects = tenantSubscriptions(prefix, tenant);',
       )
-      : '    const subjects = [`${prefix}.>`];',
+      : '    const subjects = allSubscriptions(prefix);',
     "    const exp = typeof ctx?.principal?.claims['exp'] === 'number' ? (ctx.principal.claims['exp'] as number) * 1000 : Infinity;",
     '    const lifetime = Math.max(1000, Math.min(this.config.sseMaxSeconds * 1000, exp - Date.now()));',
     '    return new Observable<MessageEvent>(observer => {',
@@ -411,10 +568,13 @@ export class MessagingModule {}
 export function asyncapi(m: ProjectModel): string {
   const multi = m.tenancy.mode !== 'single';
   const prefix = subjectPrefix(m);
-  const channel = (e: EntityModel, a: string) => tenantScoped(m, e) ? `${prefix}.t.{tenantId}.${e.kebab}.${a}` : multi ? `${prefix}.global.${e.kebab}.${a}` : `${prefix}.${e.kebab}.${a}`;
+  const mqtt = m.messaging?.provider === 'mqtt';
+  const sep = mqtt ? '/' : '.';
+  const base = mqtt ? prefix.split('.').join('/') : prefix;
+  const channel = (e: EntityModel, a: string) => [base, ...(tenantScoped(m, e) ? ['t', '{tenantId}'] : multi ? ['global'] : []), e.kebab, a].join(sep);
   const out: string[] = [
     GENERATED_HASH,
-    `# Change events of ${m.title} (ADR 0031). The subject prefix is MESSAGING_SUBJECT_PREFIX (default ${prefix}).`,
+    `# Change events of ${m.title} (ADR 0031). The subject prefix is MESSAGING_SUBJECT_PREFIX (default ${prefix}${mqtt ? `, topic ${base}` : ''}).`,
     "asyncapi: '3.0.0'",
     'info:',
     `  title: ${JSON.stringify(m.title + ' events')}`,
@@ -424,9 +584,9 @@ export function asyncapi(m: ProjectModel): string {
     '    Deduplicate on the CloudEvents id. Read the record through the REST API, where the access policies apply.',
     'defaultContentType: application/cloudevents+json',
     'servers:',
-    '  nats:',
-    '    host: nats:4222',
-    '    protocol: nats',
+    ...(mqtt
+      ? ['  mqtt:', '    host: mqtt:1883', '    protocol: mqtt', "    protocolVersion: '5'"]
+      : ['  nats:', '    host: nats:4222', '    protocol: nats']),
     '    description: The project broker (MESSAGING_URL). Production uses TLS and credentials.',
     'channels:',
   ];
@@ -519,10 +679,19 @@ log "marked; the outbox relay republishes them (watch: SELECT count(*) FROM outb
 /** disaster-recovery/runbooks/messaging-recovery.md */
 export function messagingRunbook(m: ProjectModel): string {
   const prefix = subjectPrefix(m);
+  const mqtt = m.messaging?.provider === 'mqtt';
+  const topic = prefix.split('.').join('/');
+  const where = mqtt ? `an MQTT 5 broker (QoS 1, topics \`${topic}/#\`)` : `NATS JetStream (stream \`${streamName(prefix)}\`, subjects \`${prefix}.>\`)`;
+  const lost = mqtt
+    ? '## Broker data lost (broker rebuilt empty, or consumers missed events while offline)\n\n1. Bring the broker up. MQTT keeps no history for new subscribers, so events published while a consumer was away\n   without a persistent session are gone from the broker.'
+    : '## Broker data lost (stream deleted or broker rebuilt empty)\n\n1. Bring the broker up. The API recreates the stream on connect if it is missing.';
+  const rights = mqtt
+    ? `The API's broker user needs publish rights on \`${topic}/#\` and subscribe rights on \`${topic}/#\` (live events). Give\nconsumers read-only ACLs on their topics. Rotate the password in MESSAGING_URL and on the broker together.`
+    : `The API's broker user needs publish rights on \`${prefix}.>\`, subscribe rights on \`${prefix}.>\` (live events) and\nJetStream rights to create the stream. Rotate the password in MESSAGING_URL and on the broker together.`;
   return file(`# Messaging recovery (${m.title})
 
 Change events (ADR 0031) are recorded in the \`outbox_event\` table by the same transaction as the change, then
-published to NATS JetStream (stream \`${streamName(prefix)}\`, subjects \`${prefix}.>\`). The database is the system of
+published to ${where}. The database is the system of
 record: the broker can be lost and rebuilt without losing an event that is still in the outbox.
 
 ## Signals
@@ -537,9 +706,7 @@ record: the broker can be lost and rebuilt without losing an event that is still
 2. When the broker is back, the relay publishes the backlog within seconds (it retries with backoff up to 30 s).
 3. Check: the pending count above drops to 0.
 
-## Broker data lost (stream deleted or broker rebuilt empty)
-
-1. Bring the broker up. The API recreates the stream on connect if it is missing.
+${lost}
 2. Find when the loss began (the broker's last good backup or the incident start), as UTC.
 3. Replay from then: \`DATABASE_URL=... CONFIRM_REPLAY=yes disaster-recovery/messaging/replay-events.generated.sh <since>\`.
    Consumers deduplicate on the event id, so overlapping a little is safe. The replay is recorded in \`audit_log\`.
@@ -556,8 +723,7 @@ then announce the restore to consumers and let them resynchronise that tenant.
 
 ## Credentials
 
-The API's broker user needs publish rights on \`${prefix}.>\`, subscribe rights on \`${prefix}.>\` (live events) and
-JetStream rights to create the stream. Rotate the password in MESSAGING_URL and on the broker together.
+${rights}
 `);
 }
 
@@ -566,17 +732,24 @@ export function messagingTest(m: ProjectModel): string {
   const multi = m.tenancy.mode !== 'single';
   const e = m.entities.find(x => !x.exampleBlocker && x.actions.includes('create') && x.actions.includes('delete') && x.policy.rows === 'all' && (!multi || x.scope === 'tenant'));
   if (!e) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('messaging outbox', () => {", "  it.skip('needs an entity that can be created and deleted (none in this model)', () => {});", '});'));
-  const subjectOf = (action: string) => multi ? `\`\${PREFIX}.t.\${t.tenantId}.${e.kebab}.${action}\`` : `\`\${PREFIX}.${e.kebab}.${action}\``;
+  const mqtt = m.messaging?.provider === 'mqtt';
+  const sep = mqtt ? '/' : '.';
+  const root = mqtt ? 'TOPIC' : 'PREFIX';
+  const subjectOf = (action: string) => multi ? `\`\${${root}}${sep}t${sep}\${t.tenantId}${sep}${e.kebab}${sep}${action}\`` : `\`\${${root}}${sep}${e.kebab}${sep}${action}\``;
   return file(lines(
     GENERATED_TS,
-    '// Messaging (NATS JetStream, ADR 0031) against a real server in TEST_MESSAGING_URL: every committed change has exactly',
+    `// Messaging (${mqtt ? 'MQTT 5' : 'NATS JetStream'}, ADR 0031) against a real server in TEST_MESSAGING_URL: every committed change has exactly`,
     '// one outbox event, rolled back changes have none, writes succeed while the broker is down, and the relay publishes',
     '// in order, deduplicated, on the right subject; GET /api/events streams it to callers who may read it.',
     "import assert from 'node:assert/strict';",
     "import { randomUUID } from 'node:crypto';",
     "import { after, before, describe, it } from 'node:test';",
-    "import { connect, type NatsConnection } from '@nats-io/transport-node';",
-    "import { jetstreamManager } from '@nats-io/jetstream';",
+    mqtt
+      ? "import { connectAsync, type MqttClient } from 'mqtt';"
+      : lines(
+        "import { connect, type NatsConnection } from '@nats-io/transport-node';",
+        "import { jetstreamManager } from '@nats-io/jetstream';",
+      ),
     "import { startTestApp, type TestApp } from '../support/test-app.js';",
     `import { insert${e.name}, ${e.camel}Body } from '../support/fixtures.generated.js';`,
     "import { MessagingBroker } from '../../../apps/api/src/messaging/broker.generated.js';",
@@ -584,16 +757,17 @@ export function messagingTest(m: ProjectModel): string {
     '',
     "const URL_ = process.env['TEST_MESSAGING_URL'];",
     "const PREFIX = 'sftest.' + randomUUID().slice(0, 8);",
+    mqtt ? "const TOPIC = PREFIX.split('.').join('/');" : undefined,
     `const BASE = '/api/${e.resource}';`,
     '',
     "// CI must run this suite: there a missing TEST_MESSAGING_URL fails instead of skipping.",
-    "const SKIP = URL_ || process.env['CI'] === 'true' ? false : 'set TEST_MESSAGING_URL to a disposable NATS server with JetStream';",
+    `const SKIP = URL_ || process.env['CI'] === 'true' ? false : 'set TEST_MESSAGING_URL to a disposable ${mqtt ? 'MQTT 5 broker' : 'NATS server with JetStream'}';`,
     '',
     'interface Row { event_id: string; action: string; resource_id: string; published_at: Date | null; attempts: number }',
     '',
     "describe('messaging outbox', { skip: SKIP }, () => {",
     '  let t: TestApp;',
-    '  let nc: NatsConnection;',
+    mqtt ? '  let nc: MqttClient;' : '  let nc: NatsConnection;',
     '  let relay: OutboxRelay;',
     '  let broker: MessagingBroker;',
     '  let admin: string;',
@@ -610,13 +784,15 @@ export function messagingTest(m: ProjectModel): string {
     '    await broker.ensure();',
     "    assert.ok(broker.ready, 'the API connects to the broker');",
     '    const u = new URL(URL_!);',
-    "    nc = await connect({ servers: `${u.hostname}:${u.port || '4222'}`, ...(u.username ? { user: decodeURIComponent(u.username), pass: decodeURIComponent(u.password) } : {}) });",
+    mqtt
+      ? "    nc = await connectAsync(URL_!, { protocolVersion: 5, connectTimeout: 3000, reconnectPeriod: 0, ...(u.username ? { username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) } : {}) });"
+      : "    nc = await connect({ servers: `${u.hostname}:${u.port || '4222'}`, ...(u.username ? { user: decodeURIComponent(u.username), pass: decodeURIComponent(u.password) } : {}) });",
     '    // Publish what earlier suites left in the outbox, so each test sees only its own events.',
     '    while ((await relay.runOnce()).published > 0) { /* drain */ }',
     '  });',
     '',
     '  after(async () => {',
-    '    await nc?.close();',
+    mqtt ? '    await nc?.endAsync();' : '    await nc?.close();',
     '    await t?.close();',
     '  });',
     '',
@@ -657,29 +833,48 @@ export function messagingTest(m: ProjectModel): string {
     '  });',
     '',
     "  it('publishes in commit order on the record\\'s subject, once per event id', async () => {",
-    '    const seen: { natsSubject: string; id: string; type: string; data: { id: string; action: string } }[] = [];',
-    '    const sub = nc.subscribe(`${PREFIX}.>`, { callback: (_err, msg) => { seen.push({ ...JSON.parse(msg.string()), natsSubject: msg.subject }); } });',
+    '    const seen: { brokerSubject: string; id: string; type: string; data: { id: string; action: string } }[] = [];',
+    mqtt
+      ? lines(
+        "    const onMessage = (topic: string, payload: Buffer): void => { seen.push({ ...JSON.parse(payload.toString('utf8')), brokerSubject: topic }); };",
+        "    nc.on('message', onMessage);",
+        '    await nc.subscribeAsync(`${TOPIC}/#`, { qos: 1 });',
+      )
+      : '    const sub = nc.subscribe(`${PREFIX}.>`, { callback: (_err, msg) => { seen.push({ ...JSON.parse(msg.string()), brokerSubject: msg.subject }); } });',
     `    const created = await insert${e.name}(t.dataSource);`,
     `    const res = await t.request('DELETE', \`\${BASE}/\${created.id}\`, { token: admin });`,
     '    assert.ok(res.status === 204 || res.status === 200, JSON.stringify(res.body));',
     '    await relay.runOnce();',
-    '    await nc.flush();',
-    '    await new Promise(resolve => setTimeout(resolve, 200));',
+    mqtt ? undefined : '    await nc.flush();',
+    `    await new Promise(resolve => setTimeout(resolve, ${mqtt ? 500 : 200}));`,
     '    const mine = seen.filter(s => s.data.id === created.id);',
     "    assert.deepEqual(mine.map(s => s.data.action), ['created', 'deleted']);",
-    `    assert.deepEqual(mine.map(s => s.natsSubject), [${subjectOf('created')}, ${subjectOf('deleted')}]);`,
+    `    assert.deepEqual(mine.map(s => s.brokerSubject), [${subjectOf('created')}, ${subjectOf('deleted')}]);`,
     `    assert.equal(mine[0]!.type, \`\${PREFIX}.${e.kebab}.created\`);`,
     '    const events = await rows(created.id);',
     '    assert.deepEqual(mine.map(s => s.id), events.map(r => r.event_id));',
-    '    // A replay (the DR replay script) republishes with the same ids: the stream stores each event once.',
-    '    const jsm = await jetstreamManager(nc);',
-    "    const stream = (await jsm.streams.find(`${PREFIX}.>`));",
-    '    const before = (await jsm.streams.info(stream)).state.messages;',
-    "    await t.dataSource.query('UPDATE outbox_event SET published_at = NULL WHERE resource_id = $1', [created.id]);",
-    '    assert.equal((await relay.runOnce()).published, 2);',
-    '    assert.equal((await jsm.streams.info(stream)).state.messages, before);',
-    '    sub.unsubscribe();',
-    '    await jsm.streams.delete(stream);',
+    mqtt
+      ? lines(
+        '    // A replay (the DR replay script) republishes with the same ids, in order, so consumers can deduplicate.',
+        "    await t.dataSource.query('UPDATE outbox_event SET published_at = NULL WHERE resource_id = $1', [created.id]);",
+        '    assert.equal((await relay.runOnce()).published, 2);',
+        '    await new Promise(resolve => setTimeout(resolve, 500));',
+        '    const again = seen.filter(s => s.data.id === created.id);',
+        '    assert.deepEqual(again.map(s => s.id), [...events.map(r => r.event_id), ...events.map(r => r.event_id)]);',
+        "    nc.off('message', onMessage);",
+        '    await nc.unsubscribeAsync(`${TOPIC}/#`);',
+      )
+      : lines(
+        '    // A replay (the DR replay script) republishes with the same ids: the stream stores each event once.',
+        '    const jsm = await jetstreamManager(nc);',
+        "    const stream = (await jsm.streams.find(`${PREFIX}.>`));",
+        '    const before = (await jsm.streams.info(stream)).state.messages;',
+        "    await t.dataSource.query('UPDATE outbox_event SET published_at = NULL WHERE resource_id = $1', [created.id]);",
+        '    assert.equal((await relay.runOnce()).published, 2);',
+        '    assert.equal((await jsm.streams.info(stream)).state.messages, before);',
+        '    sub.unsubscribe();',
+        '    await jsm.streams.delete(stream);',
+      ),
     '  });',
     '',
     "  it('streams events to callers who may read them, and refuses callers who may not', async () => {",

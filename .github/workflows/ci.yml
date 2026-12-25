@@ -79,8 +79,9 @@ jobs:
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
       TEST_CACHE_URL: redis://localhost:6379
-      # Messaging suite (ADR 0031) of the fixtures with integrations.messaging; NATS starts in a step below.
-      TEST_MESSAGING_URL: nats://ci:ci-only-password@localhost:4222
+      # Messaging suite (ADR 0031) of the fixtures with integrations.messaging; the brokers start in a step below.
+      # tenant-store uses MQTT (Mosquitto), the others NATS JetStream.
+      TEST_MESSAGING_URL: ${{ matrix.fixture == 'tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
       DATABASE_SSL: 'false'
@@ -116,10 +117,11 @@ jobs:
           shellcheck -S warning disaster-recovery/*/*.sh infrastructure/docker/*.sh $(ls apps/web/nginx/*.sh 2>/dev/null)
           npm run lint
           npm run build
-      - name: NATS with JetStream (service containers cannot pass server flags)
+      - name: NATS with JetStream and Mosquitto MQTT 5 (service containers cannot pass server flags)
         run: |
           docker run -d --name nats -p 127.0.0.1:4222:4222 nats:2.15-alpine -js --user ci --pass ci-only-password
-          for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/4222) 2>/dev/null && break; sleep 1; done
+          docker run -d --name mqtt -p 127.0.0.1:1883:1883 eclipse-mosquitto:2.0 sh -c 'mosquitto_passwd -b -c /tmp/passwd ci ci-only-password && printf "listener 1883\nallow_anonymous false\npassword_file /tmp/passwd\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
+          for port in 4222 1883; do for i in $(seq 1 30); do (echo > "/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 1; done; done
       - name: Migrate and test
         working-directory: ${{ env.APP_DIR }}
         run: |
