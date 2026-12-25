@@ -291,6 +291,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     ...(frontend ? { frontend: { framework: frontend.framework as 'angular' | 'react' | 'nextjs', provider: 'native' as const, basePath: '/' as const } } : {}),
     identity: frontend !== undefined && config.auth.mode === 'jwt',
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
+    messaging: config.integrations.messaging === 'nats' ? { provider: 'nats' } : undefined,
     ...(options.topology ? { topology: options.topology } : {}),
   };
   return { model, errors: [] };

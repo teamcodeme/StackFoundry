@@ -161,11 +161,59 @@ export function kindDatabases(k: KubernetesModel): string {
     `    - from: [{ podSelector: { matchLabels: { stackfoundry.io/cache-client: ${c.name} } } }]`,
     '      ports: [{ protocol: TCP, port: 6379 }]',
   ));
+  const brokers = k.components.filter(c => c.messaging).map(c => lines(
+    '---',
+    'apiVersion: apps/v1',
+    'kind: Deployment',
+    'metadata:',
+    `  name: nats-${c.name}`,
+    `  labels: { stackfoundry.io/messaging: ${c.name}, stackfoundry.io/test-only: "true" }`,
+    'spec:',
+    '  replicas: 1',
+    `  selector: { matchLabels: { stackfoundry.io/messaging: ${c.name} } }`,
+    '  template:',
+    `    metadata: { labels: { stackfoundry.io/messaging: ${c.name}, stackfoundry.io/test-only: "true" } }`,
+    '    spec:',
+    '      automountServiceAccountToken: false',
+    '      enableServiceLinks: false',
+    '      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }',
+    '      containers:',
+    '        - name: nats',
+    '          image: nats:2.15-alpine',
+    '          imagePullPolicy: IfNotPresent',
+    `          command: [sh, -c, 'exec nats-server -js -sd /data --user api --pass "$MESSAGING_PASSWORD"']`,
+    `          env: [{ name: MESSAGING_PASSWORD, valueFrom: { secretKeyRef: { name: nats-${c.name}, key: MESSAGING_PASSWORD } } }]`,
+    '          ports: [{ name: nats, containerPort: 4222 }]',
+    '          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }',
+    '          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 256Mi } }',
+    '          volumeMounts: [{ name: data, mountPath: /data }]',
+    '      volumes: [{ name: data, emptyDir: {} }]',
+    '---',
+    'apiVersion: v1',
+    'kind: Service',
+    'metadata:',
+    `  name: nats-${c.name}`,
+    'spec:',
+    `  selector: { stackfoundry.io/messaging: ${c.name} }`,
+    '  ports: [{ name: nats, port: 4222, targetPort: nats }]',
+    '---',
+    'apiVersion: networking.k8s.io/v1',
+    'kind: NetworkPolicy',
+    'metadata:',
+    `  name: nats-${c.name}`,
+    'spec:',
+    `  podSelector: { matchLabels: { stackfoundry.io/messaging: ${c.name} } }`,
+    '  policyTypes: [Ingress, Egress]',
+    '  ingress:',
+    `    - from: [{ podSelector: { matchLabels: { stackfoundry.io/messaging-client: ${c.name} } } }]`,
+    '      ports: [{ protocol: TCP, port: 4222 }]',
+  ));
   return file(lines(
     GENERATED_HASH,
     '# TEST ONLY (kind): throwaway stores with no persistence or backups. Never use these in a real environment.',
     ...docs,
     ...caches,
+    ...brokers,
   ));
 }
 
@@ -180,6 +228,7 @@ function kindSecrets(k: KubernetesModel): string {
         if (key === 'JWT_SECRET') return 'JWT_SECRET="$(rand 48)"';
         if (key === 'CACHE_URL') return `CACHE_URL="redis://:$cache_pw@cache-${c.name}:6379"`;
         if (key === 'CACHE_ENCRYPTION_KEY') return 'CACHE_ENCRYPTION_KEY="$(openssl rand -base64 32)"';
+        if (key === 'MESSAGING_URL') return `MESSAGING_URL="nats://api:$nats_pw@nats-${c.name}:4222"`;
         if (key === 'OIDC_ISSUER_URL') return `OIDC_ISSUER_URL="\${OIDC_ISSUER_URL:-https://idp.example.invalid/realms/${k.name}}"`;
         return `${key}="\${${key}:-}"`;
       }),
@@ -188,10 +237,12 @@ function kindSecrets(k: KubernetesModel): string {
       `  # ${c.name}`,
       '  owner_pw="$(rand 24)"; app_pw="$(rand 24)"',
       c.cache ? '  cache_pw="$(rand 24)"' : undefined,
+      c.messaging ? '  nats_pw="$(rand 24)"' : undefined,
       `  kubectl -n "$NS" create configmap postgres-${db}-init --from-file=10-app-role.sh=${k.databases.find(d => d.name === db)!.initScript} --dry-run=client -o yaml | kubectl apply -f -`,
       `  secret postgres-${db} POSTGRES_USER=postgres POSTGRES_PASSWORD="$owner_pw" APP_DB_PASSWORD="$app_pw"`,
       `  secret ${c.name}-migrate-secrets DATABASE_URL="postgres://postgres:$owner_pw@postgres-${db}:5432/${dbName}"`,
       c.cache ? `  secret cache-${c.name} CACHE_PASSWORD="$cache_pw"` : undefined,
+      c.messaging ? `  secret nats-${c.name} MESSAGING_PASSWORD="$nats_pw"` : undefined,
       `  secret ${c.name}-secrets ${pairs.join(' ')}`,
     );
   }).join('\n');
@@ -248,7 +299,7 @@ ${kindSecrets(k)}
   kubectl -n "$NS" wait --for=condition=available deploy -l stackfoundry.io/test-only=true --timeout=180s
   helm upgrade --install "$RELEASE" deploy/helm/${k.name} -n "$NS" \\
     --set global.imageTag="$TAG" --set global.singleReplica=true \\
-${apis.map(c => `    --set components.${c.name}.env.DATABASE_SSL=false --set components.${c.name}.env.DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true${c.cache ? ` --set components.${c.name}.env.CACHE_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''} \\`).join('\n')}
+${apis.map(c => `    --set components.${c.name}.env.DATABASE_SSL=false --set components.${c.name}.env.DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true${c.cache ? ` --set components.${c.name}.env.CACHE_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''}${c.messaging ? ` --set components.${c.name}.env.MESSAGING_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''} \\`).join('\n')}
     --wait --timeout 6m
   check
 }

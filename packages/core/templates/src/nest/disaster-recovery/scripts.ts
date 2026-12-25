@@ -5,7 +5,7 @@ import { TENANT_DDL_LOCK } from '../database/schema-diff.js';
 
 /** Tables a restore must bring back (entity tables, join tables, audit log, migration history). */
 export function expectedTables(m: ProjectModel): string[] {
-  const t = new Set<string>(['audit_log', 'migrations']);
+  const t = new Set<string>(['audit_log', 'migrations', ...(m.messaging ? ['outbox_event'] : [])]);
   for (const e of m.entities) {
     // Schema/database tenancy: tenant tables live in the tenant schemas or databases (the drill checks those separately).
     if ((m.tenancy.mode === 'schema' || m.tenancy.mode === 'database') && e.scope === 'tenant') continue;

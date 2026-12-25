@@ -197,6 +197,9 @@ export const ProjectConfigSchema = z.strictObject({
   if (sec.level === 'high' && (!dr.backups.offsite || !dr.backups.immutable)) {
     ctx.addIssue({ code: 'custom', path: ['disasterRecovery', 'backups', dr.backups.offsite ? 'immutable' : 'offsite'], message: 'high security requires offsite, immutable backups (ransomware protection)' });
   }
+  if (c.integrations.messaging && (c.tenancy.mode === 'schema' || c.tenancy.mode === 'database')) {
+    ctx.addIssue({ code: 'custom', path: ['integrations', 'messaging'], message: `messaging (transactional outbox) supports tenancy single and shared for now; tenancy ${c.tenancy.mode} keeps tenant tables outside one outbox` });
+  }
   if (c.tenancy.federation && c.tenancy.mode === 'single') {
     ctx.addIssue({ code: 'custom', path: ['tenancy', 'federation'], message: 'federation needs a multi-tenant mode' });
   }

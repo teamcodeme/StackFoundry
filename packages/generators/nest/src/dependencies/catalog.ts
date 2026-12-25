@@ -17,6 +17,9 @@ export const CATALOG: Readonly<Record<string, string>> = {
   '@nestjs/typeorm': '12.0.3',
   // Response cache (integrations.cache, ADR 0026): speaks to Redis and Valkey alike.
   '@redis/client': '6.4.0',
+  // Messaging (integrations.messaging: nats, ADR 0031): NATS client and JetStream.
+  '@nats-io/jetstream': '3.5.0',
+  '@nats-io/transport-node': '3.5.0',
   'class-transformer': '0.5.1',
   // Same version @nestjs/platform-fastify pins; imported for request/reply types (identity cookies).
   fastify: '5.12.8',

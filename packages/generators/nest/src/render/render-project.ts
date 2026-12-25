@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -76,6 +76,16 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.cache) {
     put(src + 'cache/cache.service.generated.ts', t.cacheService(m));
     put(src + 'cache/cache.module.generated.ts', t.cacheModule());
+  }
+  if (m.messaging) {
+    put(src + 'messaging/events.generated.ts', t.messagingEvents(m));
+    put(src + 'messaging/broker.generated.ts', t.messagingBroker(m));
+    put(src + 'messaging/outbox-relay.generated.ts', t.outboxRelay(m));
+    put(src + 'messaging/events.controller.generated.ts', t.eventsController(m));
+    put(src + 'messaging/messaging.module.generated.ts', t.messagingModule());
+    put('packages/contracts/asyncapi/asyncapi.generated.yaml', t.asyncapi(m));
+    put('disaster-recovery/messaging/replay-events.generated.sh', t.replayEventsScript(m), true);
+    put('disaster-recovery/runbooks/messaging-recovery.md', t.messagingRunbook(m));
   }
   put(src + 'database/data-source.generated.ts', t.dataSource(m));
   put(src + 'database/migrate.generated.ts', t.migrateScript(m));
@@ -178,6 +188,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('tests/generated/security/audit-log.test.ts', t.auditTest(m));
   put('tests/generated/security/policies.test.ts', t.policiesTest(m));
   if (m.cache) put('tests/generated/security/cache.test.ts', t.cacheTest(m));
+  if (m.messaging) put('tests/generated/messaging/outbox.test.ts', t.messagingTest(m));
   if (m.auth.mode === 'keycloak') put('tests/generated/security/keycloak.integration.test.ts', t.keycloakIntegrationTest(m));
   if (m.frontend) put('tests/generated/security/account.test.ts', t.accountTest(m));
   if (m.identity) put('tests/generated/security/identity.test.ts', t.identityTest(m));

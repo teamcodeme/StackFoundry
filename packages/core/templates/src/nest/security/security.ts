@@ -178,6 +178,8 @@ export function policies(m: ProjectModel): string {
   }));
   // Admin boundary: tenant administrators manage their own tenant; the platform API needs the platform role.
   rows.push(...ADMIN_PERMISSIONS.map(p => `  ${q(p)}: { public: false, roles: ['ROLE_ADMIN'] },`));
+  // Live change events (ADR 0031): open to every role that may read some resource; the stream filters per resource.
+  if (m.messaging) rows.push(`  'events:read': { public: false, roles: [${[...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort().map(q).join(', ')}] },`);
   if (shared) rows.push(`  'platform:tenants': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
   const platformPermissions = shared
     ? ['platform:tenants', ...m.entities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]

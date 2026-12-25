@@ -37,6 +37,11 @@ export interface ProjectModel {
    */
   readonly cache?: { readonly provider: 'redis' | 'valkey' } | undefined;
   /**
+   * Messaging (P5, ADR 0031): `integrations.messaging`. Every entity write adds a change event to `outbox_event` in the
+   * same transaction (a trigger); the relay publishes it to NATS JetStream; `GET /api/events` streams it (SSE).
+   */
+  readonly messaging?: { readonly provider: 'nats' } | undefined;
+  /**
    * Microservice mode (P5, ADR 0028): this project is one service of a gateway topology, generated into
    * `services/<service>/`. Its API joins the shared edge network as `<service>-api` and publishes no host port; the
    * database stays on the service's private network. Undefined = a standalone project.

@@ -26,6 +26,7 @@ function apiSecretKeys(m: ProjectModel): string[] {
     'DATABASE_URL',
     ...(m.auth.mode === 'jwt' ? ['JWT_SECRET'] : ['OIDC_ISSUER_URL']),
     ...(m.cache ? ['CACHE_URL', 'CACHE_ENCRYPTION_KEY'] : []),
+    ...(m.messaging ? ['MESSAGING_URL'] : []),
   ];
 }
 
@@ -40,6 +41,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     database: over.database ?? m.name,
     tenantProvisioner: m.tenancy.mode === 'database',
     cache: m.cache?.provider,
+    messaging: m.messaging !== undefined,
     identityProvider: m.auth.mode !== 'jwt',
     upstreams: [],
     memory: '512Mi',

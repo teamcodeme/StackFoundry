@@ -8,6 +8,7 @@ export * from './api/migrations.js';
 export * from './api/tooling.js';
 export * from './audit/audit.js';
 export * from './cache/cache.js';
+export * from './messaging/messaging.js';
 export * from './security/security.js';
 export * from './security/docs.js';
 export * from './security/admin.js';

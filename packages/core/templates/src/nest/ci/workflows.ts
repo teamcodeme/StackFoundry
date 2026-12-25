@@ -135,7 +135,9 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/${db}
       DATABASE_SSL: 'false'${m.cache ? `
       # The response cache suite (tests/generated/security/cache.test.ts) runs against this disposable server.
-      TEST_CACHE_URL: redis://localhost:6379` : ''}
+      TEST_CACHE_URL: redis://localhost:6379` : ''}${m.messaging ? `
+      # The messaging suite (tests/generated/messaging/outbox.test.ts) runs against this disposable NATS server.
+      TEST_MESSAGING_URL: nats://ci:ci-only-password@localhost:4222` : ''}
     steps:
       - uses: ${CHECKOUT}
         with:
@@ -145,7 +147,11 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
           node-version: 22
 ${install}
       - run: npm run lint
-      - run: npm run build
+      - run: npm run build${m.messaging ? `
+      - name: NATS with JetStream (service containers cannot pass server flags)
+        run: |
+          docker run -d --name nats -p 127.0.0.1:4222:4222 nats:2.15-alpine -js --user ci --pass ci-only-password
+          for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/4222) 2>/dev/null && break; sleep 1; done` : ''}
       - name: Unit, API contract${m.tenancy.mode !== 'single' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
         run: npm test
 ${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' ? keycloak + '\n' : ''}${pgTools}

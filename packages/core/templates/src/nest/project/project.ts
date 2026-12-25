@@ -1,6 +1,7 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, SCAFFOLD_HASH, file, lines, zone } from '../shared/code.js';
 import { hasStandby, postgresSettings, standbyCompose } from '../disaster-recovery/standby.js';
+import { subjectPrefix } from '../messaging/messaging.js';
 
 /** Root package.json (shared): npm workspaces for apps/api and packages/contracts. */
 export function rootPackageJson(m: ProjectModel): string {
@@ -22,6 +23,7 @@ export function rootPackageJson(m: ProjectModel): string {
       'test:security': 'npm run test:security -w apps/api',
       'test:dr': 'npm run test:dr -w apps/api',
       ...(m.tenancy.mode !== 'single' ? { 'test:tenancy': 'npm run test:tenancy -w apps/api' } : {}),
+      ...(m.messaging ? { 'test:messaging': 'npm run test:messaging -w apps/api' } : {}),
       ...(m.auth.mode === 'keycloak' ? { 'test:keycloak': 'npm run test:keycloak -w apps/api' } : {}),
       'dr:backup': 'bash disaster-recovery/backup/backup.generated.sh',
       'dr:drill': 'bash disaster-recovery/drills/restore-drill.generated.sh',
@@ -118,6 +120,14 @@ export function envExample(m: ProjectModel): string {
       '# 32 random bytes, base64 (openssl rand -base64 32): cached values are encrypted with AES-256-GCM.',
       'CACHE_ENCRYPTION_KEY=',
       'CACHE_TTL_SECONDS=60',
+      '',
+    ) : undefined,
+    m.messaging ? lines(
+      '# Messaging (NATS JetStream, ADR 0031). Compose builds MESSAGING_URL from MESSAGING_PASSWORD. Production needs',
+      '# credentials and tls:// unless the broker is only on a private network. Unset MESSAGING_URL = events wait in the outbox.',
+      'MESSAGING_PASSWORD=',
+      'MESSAGING_URL=nats://api:CHANGE_ME@localhost:4222',
+      `MESSAGING_SUBJECT_PREFIX=${subjectPrefix(m)}`,
       '',
     ) : undefined,
     '# Backups (disaster-recovery/): age public key used to encrypt every backup; the private key is kept offline.',
@@ -261,6 +271,30 @@ export function compose(m: ProjectModel): string {
     '      - no-new-privileges:true',
     '',
     standbyCompose(m),
+    m.messaging ? lines(
+      '  nats:',
+      '    # NATS with JetStream (ADR 0031): change events. Password required, not published on the host; the data volume',
+      '    # holds the stream, but the outbox table is the system of record (disaster-recovery/runbooks/messaging-recovery.md).',
+      '    image: nats:2.15-alpine',
+      '    restart: unless-stopped',
+      '    # The password is expanded inside the container, so it is not part of the compose file or docker inspect output.',
+      `    command: [sh, -c, 'exec nats-server -js -sd /data -m 8222 --user api --pass "$$MESSAGING_PASSWORD"']`,
+      '    healthcheck:',
+      '      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:8222/healthz?js-enabled-only=true | grep -q ok"]',
+      '      interval: 5s',
+      '      timeout: 3s',
+      '      retries: 20',
+      '    environment:',
+      '      MESSAGING_PASSWORD: ${MESSAGING_PASSWORD:?set MESSAGING_PASSWORD}',
+      '    volumes:',
+      '      - nats-data:/data',
+      '    read_only: true',
+      '    cap_drop:',
+      '      - ALL',
+      '    security_opt:',
+      '      - no-new-privileges:true',
+      '',
+    ) : undefined,
     m.cache ? lines(
       '  cache:',
       `    # ${m.cache.provider === 'valkey' ? 'Valkey' : 'Redis'}: response cache only (no persistence), password required, not published on the host.`,
@@ -354,10 +388,16 @@ export function compose(m: ProjectModel): string {
       '      CACHE_URL: redis://:${CACHE_PASSWORD:?set CACHE_PASSWORD}@cache:6379',
       '      CACHE_TLS_EXEMPT_PRIVATE_NETWORK: "true"',
     ) : undefined,
+    m.messaging ? lines(
+      '      # Change events (ADR 0031) to NATS on the private compose network.',
+      '      MESSAGING_URL: nats://api:${MESSAGING_PASSWORD:?set MESSAGING_PASSWORD}@nats:4222',
+      '      MESSAGING_TLS_EXEMPT_PRIVATE_NETWORK: "true"',
+    ) : undefined,
     '    depends_on:',
     '      migrate:',
     '        condition: service_completed_successfully',
     m.cache ? '      cache:\n        condition: service_healthy' : undefined,
+    m.messaging ? '      nats:\n        condition: service_healthy' : undefined,
     m.topology ? lines(
       `    # Reached only through the gateway (${m.topology.gateway}), on the shared edge network (start the root compose file first).`,
       '    networks:',
@@ -417,6 +457,7 @@ export function compose(m: ProjectModel): string {
     '  pgdata:',
     ...(m.dr.pointInTimeRecovery ? ['  wal-archive:'] : []),
     ...(hasStandby(m) ? ['  pgdata-standby:'] : []),
+    ...(m.messaging ? ['  nats-data:'] : []),
   ));
 }
 
