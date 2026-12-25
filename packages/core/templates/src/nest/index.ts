@@ -12,6 +12,7 @@ export * from './messaging/messaging.js';
 export * from './observability/observability.js';
 export * from './observability/tracing.js';
 export * from './search/search.js';
+export * from './federation/references.js';
 export * from './security/security.js';
 export * from './security/docs.js';
 export * from './security/admin.js';

@@ -105,7 +105,9 @@ Kinds: `OneToOne`, `OneToMany`, `ManyToOne`, `ManyToMany` (case-sensitive). `A{b
 Ownership (`entities[].service`): a microservice owns the entities it lists; a gateway owns the ones no microservice
 lists; `microservice A, B with store` assigns owners directly and must agree with the blocks (`NK3012`). With
 gateways or microservices declared, every entity needs an owner (`NK3018`), and a monolith cannot be mixed in.
-Relationships between entities of different services are refused (`NK3019`) until explicit federation lands.
+A relationship between entities of different services is allowed only as a one-way `ManyToOne` or `OneToOne` from
+the entity that stores the reference, without an inverse field or display field (ADR 0035): the owning service keeps
+the id and checks it against the other service's API. Anything else is refused (`NK3019`).
 StackFoundry's project config still decides auth, database and the rest; JHipster settings such as
 `packageName` or `buildTool` are kept in `config` but not used.
 

@@ -1,5 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, SCAFFOLD_HASH, file, lines, zone } from '../shared/code.js';
+import { referenceUrlVariable } from '../federation/references.js';
 import { hasStandby, postgresSettings, standbyCompose } from '../disaster-recovery/standby.js';
 import { subjectPrefix } from '../messaging/messaging.js';
 
@@ -136,6 +137,13 @@ export function envExample(m: ProjectModel): string {
       '# unless only the monitoring network reaches the port (METRICS_AUTH_EXEMPT_PRIVATE_NETWORK=true).',
       'METRICS_PORT=9464',
       'METRICS_TOKEN=',
+      '',
+    ) : undefined,
+    m.topology?.references?.length ? lines(
+      '# Cross-service references (ADR 0035): base URL of each referenced service (default http://<service>-api:3000 on',
+      '# the edge network). Production needs https:// unless REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK=true.',
+      ...[...new Set(m.topology.references.map(r => r.service))].sort().map(s => `${referenceUrlVariable(s)}=http://localhost:8080`),
+      'REFERENCES_TIMEOUT_MS=3000',
       '',
     ) : undefined,
     m.search ? lines(
@@ -480,6 +488,7 @@ export function compose(m: ProjectModel): string {
       '      SEARCH_TLS_EXEMPT_PRIVATE_NETWORK: "true"',
     ) : undefined,
     m.observability.metrics ? '      # Prometheus metrics on 9464 (ADR 0032): reachable only on the compose network, never published on the host.\n      METRICS_AUTH_EXEMPT_PRIVATE_NETWORK: "true"' : undefined,
+    m.topology?.references?.length ? `      # References to ${[...new Set(m.topology.references.map(r => r.service))].sort().join(', ')} (ADR 0035), checked over the private edge network.\n      REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK: "true"` : undefined,
     '    depends_on:',
     '      migrate:',
     '        condition: service_completed_successfully',

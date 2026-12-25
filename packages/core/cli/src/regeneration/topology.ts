@@ -47,9 +47,46 @@ function enumsOf(t: FieldType, out: Set<string>) {
   else if (t.kind === 'object') for (const f of t.fields) enumsOf(f.type, out);
 }
 
+/**
+ * References to entities of other services (ADR 0035): the one-way ManyToOne/OneToOne relationships the compiler let
+ * cross services. The owning entity stores the id (`<field>Id`, a uuid with no foreign key) and checks it against
+ * the other service's API.
+ */
+export interface CrossReference {
+  readonly entity: string;
+  /** Request/response property and IR field: `productId`. */
+  readonly property: string;
+  readonly target: string;
+  readonly targetService: string;
+  readonly required: boolean;
+}
+
+export function crossReferences(ir: SchemaIR, service: string): CrossReference[] {
+  const svc = (name: string) => ir.entities.find(e => e.name === name)?.service;
+  const out: CrossReference[] = [];
+  for (const r of ir.relationships) {
+    if (r.kind !== 'ManyToOne' && r.kind !== 'OneToOne') continue;
+    const from = svc(r.from.entity);
+    const to = svc(r.to.entity);
+    if (from !== service || to === undefined || to === service) continue;
+    const field = r.from.field ?? r.to.entity.charAt(0).toLowerCase() + r.to.entity.slice(1);
+    out.push({ entity: r.from.entity, property: field + 'Id', target: r.to.entity, targetService: to, required: r.from.required });
+  }
+  return out.sort((a, b) => (a.entity + a.property < b.entity + b.property ? -1 : 1));
+}
+
 /** The part of the IR one service owns: its entities, the enums they use and the relationships between them. */
 export function serviceIr(ir: SchemaIR, service: string): SchemaIR {
-  const entities: Entity[] = ir.entities.filter(e => e.service === service).map(({ service: _s, ...e }) => e);
+  const refs = crossReferences(ir, service);
+  const entities: Entity[] = ir.entities.filter(e => e.service === service).map(({ service: _s, ...e }) => {
+    const own = refs.filter(r => r.entity === e.name);
+    if (!own.length) return e;
+    // A reference to another service is stored as a plain uuid field; the generated service checks it remotely.
+    return { ...e, fields: [...e.fields, ...own.map(r => ({
+      name: r.property, type: { kind: 'scalar' as const, scalar: 'uuid' as const }, required: r.required, unique: false, version: false, constraints: {},
+      doc: `Id of a ${r.target} in the ${r.targetService} service (checked through its API on every write).`,
+    }))] };
+  });
   const names = new Set(entities.map(e => e.name));
   const used = new Set<string>();
   for (const e of entities) for (const f of e.fields) enumsOf(f.type, used);
@@ -83,7 +120,8 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   const seen = new Map<string, string>();
   const unused: Set<string>[] = [];
   const models: NonNullable<ReturnType<typeof buildModel>['model']>[] = [];
-  topo.services.forEach((app, i) => {
+  // First every service's model (resource paths), then the plans: a service's references name other services' paths.
+  const prepared = topo.services.map((app, i) => {
     const name = app.name.toLowerCase();
     const port = app.port ?? 8081 + i;
     const ir = serviceIr(input.ir, app.name);
@@ -93,22 +131,32 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     const svcConfig: ProjectConfig = { ...config, project: { ...config.project, name }, security: { ...config.security, policies } };
     const built = buildModel(ir, svcConfig, { generatorVersion: input.version });
     if (!built.model) throw new GenerationError(built.errors.map(e => `services/${name}: ${e}`));
-    models.push(built.model);
-    const resources = built.model.entities.map(e => e.resource);
+    return { app, name, port, ir, svcConfig, model: built.model };
+  });
+  const resourceOf = new Map(prepared.flatMap(p => p.model.entities.map(e => [e.name, e.resource] as const)));
+  for (const { app, name, port, ir, svcConfig, model: built } of prepared) {
+    const resources = built.entities.map(e => e.resource);
     for (const r of resources) {
       if (RESERVED_RESOURCES.has(r)) errors.push(`services/${name}: the resource path /api/${r} is reserved by the gateway; rename the entity or give it another table name`);
       const other = seen.get(r);
       if (other) errors.push(`/api/${r} would be served by both ${other} and ${name}`);
       seen.set(r, name);
     }
+    const references = crossReferences(input.ir, app.name).map(r => {
+      const own = input.ir.entities.find(e => e.name === r.entity)!;
+      if (own.fields.some(f => f.name === r.property)) errors.push(`services/${name}: ${r.entity}.${r.property} is both a field and the reference to ${r.target}; rename one of them`);
+      return { entity: r.entity, property: r.property, target: r.target, service: r.targetService.toLowerCase(), resource: resourceOf.get(r.target)!, required: r.required };
+    });
     const where = `services/${name}`;
     const fs = new ProjectFs(join(input.outDir, where));
     const configText = `# Service '${name}' of the ${project} gateway topology: regenerated from the project root config.\n${input.configText}`;
-    const plan = planRegeneration({ ...input, ir, config: svcConfig, configText, fs, topology: { service: name, gateway: gatewayName, project, edgeNetwork, port } });
+    const topology = { service: name, gateway: gatewayName, project, edgeNetwork, port, references };
+    models.push({ ...built, topology });
+    const plan = planRegeneration({ ...input, ir, config: svcConfig, configText, fs, topology });
     services.push({ name, where, fs, plan: { ...plan, unusedApprovals: [] } });
     unused.push(new Set(plan.unusedApprovals));
     routes.push({ name, port, resources });
-  });
+  }
   const kubernetes = config.deployment.kubernetes;
   if ((input.ir.deployments ?? []).some(d => d.type === 'kubernetes') && !kubernetes) errors.push(KUBERNETES_IN_CONFIG);
   // Kubernetes names (Services, labels, Secrets) are DNS labels: <service>-api must be one.

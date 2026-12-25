@@ -1,3 +1,4 @@
+import { referenceChecks } from '../federation/references.js';
 import { OWNER_PROPERTY, entityClasses, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
 import { SRC, isBinary, isDateTime, ownerMany, ownerSingle } from './types.js';
@@ -170,6 +171,8 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   // Full-text search (ADR 0034): ids from the engine, records through findAll (tenancy, owners, drafts, fields).
   const searched = m.search !== undefined && f.searchable;
   const tenantSearch = searched && m.tenancy.mode !== 'single' && e.scope === 'tenant';
+  // Cross-service references (ADR 0035): checked through the other services' APIs before the transaction.
+  const remote = referenceChecks(m, e);
   const source = file(lines(
     GENERATED_TS,
     `import { ${[(refChecks.length && writes) || f.draftable ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException', searched ? 'ServiceUnavailableException' : ''].filter(Boolean).join(', ')} } from '@nestjs/common';`,
@@ -178,6 +181,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     `import { AuditService } from '${SRC}audit/audit.service.generated.js';`,
     cached ? `import { CacheService, type CacheDependency } from '${SRC}cache/cache.service.generated.js';` : undefined,
     searched ? `import { SearchClient } from '${SRC}search/search-client.generated.js';` : undefined,
+    remote.method ? `import { RemoteReferences } from '${SRC}federation/remote-references.generated.js';` : undefined,
     `import type { ListQuery, Page } from '${SRC}common/query/list-query.generated.js';`,
     policyImports.length ? `import { ${policyImports.join(', ')} } from '${SRC}security/policies/policies.generated.js';` : undefined,
     (owned && writes) || f.audited || f.trackViews || tenantSearch ? `import { currentContext } from '${SRC}common/request-context/request-context.generated.js';` : undefined,
@@ -219,6 +223,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     '    protected readonly uow: UnitOfWork,',
     cached ? '    protected readonly cache: CacheService,' : undefined,
     searched ? '    protected readonly searchEngine: SearchClient,' : undefined,
+    remote.method ? '    protected readonly remote: RemoteReferences,' : undefined,
     '  ) {}',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${e.name}ResponseDto>> {`,
@@ -267,6 +272,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       `  async create(${fieldPolicy ? 'body' : 'dto'}: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
       fieldPolicy ? "    const dto = await this.writable(body, 'create');" : undefined,
       `    validate${e.name}(dto, 'create');`,
+      remote.call,
       '    const id = await this.uow.run(async manager => {',
       `      const entity = apply${e.name}Dto(manager.create(${e.name}${hasDefaults ? `, { ...${UP(e)}_DEFAULTS }` : ''}), dto);`,
       owned ? `      entity.${OWNER_PROPERTY} = currentContext()?.principal?.subject ?? null;` : undefined,
@@ -285,6 +291,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       `  async replace(id: string, ${fieldPolicy ? 'body' : 'dto'}: Create${e.name}Dto): Promise<${e.name}ResponseDto> {`,
       fieldPolicy ? "    const dto = await this.writable(body, 'update');" : undefined,
       `    validate${e.name}(dto, 'create');`,
+      remote.call,
       '    await this.uow.run(async manager => {',
       `      const entity = await this.load(id, manager${owned ? ", 'update'" : ''});`,
       `      const cleared = Object.fromEntries(Object.keys(new Create${e.name}DtoShape()).map(k => [k, null]));`,
@@ -304,6 +311,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       `  async update(id: string, ${fieldPolicy ? 'body' : 'dto'}: Update${e.name}Dto): Promise<${e.name}ResponseDto> {`,
       fieldPolicy ? "    const dto = await this.writable(body, 'update');" : undefined,
       `    validate${e.name}(dto, 'update');`,
+      remote.call,
       '    await this.uow.run(async manager => {',
       `      const entity = await this.load(id, manager${owned ? ", 'update'" : ''});`,
       ver ? `      if (dto.${ver} !== entity.${ver}) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : undefined,
@@ -346,6 +354,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       `  protected async resolveReferences(${refChecks.length ? 'manager' : '_manager'}: EntityManager, ${manys.length ? 'entity' : '_entity'}: ${e.name}, ${refChecks.length ? 'dto' : '_dto'}: Create${e.name}Dto | Update${e.name}Dto): Promise<void> {`,
       ...refChecks,
       '  }',
+      remote.method,
       singles.length ? lines(
         '',
         '  private async requireAll(manager: EntityManager, target: EntityTarget<ObjectLiteral>, ids: string[], property: string, owner?: string): Promise<void> {',

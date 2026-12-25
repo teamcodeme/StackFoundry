@@ -95,7 +95,7 @@ ${mode === 'jwt' ? '  private readonly secret = this.config.auth.secret ? new Te
 }
 
 /** apps/api/src/security/guards/authentication.guard.generated.ts */
-export function authenticationGuard(): string {
+export function authenticationGuard(forwardCredentials = false): string {
   return file(`${GENERATED_TS}
 // Global guard: every route needs a valid bearer token unless it is explicitly @Public().
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
@@ -122,7 +122,7 @@ export class AuthenticationGuard implements CanActivate {
     try {
       const principal = await this.verifier.verify(match[1]!);
       const ctx = currentContext();
-      if (ctx) ctx.principal = principal;
+      if (ctx) ctx.principal = principal;${forwardCredentials ? '\n      if (ctx) ctx.credentials = match[1]!; // forwarded to other services by RemoteReferences (ADR 0035)' : ''}
       return true;
     } catch {
       await this.audit.security('authentication.invalid', 'failure');

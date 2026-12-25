@@ -211,7 +211,9 @@ NATS JetStream, live events over SSE and an AsyncAPI contract, with a replay scr
 their own port and alert rules for the API and its recovery signals. Part 7: the same outbox over MQTT 5
 (Mosquitto). Part 8 ([ADR 0033](adr/0033-tracing-opentelemetry.md)): OpenTelemetry traces that
 follow a change from the request through the outbox to the broker. Part 9 ([ADR 0034](adr/0034-search-elasticsearch.md)): full-text
-search for `@Searchable` entities through a queue table, with results filtered by the normal read path.
+search for `@Searchable` entities through a queue table, with results filtered by the normal read path. Part 10
+([ADR 0035](adr/0035-cross-service-references.md)): one-way references between microservices, stored as ids and checked
+through the other service's API with the caller's token.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

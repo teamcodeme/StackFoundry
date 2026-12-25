@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -60,11 +60,11 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'config/configuration.generated.ts', t.configuration(m));
   put(src + 'common/errors/problem.filter.generated.ts', t.problemFilter());
   put(src + 'common/query/list-query.generated.ts', t.listQuery());
-  put(src + 'common/request-context/request-context.generated.ts', t.requestContext());
+  put(src + 'common/request-context/request-context.generated.ts', t.requestContext(t.remoteReferences(m).length > 0));
   put(src + 'security/security.module.generated.ts', t.securityModule(m));
   put(src + 'security/decorators.generated.ts', t.decorators(m));
   put(src + 'security/auth/token-verifier.generated.ts', t.tokenVerifier(m));
-  put(src + 'security/guards/authentication.guard.generated.ts', t.authenticationGuard());
+  put(src + 'security/guards/authentication.guard.generated.ts', t.authenticationGuard(t.remoteReferences(m).length > 0));
   put(src + 'security/guards/authorization.guard.generated.ts', t.authorizationGuard(m));
   put(src + 'security/policies/policies.generated.ts', t.policies(m));
   put(src + 'security/policies/policy-extensions.ts', t.policyExtensions());
@@ -82,6 +82,12 @@ function renderSources(m: ProjectModel): Rendered[] {
     put('infrastructure/monitoring/alerts.generated.yaml', t.alertRules(m));
   }
   if (m.observability.tracing) put(src + 'observability/tracing.generated.ts', t.tracingFile(m));
+  if (t.remoteReferences(m).length) {
+    put(src + 'federation/remote-references.generated.ts', t.referencesClient(m));
+    put(src + 'federation/federation.module.generated.ts', t.referencesModule());
+    put('disaster-recovery/federation/check-references.generated.sh', t.referencesCheckScript(m), true);
+    put('disaster-recovery/runbooks/cross-service-references.md', t.referencesRunbook(m));
+  }
   if (m.search) {
     put(src + 'search/search-client.generated.ts', t.searchClient(m));
     put(src + 'search/search-indexer.generated.ts', t.searchIndexer(m));
@@ -205,6 +211,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.observability.metrics) put('tests/generated/security/metrics.test.ts', t.metricsTest(m));
   if (m.observability.tracing) put('tests/generated/security/tracing.test.ts', t.tracingTest(m));
   if (m.search) put('tests/generated/search/search.test.ts', t.searchTest(m));
+  if (t.remoteReferences(m).length) put('tests/generated/federation/references.test.ts', t.referencesTest(m));
   if (m.auth.mode === 'keycloak') put('tests/generated/security/keycloak.integration.test.ts', t.keycloakIntegrationTest(m));
   if (m.frontend) put('tests/generated/security/account.test.ts', t.accountTest(m));
   if (m.identity) put('tests/generated/security/identity.test.ts', t.identityTest(m));

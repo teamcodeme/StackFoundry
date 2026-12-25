@@ -1,5 +1,6 @@
 import { auxiliaryTables, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { referenceUrlVariable, referencedServices } from '../federation/references.js';
 
 const API = '../../../apps/api/src/';
 const entityPath = (m: ProjectModel, e: EntityModel, sub: string) => `${API}modules/${m.domain}/entities/${e.kebab}/${sub}`;
@@ -26,6 +27,8 @@ export function testApp(m: ProjectModel): string {
   const shared = m.tenancy.mode !== 'single';
   const perSchema = m.tenancy.mode === 'schema';
   const perDatabase = m.tenancy.mode === 'database';
+  // Cross-service references (ADR 0035): a local stub stands in for the other services.
+  const remoteServices = referencedServices(m);
   const testRole = m.name.replace(/-/g, '_') + '_rls_test';
   const rolesClaim = mode === 'keycloak' ? '{ realm_access: { roles } }' : '{ roles }';
   return file(`${GENERATED_TS}
@@ -77,12 +80,23 @@ export interface TestApp {
   /** Every role the policies name (ROLE_ADMIN, configured roles, row bypass and field roles): full access to the data. */
   admin(claims?: TokenOptions): Promise<string>;
   readonly adminRoles: readonly string[];
-  user(): Promise<string>;
+  user(): Promise<string>;${remoteServices.length ? `
+  /** Stand-in for ${remoteServices.join(', ')} (cross-service references): knows every id except those in missing. */
+  readonly remote: RemoteStub;` : ''}
   reset(): Promise<void>;
   close(): Promise<void>;
 }
 
-/** Roles that together reach everything the entity policies grant (the platform role excluded). */
+${remoteServices.length ? `export interface RemoteStub {
+  /** Ids the stub answers 404 for. */
+  readonly missing: Set<string>;
+  /** Answer every request with this status instead (403, 502, ...). */
+  status: number | undefined;
+  /** Requests seen, oldest first. */
+  readonly requests: { path: string; authorization: string | undefined }[];
+}
+
+` : ''}/** Roles that together reach everything the entity policies grant (the platform role excluded). */
 const ADMIN_ROLES: readonly string[] = ${JSON.stringify(adminRoles(m)).replace(/"/g, "'").replace(/,/g, ', ')};
 
 const ENTITY_TABLES = ${JSON.stringify(tablesOf(m, () => true))};${perSchema ? `
@@ -159,6 +173,17 @@ ${shared ? `  // Owner connection: run migrations, create the RLS-bound login ro
   appUrl.password = password;
   process.env['DATABASE_URL'] = appUrl.toString();
   process.env['DATABASE_MIGRATIONS_RUN'] = 'false';
+` : ''}${remoteServices.length ? `  const remote: RemoteStub = { missing: new Set(), status: undefined, requests: [] };
+  const remoteServer: Server = createServer((req, res) => {
+    const path = (req.url ?? '').split('?')[0]!;
+    remote.requests.push({ path, authorization: req.headers['authorization'] });
+    const id = decodeURIComponent(path.slice(path.lastIndexOf('/') + 1));
+    const status = remote.status ?? (req.method !== 'GET' ? 405 : !req.headers['authorization'] ? 401 : remote.missing.has(id) ? 404 : 200);
+    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(status === 200 ? { id } : { statusCode: status }));
+  });
+  await new Promise<void>(resolve => remoteServer.listen(0, '127.0.0.1', () => resolve()));
+  const remoteUrl = \`http://127.0.0.1:\${(remoteServer.address() as AddressInfo).port}\`;
+${remoteServices.map(s => `  process.env[${q(referenceUrlVariable(s))}] = env[${q(referenceUrlVariable(s))}] ?? remoteUrl;`).join('\n')}
 ` : ''}  const { AppModule } = await import('${API}app.module.js');
   const { createApp } = await import('${API}bootstrap/bootstrap.generated.js');
   const { DataSource: DataSourceClass } = await import('typeorm');
@@ -233,7 +258,8 @@ ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js
     },
     admin: (claims = {}) => ctx.token(ADMIN_ROLES, claims),
     adminRoles: ADMIN_ROLES,
-    user: () => ctx.token(['ROLE_USER']),
+    user: () => ctx.token(['ROLE_USER']),${remoteServices.length ? `
+    remote,` : ''}
     reset: async () => {
 ${perSchema ? `      // Global tables in public and the default tenant's tables (other test tenants are created fresh).
       const schema = 't_' + tenantId.replace(/-/g, '');
@@ -249,7 +275,8 @@ ${perSchema ? `      // Global tables in public and the default tenant's tables 
       await Promise.allSettled([...tenantSources.values()].map(source => source.then(ds => ds.destroy())));
       await migrator.close();` : ''}${shared ? `
       await dataSource.destroy();` : ''}
-${mode === 'jwt' ? '' : '      await new Promise<void>(resolve => server.close(() => resolve()));'}
+${mode === 'jwt' ? '' : '      await new Promise<void>(resolve => server.close(() => resolve()));'}${remoteServices.length ? `
+      await new Promise<void>(resolve => remoteServer.close(() => resolve()));` : ''}
     },
   };
   return ctx;

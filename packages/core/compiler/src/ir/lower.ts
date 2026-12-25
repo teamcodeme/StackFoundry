@@ -659,13 +659,23 @@ export function lower(docs: readonly SchemaDocument[]): LowerResult {
     return { kind, from: fromEnd, to: toEnd, ...(r.doc ? { doc: r.doc } : {}), span: r.span };
   }
 
-  // 6. Relationships stay inside one service: crossing services needs explicit federation (later in P5).
+  // 6. Relationships across services (ADR 0035): only a one-way reference from the owning side, which the owning
+  // service stores as an id and checks against the other service's API. Anything that needs a join is refused.
   for (const r of relationships) {
     const a = entities.get(r.from.entity)?.service?.name;
     const b = entities.get(r.to.entity)?.service?.name;
-    if (a !== b) {
-      report('NK3019', `Relationship ${r.from.entity} -> ${r.to.entity} crosses services (${a ?? 'none'} -> ${b ?? 'none'}).`, r.span, 'keep related entities in one service, or reference the other entity by id; explicit federation arrives later in Phase 5');
-    }
+    if (a === b) continue;
+    const where = `Relationship ${r.from.entity} -> ${r.to.entity} crosses services (${a ?? 'none'} -> ${b ?? 'none'})`;
+    const fix = 'keep related entities in one service, or make it a one-way ManyToOne or OneToOne from the entity that stores the reference, without an inverse field or display field';
+    // The side that stores the foreign key: from for ManyToOne/OneToOne, to for OneToMany.
+    const owner = r.kind === 'OneToMany' ? r.to : r.from;
+    const other = r.kind === 'OneToMany' ? r.from : r.to;
+    const reason = a === undefined || b === undefined ? 'one side belongs to no service'
+      : r.kind === 'ManyToMany' ? 'ManyToMany needs a join table in one database'
+      : other.field ? `the inverse field ${other.entity}.${other.field} would need a join across databases`
+      : owner.displayField || other.displayField ? 'display fields would need a join across databases'
+      : undefined;
+    if (reason) report('NK3019', `${where}: ${reason}.`, r.span, fix);
   }
 
   if (diagnostics.some(d => d.severity === 'error')) return { diagnostics };
