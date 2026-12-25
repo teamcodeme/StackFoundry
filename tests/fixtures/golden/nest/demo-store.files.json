@@ -37,7 +37,7 @@
   "apps/api/src/health/health.module.generated.ts": "generated b99741a468f83b530e131d3302c2e56baf4b4a743a39ed985354f182f8bc8a45",
   "apps/api/src/main.ts": "custom 349a2ca6b4188e0c2e50bd3b455ffd05e1b13e96f87210f4a088fdda5d9dfd8a",
   "apps/api/src/messaging/broker.generated.ts": "generated 6c49039d74752e1551fbd9104669979d5b833e3e718726132e04ea66d1ff6d8a",
-  "apps/api/src/messaging/event-consumer.generated.ts": "generated e26b9e1b7c17bb40cf0b95c6e18b7ea50c2d3a0dbd91a449a7bbf647e611c287",
+  "apps/api/src/messaging/event-consumer.generated.ts": "generated 3d7a1f73d1cf4f66c92888f55ca4ded839879746901e22b6ad4248319d6c957c",
   "apps/api/src/messaging/event-handlers.ts": "custom 18d80ab045e718bd0e4e255d24516b6d803d947d147cf4f99e0a0de4f1df2aae",
   "apps/api/src/messaging/events.controller.generated.ts": "generated c762b504eddac826012b8e82478f1a8c7cb9c48c3fea1395b4e4cf87384bcade",
   "apps/api/src/messaging/events.generated.ts": "generated 8f9c5579ebb90447f6643f4bb47cc33d08076cda4d6e8f558b411af3e1564253",
