@@ -36,6 +36,8 @@ export interface ProjectModel {
    * tenant and invalidated by per-resource version counters bumped after each write commits. Undefined = no cache.
    */
   readonly cache?: { readonly provider: 'redis' | 'valkey' } | undefined;
+  /** Full-text search (P5, ADR 0034) for @Searchable entities. */
+  readonly search?: { readonly provider: 'elasticsearch' } | undefined;
   /**
    * Messaging (P5, ADR 0031): `integrations.messaging`. Every entity write adds a change event to `outbox_event` in the
    * same transaction (a trigger); the relay publishes it to NATS JetStream; `GET /api/events` streams it (SSE).
@@ -253,6 +255,8 @@ export interface EntityFeaturesModel {
   readonly trackViews: boolean;
   readonly archiveStatus: boolean;
   readonly activeStatus: boolean;
+  /** @Searchable: indexed in the search engine, GET /search (ADR 0034). */
+  readonly searchable: boolean;
 }
 
 /** Properties and columns the features add (not request fields; the service sets them). */

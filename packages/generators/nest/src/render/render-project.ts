@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -82,6 +82,13 @@ function renderSources(m: ProjectModel): Rendered[] {
     put('infrastructure/monitoring/alerts.generated.yaml', t.alertRules(m));
   }
   if (m.observability.tracing) put(src + 'observability/tracing.generated.ts', t.tracingFile(m));
+  if (m.search) {
+    put(src + 'search/search-client.generated.ts', t.searchClient(m));
+    put(src + 'search/search-indexer.generated.ts', t.searchIndexer(m));
+    put(src + 'search/search.module.generated.ts', t.searchModule());
+    put('disaster-recovery/search/reindex.generated.sh', t.reindexScript(m), true);
+    put('disaster-recovery/runbooks/search-recovery.md', t.searchRunbook(m));
+  }
   if (m.observability.metrics || m.observability.tracing) put('docs/observability.generated.md', t.observabilityDoc(m));
   if (m.messaging) {
     put(src + 'messaging/events.generated.ts', t.messagingEvents(m));
@@ -197,6 +204,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.messaging) put('tests/generated/messaging/outbox.test.ts', t.messagingTest(m));
   if (m.observability.metrics) put('tests/generated/security/metrics.test.ts', t.metricsTest(m));
   if (m.observability.tracing) put('tests/generated/security/tracing.test.ts', t.tracingTest(m));
+  if (m.search) put('tests/generated/search/search.test.ts', t.searchTest(m));
   if (m.auth.mode === 'keycloak') put('tests/generated/security/keycloak.integration.test.ts', t.keycloakIntegrationTest(m));
   if (m.frontend) put('tests/generated/security/account.test.ts', t.accountTest(m));
   if (m.identity) put('tests/generated/security/identity.test.ts', t.identityTest(m));

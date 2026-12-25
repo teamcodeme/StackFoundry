@@ -155,6 +155,16 @@ const NEST_MESSAGING: readonly LayoutEntry[] = [
   g('tests/generated/messaging/'),
 ];
 
+/** Search (ADR 0034): engine client, queue indexer, reindex script and runbook. */
+const NEST_SEARCH: readonly LayoutEntry[] = [
+  g('apps/api/src/search/search-client.generated.ts'),
+  g('apps/api/src/search/search-indexer.generated.ts'),
+  g('apps/api/src/search/search.module.generated.ts'),
+  g('disaster-recovery/search/reindex.generated.sh'),
+  s('disaster-recovery/runbooks/search-recovery.md'),
+  g('tests/generated/search/'),
+];
+
 /**
  * Kubernetes (ADR 0029): the Helm chart is a generator-owned tree (keep environment values outside it), plus the
  * namespace with Pod Security labels, the kind test setup, its workflow and the operator guide.
@@ -410,7 +420,7 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   // Native NestJS is the only backend with a designed renderer layout. External providers own apps/api; other
   // native targets keep their documented framework idioms and get paths once their renderer is designed.
   if (backend.ownership === 'native-layout') {
-    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []), ...(selection.metrics || selection.tracing ? NEST_OBSERVABILITY_DOC : []));
+    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.search ? NEST_SEARCH : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []), ...(selection.metrics || selection.tracing ? NEST_OBSERVABILITY_DOC : []));
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));
   }
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));

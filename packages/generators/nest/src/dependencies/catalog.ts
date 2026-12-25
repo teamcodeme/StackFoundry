@@ -22,6 +22,8 @@ export const CATALOG: Readonly<Record<string, string>> = {
   '@nats-io/transport-node': '3.5.0',
   // MQTT 5 client (integrations.messaging: mqtt, ADR 0031).
   mqtt: '5.18.1',
+  // Elasticsearch client (integrations.search, ADR 0034).
+  '@elastic/elasticsearch': '9.6.1',
   // Prometheus metrics (observability.metrics, ADR 0032).
   'prom-client': '15.1.3',
   // OpenTelemetry tracing over OTLP/HTTP (observability.tracing, ADR 0033). api 1.10 pairs with the 3.x SDK.

@@ -83,7 +83,7 @@ persistence:
   relational: postgresql         # default
   document: mongodb              # needed by @Document entities
 integrations:
-  search: elasticsearch          # needed by @Searchable entities
+  search: elasticsearch          # @Searchable entities: queue-table indexing + GET /<resource>/search (ADR 0034)
   cache: redis
   messaging: nats                # nats (outbox + JetStream + SSE, ADR 0031; tenancy single/shared) | mqtt | kafka
 api: { rest: true, graphql: false, grpc: false }

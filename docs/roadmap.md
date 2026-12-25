@@ -210,7 +210,8 @@ zone spreading. Part 5 ([ADR 0031](adr/0031-messaging-outbox.md)): a transaction
 NATS JetStream, live events over SSE and an AsyncAPI contract, with a replay script for broker loss. Part 6 ([ADR 0032](adr/0032-observability-metrics.md)): Prometheus metrics on
 their own port and alert rules for the API and its recovery signals. Part 7: the same outbox over MQTT 5
 (Mosquitto). Part 8 ([ADR 0033](adr/0033-tracing-opentelemetry.md)): OpenTelemetry traces that
-follow a change from the request through the outbox to the broker. Next: service discovery.
+follow a change from the request through the outbox to the broker. Part 9 ([ADR 0034](adr/0034-search-elasticsearch.md)): full-text
+search for `@Searchable` entities through a queue table, with results filtered by the normal read path.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

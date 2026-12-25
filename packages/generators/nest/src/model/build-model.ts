@@ -32,6 +32,12 @@ export const KUBERNETES_IN_CONFIG = 'the JDL declares a kubernetes deployment: s
 
 export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOptions): ModelResult {
   const errors: string[] = [];
+  if (config.integrations.search && ir.entities.some(e => e.features.searchable === true) && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) {
+    errors.push(`@Searchable entities support tenancy single and shared for now; tenancy ${config.tenancy.mode} keeps tenant tables outside one search queue`);
+  }
+  if (config.integrations.search && ir.entities.some(e => e.features.searchable === true) && config.deployment.kubernetes) {
+    errors.push('@Searchable entities are not wired into the Helm chart yet (secret and egress to the engine); generate without deployment.kubernetes or drop integrations.search');
+  }
   if (config.backend.language !== 'nodejs' || config.backend.framework !== 'nestjs' || config.backend.provider !== 'native') errors.push('the NestJS generator needs backend nodejs/nestjs/native');
   const frontend = config.mode === 'fullstack' ? config.frontend : undefined;
   if (frontend && frontend.framework !== 'angular' && frontend.framework !== 'react' && frontend.framework !== 'nextjs') errors.push(`frontend.framework ${frontend.framework} is not supported; use angular, react or nextjs, or mode: api`);
@@ -119,6 +125,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     const features: nest.EntityFeaturesModel = {
       audited: e.features.audited === true, softDelete: e.features.softDelete === true, draftable: e.features.draftable === true,
       trackViews: e.features.trackViews === true, archiveStatus: e.features.archiveStatus === true, activeStatus: e.features.activeStatus === true,
+      searchable: e.features.searchable === true && config.integrations.search !== undefined,
     };
     // @ArchiveStatus / @ActiveStatus add a boolean field unless the schema declares it already (as go-duck does).
     const statusFields: Field[] = [];
@@ -291,6 +298,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     ...(frontend ? { frontend: { framework: frontend.framework as 'angular' | 'react' | 'nextjs', provider: 'native' as const, basePath: '/' as const } } : {}),
     identity: frontend !== undefined && config.auth.mode === 'jwt',
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
+    search: config.integrations.search && ir.entities.some(e => e.features.searchable === true) ? { provider: config.integrations.search } : undefined,
     messaging: config.integrations.messaging === 'nats' || config.integrations.messaging === 'mqtt' ? { provider: config.integrations.messaging } : undefined,
     observability: { metrics: config.observability.metrics, tracing: config.observability.tracing },
     ...(options.topology ? { topology: options.topology } : {}),

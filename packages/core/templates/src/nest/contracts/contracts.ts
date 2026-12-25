@@ -112,6 +112,12 @@ export function openapi(m: ProjectModel): string {
     if (e.actions.includes('delete')) item['delete'] = { tags: [e.name], operationId: `delete${e.name}`, ...sec('delete'), parameters: [idParam], responses: { '204': { description: 'Deleted' }, '404': problem('Not found'), '409': problem('Still referenced'), ...errs('delete') } };
     paths[`/api/${e.resource}`] = col;
     paths[`/api/${e.resource}/{id}`] = item;
+    // Full-text search (ADR 0034).
+    if (m.search && e.features.searchable) paths[`/api/${e.resource}/search`] = { get: { tags: [e.name], operationId: `search${e.name}`, ...sec('read'), parameters: [
+      { name: 'q', in: 'query', required: true, schema: { type: 'string', minLength: 1, maxLength: 200 } },
+      { name: 'page', in: 'query', schema: { type: 'integer', minimum: 0, default: 0 } },
+      { name: 'size', in: 'query', schema: { type: 'integer', minimum: 1, maximum: Math.min(50, m.security.maxPageSize), default: Math.min(20, m.security.maxPageSize) } },
+    ], responses: { '200': { description: 'Matches the caller may read, best first', content: json(`${e.name}Page`) }, '503': problem('Search engine not available'), ...errs('read') } } };
     // Entity features (ADR 0025).
     const action = (op: string, a: string, extra: Record<string, unknown>) => ({ tags: [e.name], operationId: op, ...sec(a), parameters: [idParam], ...extra });
     const list = (ref: string) => ({ 'application/json': { schema: { type: 'array', items: { $ref: `#/components/schemas/${ref}` } } } });
