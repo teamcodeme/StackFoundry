@@ -16,6 +16,7 @@ function apiEnv(m: ProjectModel): Record<string, string> {
     DATABASE_MIGRATIONS_RUN: 'false',
     DATABASE_SSL: 'true',
   };
+  if (m.observability.metrics) Object.assign(env, { METRICS_PORT: '9464', METRICS_AUTH_EXEMPT_PRIVATE_NETWORK: 'true' });
   if (m.auth.mode === 'jwt') Object.assign(env, { JWT_ISSUER: m.name, JWT_AUDIENCE: `${m.name}-api` });
   else Object.assign(env, { OIDC_AUDIENCE: `${m.name}-api`, ...(m.auth.mode === 'keycloak' ? { KEYCLOAK_CLIENT_ID: `${m.name}-api` } : {}) });
   return env;
@@ -42,6 +43,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     tenantProvisioner: m.tenancy.mode === 'database',
     cache: m.cache?.provider,
     messaging: m.messaging !== undefined,
+    ...(m.observability.metrics ? { metricsPort: 9464 } : {}),
     identityProvider: m.auth.mode !== 'jwt',
     upstreams: [],
     memory: '512Mi',

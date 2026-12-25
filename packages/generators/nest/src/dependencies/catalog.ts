@@ -20,6 +20,8 @@ export const CATALOG: Readonly<Record<string, string>> = {
   // Messaging (integrations.messaging: nats, ADR 0031): NATS client and JetStream.
   '@nats-io/jetstream': '3.5.0',
   '@nats-io/transport-node': '3.5.0',
+  // Prometheus metrics (observability.metrics, ADR 0032).
+  'prom-client': '15.1.3',
   'class-transformer': '0.5.1',
   // Same version @nestjs/platform-fastify pins; imported for request/reply types (identity cookies).
   fastify: '5.12.8',

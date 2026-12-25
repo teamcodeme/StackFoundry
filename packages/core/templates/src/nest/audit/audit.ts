@@ -54,7 +54,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { loadConfig } from '../config/configuration.generated.js';
 import { currentContext } from '../common/request-context/request-context.generated.js';
-import type { AuditLogEntry } from './audit-log.entity.generated.js';
+import type { AuditLogEntry } from './audit-log.entity.generated.js';${m.observability.metrics ? "\nimport { observeSecurityEvent } from '../observability/metrics.generated.js';" : ''}
 
 export type DataChange = 'create' | 'update' | 'delete' | 'restore' | 'draft' | 'publish' | 'receivers';
 
@@ -80,7 +80,8 @@ export class AuditService {
   }
 
   /** A security event such as a rejected token or a denied permission. Never includes the token itself. */
-  async security(action: string, outcome: 'success' | 'failure', details: Record<string, unknown> | null = null): Promise<void> {
+  async security(action: string, outcome: 'success' | 'failure', details: Record<string, unknown> | null = null): Promise<void> {${m.observability.metrics ? `
+    observeSecurityEvent(action, outcome);` : ''}
     await this.write({ action, resource: null, resourceId: null, outcome, details });
   }
 

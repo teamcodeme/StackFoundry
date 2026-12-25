@@ -48,6 +48,7 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     cachePort: 6379,
     messagingPeers: c.messaging ? [{ podSelector: { matchLabels: { 'stackfoundry.io/messaging': c.name } } }] : [],
     messagingPort: 4222,
+    metricsPort: c.metricsPort ?? 0,
     identityProvider: c.identityProvider === true,
     callers: c.callers,
     upstreams: c.upstreams,
@@ -95,6 +96,8 @@ export function valuesYaml(k: KubernetesModel): string {
     yaml({
       networkPolicy: {
         ingressControllerNamespace: 'ingress-nginx',
+        // Prometheus scrapes METRICS_PORT from this namespace only (ADR 0032).
+        monitoringNamespace: 'monitoring',
         identityProvider: { peers: [{ ipBlock: { cidr: '0.0.0.0/0', except: PRIVATE } }], ports: [443] },
       },
     }),
@@ -240,6 +243,10 @@ spec:
           ports:
             - name: http
               containerPort: {{ $c.port }}
+            {{- if $c.metricsPort }}
+            - name: metrics
+              containerPort: {{ $c.metricsPort }}
+            {{- end }}
           env:
             {{- include "sf.env" $ctx | nindent 12 }}
           {{- with $c.secretName }}
@@ -507,6 +514,14 @@ spec:
               {{- include "sf.selector" (dict "root" $root "name" .) | nindent 14 }}
       ports:
         - { protocol: TCP, port: {{ $c.port }} }
+    {{- end }}
+    {{- if $c.metricsPort }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $root.Values.networkPolicy.monitoringNamespace }}
+      ports:
+        - { protocol: TCP, port: {{ $c.metricsPort }} }
     {{- end }}
   egress:
     {{- range $c.upstreams }}

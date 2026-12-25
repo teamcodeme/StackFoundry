@@ -32,6 +32,8 @@ export interface KubeComponent {
   readonly cache?: 'redis' | 'valkey' | undefined;
   /** Messaging (ADR 0031): the API publishes change events to NATS, so it needs egress to the broker. */
   readonly messaging?: boolean | undefined;
+  /** Observability (ADR 0032): Prometheus metrics port (scraped from the monitoring namespace only). */
+  readonly metricsPort?: number | undefined;
   /** Verifies tokens against an external identity provider (keycloak/oidc), so it needs egress to it. */
   readonly identityProvider?: boolean | undefined;
   /** Components allowed to call this one (NetworkPolicy ingress). */
