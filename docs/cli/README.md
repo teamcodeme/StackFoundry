@@ -86,7 +86,7 @@ integrations:
   search: elasticsearch          # @Searchable entities: queue-table indexing + GET /<resource>/search (ADR 0034)
   cache: redis
   messaging: nats                # nats (outbox + JetStream + SSE, ADR 0031; tenancy single/shared) | mqtt | kafka
-api: { rest: true, graphql: false, grpc: false }
+api: { rest: true, graphql: false, grpc: false }   # graphql: read-only POST /api/graphql (ADR 0036)
 observability: { metrics: true, tracing: false } # metrics (default true): Prometheus on METRICS_PORT + alerts (ADR 0032);
                                                  # tracing (default false): OpenTelemetry over OTLP/HTTP (ADR 0033)
 deployment: { docker: true, kubernetes: false }

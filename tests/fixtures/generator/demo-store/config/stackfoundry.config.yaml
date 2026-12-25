@@ -43,3 +43,5 @@ integrations:
 # OpenTelemetry traces over OTLP/HTTP (ADR 0033); metrics stay on by default.
 observability:
   tracing: true
+api:
+  graphql: true

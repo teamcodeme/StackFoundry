@@ -24,6 +24,7 @@ export const CATALOG: Readonly<Record<string, string>> = {
   mqtt: '5.18.1',
   // Elasticsearch client (integrations.search, ADR 0034).
   '@elastic/elasticsearch': '9.6.1',
+  graphql: '17.1.0',
   // Prometheus metrics (observability.metrics, ADR 0032).
   'prom-client': '15.1.3',
   // OpenTelemetry tracing over OTLP/HTTP (observability.tracing, ADR 0033). api 1.10 pairs with the 3.x SDK.
