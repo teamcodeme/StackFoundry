@@ -82,7 +82,7 @@ const nestRules: Record<string, CapabilityRule> = {
   'security.secrets.gcp-secret-manager': SUPPORTED, 'security.secrets.azure-key-vault': SUPPORTED,
   'dr.backup.postgresql': SUPPORTED, 'dr.pointInTimeRecovery': SUPPORTED, 'dr.offsite': SUPPORTED, 'dr.immutable': SUPPORTED,
   'dr.restore': SUPPORTED, 'dr.restoreDrill': SUPPORTED, 'dr.runbooks': SUPPORTED,
-  'dr.backup.mongodb': planned('P5'), 'dr.standby.*': planned('P5'), 'dr.tenantRestore': SUPPORTED,
+  'dr.backup.mongodb': planned('P5'), 'dr.standby.warm': SUPPORTED, 'dr.standby.hot': SUPPORTED, 'dr.tenantRestore': SUPPORTED,
 };
 
 /** What the native Angular and React generators (P4) produce and test: the UI-facing capabilities. */

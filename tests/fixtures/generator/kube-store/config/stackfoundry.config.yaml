@@ -25,4 +25,6 @@ security:
   secrets:
     provider: kubernetes
 disasterRecovery:
-  tier: standard
+  # Critical tier (RPO 5m, RTO 30m) requires a standby: a hot one serves read-only queries too (ADR 0030).
+  tier: critical
+  standby: hot

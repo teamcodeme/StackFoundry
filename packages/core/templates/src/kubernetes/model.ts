@@ -52,6 +52,11 @@ export interface KubernetesModel {
   readonly tier: string;
   readonly rpo: string;
   readonly rto: string;
+  readonly rpoMinutes: number;
+  readonly rtoMinutes: number;
+  /** Cron of the scheduled backup and days backups are kept (Velero schedule, ADR 0030). */
+  readonly backupCron: string;
+  readonly retentionDays: number;
   readonly components: readonly KubeComponent[];
   /** The component the ingress (or a port-forward) points at. */
   readonly entry: string;

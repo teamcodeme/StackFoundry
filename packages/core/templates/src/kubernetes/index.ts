@@ -1,6 +1,6 @@
 import type { KubernetesFile } from './build.js';
-import { chartYaml, externalSecretsTpl, helmignore, helpersTpl, ingressTpl, migrationsTpl, networkPoliciesTpl, notesTxt, valuesYaml, workloadsTpl } from './chart.js';
-import { kindConfig, kindDatabases, kindScript, kubernetesDoc, kubernetesWorkflow, namespaceYaml } from './deploy.js';
+import { chartYaml, externalSecretsTpl, helmignore, helpersTpl, ingressTpl, migrationsTpl, networkPoliciesTpl, notesTxt, valuesYaml, veleroScheduleTpl, workloadsTpl } from './chart.js';
+import { clusterLossDrill, kindConfig, kindDatabases, kindScript, kubernetesDoc, kubernetesWorkflow, namespaceYaml } from './deploy.js';
 import type { KubernetesModel } from './model.js';
 
 export * from './model.js';
@@ -21,11 +21,13 @@ export function kubernetesFiles(k: KubernetesModel): KubernetesFile[] {
     { path: chart + 'templates/network-policies.yaml', content: networkPoliciesTpl() },
     { path: chart + 'templates/external-secrets.yaml', content: externalSecretsTpl() },
     { path: chart + 'templates/ingress.yaml', content: ingressTpl(k) },
+    { path: chart + 'templates/velero-schedule.yaml', content: veleroScheduleTpl() },
     { path: chart + 'templates/NOTES.txt', content: notesTxt(k) },
     { path: 'deploy/kubernetes/namespace.generated.yaml', content: namespaceYaml(k) },
     { path: 'deploy/kind/kind-config.generated.yaml', content: kindConfig(k) },
     { path: 'deploy/kind/databases.generated.yaml', content: kindDatabases(k) },
     { path: 'deploy/kind/up.generated.sh', content: kindScript(k), executable: true },
+    { path: 'deploy/kind/cluster-loss-drill.generated.sh', content: clusterLossDrill(k), executable: true },
     { path: '.github/workflows/kubernetes.generated.yml', content: kubernetesWorkflow(k) },
     { path: 'docs/kubernetes.generated.md', content: kubernetesDoc(k) },
   ];

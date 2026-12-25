@@ -31,6 +31,8 @@ security:
 disasterRecovery:
   tier: standard
   restoreDrill: weekly
+  # Warm standby (ADR 0030): streaming replica, promoted by disaster-recovery/standby/promote-standby.generated.sh.
+  standby: warm
 integrations:
   # Response cache (ADR 0026): keys namespaced per tenant, values encrypted.
   cache: valkey

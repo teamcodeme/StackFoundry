@@ -78,7 +78,7 @@ export function drPlan(m: ProjectModel): string {
   ));
 }
 
-const runbook = (title: string, m: ProjectModel, steps: string[], id: string) => file(lines(
+export const runbook = (title: string, m: ProjectModel, steps: string[], id: string) => file(lines(
   `# Runbook: ${title}`,
   '',
   `Applies to ${m.title} (tier ${m.dr.tier}: RPO ${m.dr.rpo}, RTO ${m.dr.rto}). Commands run from the project root.`,
@@ -121,7 +121,7 @@ export function fullRestoreRunbook(m: ProjectModel): string {
 export function regionLossRunbook(m: ProjectModel): string {
   return runbook('region or cluster loss', m, [
     `1. Confirm the primary region is unavailable and will not return within the RTO (${m.dr.rto}).`,
-    m.dr.standby !== 'none' ? `2. Promote the ${m.dr.standby} standby and redirect traffic (DNS or load balancer).` : '2. Provision infrastructure in the recovery region (same compose/Kubernetes manifests from Git).',
+    m.dr.standby !== 'none' ? `2. Fail over to the ${m.dr.standby} standby: follow [standby failover](failover.md), then redirect traffic (DNS or load balancer).` : '2. Provision infrastructure in the recovery region (same compose/Kubernetes manifests from Git).',
     '3. Restore secrets from ' + m.security.secretsProvider + ' in the recovery region.',
     '4. Restore the database from the offsite immutable copy (see [full restore](full-restore.md)).',
     '5. Deploy the API, run the generated tests against it, then switch traffic.',

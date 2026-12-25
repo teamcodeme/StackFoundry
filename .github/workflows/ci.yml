@@ -330,6 +330,11 @@ jobs:
       - name: Deploy to kind and check
         working-directory: ${{ env.APP_DIR }}
         run: bash deploy/kind/up.generated.sh up
+      - name: Cluster-loss drill (ADR 0030; delete the cluster, rebuild from Git, restore encrypted dumps, RTO)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq age
+          bash deploy/kind/cluster-loss-drill.generated.sh
       - name: Diagnostics
         if: failure()
         run: |

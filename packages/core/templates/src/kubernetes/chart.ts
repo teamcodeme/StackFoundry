@@ -97,6 +97,10 @@ export function valuesYaml(k: KubernetesModel): string {
       },
     }),
     '',
+    `# Tier ${k.tier} (RPO ${k.rpo}, RTO ${k.rto}). Optional Velero schedule for this namespace's objects (needs Velero`,
+    '# installed). The databases are backed up by disaster-recovery/; see docs/kubernetes.generated.md (cluster loss).',
+    yaml({ backup: { velero: { enabled: false, namespace: 'velero', schedule: k.backupCron, ttl: `${k.retentionDays * 24}h0m0s`, storageLocation: '' } } }),
+    '',
     '# Components. Keys are the workload and Service names.',
     yaml({ components: Object.fromEntries(k.components.map(c => [c.name, componentValues(c, k)])) }),
   ));
@@ -211,6 +215,13 @@ spec:
       securityContext:
         {{- include "sf.podSecurity" $c | nindent 8 }}
       topologySpreadConstraints:
+        # Across zones first (a zone loss leaves replicas elsewhere), then across nodes.
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "sf.selector" $ctx | nindent 14 }}
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
@@ -654,4 +665,38 @@ deploy/kubernetes/namespace.generated.yaml before installing.
 /** deploy/helm/<project>/.helmignore */
 export function helmignore(): string {
   return file(lines(GENERATED_HASH, '.DS_Store', '*.swp', '*.bak', '*.tmp', '.git/', 'values.*.yaml'));
+}
+
+/**
+ * deploy/helm/<project>/templates/velero-schedule.yaml — optional Velero Schedule for the namespace's Kubernetes
+ * objects (ADR 0030). Database data is backed up by disaster-recovery/ (the cluster holds no state of its own).
+ */
+export function veleroScheduleTpl(): string {
+  return file(`${HELM_GENERATED}
+{{- with .Values.backup.velero }}
+{{- if .enabled }}
+---
+apiVersion: velero.io/v1
+kind: Schedule
+metadata:
+  name: {{ $.Release.Name }}
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "sf.labels" (dict "root" $) | nindent 4 }}
+spec:
+  schedule: {{ .schedule | quote }}
+  template:
+    includedNamespaces: [{{ $.Release.Namespace | quote }}]
+    # Secrets are included only when they are not synced from an external store (they would be stale copies).
+    {{- if $.Values.secrets.externalSecrets.enabled }}
+    excludedResources: [secrets]
+    {{- end }}
+    snapshotVolumes: false
+    ttl: {{ .ttl | quote }}
+    {{- with .storageLocation }}
+    storageLocation: {{ . }}
+    {{- end }}
+{{- end }}
+{{- end }}
+`);
 }

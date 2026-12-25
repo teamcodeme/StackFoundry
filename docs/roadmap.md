@@ -204,7 +204,9 @@ Kubernetes/Helm, storage adapters, observability, serverless.
 gateway and one complete NestJS project per service, planned and applied together (fixture `micro-store`). Part 3
 ([ADR 0029](adr/0029-kubernetes-helm.md)): a hardened Helm chart (Pod Security restricted, default-deny NetworkPolicies,
 secret stores through External Secrets) deployed to kind in CI with smoke tests (fixtures `micro-store`, `kube-store`).
-Next: standby and cluster-loss recovery.
+Part 4 ([ADR 0030](adr/0030-standby-cluster-loss.md)): warm/hot standby through a replication slot with status and
+promote scripts and a generated failover test, a cluster-loss drill on kind in CI, an optional Velero schedule and
+zone spreading. Next: messaging.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.
