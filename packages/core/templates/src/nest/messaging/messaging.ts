@@ -8,6 +8,7 @@
 import type { EntityModel, ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines, q } from '../shared/code.js';
 import { consumersRunbookSection } from './consumers.js';
+import { sagasRunbookSection } from './sagas.js';
 
 /** The default subject prefix: `sf.<project>` (NATS subject tokens: lower case letters, digits, - and _). */
 export const subjectPrefix = (m: ProjectModel): string => `sf.${m.name.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}`;
@@ -526,9 +527,10 @@ export function messagingModule(): string {
     "import { EventTickets, EventsSocket } from './events-socket.generated.js';",
     "import { LiveFeed } from './live-feed.generated.js';",
     "import { OutboxRelay } from './outbox-relay.generated.js';",
+    "import { SagaRunner } from '../sagas/saga-runner.generated.js';",
     '',
     '@Global()',
-    "@Module({ controllers: [EventsController], providers: [MessagingBroker, OutboxRelay, EventConsumer, LiveFeed, EventTickets, EventsSocket], exports: [MessagingBroker, OutboxRelay, EventConsumer, LiveFeed] })",
+    "@Module({ controllers: [EventsController], providers: [MessagingBroker, OutboxRelay, EventConsumer, LiveFeed, EventTickets, EventsSocket, SagaRunner], exports: [MessagingBroker, OutboxRelay, EventConsumer, LiveFeed, SagaRunner] })",
     'export class MessagingModule {}',
   ));
 }
@@ -691,7 +693,7 @@ event ids they saw will not come again). A tenant restore deletes and re-inserts
 \`deleted\` and \`created\` events for them, unless the restore had to run with triggers off (cyclic foreign keys):
 then announce the restore to consumers and let them resynchronise that tenant.
 
-${consumersRunbookSection(m.messaging?.provider === 'mqtt')}\n\n## Credentials
+${consumersRunbookSection(m.messaging?.provider === 'mqtt')}\n\n${sagasRunbookSection()}\n\n## Credentials
 
 ${rights}
 `);

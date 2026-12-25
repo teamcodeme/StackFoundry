@@ -161,6 +161,10 @@ const NEST_MESSAGING: readonly LayoutEntry[] = [
 const NEST_CONSUMERS: readonly LayoutEntry[] = [
   g('apps/api/src/messaging/event-consumer.generated.ts'),
   c('apps/api/src/messaging/event-handlers.ts'),
+  // Sagas (ADR 0042): the runner and your saga definitions.
+  g('apps/api/src/sagas/saga.types.generated.ts'),
+  g('apps/api/src/sagas/saga-runner.generated.ts'),
+  c('apps/api/src/sagas/sagas.ts'),
 ];
 
 /** Search (ADR 0034): engine client, queue indexer, reindex script and runbook. */

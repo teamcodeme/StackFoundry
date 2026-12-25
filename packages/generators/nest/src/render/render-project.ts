@@ -116,6 +116,10 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'messaging/live-feed.generated.ts', t.liveFeed(m));
     put(src + 'messaging/events-socket.generated.ts', t.eventsSocket(m));
     put(src + 'messaging/messaging.module.generated.ts', t.messagingModule());
+    put(src + 'sagas/saga.types.generated.ts', t.sagaTypes());
+    put(src + 'sagas/saga-runner.generated.ts', t.sagaRunner(m));
+    put(src + 'sagas/sagas.ts', t.sagasScaffold());
+    put('tests/generated/messaging/sagas.test.ts', t.sagasTest(m));
     if (t.hasConsumers(m)) {
       put(src + 'messaging/event-consumer.generated.ts', t.eventConsumer(m));
       put(src + 'messaging/event-handlers.ts', t.eventHandlersScaffold(m));
