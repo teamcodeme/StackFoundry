@@ -68,13 +68,18 @@ function mapDocField(f: Field, enums: readonly EnumDef[], owner: string, path: s
   const where = `${path}.${f.name}`;
   if (f.name.startsWith('$') || f.name.includes('.')) { errors.push(`${where}: field names may not start with $ or contain a dot`); return undefined; }
   if (f.version && (depth > 0 || f.type.kind !== 'scalar' || (f.type.scalar !== 'integer' && f.type.scalar !== 'long'))) errors.push(`${where}: @Version needs a top-level integer or long field`);
-  if (f.default !== undefined) errors.push(`${where}: default values are not supported on document entities yet`);
+  if (f.default !== undefined && (depth > 0 || f.type.kind === 'object' || f.type.kind === 'list')) errors.push(`${where}: default values are supported on top-level scalar and enum fields of document entities only`);
+  if (f.default !== undefined && f.version) errors.push(`${where}: a @Version field cannot have a default`);
+  const tsDefault = f.default === undefined || depth > 0 ? undefined
+    : f.default.kind === 'boolean' ? String(f.default.value)
+      : f.default.kind === 'number' ? f.default.value
+        : `'${f.default.value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
   const base = {
     name: f.name, required: f.version ? true : f.required, unique: f.unique, ...(f.version ? { version: true } : {}),
     minLength: f.constraints.minLength, maxLength: f.constraints.maxLength,
     min: f.constraints.min !== undefined ? Number(f.constraints.min) : undefined,
     max: f.constraints.max !== undefined ? Number(f.constraints.max) : undefined,
-    pattern: f.constraints.pattern, doc: f.doc,
+    pattern: f.constraints.pattern, doc: f.doc, ...(tsDefault !== undefined ? { tsDefault } : {}),
   };
   const t: FieldType = f.type;
   if (t.kind === 'object') {

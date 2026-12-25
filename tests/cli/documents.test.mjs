@@ -56,6 +56,8 @@ test('documents: collections, strict validators, the REST API, compose and recov
     const drill = read(dir, 'deploy/kind/cluster-loss-drill.generated.sh');
     assert.match(drill, /mongodump --quiet .* --db doc-store --archive --gzip' \| age -r "\$BACKUP_AGE_RECIPIENT"/, 'the drill backs MongoDB up encrypted');
     assert.match(drill, /lost the marker document/);
+    assert.match(versioned, /withDefaults\(\{ \.\.\.dto \}, PATIENT_DEFAULTS\)/, 'create and PUT fill schema defaults');
+    assert.match(dto, /export const PATIENT_DEFAULTS: Readonly<Record<string, unknown>> = \{ active: true \};/);
     const controller = read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts');
     assert.match(read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts'), /@Post\(':id\/restore'\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.delete\)/, 'restore needs the delete permission');
     assert.match(controller, /@Post\(\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.create\)/);
@@ -102,6 +104,7 @@ test('documents: unsupported combinations are refused with a reason', () => {
     [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  document: mongodb\n', '')), /[Dd]ocument entities need `persistence\.document: mongodb`/],
     [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: shared', 'mode: schema')), /document entities support tenancy single and shared for now/],
     [d => editFile(d, 'jdl/store.jdl', s => s + '\nrelationship ManyToOne { Clinic{patient} to Patient }\n'), /a relational entity cannot refer to a document entity/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('float temp', 'float temp default=36.6')), /Patient\.clinicalData\.vitals\.temp: default values are supported on top-level scalar and enum fields of document entities only/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship OneToMany { Patient{notes} to Visit{author} }\n'), /document entities support ManyToOne references only/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship ManyToOne { Patient{lastVisit} to Visit }\n'), /Patient and Visit refer to each other/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @Draftable\nentity Visit {')), /Visit: @Draftable is not supported on document entities yet/],

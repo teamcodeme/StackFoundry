@@ -205,6 +205,12 @@ export function toDates(value: Record<string, unknown>, shape: InstantShape): Re
   return value;
 }
 
+/** Fills schema defaults into a create or PUT body where the property is missing (undefined). */
+export function withDefaults(value: Record<string, unknown>, defaults: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  for (const [key, fallback] of Object.entries(defaults)) if (value[key] === undefined) value[key] = fallback;
+  return value;
+}
+
 /** A stored document as plain JSON: Dates become ISO strings, \`_id\` becomes \`id\`. */
 export function toJson(value: unknown): unknown {
   if (value instanceof Date) return value.toISOString();
@@ -286,10 +292,10 @@ function validators(f: DocumentFieldModel, each = false): string[] {
   return out;
 }
 
-function property(f: DocumentFieldModel, optional: boolean): string[] {
+function property(f: DocumentFieldModel, optional: boolean, withDefault = false): string[] {
   const required = f.required && !optional;
   return [
-    `  @api.${required ? 'ApiProperty' : 'ApiPropertyOptional'}({ ${openapi(f)} })`,
+    `  @api.${required ? 'ApiProperty' : 'ApiPropertyOptional'}({ ${openapi(f)}${withDefault && f.tsDefault !== undefined ? `, default: ${f.tsDefault}` : ''} })`,
     // PATCH may leave a required field out but never clear it; optional fields accept null (removes the value).
     required ? '  @v.IsDefined()' : f.required ? '  @v.ValidateIf((_o: unknown, value: unknown) => value !== undefined)' : '  @v.IsOptional()',
     ...validators(f).map(x => `  ${x}`),
@@ -319,7 +325,7 @@ export function documentDto(d: DocumentEntityModel, m: ProjectModel): string {
     ]),
     `/** Body of POST and PUT: the whole document. */`,
     `export class Create${d.name}Dto {`,
-    ...d.fields.filter(f => !f.version).flatMap(f => property(f, false)),
+    ...d.fields.filter(f => !f.version).flatMap(f => property(f, f.tsDefault !== undefined, true)),
     '}',
     '',
     '/** Body of PATCH: the top-level fields to change. A nested object is replaced as a whole. */',
@@ -359,6 +365,11 @@ export function documentDto(d: DocumentEntityModel, m: ProjectModel): string {
     '',
     '/** Fields that hold instants, at every depth (stored as BSON dates). */',
     `export const ${UP(d)}_INSTANTS = ${instantShape(d.fields)} as const;`,
+    ...(d.fields.some(f => f.tsDefault !== undefined) ? [
+      '',
+      '/** Schema defaults, applied when a create or a PUT leaves the property out. */',
+      `export const ${UP(d)}_DEFAULTS: Readonly<Record<string, unknown>> = { ${d.fields.filter(f => f.tsDefault !== undefined).map(f => `${f.name}: ${f.tsDefault}`).join(', ')} };`,
+    ] : []),
     '',
     `export const ${UP(d)}_PERMISSIONS = {`,
     ...d.actions.map(a => `  ${a}: ${q(`${d.kebab}:${a}`)},`),
@@ -403,6 +414,9 @@ export function referencedModules(m: ProjectModel): { name: string; kebab: strin
   return [...seen].sort(([a], [b]) => a.localeCompare(b)).map(([name, kebab]) => ({ name, kebab }));
 }
 
+/** The stored values of a create or PUT body: DTO class fields are defined (as undefined), so defaults fill those in. */
+const values = (d: DocumentEntityModel): string => d.fields.some(f => f.tsDefault !== undefined) ? `withDefaults({ ...dto }, ${UP(d)}_DEFAULTS)` : '{ ...dto }';
+
 const refService = (r: NonNullable<DocumentFieldModel['reference']>): string => r.document ? `${r.entity}DocumentService` : `${r.entity}Service`;
 
 export function documentService(d: DocumentEntityModel, m: ProjectModel): string {
@@ -420,13 +434,13 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       : `import { ${refService(r)} } from '${SRC_FROM_DOC}modules/${m.domain}/entities/${r.kebab}/services/${r.kebab}.service.js';`),
     "import { randomUUID } from 'node:crypto';",
     "import type { Filter, Sort } from 'mongodb';",
-    `import { MongoStore, toDates, toJson } from '${SRC_FROM_DOC}documents/mongo-store.generated.js';`,
+    `import { MongoStore, toDates, toJson${writes && d.fields.some(f => f.tsDefault !== undefined) ? ', withDefaults' : ''} } from '${SRC_FROM_DOC}documents/mongo-store.generated.js';`,
     `import type { ListQuery, Page } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
     `import { AuditService } from '${SRC_FROM_DOC}audit/audit.service.generated.js';`,
     tenant || owner || d.audited ? `import { currentContext } from '${SRC_FROM_DOC}common/request-context/request-context.generated.js';` : undefined,
     owner ? `import { currentRowOwner } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
     writes ? `import type { Create${d.name}Dto, Update${d.name}Dto } from '../dto/${d.kebab}.dto.generated.js';` : undefined,
-    `import { ${UP(d)}_COLLECTION, ${UP(d)}_INSTANTS, ${owner ? `${UP(d)}_POLICY, ` : ''}${UP(d)}_RESOURCE, type ${d.name}ResponseDto } from '../dto/${d.kebab}.dto.generated.js';`,
+    `import { ${UP(d)}_COLLECTION, ${writes && d.fields.some(f => f.tsDefault !== undefined) ? `${UP(d)}_DEFAULTS, ` : ''}${UP(d)}_INSTANTS, ${owner ? `${UP(d)}_POLICY, ` : ''}${UP(d)}_RESOURCE, type ${d.name}ResponseDto } from '../dto/${d.kebab}.dto.generated.js';`,
     '',
     'type Stored = { _id: string } & Record<string, unknown>;',
     '',
@@ -502,7 +516,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       d.audited ? "    const now = new Date();\n    const actor = currentContext()?.principal?.subject ?? null;" : undefined,
       '    const doc: Stored = {',
       '      _id: id,',
-      `      ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS),`,
+      `      ...toDates(structuredClone(${values(d)}) as Record<string, unknown>, ${UP(d)}_INSTANTS),`,
       tenant ? "      tenantId: currentContext()!.tenant!.id," : undefined,
       owner ? "      ownerSubject: currentContext()?.principal?.subject ?? '',"  : undefined,
       d.versionField ? `      ${d.versionField}: 1,` : undefined,
@@ -518,7 +532,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       `  async replace(id: string, dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
       "    const current = await this.load(id, 'update');",
       checks('dto'),
-      `    const next: Stored = { _id: id, ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''}${d.softDelete ? ', deletedAt: null' : ''} };`,
+      `    const next: Stored = { _id: id, ...toDates(structuredClone(${values(d)}) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''}${d.softDelete ? ', deletedAt: null' : ''} };`,
       "    try { await this.collection.replaceOne({ _id: id, ...this.scope('update') } as Filter<Stored>, next); } catch (err) { return this.store.translate(err); }",
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(next);',
@@ -985,6 +999,20 @@ export function documentsTest(m: ProjectModel): string {
       '  });',
       '',
     ] : []),
+    ...d.fields.filter(f => f.tsDefault !== undefined).map(f => lines(
+      `  it('fills the default of ${f.name} when a create or PUT leaves it out', async () => {`,
+      `    const { ${f.name}: _left, ...rest } = body();`,
+      '    void _left;',
+      '    const created = await create(rest);',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      `    assert.deepEqual((created.body as Record<string, unknown>)[${q(f.name)}], ${f.tsDefault});`,
+      '    const id = (created.body as { id: string }).id;',
+      `    const replaced = await t.request('PUT', \`\${BASE}/\${id}\`, { token: admin, body: { ...rest${uniq ? `, ${uniqExpr('++n')}` : ''} } });`,
+      '    assert.equal(replaced.status, 200, JSON.stringify(replaced.body));',
+      `    assert.deepEqual((replaced.body as Record<string, unknown>)[${q(f.name)}], ${f.tsDefault});`,
+      '  });',
+      '',
+    )),
     ...d.fields.filter(f => f.reference).map(f => lines(
       `  it('refuses a ${f.name} that names no ${f.reference!.entity} the caller can read', async () => {`,
       `    const res = await create({ ...body(), ${f.name}: randomUUID() });`,
