@@ -1,7 +1,8 @@
 import { GENERATED_TS, file } from '../shared/code.js';
 
 /** apps/api/src/common/request-context/request-context.generated.ts */
-export function requestContext(): string {
+/** `credentials`: keep the caller's bearer token for calls to other services (cross-service references, ADR 0035). */
+export function requestContext(credentials = false): string {
   return file(`${GENERATED_TS}
 // Per-request context (request id, authenticated principal) carried through async calls without globals.
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -23,7 +24,9 @@ export interface TenantSelection {
 
 export interface RequestContext {
   readonly requestId: string;
-  principal?: Principal | undefined;
+  principal?: Principal | undefined;${credentials ? `
+  /** The caller's bearer token, only to forward it to other services of the topology (never logged or stored). */
+  credentials?: string | undefined;` : ''}
   tenant?: TenantSelection | undefined;
   readonly ip: string;
 }

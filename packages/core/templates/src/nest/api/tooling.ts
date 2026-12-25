@@ -48,7 +48,7 @@ export function apiPackageJson(m: ProjectModel, deps: PackageManifest): string {
       ...(m.search ? { 'test:search': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/search/**/*.test.js"' } : {}),
       ...(m.tenancy.mode !== 'single' ? { 'test:tenancy': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/generated/tenancy/**/*.test.js"' } : {}),
       'test:custom': 'npm run test:build && node --test --test-concurrency=1 "dist-test/tests/custom/**/*.test.js"',
-      test: `npm run test:build && node --test --test-concurrency=1 "dist-test/apps/api/src/**/*.spec.js" "dist-test/tests/generated/contract/**/*.test.js" "dist-test/tests/generated/security/**/*.test.js"${m.tenancy.mode !== 'single' ? ' "dist-test/tests/generated/tenancy/**/*.test.js"' : ''}${m.messaging ? ' "dist-test/tests/generated/messaging/**/*.test.js"' : ''}${m.search ? ' "dist-test/tests/generated/search/**/*.test.js"' : ''}`,
+      test: `npm run test:build && node --test --test-concurrency=1 "dist-test/apps/api/src/**/*.spec.js" "dist-test/tests/generated/contract/**/*.test.js" "dist-test/tests/generated/security/**/*.test.js"${m.tenancy.mode !== 'single' ? ' "dist-test/tests/generated/tenancy/**/*.test.js"' : ''}${m.messaging ? ' "dist-test/tests/generated/messaging/**/*.test.js"' : ''}${m.search ? ' "dist-test/tests/generated/search/**/*.test.js"' : ''}${m.topology?.references?.length ? ' "dist-test/tests/generated/federation/**/*.test.js"' : ''}`,
     },
     dependencies: sorted(deps.dependencies),
     devDependencies: sorted(deps.devDependencies),

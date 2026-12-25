@@ -64,6 +64,20 @@ export interface TopologyModel {
   readonly edgeNetwork: string;
   /** Port the service would use outside containers (JDL serverPort), for local runs. */
   readonly port: number;
+  /** References to records of other services (ADR 0035), checked through their APIs on every write. */
+  readonly references?: readonly RemoteReferenceModel[] | undefined;
+}
+
+export interface RemoteReferenceModel {
+  /** Entity of this service that stores the reference. */
+  readonly entity: string;
+  /** Its uuid field and request/response property, e.g. `productId`. */
+  readonly property: string;
+  /** Referenced entity and the service and resource path that own it. */
+  readonly target: string;
+  readonly service: string;
+  readonly resource: string;
+  readonly required: boolean;
 }
 
 export interface FrontendModel {

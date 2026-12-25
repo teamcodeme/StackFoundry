@@ -102,10 +102,25 @@ test('applications: config errors are reported with their location', () => {
   }
 });
 
-test('applications: relationships may not cross services', () => {
-  const r = c('m.jdl', 'entity A\nentity B\nmicroservice A with store\nmicroservice B with billing\nrelationship ManyToOne { A{b} to B }');
-  assert.deepEqual(r.diagnostics.map(d => d.code), ['NK3019']);
-  assert.match(r.diagnostics[0].message, /store -> billing/);
+test('applications: only one-way references may cross services (ADR 0035)', () => {
+  const base = 'entity A\nentity B\nmicroservice A with store\nmicroservice B with billing\n';
+  for (const rel of ['relationship ManyToOne { A{b} to B }', 'relationship OneToOne { A{b} to B }']) {
+    const r = c('m.jdl', base + rel);
+    assert.deepEqual(r.diagnostics.filter(d => d.severity === 'error').map(d => d.code), [], rel);
+  }
+  const refused = [
+    ['relationship ManyToOne { A{b} to B{as} }', /inverse field B\.as/],
+    ['relationship ManyToMany { A{bs} to B }', /ManyToMany/],
+    ['relationship ManyToOne { A{b(name)} to B }', /display fields/],
+    ['relationship OneToMany { B{as} to A{b} }', /inverse field B\.as/],
+    ['relationship OneToMany { B to A{b} }', /inverse field B\.a /],
+  ];
+  for (const [rel, why] of refused) {
+    const r = c('m.jdl', base.replace('entity B', 'entity B { name String }') + rel);
+    assert.deepEqual(r.diagnostics.map(d => d.code), ['NK3019'], rel);
+    assert.match(r.diagnostics[0].message, /store -> billing|billing -> store/);
+    assert.match(r.diagnostics[0].message, why);
+  }
 });
 
 test('applications: a monolith block is accepted and owns nothing', () => {

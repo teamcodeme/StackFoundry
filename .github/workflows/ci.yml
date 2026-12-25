@@ -255,7 +255,7 @@ jobs:
           cp -R tests/fixtures/generator/micro-store "$APP_DIR"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
-          shellcheck -S warning "$APP_DIR"/infrastructure/docker/*.sh "$APP_DIR"/tests/generated/gateway/*.sh
+          shellcheck -S warning "$APP_DIR"/infrastructure/docker/*.sh "$APP_DIR"/tests/generated/gateway/*.sh "$APP_DIR"/services/orders/disaster-recovery/federation/*.sh
       - name: Install, lint, build, migrate and test every service
         run: |
           for s in catalog orders; do
@@ -279,6 +279,7 @@ jobs:
             NODE_ENV=production PORT=$port HOST=127.0.0.1 TRUST_PROXY=true DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true \
               DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_$s" \
               OIDC_ISSUER_URL=https://issuer.example.com/realms/micro-store OIDC_AUDIENCE=$s-api KEYCLOAK_CLIENT_ID=$s-api \
+              REFERENCE_CATALOG_URL=http://127.0.0.1:8081 REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK=true \
               METRICS_PORT=$((port + 1000)) METRICS_AUTH_EXEMPT_PRIVATE_NETWORK=true \
               nohup node dist/main.js > "/tmp/api-$s.log" 2>&1 &
             for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:$port/api/health/live" >/dev/null && break; sleep 1; done

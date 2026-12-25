@@ -19,7 +19,7 @@ application {
   entities Category, Product
 }
 
-/** Orders service: orders and their lines; products are referenced by id. */
+/** Orders service: orders and their lines; a line references a catalog product (checked through the catalog API). */
 application {
   config {
     baseName orders
@@ -54,7 +54,6 @@ entity PurchaseOrder {
 }
 
 entity OrderLine {
-  productId UUID required
   quantity Integer required min(1)
   unitPrice BigDecimal required min(0)
 }
@@ -62,4 +61,9 @@ entity OrderLine {
 relationship ManyToOne {
   Product{category(name)} to Category
   OrderLine{order(code) required} to PurchaseOrder
+}
+
+/** Across services (ADR 0035): stored as OrderLine.productId and checked against the catalog service. */
+relationship ManyToOne {
+  OrderLine{product required} to Product
 }

@@ -101,3 +101,49 @@ test('topology: a plan saved for all services applies only while every part is u
     assert.match(stale.stderr, /stale/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('topology: a reference to another service is stored as an id and checked through its API (ADR 0035)', () => {
+  const dir = project();
+  try {
+    const first = cli(dir, 'generate');
+    assert.equal(first.exitCode, 0, first.stderr);
+    const orders = 'services/orders/';
+    for (const f of [
+      'apps/api/src/federation/remote-references.generated.ts', 'apps/api/src/federation/federation.module.generated.ts',
+      'disaster-recovery/federation/check-references.generated.sh', 'disaster-recovery/runbooks/cross-service-references.md',
+      'tests/generated/federation/references.test.ts',
+    ]) assert.ok(existsSync(at(dir, orders + f)), f);
+    // Only the referencing service gets the client; the referenced one is unchanged.
+    assert.equal(existsSync(at(dir, 'services/catalog/apps/api/src/federation')), false);
+    const client = read(dir, orders + 'apps/api/src/federation/remote-references.generated.ts');
+    assert.match(client, /'OrderLine\.productId': \{ service: 'catalog', resource: 'products', target: 'Product' \}/);
+    assert.match(client, /redirect: 'error', signal: AbortSignal\.timeout/);
+    const service = read(dir, orders + 'apps/api/src/modules/core/entities/order-line/services/order-line.service.generated.ts');
+    assert.match(service, /await this\.remote\.require\('OrderLine\.productId', dto\.productId\)/);
+    // The check runs before the transaction, in create, replace and update.
+    assert.equal(service.match(/await this\.checkRemoteReferences\(dto\);\n    (const id = )?await this\.uow\.run/g)?.length, 3);
+    // A uuid column without a foreign key: the record lives in the catalog database.
+    const entity = read(dir, orders + 'apps/api/src/modules/core/entities/order-line/models/order-line.entity.generated.ts');
+    assert.match(entity, /productId!?: string/);
+    assert.doesNotMatch(entity, /product\.entity|ManyToOne\(\(\) => Product/);
+    // The caller's token is kept for the forward only where references exist.
+    assert.match(read(dir, orders + 'apps/api/src/security/guards/authentication.guard.generated.ts'), /ctx\.credentials = match\[1\]/);
+    assert.doesNotMatch(read(dir, 'services/catalog/apps/api/src/security/guards/authentication.guard.generated.ts'), /credentials/);
+    assert.match(read(dir, orders + 'infrastructure/docker/compose.generated.yaml'), /REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK: "true"/);
+    // Kubernetes: orders may call catalog's API, and only catalog lets orders in.
+    const values = read(dir, 'deploy/helm/micro-store/values.yaml');
+    assert.match(values, /env: REFERENCE_CATALOG_URL\s+component: catalog-api\s+port: 3000/);
+    assert.match(values, /callers:\s+- gateway\s+- orders-api/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('topology: a cross-service relationship with an inverse side is refused (ADR 0035)', () => {
+  const dir = project();
+  try {
+    const jdl = at(dir, 'jdl/store.jdl');
+    writeFileSync(jdl, readFileSync(jdl, 'utf8').replace('OrderLine{product required} to Product', 'OrderLine{product required} to Product{orderLines}'));
+    const r = cli(dir, 'generate');
+    assert.notEqual(r.exitCode, 0);
+    assert.match(r.stderr + r.stdout, /NK3019[\s\S]*inverse field Product\.orderLines/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

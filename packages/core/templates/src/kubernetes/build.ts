@@ -2,6 +2,7 @@
 import type { GatewayModel } from '../gateway/gateway.js';
 import { upstreamVariable } from '../gateway/gateway.js';
 import type { ProjectModel } from '../nest/model.js';
+import { referenceUrlVariable, referencedServices } from '../nest/federation/references.js';
 import type { KubeComponent, KubernetesModel } from './model.js';
 
 const API_PROBES = { live: '/api/health/live', ready: '/api/health/ready' } as const;
@@ -17,6 +18,8 @@ function apiEnv(m: ProjectModel): Record<string, string> {
     DATABASE_SSL: 'true',
   };
   if (m.observability.metrics) Object.assign(env, { METRICS_PORT: '9464', METRICS_AUTH_EXEMPT_PRIVATE_NETWORK: 'true' });
+  // References to other services (ADR 0035) go over in-cluster http; the NetworkPolicies allow only those pods.
+  if (referencedServices(m).length) env['REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK'] = 'true';
   if (m.auth.mode === 'jwt') Object.assign(env, { JWT_ISSUER: m.name, JWT_AUDIENCE: `${m.name}-api` });
   else Object.assign(env, { OIDC_AUDIENCE: `${m.name}-api`, ...(m.auth.mode === 'keycloak' ? { KEYCLOAK_CLIENT_ID: `${m.name}-api` } : {}) });
   return env;
@@ -99,7 +102,9 @@ export function kubernetesForTopology(g: GatewayModel, services: readonly Projec
   const apis = services.map(m => apiComponent(m, {
     name: `${m.name}-api`, image: `${g.name}/${m.name}-api`,
     dockerfile: `services/${m.name}/apps/api/Dockerfile.generated`, context: `services/${m.name}`,
-    callers: ['gateway'], exposed: false, database: m.name,
+    // Cross-service references (ADR 0035): a service may call the APIs it references, and only those.
+    callers: ['gateway', ...services.filter(o => referencedServices(o).includes(m.name)).map(o => `${o.name}-api`)], exposed: false, database: m.name,
+    upstreams: referencedServices(m).map(s => ({ env: referenceUrlVariable(s), component: `${s}-api`, port: 3000 })),
   }));
   const gateway: KubeComponent = {
     name: 'gateway',
