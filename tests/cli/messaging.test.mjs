@@ -72,6 +72,21 @@ test('messaging: every entity table records its changes in the outbox, in the sa
     assert.match(read(dir, 'disaster-recovery/runbooks/messaging-recovery.md'), /replay-events\.generated\.sh/);
     assert.match(read(dir, 'tests/generated/messaging/outbox.test.ts'), /TEST_MESSAGING_URL/);
     assert.match(read(dir, '.github/workflows/ci.generated.yml'), /TEST_MESSAGING_URL: nats:\/\/ci:/);
+    // Event consumers (ADR 0039): an inbox keyed by (consumer, event id), claimed in the handler's transaction.
+    assert.match(migrations(dir), /CREATE TABLE "inbox_event"/);
+    assert.match(migrations(dir), /CONSTRAINT "pk_inbox_event" PRIMARY KEY \("consumer", "event_id"\)/);
+    const consumer = read(dir, 'apps/api/src/messaging/event-consumer.generated.ts');
+    assert.match(consumer, /ON CONFLICT \(consumer, event_id\) DO UPDATE SET status = 'handled'[\s\S]*WHERE inbox_event\.status <> 'handled' RETURNING event_id/, 'a handled id is never handled again');
+    assert.match(consumer, /ack_policy: AckPolicy\.Explicit/);
+    assert.match(consumer, /msg\.term\('parked in inbox_event'\)/);
+    assert.match(read(dir, 'apps/api/src/messaging/event-handlers.ts'), /export const EVENT_HANDLERS: readonly EventHandler\[\] = \[\];/);
+    assert.match(read(dir, 'apps/api/src/messaging/messaging.module.generated.ts'), /EventConsumer/);
+    assert.match(read(dir, 'disaster-recovery/runbooks/messaging-recovery.md'), /## Event consumers \(ADR 0039\)/);
+    assert.match(read(dir, 'tests/generated/messaging/consumers.test.ts'), /handles an event id once/);
+    // Your handlers survive regeneration.
+    writeFileSync(at(dir, 'apps/api/src/messaging/event-handlers.ts'), read(dir, 'apps/api/src/messaging/event-handlers.ts') + '\n// mine\n');
+    assert.equal(cli(dir, 'generate').exitCode, 0);
+    assert.match(read(dir, 'apps/api/src/messaging/event-handlers.ts'), /\/\/ mine/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -89,6 +104,8 @@ test('messaging: shared tenancy publishes on tenant subjects and records the ten
     assert.match(controller, /WHERE event_id = \$1 AND \(tenant_id IS NULL OR tenant_id = \$2\)/, 'a resume anchor from another tenant is unknown');
     assert.match(controller, /WHERE id > \$1 AND \(tenant_id IS NULL OR tenant_id = \$2\)/, 'a resume replays only this tenant\'s and shared events');
     assert.match(read(dir, 'packages/contracts/asyncapi/asyncapi.generated.yaml'), /\/t\/\{tenantId\}\//);
+    assert.ok(!existsSync(at(dir, 'apps/api/src/messaging/event-consumer.generated.ts')), 'consumers need JetStream (NATS)');
+    assert.doesNotMatch(migrations(dir), /inbox_event/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

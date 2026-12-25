@@ -360,6 +360,30 @@ $fn$` });
       routines.push({ key: `outbox:${e.name}`, phase: 'post', drop: `DROP TRIGGER IF EXISTS "${trigger}" ON "${pgName(e.table)}"`, create: `CREATE TRIGGER "${trigger}" AFTER INSERT OR UPDATE OR DELETE ON "${pgName(e.table)}" FOR EACH ROW EXECUTE FUNCTION "outbox_record"('${e.name}')` });
     }
   }
+  if (m.messaging?.provider === 'nats') {
+    // Event consumer inbox (ADR 0039): one row per (consumer, event id). The handler runs in the transaction that claims
+    // the row, so a redelivered or replayed event is handled once; events a handler keeps failing on are parked here
+    // as failed, with their payload and error, until a replay handles them.
+    tables.push({
+      key: '@inbox_event', name: 'inbox_event', kind: 'platform',
+      columns: [
+        col('consumer', 'consumer', 'varchar(64)', true),
+        col('event_id', 'event_id', 'uuid', true),
+        col('type', 'type', 'varchar(200)', true),
+        col('status', 'status', 'varchar(16)', true),
+        col('attempts', 'attempts', 'integer', true, '0'),
+        col('received_at', 'received_at', 'timestamptz', true, 'now()'),
+        col('handled_at', 'handled_at', 'timestamptz', false),
+        col('last_error', 'last_error', 'varchar(500)', false),
+        col('payload', 'payload', 'text', false),
+      ],
+      constraints: [
+        { kind: 'pk', name: 'pk_inbox_event', columns: ['consumer', 'event_id'], inline: true },
+        { kind: 'check', name: 'ck_inbox_event_status', columns: ['status'], suffix: 'values', check: "{0} IN ('handled', 'failed')", inline: true },
+      ],
+      indexes: [{ name: 'ix_inbox_event_failed', columns: ['consumer'], where: `"status" = 'failed'` }, { name: 'ix_inbox_event_handled_at', columns: ['handled_at'] }],
+    });
+  }
   if (m.search) {
     // Search index queue (ADR 0034): a trigger on every searchable table queues each change in the same transaction;
     // the indexer reads the current row and updates the index, then deletes the queue rows.
