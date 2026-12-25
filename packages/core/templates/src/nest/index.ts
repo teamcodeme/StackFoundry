@@ -11,6 +11,7 @@ export * from './cache/cache.js';
 export * from './messaging/messaging.js';
 export * from './messaging/consumers.js';
 export * from './messaging/live.js';
+export * from './messaging/sagas.js';
 export * from './observability/observability.js';
 export * from './observability/tracing.js';
 export * from './search/search.js';

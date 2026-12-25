@@ -58,6 +58,14 @@ test('messaging: every entity table records its changes in the outbox, in the sa
     assert.match(socket, /private originAllowed/);
     assert.match(migrations(dir), /CREATE TABLE "event_ticket"/);
     assert.match(read(dir, 'apps/api/package.json'), /"ws": "8\.23\.4"/);
+    // Sagas (ADR 0042): durable instances, leased claims, reverse compensation, your definitions kept.
+    assert.match(migrations(dir), /CREATE TABLE "saga_instance"/);
+    const runner = read(dir, 'apps/api/src/sagas/saga-runner.generated.ts');
+    assert.match(runner, /FOR UPDATE SKIP LOCKED/);
+    assert.match(runner, /locked_until = now\(\) \+ make_interval/);
+    assert.match(runner, /status: 'compensating'/);
+    assert.match(read(dir, 'apps/api/src/sagas/sagas.ts'), /export const SAGAS/);
+    assert.match(read(dir, 'disaster-recovery/runbooks/messaging-recovery.md'), /## Sagas \(ADR 0042\)/);
     assert.match(read(dir, 'apps/api/package.json'), /"@types\/ws": "8\.18\.2"/);
     assert.match(read(dir, 'apps/api/src/security/policies/policies.generated.ts'), /'events:read': \{ public: false, roles: \[/);
 

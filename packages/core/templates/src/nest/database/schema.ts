@@ -398,6 +398,31 @@ $fn$` });
       constraints: [{ kind: 'pk', name: 'pk_event_ticket', columns: ['ticket_hash'], inline: true }],
       indexes: [{ name: 'ix_event_ticket_expires_at', columns: ['expires_at'] }],
     });
+    // Sagas (ADR 0042): one row per instance; the runner claims due rows with a lease and saves each step's outcome.
+    tables.push({
+      key: '@saga_instance', name: 'saga_instance', kind: 'platform',
+      columns: [
+        col('id', 'id', 'uuid', true, 'gen_random_uuid()'),
+        col('saga', 'saga', 'varchar(64)', true),
+        col('saga_key', 'saga_key', 'varchar(200)', false),
+        col('status', 'status', 'varchar(16)', true),
+        col('step', 'step', 'integer', true, '0'),
+        col('data', 'data', 'text', true),
+        col('tenant_id', 'tenant_id', 'uuid', false),
+        col('attempts', 'attempts', 'integer', true, '0'),
+        col('next_run_at', 'next_run_at', 'timestamptz', true, 'now()'),
+        col('locked_until', 'locked_until', 'timestamptz', false),
+        col('last_error', 'last_error', 'varchar(500)', false),
+        col('created_at', 'created_at', 'timestamptz', true, 'now()'),
+        col('updated_at', 'updated_at', 'timestamptz', true, 'now()'),
+      ],
+      constraints: [
+        { kind: 'pk', name: 'pk_saga_instance', columns: ['id'], inline: true },
+        { kind: 'unique', name: 'uq_saga_instance_saga_key', columns: ['saga', 'saga_key'], inline: true },
+        { kind: 'check', name: 'ck_saga_instance_status', columns: ['status'], suffix: 'values', check: "{0} IN ('running', 'compensating', 'completed', 'compensated', 'failed')", inline: true },
+      ],
+      indexes: [{ name: 'ix_saga_instance_due', columns: ['next_run_at'], where: `"status" IN ('running', 'compensating')` }, { name: 'ix_saga_instance_failed', columns: ['saga'], where: `"status" = 'failed'` }],
+    });
   }
   if (m.search) {
     // Search index queue (ADR 0034): a trigger on every searchable table queues each change in the same transaction;

@@ -222,7 +222,8 @@ after a reconnect from `Last-Event-ID`, replaying missed events from the outbox,
 inbox table, with retries and parking of events a handler keeps failing on. Part 15
 ([ADR 0040](adr/0040-mqtt-event-consumers.md)): the same consumers on MQTT, through persistent QoS 1 sessions held by
 one instance per handler. Part 16 ([ADR 0041](adr/0041-live-events-websocket.md)): live events over WebSocket with
-single-use tickets, sharing the access rules and resume of the event stream.
+single-use tickets, sharing the access rules and resume of the event stream. Part 17 ([ADR 0042](adr/0042-sagas.md)): orchestrated sagas
+with durable state, leases, retries and reverse compensation.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

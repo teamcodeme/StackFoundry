@@ -44,4 +44,4 @@ different message ids exactly once, with nothing left unacknowledged.
 ## Consequences
 Services can react to each other's events with exactly-once effects on their own database. Handlers must still be
 written for the thin event (read the record from its owner's API). Sagas (multi-step workflows with compensation) build
-on this and remain a follow-up of #38.
+on this ([ADR 0042](0042-sagas.md)).
