@@ -27,8 +27,8 @@ everything behind it.
    with a warning.
 5. **Retention.** Handled rows are purged after `MESSAGING_INBOX_RETENTION_HOURS` (336), which must exceed the sources'
    replay windows (outbox retention, 168). Parked rows are kept until handled.
-6. **NATS only for now.** MQTT has no broker-side acknowledgement control in the client the generator uses; MQTT
-   consumers are a follow-up. `MESSAGING_CONSUMERS_ENABLED=false` turns consumers off on a replica.
+6. **NATS first.** MQTT has no negative acknowledgement; MQTT consumers followed in
+   [ADR 0040](0040-mqtt-event-consumers.md) (persistent sessions, one instance per handler, retries in place). `MESSAGING_CONSUMERS_ENABLED=false` turns consumers off on a replica.
 
 ## Disaster recovery
 The messaging runbook gains a consumers section: inspecting parked events, replaying the source after a fix, what a

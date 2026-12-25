@@ -349,7 +349,7 @@ export function compose(m: ProjectModel): string {
       '    restart: unless-stopped',
       '    user: "1883:1883"',
       '    # The password file and config are written to tmpfs at start, so the password is not in the compose file or the image.',
-      `    command: [sh, -c, 'umask 077 && mosquitto_passwd -b -c /tmp/passwd api "$$MESSAGING_PASSWORD" && printf "listener 1883\\nallow_anonymous false\\npassword_file /tmp/passwd\\npersistence true\\npersistence_location /mosquitto/data/\\n" > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf']`,
+      `    command: [sh, -c, 'umask 077 && mosquitto_passwd -b -c /tmp/passwd api "$$MESSAGING_PASSWORD" && printf "listener 1883\\nallow_anonymous false\\npassword_file /tmp/passwd\\npersistence true\\npersistence_location /mosquitto/data/\\nmax_queued_messages 100000\\n" > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf']`,
       '    healthcheck:',
       `      test: [CMD-SHELL, "mosquitto_sub -h 127.0.0.1 -u api -P \\"$$MESSAGING_PASSWORD\\" -t '$$SYS/broker/version' -C 1 -W 3"]`,
       '      interval: 5s',

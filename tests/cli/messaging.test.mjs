@@ -104,8 +104,16 @@ test('messaging: shared tenancy publishes on tenant subjects and records the ten
     assert.match(controller, /WHERE event_id = \$1 AND \(tenant_id IS NULL OR tenant_id = \$2\)/, 'a resume anchor from another tenant is unknown');
     assert.match(controller, /WHERE id > \$1 AND \(tenant_id IS NULL OR tenant_id = \$2\)/, 'a resume replays only this tenant\'s and shared events');
     assert.match(read(dir, 'packages/contracts/asyncapi/asyncapi.generated.yaml'), /\/t\/\{tenantId\}\//);
-    assert.ok(!existsSync(at(dir, 'apps/api/src/messaging/event-consumer.generated.ts')), 'consumers need JetStream (NATS)');
-    assert.doesNotMatch(migrations(dir), /inbox_event/);
+    // MQTT consumers (ADR 0040): a persistent QoS 1 session per handler, held by one instance (advisory lock), acknowledged after handling.
+    assert.match(migrations(dir), /CREATE TABLE "inbox_event"/);
+    const consumer = read(dir, 'apps/api/src/messaging/event-consumer.generated.ts');
+    assert.match(consumer, /from 'mqtt'/);
+    assert.match(consumer, /clean: false,/);
+    assert.match(consumer, /pg_try_advisory_lock\(hashtext\(\$1\)\)/);
+    assert.match(consumer, /client\.handleMessage = /, 'PUBACK only after the delivery is handled');
+    assert.doesNotMatch(consumer, /jetstream/);
+    assert.match(read(dir, 'apps/api/src/messaging/event-handlers.ts'), /subjects: \['sf\/<other-project>\/product\/#'\]/);
+    assert.match(read(dir, 'disaster-recovery/runbooks/messaging-recovery.md'), /## Event consumers \(ADR 0039, 0040\)[\s\S]*Session lost on the broker/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -149,6 +157,7 @@ test('messaging: mqtt publishes the same outbox over MQTT 5 with / topics and a 
     assert.doesNotMatch(compose, /^ {2}nats:$/m);
     const svc = compose.split(/^ {2}mqtt:$/m)[1].split(/^ {2}\S/m)[0];
     assert.match(svc, /allow_anonymous false/);
+    assert.match(svc, /max_queued_messages 100000/, 'consumer sessions keep a long backlog while away');
     assert.match(svc, /user: "1883:1883"/);
     assert.match(svc, /read_only: true/);
     assert.doesNotMatch(svc, /ports:/, 'the broker is not published on the host');

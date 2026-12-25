@@ -360,7 +360,7 @@ $fn$` });
       routines.push({ key: `outbox:${e.name}`, phase: 'post', drop: `DROP TRIGGER IF EXISTS "${trigger}" ON "${pgName(e.table)}"`, create: `CREATE TRIGGER "${trigger}" AFTER INSERT OR UPDATE OR DELETE ON "${pgName(e.table)}" FOR EACH ROW EXECUTE FUNCTION "outbox_record"('${e.name}')` });
     }
   }
-  if (m.messaging?.provider === 'nats') {
+  if (m.messaging) {
     // Event consumer inbox (ADR 0039): one row per (consumer, event id). The handler runs in the transaction that claims
     // the row, so a redelivered or replayed event is handled once; events a handler keeps failing on are parked here
     // as failed, with their payload and error, until a replay handles them.

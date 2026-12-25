@@ -95,7 +95,7 @@ export function messagingEvents(m: ProjectModel): string {
         '}',
       ),
     '',
-    m.messaging?.provider === 'nats' ? lines(
+    m.messaging ? lines(
       '/** An event as a consumer receives it (ADR 0039): a CloudEvent, usually from another service. */',
       'export interface IncomingEvent {',
       '  readonly id: string;',
@@ -112,7 +112,9 @@ export function messagingEvents(m: ProjectModel): string {
       'export interface EventHandler {',
       '  /** Stable and unique: names the durable consumer and the inbox rows. 1-64 letters, digits, - or _. */',
       '  readonly name: string;',
-      "  /** Subjects to consume, e.g. 'sf.catalog.product.>'; all must be in the same stream. */",
+      mqtt
+        ? "  /** MQTT topic filters to consume, e.g. 'sf/catalog/product/#'. */"
+        : "  /** Subjects to consume, e.g. 'sf.catalog.product.>'; all must be in the same stream. */",
       '  readonly subjects: readonly string[];',
       '  /** Runs in a transaction with the inbox row: return to commit and acknowledge, throw to roll back and retry. */',
       "  handle(event: IncomingEvent, manager: import('typeorm').EntityManager): Promise<void>;",
@@ -827,7 +829,7 @@ event ids they saw will not come again). A tenant restore deletes and re-inserts
 \`deleted\` and \`created\` events for them, unless the restore had to run with triggers off (cyclic foreign keys):
 then announce the restore to consumers and let them resynchronise that tenant.
 
-${m.messaging?.provider === 'nats' ? consumersRunbookSection() + '\n\n' : ''}## Credentials
+${consumersRunbookSection(m.messaging?.provider === 'mqtt')}\n\n## Credentials
 
 ${rights}
 `);

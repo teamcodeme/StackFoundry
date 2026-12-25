@@ -67,7 +67,7 @@ endpoint, the replay script and the tests are the same; only `broker.generated.t
 ## Scope and follow-ups
 Supported: `native-nestjs` with tenancy `single` or `shared`, Compose and Kubernetes, NATS JetStream or MQTT 5.
 Schema and database tenancy are refused for now (tenant tables live outside one outbox; a per-tenant outbox relay is
-a follow-up). Kafka stays unsupported on the native generator. Sagas, consumer handlers (done, ADR 0039), WebSockets, Last-Event-ID resume (done, ADR 0038)
+a follow-up). Kafka stays unsupported on the native generator. Sagas, consumer handlers (done, ADR 0039; MQTT ADR 0040), WebSockets, Last-Event-ID resume (done, ADR 0038)
 and per-tenant broker accounts are follow-ups of #38.
 
 ## Consequences
