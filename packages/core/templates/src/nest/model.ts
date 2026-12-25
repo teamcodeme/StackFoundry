@@ -40,6 +40,8 @@ export interface ProjectModel {
   readonly search?: { readonly provider: 'elasticsearch' } | undefined;
   /** Read-only GraphQL API at POST /api/graphql (ADR 0036). */
   readonly graphql?: boolean | undefined;
+  /** Read-only gRPC listener on GRPC_PORT (ADR 0037). */
+  readonly grpc?: boolean | undefined;
   /**
    * Messaging (P5, ADR 0031): `integrations.messaging`. Every entity write adds a change event to `outbox_event` in the
    * same transaction (a trigger); the relay publishes it to NATS JetStream; `GET /api/events` streams it (SSE).

@@ -45,3 +45,4 @@ observability:
   tracing: true
 api:
   graphql: true
+  grpc: true

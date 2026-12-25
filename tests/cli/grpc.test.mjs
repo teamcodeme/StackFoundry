@@ -1,0 +1,62 @@
+// Read-only gRPC (P5, ADR 0037): a second listener over the entity services, with field numbers that never change.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { run } from '../../packages/core/cli/dist/index.js';
+
+const cli = (cwd, ...args) => run(args, '0.0.0', { cwd });
+const at = (dir, path) => join(dir, ...path.split('/'));
+const read = (dir, path) => readFileSync(at(dir, path), 'utf8');
+function project(name, edit) {
+  const dir = mkdtempSync(join(tmpdir(), 'stackfoundry-grpc-'));
+  cpSync(new URL(`../fixtures/generator/${name}/`, import.meta.url), dir, { recursive: true });
+  if (edit) edit(dir);
+  return dir;
+}
+const config = dir => at(dir, 'config/stackfoundry.config.yaml');
+const PROTO = 'packages/contracts/proto/api.generated.proto';
+const numbers = proto => Object.fromEntries([...proto.matchAll(/^ {2}(?:optional |repeated )?\w+ (\w+) = (\d+);$/gm)].map(m => [m[1], m[2]]));
+
+test('grpc: the contract, the guarded listener, and field numbers that survive new fields', () => {
+  const dir = project('demo-store');
+  try {
+    assert.equal(cli(dir, 'generate').exitCode, 0);
+    const proto = read(dir, PROTO);
+    assert.match(proto, /^syntax = "proto3";$/m);
+    assert.match(proto, /service DemoStoreReadService \{\n {2}rpc GetAnnouncement\(GetAnnouncementRequest\) returns \(Announcement\);\n {2}rpc ListAnnouncements\(ListAnnouncementsRequest\) returns \(AnnouncementPage\);/);
+    assert.doesNotMatch(proto, /rpc (Create|Update|Delete)/);
+    const server = read(dir, 'apps/api/src/grpc/grpc.server.generated.ts');
+    assert.match(server, /ListProducts: this\.unary\('product:read'/);
+    assert.match(server, /TokenVerifier/);
+    assert.match(server, /'grpc\.max_receive_message_length': 65536/);
+    assert.match(read(dir, 'apps/api/src/config/configuration.generated.ts'), /gRPC needs GRPC_TLS_CERT_FILE and GRPC_TLS_KEY_FILE in production/);
+    assert.match(read(dir, 'infrastructure/docker/compose.generated.yaml'), /127\.0\.0\.1:50051:50051/);
+    assert.ok(existsSync(at(dir, 'tests/generated/grpc/grpc.test.ts')));
+    const before = numbers(proto);
+    // A new field in the middle of the entity renumbers nothing.
+    const gdl = at(dir, 'gdl/content.gdl');
+    writeFileSync(gdl, readFileSync(gdl, 'utf8').replace('entity Announcement {\n', 'entity Announcement {\n  subtitle String\n'));
+    assert.equal(cli(dir, 'generate').exitCode, 0);
+    const after = numbers(read(dir, PROTO));
+    for (const [name, n] of Object.entries(before)) if (name !== 'id' && after[name] !== undefined) assert.equal(after[name], n, name);
+    assert.ok(after['subtitle']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('grpc: off by default, refused with schema tenancy and on Kubernetes', () => {
+  const off = project('react-store');
+  try {
+    assert.equal(cli(off, 'generate').exitCode, 0);
+    assert.equal(existsSync(at(off, 'apps/api/src/grpc')), false);
+  } finally { rmSync(off, { recursive: true, force: true }); }
+  for (const [name, why] of [['schema-store', /api\.grpc supports tenancy single and shared/], ['kube-store', /api\.grpc is not wired into the Helm chart/]]) {
+    const dir = project(name, d => writeFileSync(config(d), readFileSync(config(d), 'utf8') + 'api:\n  grpc: true\n'));
+    try {
+      const r = cli(dir, 'generate');
+      assert.notEqual(r.exitCode, 0, name);
+      assert.match(r.stderr, why);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});

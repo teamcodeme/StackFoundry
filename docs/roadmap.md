@@ -214,7 +214,9 @@ follow a change from the request through the outbox to the broker. Part 9 ([ADR 
 search for `@Searchable` entities through a queue table, with results filtered by the normal read path. Part 10
 ([ADR 0035](adr/0035-cross-service-references.md)): one-way references between microservices, stored as ids and checked
 through the other service's API with the caller's token. Part 11 ([ADR 0036](adr/0036-graphql-read-api.md)): a
-read-only GraphQL API over the entity services, with the REST API's access rules and bounded documents.
+read-only GraphQL API over the entity services, with the REST API's access rules and bounded documents. Part 12
+([ADR 0037](adr/0037-grpc-read-api.md)): a read-only gRPC listener with the same rules, TLS in production and field
+numbers derived from field names.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.
