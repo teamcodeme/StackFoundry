@@ -392,7 +392,20 @@ jobs:
         run: |
           helm lint deploy/helm/${k.name} --set global.imageTag=ci
           helm template ${k.name} deploy/helm/${k.name} -n ${k.name} --kube-version 1.33.0 --set global.imageTag=ci > /tmp/rendered.yaml
-          /tmp/kubeconform -strict -summary -skip ExternalSecret /tmp/rendered.yaml deploy/kubernetes/namespace.generated.yaml
+          # Schemas for the rendered kinds, fetched once with retries (curl honours Retry-After on rate limits).
+          schemas="\${RUNNER_TEMP}/k8s-schemas"
+          mkdir -p "$schemas"
+          awk '/^apiVersion:/ { av = $2 } /^kind:/ { print $2, av }' /tmp/rendered.yaml deploy/kubernetes/namespace.generated.yaml | sort -u | while read -r kind av; do
+            [ "$kind" = ExternalSecret ] && continue
+            case "$av" in
+              */*) group="\${av%%/*}"; suffix="-\${group%%.*}-\${av#*/}" ;;
+              *) suffix="-$av" ;;
+            esac
+            name="$(printf '%s' "$kind" | tr '[:upper:]' '[:lower:]')\${suffix}.json"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$schemas/$name" \\
+              "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/v1.33.0-standalone-strict/$name"
+          done
+          /tmp/kubeconform -strict -summary -schema-location "$schemas/{{ .ResourceKind }}{{ .KindSuffix }}.json" -skip ExternalSecret /tmp/rendered.yaml deploy/kubernetes/namespace.generated.yaml
       - name: The chart refuses unsafe settings
         run: |
           if helm template x deploy/helm/${k.name} --kube-version 1.33.0 --set global.imageTag=latest >/dev/null 2>&1; then echo "the chart accepted an unsafe setting: --set global.imageTag=latest"; exit 1; fi
