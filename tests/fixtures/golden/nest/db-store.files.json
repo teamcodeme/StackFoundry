@@ -209,7 +209,7 @@
   "disaster-recovery/standby/promote-standby.generated.sh": "generated 38c6e3c2ebe1476cf8cfed5b5e91e1ffa1830c92366d13d883d2879078e87158",
   "disaster-recovery/standby/standby-status.generated.sh": "generated ef00e2e388630d638d1da51568f3da59d305a49cbc2dfd54f0c1c9ab172cf29e",
   "docs/architecture.generated.md": "generated 83bded7ef6e2ff84df37734e09850a6855c01802c88eea26a36935df0def3fe6",
-  "docs/observability.generated.md": "generated a127092af74b590dbb28df71de4cc4f473036fa00f5ad83363bfe3aeae46b8b9",
+  "docs/observability.generated.md": "generated b55471de24fbd778082a8183934f14792856f373c20566f74fe2332986df8fb1",
   "docs/README.md": "shared 50085589334afb797abcd6f4c2212bc4d70a5fc4745144f66b1be0f556b6e080",
   "infrastructure/docker/compose.generated.yaml": "generated 4f92d065eeda6517e26242db16ec6e24406773f02ea92813dd2b72e0f2bcc8ea",
   "infrastructure/docker/compose.override.yaml": "custom 45ce1c16ed5577b09c1d5e7656f4646840beeec5ab25e158d0eae03f173094ff",

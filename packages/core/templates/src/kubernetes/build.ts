@@ -44,6 +44,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     cache: m.cache?.provider,
     messaging: m.messaging?.provider,
     ...(m.observability.metrics ? { metricsPort: 9464 } : {}),
+    ...(m.observability.tracing ? { tracing: true } : {}),
     identityProvider: m.auth.mode !== 'jwt',
     upstreams: [],
     memory: '512Mi',

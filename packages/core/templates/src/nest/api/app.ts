@@ -86,7 +86,7 @@ import helmet from '@fastify/helmet';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { loadConfig } from '../config/configuration.generated.js';
 import { ProblemFilter } from '../common/errors/problem.filter.generated.js';
-import { requestIdFrom, runWithContext } from '../common/request-context/request-context.generated.js';${m.observability.metrics ? "\nimport { observeRequest, startMetricsServer } from '../observability/metrics.generated.js';" : ''}
+import { requestIdFrom, runWithContext } from '../common/request-context/request-context.generated.js';${m.observability.metrics ? "\nimport { observeRequest, startMetricsServer } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
 
 export async function createApp(module: Type<unknown>): Promise<NestFastifyApplication> {
   const config = loadConfig();
@@ -103,7 +103,9 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
     void reply.header('x-request-id', requestId);
     void reply.header('cache-control', 'no-store');
     runWithContext({ requestId, ip: request.ip }, done);
-  });${m.observability.metrics ? `
+  });${m.observability.tracing ? `
+  // A server span per request (ADR 0033), active for the handler and the transactions it opens.
+  traceRequests(fastify, config.tracing);` : ''}${m.observability.metrics ? `
   // Request metrics by route template (never the raw URL, so ids cannot explode the label set).
   fastify.addHook('onResponse', (request, reply, done) => {
     observeRequest(request.method, request.routeOptions.url ?? 'unmatched', reply.statusCode, reply.elapsedTime / 1000);
@@ -150,8 +152,13 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
 }
 
 export async function bootstrap(module: Type<unknown>): Promise<NestFastifyApplication> {
-  const config = loadConfig();
-  const app = await createApp(module);
+  const config = loadConfig();${m.observability.tracing ? `
+  // Before the app is created, so the first requests are traced. Queued spans are flushed when the server closes.
+  const tracing = startTracing(config.tracing);` : ''}
+  const app = await createApp(module);${m.observability.tracing ? `
+  if (tracing) {
+    new Logger('Bootstrap').log(\`Tracing to \${new URL(config.tracing.endpoint!).origin} (sample ratio \${config.tracing.sampleRatio})\`);
+  }` : ''}
   await app.listen({ port: config.port, host: config.host });
   new Logger('Bootstrap').log(\`Listening on \${config.host}:\${config.port} (\${config.env})\`);${m.observability.metrics ? `
   if (config.metrics.enabled) {
@@ -252,6 +259,8 @@ export class HealthModule {}
  */
 export function unitOfWork(m: ProjectModel): string {
   const shared = m.tenancy.mode !== 'single';
+  // Tracing with messaging (ADR 0033): the request's traceparent goes into the transaction for the outbox trigger.
+  const traced = m.observability.tracing && m.messaging !== undefined;
   return file(lines(
     GENERATED_TS,
     shared
@@ -261,6 +270,7 @@ export function unitOfWork(m: ProjectModel): string {
     "import type { DataSource, EntityManager } from 'typeorm';",
     shared ? "import { currentContext } from '../common/request-context/request-context.generated.js';" : undefined,
     m.tenancy.mode === 'database' ? "import { TenantDataSources } from './tenant-databases.generated.js';" : undefined,
+    traced ? "import { recordTraceparent } from '../observability/tracing.generated.js';" : undefined,
     '',
     '/** `tenant`: tenant-owned data (needs a tenant in shared tenancy). `global`: shared reference data. */',
     "export type DataScope = 'tenant' | 'global';",
@@ -291,6 +301,7 @@ export function unitOfWork(m: ProjectModel): string {
         // Without a tenant the path is the default one, where no tenant-owned table exists: queries fail closed.
         ? `      if (tenantId) await manager.query("SELECT set_config('search_path', $1, true)", [\`"\${tenantSchema(tenantId)}", public\`]);`
         : `      if (tenantId) await manager.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);`,
+      traced ? '      await recordTraceparent(manager);' : undefined,
       '      return work(manager);',
       '    });',
       '  }',
@@ -309,7 +320,9 @@ export function unitOfWork(m: ProjectModel): string {
       ) : undefined,
     ) : lines(
       "  run<T>(work: (manager: EntityManager) => Promise<T>, _scope: DataScope = 'tenant'): Promise<T> {",
-      '    return this.dataSource.transaction(work);',
+      traced
+        ? '    return this.dataSource.transaction(async manager => { await recordTraceparent(manager); return work(manager); });'
+        : '    return this.dataSource.transaction(work);',
       '  }',
     ),
     '}',

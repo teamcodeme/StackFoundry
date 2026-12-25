@@ -209,7 +209,8 @@ promote scripts and a generated failover test, a cluster-loss drill on kind in C
 zone spreading. Part 5 ([ADR 0031](adr/0031-messaging-outbox.md)): a transactional outbox recorded by triggers, a relay to
 NATS JetStream, live events over SSE and an AsyncAPI contract, with a replay script for broker loss. Part 6 ([ADR 0032](adr/0032-observability-metrics.md)): Prometheus metrics on
 their own port and alert rules for the API and its recovery signals. Part 7: the same outbox over MQTT 5
-(Mosquitto). Next: discovery and tracing.
+(Mosquitto). Part 8 ([ADR 0033](adr/0033-tracing-opentelemetry.md)): OpenTelemetry traces that
+follow a change from the request through the outbox to the broker. Next: service discovery.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

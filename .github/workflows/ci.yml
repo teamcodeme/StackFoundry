@@ -120,7 +120,7 @@ jobs:
       - name: NATS with JetStream and Mosquitto MQTT 5 (service containers cannot pass server flags)
         run: |
           docker run -d --name nats -p 127.0.0.1:4222:4222 nats:2.15-alpine -js --user ci --pass ci-only-password
-          docker run -d --name mqtt -p 127.0.0.1:1883:1883 eclipse-mosquitto:2.0 sh -c 'mosquitto_passwd -b -c /tmp/passwd ci ci-only-password && printf "listener 1883\nallow_anonymous false\npassword_file /tmp/passwd\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
+          docker run -d --name mqtt --user 1883:1883 -p 127.0.0.1:1883:1883 eclipse-mosquitto:2.0 sh -c 'mosquitto_passwd -b -c /tmp/passwd ci ci-only-password && printf "listener 1883\nallow_anonymous false\npassword_file /tmp/passwd\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
           for port in 4222 1883; do for i in $(seq 1 30); do (echo > "/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 1; done; done
       - name: Migrate and test
         working-directory: ${{ env.APP_DIR }}
@@ -272,6 +272,7 @@ jobs:
             NODE_ENV=production PORT=$port HOST=127.0.0.1 TRUST_PROXY=true DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true \
               DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_$s" \
               OIDC_ISSUER_URL=https://issuer.example.com/realms/micro-store OIDC_AUDIENCE=$s-api KEYCLOAK_CLIENT_ID=$s-api \
+              METRICS_PORT=$((port + 1000)) METRICS_AUTH_EXEMPT_PRIVATE_NETWORK=true \
               nohup node dist/main.js > "/tmp/api-$s.log" 2>&1 &
             for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:$port/api/health/live" >/dev/null && break; sleep 1; done
             port=$((port + 1))

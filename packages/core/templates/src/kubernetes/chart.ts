@@ -49,6 +49,8 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     messagingPeers: c.messaging ? [{ podSelector: { matchLabels: { 'stackfoundry.io/messaging': c.name } } }] : [],
     messagingPort: c.messaging === 'mqtt' ? 1883 : 4222,
     metricsPort: c.metricsPort ?? 0,
+    // OTLP/HTTP collector port in the monitoring namespace (0 = no tracing egress).
+    tracingPort: c.tracing ? 4318 : 0,
     identityProvider: c.identityProvider === true,
     callers: c.callers,
     upstreams: c.upstreams,
@@ -549,6 +551,15 @@ spec:
         {{- toYaml . | nindent 8 }}
       ports:
         - { protocol: TCP, port: {{ $c.messagingPort }} }
+    {{- end }}
+    {{- if $c.tracingPort }}
+    # Traces to the OpenTelemetry collector in the monitoring namespace (ADR 0033).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $root.Values.networkPolicy.monitoringNamespace }}
+      ports:
+        - { protocol: TCP, port: {{ $c.tracingPort }} }
     {{- end }}
     {{- if $c.identityProvider }}
     - to:

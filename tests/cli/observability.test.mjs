@@ -58,7 +58,7 @@ test('observability: the Helm chart opens the metrics port to the monitoring nam
 });
 
 test('observability: metrics: false generates none of it', () => {
-  const dir = project('demo-store', text => `${text}observability:\n  metrics: false\n`);
+  const dir = project('demo-store', text => text.replace('observability:\n  tracing: true\n', 'observability:\n  metrics: false\n'));
   try {
     const out = cli(dir, 'generate');
     assert.equal(out.exitCode, 0, out.stderr);
@@ -66,4 +66,52 @@ test('observability: metrics: false generates none of it', () => {
     assert.doesNotMatch(read(dir, 'apps/api/src/bootstrap/bootstrap.generated.ts'), /metrics/);
     assert.doesNotMatch(read(dir, 'apps/api/package.json'), /prom-client/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('observability: tracing exports OTLP spans with no private data and carries traceparent into change events', () => {
+  const dir = project('demo-store');
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    const tracing = read(dir, 'apps/api/src/observability/tracing.generated.ts');
+    assert.match(tracing, /new OTLPTraceExporter\(/);
+    assert.match(tracing, /new ParentBasedSampler\(\{ root: new TraceIdRatioBasedSampler/);
+    assert.match(tracing, /attributes: \{ 'http\.request\.method': request\.method, 'http\.route': route \}/, 'method and route template only');
+    assert.doesNotMatch(tracing, /request\.url|request\.ip|url\.full|http\.target/);
+    assert.match(tracing, /config\.trustParent \? trace\.setSpanContext/, 'untrusted parents are linked, not continued');
+    assert.match(tracing, /addHook\('onClose'/, 'spans are flushed on shutdown');
+    const config = read(dir, 'apps/api/src/config/configuration.generated.ts');
+    assert.match(config, /OTEL_EXPORTER_OTLP_TRACES_ENDPOINT must use https:\/\/ in production/);
+    assert.match(config, /Put collector credentials in OTEL_EXPORTER_OTLP_TRACES_HEADERS, not in the endpoint URL/);
+    assert.match(config, /bool\(env, 'TRACING_TRUST_PARENT', !production\)/);
+    assert.match(config, /production \? '0\.1' : '1'/);
+    // With messaging: the outbox keeps the traceparent and the relay continues the trace.
+    const sql = readFileSync(at(dir, 'apps/api/src/database/migrations/0001-initial-schema.generated.ts'), 'utf8');
+    assert.match(sql, /"traceparent" varchar\(55\)/);
+    assert.match(sql, /substring\(current_setting\('stackfoundry\.traceparent', true\) FROM '\^00-\[0-9a-f\]\{32\}-\[0-9a-f\]\{16\}-\[0-9a-f\]\{2\}\$'\)/);
+    assert.match(read(dir, 'apps/api/src/database/unit-of-work.generated.ts'), /await recordTraceparent\(manager\)/);
+    const relay = read(dir, 'apps/api/src/messaging/outbox-relay.generated.ts');
+    assert.match(relay, /traceparent: row\.traceparent/);
+    assert.match(relay, /withPublishSpan\(/);
+    assert.match(read(dir, 'packages/contracts/asyncapi/asyncapi.generated.yaml'), /traceparent: \{ type: string, pattern:/);
+    assert.match(read(dir, 'docs/observability.generated.md'), /## Tracing/);
+    assert.match(read(dir, '.env.example'), /^OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=$/m);
+    assert.ok(existsSync(at(dir, 'tests/generated/security/tracing.test.ts')));
+    assert.match(read(dir, 'apps/api/package.json'), /"@opentelemetry\/sdk-trace": "3\.2\.0"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('observability: tracing is off by default and adds nothing', () => {
+  const dir = project('tenant-store');
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.ok(!existsSync(at(dir, 'apps/api/src/observability/tracing.generated.ts')));
+    assert.doesNotMatch(read(dir, 'apps/api/package.json'), /@opentelemetry/);
+    assert.doesNotMatch(read(dir, 'apps/api/src/messaging/outbox-relay.generated.ts'), /traceparent/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -38,3 +38,6 @@ integrations:
   cache: valkey
   # Change events (ADR 0031): transactional outbox to NATS JetStream, live stream at GET /api/events.
   messaging: nats
+# OpenTelemetry traces over OTLP/HTTP (ADR 0033); metrics stay on by default.
+observability:
+  tracing: true

@@ -1,6 +1,6 @@
 {
   ".env.example": "shared eaf6b0073472f8d5b0352a5277d2184729d55a02baf61b660e9b4d094288e45f",
-  ".github/workflows/ci.generated.yml": "generated 55e299745abde6a936a95900a5622fc8af3a580c514803b7824726952f571666",
+  ".github/workflows/ci.generated.yml": "generated 3fcdc718d1dce97ddef0e6871855b695ff0256f5cdf382015351d04495fa8c07",
   ".github/workflows/dr-drill.generated.yml": "generated bed851bea5ddb7560fa283efbc90f879830a7a6c504cfb34be79af9e4edd21fa",
   ".github/workflows/security.generated.yml": "generated afe63cd2c21505ee3226faa0510de70fafd20d90e357968a694f44ecc5c857f7",
   ".gitignore": "shared a206d5dc3e8ff1f528b3d5fb90b331bcf7ce09a09ab2efc90d2227308b345604",
@@ -215,7 +215,7 @@
   "disaster-recovery/standby/promote-standby.generated.sh": "generated 38c6e3c2ebe1476cf8cfed5b5e91e1ffa1830c92366d13d883d2879078e87158",
   "disaster-recovery/standby/standby-status.generated.sh": "generated ef00e2e388630d638d1da51568f3da59d305a49cbc2dfd54f0c1c9ab172cf29e",
   "docs/architecture.generated.md": "generated 1ead6f591bc6877fe84a239257022261bb28527e40aabc698371e1f993370f6b",
-  "docs/observability.generated.md": "generated 9c7b6e49d1420c6c520e71ffd4b8ba8a237cb46aeee3afa21bdb7004de04e190",
+  "docs/observability.generated.md": "generated e1597c0dcc39587119d7dcddf235dd727ca2c8ca1325071715a7251b4f7f6267",
   "docs/README.md": "shared 93980518bea28542e2cf0417f98065cc0dcf1733b6c0333ae8710bda0b570836",
   "infrastructure/docker/compose.generated.yaml": "generated b9ebae1f581e8e700bb0f7532886dfaaa9b96c0732d477795f714332be3eaaf6",
   "infrastructure/docker/compose.override.yaml": "custom 45ce1c16ed5577b09c1d5e7656f4646840beeec5ab25e158d0eae03f173094ff",

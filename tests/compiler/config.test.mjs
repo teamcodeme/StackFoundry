@@ -11,7 +11,7 @@ test('minimal config gets documented defaults', () => {
     configVersion: 1, project: { name: 'my-shop' }, schema: ['domain'], mode: 'api',
     backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' }, auth: { mode: 'jwt' },
     tenancy: { mode: 'single', federation: false }, persistence: { relational: 'postgresql' }, integrations: {},
-    api: { rest: true, graphql: false, grpc: false }, observability: { metrics: true }, deployment: { docker: true, kubernetes: false },
+    api: { rest: true, graphql: false, grpc: false }, observability: { metrics: true, tracing: false }, deployment: { docker: true, kubernetes: false },
     security: { level: 'high', acceptReducedSecurity: false, encryptionAtRest: true, auditLog: true, rateLimiting: true, secrets: { provider: 'env' }, cors: { origins: [] } },
     disasterRecovery: { tier: 'standard', backups: { retentionDays: 30, encrypted: true, pointInTimeRecovery: true, offsite: true, immutable: true }, restoreDrill: 'monthly', standby: 'none' },
   });

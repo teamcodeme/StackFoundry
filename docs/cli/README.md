@@ -87,7 +87,8 @@ integrations:
   cache: redis
   messaging: nats                # nats (outbox + JetStream + SSE, ADR 0031; tenancy single/shared) | mqtt | kafka
 api: { rest: true, graphql: false, grpc: false }
-observability: { metrics: true } # default true: Prometheus metrics on METRICS_PORT and alert rules (ADR 0032)
+observability: { metrics: true, tracing: false } # metrics (default true): Prometheus on METRICS_PORT + alerts (ADR 0032);
+                                                 # tracing (default false): OpenTelemetry over OTLP/HTTP (ADR 0033)
 deployment: { docker: true, kubernetes: false }
 security:                        # high security is the default for every generated app
   level: high                    # high (default) | standard (needs acceptReducedSecurity: true)
