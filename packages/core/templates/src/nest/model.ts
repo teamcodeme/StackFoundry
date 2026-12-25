@@ -78,6 +78,8 @@ export interface DocumentFieldModel {
   readonly unique: boolean;
   /** @Version: optimistic lock, set by the service (1 on create, +1 on each change), required by PATCH. */
   readonly version?: boolean | undefined;
+  /** A ManyToOne reference (`<field>Id`): the service checks the caller can read the record before every write. */
+  readonly reference?: DocumentReferenceModel | undefined;
   readonly minLength?: number | undefined;
   readonly maxLength?: number | undefined;
   readonly min?: number | undefined;
@@ -94,6 +96,13 @@ export interface DocumentFieldModel {
   readonly example: string;
   readonly example2: string;
   readonly doc?: string | undefined;
+}
+
+export interface DocumentReferenceModel {
+  readonly entity: string;
+  readonly kebab: string;
+  /** true: another document entity (same module); false: a relational entity (its module is imported). */
+  readonly document: boolean;
 }
 
 export interface DocumentEntityModel {

@@ -32,7 +32,7 @@ security and disaster-recovery guarantees when a second store holds data.
    drill: back up, drop the collection, restore, compare, and refuse a tampered archive. Readiness checks MongoDB.
 
 ## Not yet (refused with a reason)
-Relationships with document entities (store the other record's id in a uuid field), defaults,
+Relationships other than a ManyToOne from a document (see part 5), defaults,
 drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
 screens, Helm and microservice topologies, and schema/database tenancy.
 
@@ -54,6 +54,15 @@ filters on `deletedAt: null` (documents written before the annotation have no fi
 so adding it needs no data migration). `POST /{id}/restore` (delete permission, audited as `restore`) brings one
 back. Unique indexes cover live documents only, so a deleted value can be used again, and a restore that would
 duplicate it answers 409. Responses never show `deletedAt`.
+
+Part 5 (references): `relationship ManyToOne { Doc{field} to Target }`, where Target is a relational or another
+document entity, stores `<field>Id` (a uuid, required when the relationship is) on the document. On create, PUT and
+PATCH the service calls the target's own service `findOne`, so the id must name a record the caller can read in the
+same tenant, under the target's row and read policies; otherwise the write answers 400. The target is never joined
+or embedded, and the inverse side (GDL names one by default) is not generated. Deleting the target does not touch the
+documents that point at it: reads return the stored id, and a PUT or PATCH that sends it again is refused until it is
+changed or cleared. Refused: a relational entity referring to a document, other relationship kinds, self references
+and two documents referring to each other.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

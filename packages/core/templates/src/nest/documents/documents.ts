@@ -396,13 +396,28 @@ function instantShape(fields: readonly DocumentFieldModel[]): string {
 // ---------------------------------------------------------------------------------------------------------------
 
 /** modules/core/documents/<entity>/services/<entity>.service.generated.ts */
+/** The relational modules whose services document references check against. */
+export function referencedModules(m: ProjectModel): { name: string; kebab: string }[] {
+  const seen = new Map<string, string>();
+  for (const d of docs(m)) for (const f of d.fields) if (f.reference && !f.reference.document) seen.set(f.reference.entity, f.reference.kebab);
+  return [...seen].sort(([a], [b]) => a.localeCompare(b)).map(([name, kebab]) => ({ name, kebab }));
+}
+
+const refService = (r: NonNullable<DocumentFieldModel['reference']>): string => r.document ? `${r.entity}DocumentService` : `${r.entity}Service`;
+
 export function documentService(d: DocumentEntityModel, m: ProjectModel): string {
   const tenant = tenantScoped(m, d);
   const owner = d.policy.rows === 'owner';
   const writes = d.actions.includes('create');
+  const refs = writes ? d.fields.filter(f => f.reference) : [];
+  const targets = [...new Map(refs.map(f => [f.reference!.entity, f.reference!])).values()];
+  const checks = (from: string) => refs.length ? `    await this.checkReferences(${from});` : undefined;
   return file(lines(
     GENERATED_TS,
-    `import { ${d.versionField && writes ? 'ConflictException, ' : ''}Injectable, NotFoundException } from '@nestjs/common';`,
+    `import { ${refs.length ? 'BadRequestException, ' : ''}${d.versionField && writes ? 'ConflictException, ' : ''}Injectable, NotFoundException } from '@nestjs/common';`,
+    ...targets.map(r => r.document
+      ? `import { ${refService(r)} } from '../../${r.kebab}/services/${r.kebab}.service.generated.js';`
+      : `import { ${refService(r)} } from '${SRC_FROM_DOC}modules/${m.domain}/entities/${r.kebab}/services/${r.kebab}.service.js';`),
     "import { randomUUID } from 'node:crypto';",
     "import type { Filter, Sort } from 'mongodb';",
     `import { MongoStore, toDates, toJson } from '${SRC_FROM_DOC}documents/mongo-store.generated.js';`,
@@ -444,7 +459,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     '',
     '@Injectable()',
     `export class ${d.name}DocumentService {`,
-    '  constructor(private readonly store: MongoStore, private readonly audit: AuditService) {}',
+    `  constructor(private readonly store: MongoStore, private readonly audit: AuditService${targets.map(r => `, private readonly ${r.entity[0]!.toLowerCase() + r.entity.slice(1)}Refs: ${refService(r)}`).join('')}) {}`,
     '',
     '  private get collection() {',
     `    return this.store.collection<Stored>(${UP(d)}_COLLECTION);`,
@@ -482,6 +497,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     ...(writes ? [
       '',
       `  async create(dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      checks('dto'),
       '    const id = randomUUID();',
       d.audited ? "    const now = new Date();\n    const actor = currentContext()?.principal?.subject ?? null;" : undefined,
       '    const doc: Stored = {',
@@ -501,6 +517,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       `  /** PUT: replaces the document's fields (id${tenant ? ', tenant' : ''}${owner ? ', owner' : ''}${d.audited ? ' and creation stamps' : ''} are kept). */`,
       `  async replace(id: string, dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
       "    const current = await this.load(id, 'update');",
+      checks('dto'),
       `    const next: Stored = { _id: id, ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''}${d.softDelete ? ', deletedAt: null' : ''} };`,
       "    try { await this.collection.replaceOne({ _id: id, ...this.scope('update') } as Filter<Stored>, next); } catch (err) { return this.store.translate(err); }",
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
@@ -510,6 +527,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       '  /** PATCH: sets the top-level fields given; null removes an optional field. */',
       `  async update(id: string, dto: Update${d.name}Dto): Promise<${d.name}ResponseDto> {`,
       d.versionField ? `    const current = await this.load(id, 'update');\n    const { ${d.versionField}: expected, ...changes } = dto;\n    if (expected !== current[${q(d.versionField)}]) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : "    await this.load(id, 'update');",
+      checks('dto'),
       '    const set: Record<string, unknown> = {};',
       '    const unset: Record<string, true> = {};',
       `    for (const [k, value] of Object.entries(toDates(structuredClone({ ...${d.versionField ? 'changes' : 'dto'} }) as Record<string, unknown>, ${UP(d)}_INSTANTS))) {`,
@@ -554,6 +572,20 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
         '  }',
       ]),
       '',
+      ...(refs.length ? [
+        '  /** Each reference given must name a record the caller can read (same tenant, row and read policies); otherwise 400. */',
+        `  private async checkReferences(dto: { ${refs.map(f => `readonly ${f.name}?: string | null`).join('; ')} }): Promise<void> {`,
+        ...refs.flatMap(f => [
+          `    if (typeof dto.${f.name} === 'string') {`,
+          `      try { await this.${f.reference!.entity[0]!.toLowerCase() + f.reference!.entity.slice(1)}Refs.findOne(dto.${f.name}); } catch (err) {`,
+          `        if (err instanceof NotFoundException) throw new BadRequestException(${q(`${f.name}: no ${f.reference!.entity} with that id`)});`,
+          '        throw err;',
+          '      }',
+          '    }',
+        ]),
+        '  }',
+        '',
+      ] : []),
       "  private async load(id: string, action: 'update' | 'delete'): Promise<Stored> {",
       '    let doc: Stored | null;',
       '    try { doc = await this.collection.findOne({ _id: id, ...this.scope(action) } as Filter<Stored>); } catch (err) { return this.store.translate(err); }',
@@ -688,9 +720,11 @@ export function documentsModule(m: ProjectModel): string {
       `import { ${d.name}DocumentController } from '${base(d)}/controllers/${d.kebab}.controller.generated.js';`,
       `import { ${d.name}DocumentService } from '${base(d)}/services/${d.kebab}.service.generated.js';`,
     ]),
+    ...referencedModules(m).map(r => `import { ${r.name}Module } from '../modules/${m.domain}/entities/${r.kebab}/${r.kebab}.module.js';`),
     '',
     '@Global()',
     '@Module({',
+    referencedModules(m).length ? `  // References from documents are checked through these modules' services (read rules apply).\n  imports: [${referencedModules(m).map(r => `${r.name}Module`).join(', ')}],` : undefined,
     `  controllers: [${docs(m).map(d => `${d.name}DocumentController`).join(', ')}],`,
     `  providers: [MongoStore, ${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
     `  exports: [MongoStore, ${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
@@ -807,14 +841,20 @@ export function mongoRunbook(m: ProjectModel): string {
 // Generated tests
 // ---------------------------------------------------------------------------------------------------------------
 
+/** The document entity the generated tests write: one that can be created without first creating another record. */
+function testedDocument(m: ProjectModel): DocumentEntityModel | undefined {
+  return docs(m).find(x => x.actions.includes('create') && !x.fields.some(f => f.reference && f.required));
+}
+
+/** A request body from the field examples. References are left out (the tests add a real id where they need one). */
 function bodyLiteral(fields: readonly DocumentFieldModel[], second: boolean): string {
-  return `{ ${fields.filter(f => !f.version).map(f => `${f.name}: ${second ? f.example2 : f.example}`).join(', ')} }`;
+  return `{ ${fields.filter(f => !f.version && !f.reference).map(f => `${f.name}: ${second ? f.example2 : f.example}`).join(', ')} }`;
 }
 
 /** tests/generated/documents/documents.test.ts — the document API against a real MongoDB (TEST_MONGO_URL). */
 export function documentsTest(m: ProjectModel): string {
   const shared = m.tenancy.mode !== 'single';
-  const d = docs(m).find(x => x.actions.includes('create'));
+  const d = testedDocument(m);
   if (!d) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('documents', () => {", "  it.skip('needs a document entity that can be written', () => {});", '});'));
   const uniq = d.fields.find(f => f.unique && (f.kind === 'string' || f.kind === 'uuid' || f.kind === 'integer' || f.kind === 'long'));
   const others = d.fields.filter(f => f.unique && f !== uniq);
@@ -943,6 +983,25 @@ export function documentsTest(m: ProjectModel): string {
       '  });',
       '',
     ] : []),
+    ...d.fields.filter(f => f.reference).map(f => lines(
+      `  it('refuses a ${f.name} that names no ${f.reference!.entity} the caller can read', async () => {`,
+      `    const res = await create({ ...body(), ${f.name}: randomUUID() });`,
+      '    assert.equal(res.status, 400, JSON.stringify(res.body));',
+      '  });',
+      '',
+    )),
+    ...docs(m).filter(x => x !== d && x.actions.includes('create')).flatMap(x => x.fields.filter(f => f.reference?.document && f.reference.entity === d.name).map(f => lines(
+      `  it('links a ${x.name} to an existing ${d.name} through ${f.name}', async () => {`,
+      '    const target = await create();',
+      '    assert.equal(target.status, 201, JSON.stringify(target.body));',
+      `    const others = { ...${bodyLiteral(x.fields, false)}, ${f.name}: (target.body as { id: string }).id };`,
+      `    const linked = await t.request('POST', '/api/${x.resource}', { token: admin, body: others });`,
+      '    assert.equal(linked.status, 201, JSON.stringify(linked.body));',
+      `    const dangling = await t.request('POST', '/api/${x.resource}', { token: admin, body: { ...others, ${f.name}: randomUUID() } });`,
+      '    assert.equal(dangling.status, 400, JSON.stringify(dangling.body));',
+      '  });',
+      '',
+    ))),
     ...(d.softDelete ? [
       "  it('soft-deletes: reads leave the document out, restore brings it back', async () => {",
       '    const b = body();',
@@ -991,7 +1050,7 @@ export function documentsTest(m: ProjectModel): string {
 
 /** tests/generated/disaster-recovery/documents-restore.test.ts — backup, loss and restore of the document store. */
 export function documentsDrTest(m: ProjectModel): string {
-  const d = docs(m).find(x => x.actions.includes('create'));
+  const d = testedDocument(m);
   if (!d) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('document store recovery', () => {", "  it.skip('needs a document entity that can be written', () => {});", '});'));
   return file(`${GENERATED_TS}
 // Document store recovery (ADR 0044): an encrypted mongodump archive survives the loss of the collection and restores

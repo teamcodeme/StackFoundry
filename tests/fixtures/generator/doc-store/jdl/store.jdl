@@ -1,4 +1,4 @@
-/** A clinic: relational, in PostgreSQL. Patients refer to it by id (clinicId). */
+/** A clinic: relational, in PostgreSQL. Patients refer to it (relationship Patient{clinic} to Clinic, stored as clinicId). */
 entity Clinic {
   name String required maxlength(120) unique
   address String maxlength(200)

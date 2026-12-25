@@ -46,6 +46,10 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(versioned, /return \{ tenantId, deletedAt: null \};/, '@SoftDelete: every query leaves deleted documents out');
     assert.match(versioned, /updateOne\(\{ _id: id, \.\.\.this\.scope\('delete'\) \} as Filter<Stored>, \{ \$set: \{ deletedAt: new Date\(\)/, '@SoftDelete: DELETE keeps the document');
     assert.match(collections, /"name":"unique_mrn","key":\{"tenantId":1,"mrn":1\},"unique":true,"partialFilterExpression":\{"deletedAt":null\}/, '@SoftDelete: unique among live documents');
+    assert.match(versioned, /await this\.clinicRefs\.findOne\(dto\.clinicId\)/, 'a reference is checked through the target service (its read rules apply)');
+    assert.match(versioned, /throw new BadRequestException\('clinicId: no Clinic with that id'\)/);
+    assert.match(read(dir, 'apps/api/src/documents/documents.module.generated.ts'), /imports: \[ClinicModule\]/);
+    assert.match(read(dir, 'apps/api/src/modules/core/documents/visit/services/visit.service.generated.ts'), /private readonly patientRefs: PatientDocumentService/);
     const controller = read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts');
     assert.match(read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts'), /@Post\(':id\/restore'\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.delete\)/, 'restore needs the delete permission');
     assert.match(controller, /@Post\(\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.create\)/);
@@ -90,7 +94,9 @@ test('documents: unsupported combinations are refused with a reason', () => {
   const cases = [
     [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  document: mongodb\n', '')), /[Dd]ocument entities need `persistence\.document: mongodb`/],
     [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: shared', 'mode: schema')), /document entities support tenancy single and shared for now/],
-    [d => editFile(d, 'jdl/store.jdl', s => s + '\nrelationship ManyToOne { Clinic{patient} to Patient }\n'), /document entities cannot take part in relationships yet/],
+    [d => editFile(d, 'jdl/store.jdl', s => s + '\nrelationship ManyToOne { Clinic{patient} to Patient }\n'), /a relational entity cannot refer to a document entity/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship OneToMany { Patient{notes} to Visit{author} }\n'), /document entities support ManyToOne references only/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship ManyToOne { Patient{lastVisit} to Visit }\n'), /Patient and Visit refer to each other/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @Draftable\nentity Visit {')), /Visit: @Draftable is not supported on document entities yet/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    string  ownerSubject')), /Visit\.ownerSubject: the name is reserved/],
   ];
