@@ -25,7 +25,7 @@ security and disaster-recovery guarantees when a second store holds data.
    closed without one. Schema and database tenancy are refused for now.
 6. **Secure by default.** `MONGO_URL` needs credentials and `tls=true` in production (or
    `MONGO_TLS_EXEMPT_PRIVATE_NETWORK=true`), and may not disable certificate checks. Writes use
-   `w: majority, j: true`. Compose runs `mongo:8.2` with authentication, a readWrite-only API user, a separate
+   `w: majority, j: true`. Compose runs `mongo:8.2` with authentication, an API user limited to readWrite and `collMod` on its own database, a separate
    backup user, a read-only root filesystem, no capabilities and no host port.
 7. **Disaster recovery.** `backup-mongodb.generated.sh` (mongodump archive, gzip, age-encrypted, SHA-256) and
    `restore-mongodb.generated.sh` (checksum first, optional side-by-side target database). `npm run test:dr` runs a
@@ -67,9 +67,12 @@ and two documents referring to each other.
 Part 6 (Kubernetes): the Helm chart gives an API with document entities a `MONGO_URL` secret key and one egress rule
 to MongoDB (`documentPeers`, port 27017; replace the peer with an ipBlock for a managed MongoDB). In production the
 API still needs TLS and credentials in `MONGO_URL`. The kind script runs a throwaway MongoDB (non-root, read-only root
-filesystem, the same init script as Compose, so the API gets its own readWrite user) that only the API's pods can
+filesystem, the same init script as Compose, so the API gets its own limited user) that only the API's pods can
 reach, and the cluster-loss drill writes a marker document, takes an age-encrypted `mongodump` archive, deletes the
-cluster, rebuilds it and restores the archive before it checks the marker.
+cluster, rebuilds it and restores the archive before it checks the marker. The first kind run found that a
+readWrite-only user cannot run `collMod`, so a restarted API could not start against an existing collection; the init
+script now also grants a `schemaValidator` role (`collMod` on the API's database only). A volume created before this
+change needs that role granted once by an operator (`createRole` and `grantRolesToUser`, as in the init script).
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

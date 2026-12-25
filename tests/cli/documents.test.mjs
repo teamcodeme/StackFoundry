@@ -72,7 +72,8 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(svc, /cap_drop:\n {6}- ALL/);
     assert.doesNotMatch(svc, /ports:/, 'MongoDB is not published on the host');
     assert.match(compose, /MONGO_URL: mongodb:\/\/api:\$\{MONGO_APP_PASSWORD:\?set MONGO_APP_PASSWORD\}@mongo:27017\/doc-store\?authSource=doc-store/);
-    assert.match(read(dir, 'infrastructure/docker/mongo-init.generated.js'), /roles: \[\{ role: 'readWrite', db: database \}\]/);
+    assert.match(read(dir, 'infrastructure/docker/mongo-init.generated.js'), /roles: \[\{ role: 'readWrite', db: database \}, \{ role: 'schemaValidator', db: database \}\]/);
+    assert.match(read(dir, 'infrastructure/docker/mongo-init.generated.js'), /privileges: \[\{ resource: \{ db: database, collection: '' \}, actions: \['collMod'\] \}\]/, 'collMod on its own database only (validators at start-up)');
     assert.match(read(dir, 'apps/api/src/health/health.controller.generated.ts'), /this\.documents\.ping\(\)/);
     for (const f of ['disaster-recovery/mongodb/backup-mongodb.generated.sh', 'disaster-recovery/mongodb/restore-mongodb.generated.sh', 'disaster-recovery/runbooks/mongodb-recovery.md',
       'tests/generated/documents/documents.test.ts', 'tests/generated/disaster-recovery/documents-restore.test.ts']) assert.ok(existsSync(at(dir, f)), f);
