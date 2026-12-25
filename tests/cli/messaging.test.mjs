@@ -45,7 +45,20 @@ test('messaging: every entity table records its changes in the outbox, in the sa
     assert.match(broker, /duplicate_window/);
     const events = read(dir, 'apps/api/src/messaging/events.controller.generated.ts');
     assert.match(events, /@RequirePermission\('events:read'\)/);
-    assert.match(events, /rowOwner\(r\.token, roles, subject\) === undefined/, 'owner-scoped resources only for callers who see every row');
+    assert.equal(events.match(/@RequirePermission\('events:read'\)/g).length, 2, 'the stream and the WebSocket tickets');
+    const feed = read(dir, 'apps/api/src/messaging/live-feed.generated.ts');
+    assert.match(feed, /rowOwner\(r\.token, roles, subject\) === undefined/, 'owner-scoped resources only for callers who see every row');
+    // WebSockets (ADR 0041): single-use hashed tickets in the database, origin check, bounded frames and buffers.
+    const socket = read(dir, 'apps/api/src/messaging/events-socket.generated.ts');
+    assert.match(socket, /randomBytes\(32\)/);
+    assert.match(socket, /createHash\('sha256'\)/, 'only the ticket hash is stored');
+    assert.match(socket, /WITH used AS \(DELETE FROM event_ticket WHERE ticket_hash = \$1 AND expires_at > now\(\)/, 'a ticket works once, before it expires');
+    assert.match(socket, /maxPayload: 4096/);
+    assert.match(socket, /MAX_BUFFERED_BYTES/);
+    assert.match(socket, /private originAllowed/);
+    assert.match(migrations(dir), /CREATE TABLE "event_ticket"/);
+    assert.match(read(dir, 'apps/api/package.json'), /"ws": "8\.23\.4"/);
+    assert.match(read(dir, 'apps/api/package.json'), /"@types\/ws": "8\.18\.2"/);
     assert.match(read(dir, 'apps/api/src/security/policies/policies.generated.ts'), /'events:read': \{ public: false, roles: \[/);
 
     const config = read(dir, 'apps/api/src/config/configuration.generated.ts');
@@ -99,7 +112,7 @@ test('messaging: shared tenancy publishes on tenant subjects and records the ten
     const events = read(dir, 'apps/api/src/messaging/events.generated.ts');
     assert.match(events, /\[base\(prefix\), \.\.\.\(tenantId \? \['t', tenantId\] : \['global'\]\), token, action\]\.join\(SEP\)/);
     assert.match(events, /const SEP = '\/';/, 'tenant-store uses MQTT');
-    const controller = read(dir, 'apps/api/src/messaging/events.controller.generated.ts');
+    const controller = read(dir, 'apps/api/src/messaging/live-feed.generated.ts');
     assert.match(controller, /event\.data\.tenantId === null \|\| event\.data\.tenantId === tenant/, 'never another tenant\'s events');
     assert.match(controller, /WHERE event_id = \$1 AND \(tenant_id IS NULL OR tenant_id = \$2\)/, 'a resume anchor from another tenant is unknown');
     assert.match(controller, /WHERE id > \$1 AND \(tenant_id IS NULL OR tenant_id = \$2\)/, 'a resume replays only this tenant\'s and shared events');

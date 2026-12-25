@@ -221,7 +221,8 @@ after a reconnect from `Last-Event-ID`, replaying missed events from the outbox,
 ([ADR 0039](adr/0039-event-consumers-inbox.md)): idempotent event consumers through durable JetStream consumers and an
 inbox table, with retries and parking of events a handler keeps failing on. Part 15
 ([ADR 0040](adr/0040-mqtt-event-consumers.md)): the same consumers on MQTT, through persistent QoS 1 sessions held by
-one instance per handler.
+one instance per handler. Part 16 ([ADR 0041](adr/0041-live-events-websocket.md)): live events over WebSocket with
+single-use tickets, sharing the access rules and resume of the event stream.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

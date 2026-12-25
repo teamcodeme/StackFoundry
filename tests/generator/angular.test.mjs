@@ -74,8 +74,10 @@ test('nginx serves a strict CSP with a per-request nonce, security headers and a
   const headers = files['apps/web/nginx/security-headers.generated.conf'].content;
   assert.match(conf, /proxy_pass \$\{API_UPSTREAM\}/);
   assert.match(conf, /sub_filter "__CSP_NONCE__" "\$request_id"/);
+  // Live events WebSocket (ADR 0041): the upgrade passes through to the API.
+  assert.match(conf, /location = \/api\/events\/ws \{[\s\S]*?proxy_set_header Upgrade \$http_upgrade;\s+proxy_set_header Connection "upgrade";/);
   // add_header is not inherited by locations that set their own: every location includes both header files.
-  const locations = conf.split(/\n\s*location /).slice(1).filter(l => !l.startsWith('/api/'));
+  const locations = conf.split(/\n\s*location /).slice(1).filter(l => !l.startsWith('/api/') && !l.startsWith('= /api/'));
   for (const l of locations) assert.match(l, /security-headers\.conf;[\s\S]*csp\.conf;/, l.split('\n')[0]);
   for (const d of ["object-src 'none'", "frame-ancestors 'none'", "base-uri 'self'", "require-trusted-types-for 'script'", "script-src 'self' 'nonce-"]) assert.ok(script.includes(d), d);
   assert.doesNotMatch(script, /unsafe-inline|unsafe-eval/);

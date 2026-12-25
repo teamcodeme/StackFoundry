@@ -112,8 +112,10 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'messaging/events.generated.ts', t.messagingEvents(m));
     put(src + 'messaging/broker.generated.ts', t.messagingBroker(m));
     put(src + 'messaging/outbox-relay.generated.ts', t.outboxRelay(m));
-    put(src + 'messaging/events.controller.generated.ts', t.eventsController(m));
-    put(src + 'messaging/messaging.module.generated.ts', t.messagingModule(t.hasConsumers(m)));
+    put(src + 'messaging/events.controller.generated.ts', t.eventsController());
+    put(src + 'messaging/live-feed.generated.ts', t.liveFeed(m));
+    put(src + 'messaging/events-socket.generated.ts', t.eventsSocket(m));
+    put(src + 'messaging/messaging.module.generated.ts', t.messagingModule());
     if (t.hasConsumers(m)) {
       put(src + 'messaging/event-consumer.generated.ts', t.eventConsumer(m));
       put(src + 'messaging/event-handlers.ts', t.eventHandlersScaffold(m));

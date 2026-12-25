@@ -22,6 +22,8 @@ export const CATALOG: Readonly<Record<string, string>> = {
   '@nats-io/transport-node': '3.5.0',
   // MQTT 5 client (integrations.messaging: mqtt, ADR 0031).
   mqtt: '5.18.1',
+  // WebSocket live events (ADR 0041).
+  ws: '8.23.4',
   // Elasticsearch client (integrations.search, ADR 0034).
   '@elastic/elasticsearch': '9.6.1',
   graphql: '17.1.0',
@@ -48,6 +50,7 @@ export const CATALOG: Readonly<Record<string, string>> = {
   // development
   '@eslint/js': '10.0.1',
   '@types/node': '22.20.8',
+  '@types/ws': '8.18.2',
   eslint: '10.17.0',
   typescript: '6.0.3',
   'typescript-eslint': '8.75.0',
@@ -57,6 +60,7 @@ export const CATALOG: Readonly<Record<string, string>> = {
 export const IMPLIED: {
   readonly runtime: Readonly<Record<string, readonly string[]>>;
   readonly dev: Readonly<Record<string, readonly string[]>>;
+  readonly types: Readonly<Record<string, readonly string[]>>;
   readonly always: { readonly dev: readonly string[] };
 } = {
   runtime: {
@@ -68,6 +72,10 @@ export const IMPLIED: {
   },
   dev: {
     'typescript-eslint': ['eslint', 'typescript'],
+  },
+  // Runtime packages that ship no types of their own: their @types package is a dev dependency.
+  types: {
+    ws: ['@types/ws'],
   },
   // tsc builds the project, eslint lints it, @types/node backs `types: ["node"]` in tsconfig.
   always: { dev: ['typescript', '@types/node', 'eslint'] },

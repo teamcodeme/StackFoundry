@@ -383,6 +383,21 @@ $fn$` });
       ],
       indexes: [{ name: 'ix_inbox_event_failed', columns: ['consumer'], where: `"status" = 'failed'` }, { name: 'ix_inbox_event_handled_at', columns: ['handled_at'] }],
     });
+    // WebSocket tickets (ADR 0041): single-use, 30 s, only the SHA-256 of the ticket is stored. They carry the access
+    // decided when they were issued, so they work on any API replica.
+    tables.push({
+      key: '@event_ticket', name: 'event_ticket', kind: 'platform',
+      columns: [
+        col('ticket_hash', 'ticket_hash', 'char(64)', true),
+        col('subject', 'subject', 'varchar(255)', true),
+        col('tenant_id', 'tenant_id', 'uuid', false),
+        col('resources', 'resources', 'text', true),
+        col('token_expires_at', 'token_expires_at', 'timestamptz', true),
+        col('expires_at', 'expires_at', 'timestamptz', true),
+      ],
+      constraints: [{ kind: 'pk', name: 'pk_event_ticket', columns: ['ticket_hash'], inline: true }],
+      indexes: [{ name: 'ix_event_ticket_expires_at', columns: ['expires_at'] }],
+    });
   }
   if (m.search) {
     // Search index queue (ADR 0034): a trigger on every searchable table queues each change in the same transaction;
