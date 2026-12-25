@@ -1,5 +1,6 @@
 # Fixture project for document entities (ADR 0044): @Document entities in MongoDB next to PostgreSQL entities,
-# shared tenancy, nested objects, lists, enums and row owners. The generated-app CI job runs it with MongoDB.
+# shared tenancy, nested objects, lists, enums and row owners. The generated-app CI job runs it with MongoDB, and the
+# generated-kubernetes job deploys it to kind with a test MongoDB (and runs the cluster-loss drill on both stores).
 configVersion: 1
 project:
   name: doc-store
@@ -19,7 +20,12 @@ tenancy:
 persistence:
   relational: postgresql
   document: mongodb
+deployment:
+  docker: true
+  kubernetes: true
 security:
+  secrets:
+    provider: kubernetes
   cors:
     origins:
       - https://clinic.example.com

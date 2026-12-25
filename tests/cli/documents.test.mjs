@@ -50,6 +50,12 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(versioned, /throw new BadRequestException\('clinicId: no Clinic with that id'\)/);
     assert.match(read(dir, 'apps/api/src/documents/documents.module.generated.ts'), /imports: \[ClinicModule\]/);
     assert.match(read(dir, 'apps/api/src/modules/core/documents/visit/services/visit.service.generated.ts'), /private readonly patientRefs: PatientDocumentService/);
+    const values = read(dir, 'deploy/helm/doc-store/values.yaml');
+    assert.match(values, /documentPeers:\n\s+- podSelector:\n\s+matchLabels:\n\s+"stackfoundry\.io\/documents": api/, 'the API reaches only its MongoDB');
+    assert.match(values, /api-secrets: DATABASE_URL, JWT_SECRET, MONGO_URL/);
+    const drill = read(dir, 'deploy/kind/cluster-loss-drill.generated.sh');
+    assert.match(drill, /mongodump --quiet .* --db doc-store --archive --gzip' \| age -r "\$BACKUP_AGE_RECIPIENT"/, 'the drill backs MongoDB up encrypted');
+    assert.match(drill, /lost the marker document/);
     const controller = read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts');
     assert.match(read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts'), /@Post\(':id\/restore'\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.delete\)/, 'restore needs the delete permission');
     assert.match(controller, /@Post\(\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.create\)/);

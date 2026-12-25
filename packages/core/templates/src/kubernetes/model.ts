@@ -36,6 +36,8 @@ export interface KubeComponent {
   readonly metricsPort?: number | undefined;
   /** Tracing (ADR 0033): OTLP/HTTP export to a collector in the monitoring namespace (port 4318). */
   readonly tracing?: boolean | undefined;
+  /** Document entities (ADR 0044): the API stores them in MongoDB (documentPeers, port 27017). */
+  readonly documents?: boolean | undefined;
   /** Search (ADR 0034): egress to the engine (networkPolicy.search peers and ports). */
   readonly search?: boolean | undefined;
   /** Verifies tokens against an external identity provider (keycloak/oidc), so it needs egress to it. */

@@ -34,7 +34,7 @@ security and disaster-recovery guarantees when a second store holds data.
 ## Not yet (refused with a reason)
 Relationships other than a ManyToOne from a document (see part 5), defaults,
 drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
-screens, Helm and microservice topologies, and schema/database tenancy.
+screens, microservice topologies, and schema/database tenancy.
 
 Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON
 per collection, counted in the manifest), and `restore-tenant-documents.generated.sh` restores an archive beside the
@@ -63,6 +63,13 @@ or embedded, and the inverse side (GDL names one by default) is not generated. D
 documents that point at it: reads return the stored id, and a PUT or PATCH that sends it again is refused until it is
 changed or cleared. Refused: a relational entity referring to a document, other relationship kinds, self references
 and two documents referring to each other.
+
+Part 6 (Kubernetes): the Helm chart gives an API with document entities a `MONGO_URL` secret key and one egress rule
+to MongoDB (`documentPeers`, port 27017; replace the peer with an ipBlock for a managed MongoDB). In production the
+API still needs TLS and credentials in `MONGO_URL`. The kind script runs a throwaway MongoDB (non-root, read-only root
+filesystem, the same init script as Compose, so the API gets its own readWrite user) that only the API's pods can
+reach, and the cluster-loss drill writes a marker document, takes an age-encrypted `mongodump` archive, deletes the
+cluster, rebuilds it and restores the archive before it checks the marker.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no
