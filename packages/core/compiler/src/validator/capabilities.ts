@@ -61,7 +61,9 @@ const nestRules: Record<string, CapabilityRule> = {
   'type.object': planned('P5', 'nested documents need MongoDB'),
   'tenancy.hybrid': planned('P5'),
   'tenancy.federation': planned('P5'), 'feature.federated': planned('P5'),
-  'feature.searchable': planned('P5'), 'integration.*': planned('P5'),
+  'integration.*': planned('P5'),
+  // Full-text search through Elasticsearch, kept in sync by a queue table (P5, ADR 0034).
+  'feature.searchable': SUPPORTED, 'integration.search.elasticsearch': SUPPORTED,
   // Response cache with per-tenant key namespaces (P4, ADR 0026).
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED,
   // Transactional outbox to NATS JetStream with SSE change streams and AsyncAPI (P5, ADR 0031).

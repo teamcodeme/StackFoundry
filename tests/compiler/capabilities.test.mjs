@@ -28,12 +28,11 @@ test('only the native NestJS (P2), Angular, React and Next.js (P4) generators cl
   }
   const r = checkCapabilities(blog, config('tenancy: { mode: shared }\nintegrations: { search: elasticsearch }\n'));
   assert.deepEqual(codes(r), []);
-  assert.equal(r.generationReady, false);
+  // Full-text search through Elasticsearch is supported since P5 (ADR 0034).
+  assert.equal(r.generationReady, true);
   const planned = Object.fromEntries(r.findings.filter(f => f.status !== 'supported').map(f => [f.capability, f.phase]));
-  assert.deepEqual(planned, {
-    'feature.searchable': 'P5', 'integration.search.elasticsearch': 'P5',
-  });
-  for (const c of ['entity.crud', 'feature.audited', 'feature.softDelete', 'auth.jwt', 'relationship.ManyToMany', 'type.enum', 'dr.backup.postgresql', 'security.auditLog',
+  assert.deepEqual(planned, {});
+  for (const c of ['feature.searchable', 'integration.search.elasticsearch', 'entity.crud', 'feature.audited', 'feature.softDelete', 'auth.jwt', 'relationship.ManyToMany', 'type.enum', 'dr.backup.postgresql', 'security.auditLog',
     'tenancy.shared', 'entity.tenancy', 'dr.tenantRestore']) {
     assert.equal(r.findings.find(f => f.capability === c).status, 'supported', c);
   }

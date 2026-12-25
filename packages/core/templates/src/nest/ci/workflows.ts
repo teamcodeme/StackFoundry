@@ -137,7 +137,9 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
       # The response cache suite (tests/generated/security/cache.test.ts) runs against this disposable server.
       TEST_CACHE_URL: redis://localhost:6379` : ''}${m.messaging ? `
       # The messaging suite (tests/generated/messaging/outbox.test.ts) runs against this disposable ${m.messaging.provider === 'mqtt' ? 'MQTT' : 'NATS'} server.
-      TEST_MESSAGING_URL: ${m.messaging.provider === 'mqtt' ? 'mqtt://ci:ci-only-password@localhost:1883' : 'nats://ci:ci-only-password@localhost:4222'}` : ''}
+      TEST_MESSAGING_URL: ${m.messaging.provider === 'mqtt' ? 'mqtt://ci:ci-only-password@localhost:1883' : 'nats://ci:ci-only-password@localhost:4222'}` : ''}${m.search ? `
+      # The search suite (tests/generated/search/search.test.ts) runs against this disposable Elasticsearch.
+      TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200` : ''}
     steps:
       - uses: ${CHECKOUT}
         with:
@@ -156,7 +158,11 @@ ${install}
         run: |
           docker run -d --name nats -p 127.0.0.1:4222:4222 nats:2.15-alpine -js --user ci --pass ci-only-password
           for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/4222) 2>/dev/null && break; sleep 1; done` : ''}
-      - name: Unit, API contract${m.tenancy.mode !== 'single' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
+${m.search ? `      - name: Elasticsearch (security on, single node)
+        run: |
+          docker run -d --name search -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e ELASTIC_PASSWORD=ci-only-password -e xpack.security.http.ssl.enabled=false -e ES_JAVA_OPTS="-Xms512m -Xmx512m" elasticsearch:9.6.0
+          for i in $(seq 1 90); do curl -fsS -u elastic:ci-only-password 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' >/dev/null 2>&1 && break; sleep 2; done
+` : ''}      - name: Unit, API contract${m.tenancy.mode !== 'single' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
         run: npm test
 ${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' ? keycloak + '\n' : ''}${pgTools}
       - name: Disaster recovery (encrypted backup, restore${m.dr.pointInTimeRecovery ? ', point-in-time recovery' : ''}${m.tenancy.mode !== 'single' ? ', tenant restore' : ''}, RPO/RTO)

@@ -38,6 +38,8 @@ integrations:
   cache: valkey
   # Change events (ADR 0031): transactional outbox to NATS JetStream, live stream at GET /api/events.
   messaging: nats
+  # Full-text search (ADR 0034) for @Searchable entities, kept in sync through a queue table.
+  search: elasticsearch
 # OpenTelemetry traces over OTLP/HTTP (ADR 0033); metrics stay on by default.
 observability:
   tracing: true

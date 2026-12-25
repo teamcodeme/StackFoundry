@@ -81,6 +81,8 @@ jobs:
       TEST_CACHE_URL: redis://localhost:6379
       # Messaging suite (ADR 0031) of the fixtures with integrations.messaging; the brokers start in a step below.
       # tenant-store uses MQTT (Mosquitto), the others NATS JetStream.
+      # Search suite (ADR 0034) of the fixtures with integrations.search; Elasticsearch starts in a step below.
+      TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200
       TEST_MESSAGING_URL: ${{ matrix.fixture == 'tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
@@ -122,6 +124,11 @@ jobs:
           docker run -d --name nats -p 127.0.0.1:4222:4222 nats:2.15-alpine -js --user ci --pass ci-only-password
           docker run -d --name mqtt -p 127.0.0.1:1883:1883 eclipse-mosquitto:2.0 sh -c 'mosquitto_passwd -b -c /tmp/passwd ci ci-only-password && printf "listener 1883\nallow_anonymous false\npassword_file /tmp/passwd\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
           for port in 4222 1883; do for i in $(seq 1 30); do (echo > "/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 1; done; done
+      - name: Elasticsearch (search fixtures only)
+        if: matrix.fixture == 'demo-store'
+        run: |
+          docker run -d --name search -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e ELASTIC_PASSWORD=ci-only-password -e xpack.security.http.ssl.enabled=false -e ES_JAVA_OPTS="-Xms512m -Xmx512m" elasticsearch:9.6.0
+          for i in $(seq 1 90); do curl -fsS -u elastic:ci-only-password 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' >/dev/null 2>&1 && break; sleep 2; done
       - name: Migrate and test
         working-directory: ${{ env.APP_DIR }}
         run: |

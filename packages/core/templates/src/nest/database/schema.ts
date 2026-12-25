@@ -360,6 +360,36 @@ $fn$` });
       routines.push({ key: `outbox:${e.name}`, phase: 'post', drop: `DROP TRIGGER IF EXISTS "${trigger}" ON "${pgName(e.table)}"`, create: `CREATE TRIGGER "${trigger}" AFTER INSERT OR UPDATE OR DELETE ON "${pgName(e.table)}" FOR EACH ROW EXECUTE FUNCTION "outbox_record"('${e.name}')` });
     }
   }
+  if (m.search) {
+    // Search index queue (ADR 0034): a trigger on every searchable table queues each change in the same transaction;
+    // the indexer reads the current row and updates the index, then deletes the queue rows.
+    tables.push({
+      key: '@search_queue', name: 'search_queue', kind: 'platform',
+      columns: [
+        col('id', 'id', 'bigint GENERATED ALWAYS AS IDENTITY', false),
+        col('resource', 'resource', 'varchar(128)', true),
+        col('resource_id', 'resource_id', 'uuid', true),
+        ...(multi ? [col('tenant_id', 'tenant_id', 'uuid', false)] : []),
+        col('enqueued_at', 'enqueued_at', 'timestamptz', true, 'now()'),
+        col('attempts', 'attempts', 'integer', true, '0'),
+        col('last_error', 'last_error', 'varchar(500)', false),
+      ],
+      constraints: [{ kind: 'pk', name: 'pk_search_queue', columns: ['id'], inline: true }],
+      indexes: [],
+    });
+    routines.push({ key: 'search_enqueue', phase: 'pre', drop: 'DROP FUNCTION IF EXISTS "search_enqueue"()', create: `CREATE OR REPLACE FUNCTION "search_enqueue"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $fn$
+DECLARE
+  rec jsonb := to_jsonb(CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END);
+BEGIN
+  INSERT INTO "search_queue" ("resource", "resource_id"${multi ? ', "tenant_id"' : ''}) VALUES (TG_ARGV[0], (rec->>'id')::uuid${multi ? ", (rec->>'tenant_id')::uuid" : ''});
+  RETURN NULL;
+END
+$fn$` });
+    for (const e of m.entities.filter(x => x.features.searchable)) {
+      const trigger = pgName(`search_${e.table}`);
+      routines.push({ key: `search:${e.name}`, phase: 'post', drop: `DROP TRIGGER IF EXISTS "${trigger}" ON "${pgName(e.table)}"`, create: `CREATE TRIGGER "${trigger}" AFTER INSERT OR UPDATE OR DELETE ON "${pgName(e.table)}" FOR EACH ROW EXECUTE FUNCTION "search_enqueue"('${e.name}')` });
+    }
+  }
   tables.push({
     key: '@audit_log', name: 'audit_log', kind: 'platform',
     columns: [

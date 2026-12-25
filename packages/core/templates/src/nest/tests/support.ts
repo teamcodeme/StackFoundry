@@ -101,7 +101,9 @@ export async function startTestApp(env: Record<string, string> = {}): Promise<Te
   // The response cache is on only for the suites that ask for it (cache.test.ts): fixtures write to the database directly.
   delete process.env['CACHE_URL'];` : ''}${m.messaging ? `
   // The broker is on only for the suites that ask for it (messaging/outbox.test.ts); the outbox records events anyway.
-  delete process.env['MESSAGING_URL'];` : ''}
+  delete process.env['MESSAGING_URL'];` : ''}${m.search ? `
+  // The search engine is on only for the suites that ask for it (search/search.test.ts); the queue records changes anyway.
+  delete process.env['SEARCH_URL'];` : ''}
   Object.assign(process.env, env);
 ${mode === 'jwt' ? `  const secret = randomBytes(48).toString('base64');
   process.env['JWT_SECRET'] = secret;

@@ -167,16 +167,20 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   const present = fieldPolicy ? 'row => this.present(row)' : `to${e.name}Response`;
   const ownerArg = (action: string) => (owned ? `, currentRowOwner(POLICY_ENTITY, ${q(action)})` : '');
   const f = e.features;
+  // Full-text search (ADR 0034): ids from the engine, records through findAll (tenancy, owners, drafts, fields).
+  const searched = m.search !== undefined && f.searchable;
+  const tenantSearch = searched && m.tenancy.mode !== 'single' && e.scope === 'tenant';
   const source = file(lines(
     GENERATED_TS,
-    `import { ${[(refChecks.length && writes) || f.draftable ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    `import { ${[(refChecks.length && writes) || f.draftable ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException', searched ? 'ServiceUnavailableException' : ''].filter(Boolean).join(', ')} } from '@nestjs/common';`,
     `import type { EntityManager${singles.length && writes ? ', EntityTarget, ObjectLiteral' : ''} } from 'typeorm';`,
     `import { UnitOfWork } from '${SRC}database/unit-of-work.generated.js';`,
     `import { AuditService } from '${SRC}audit/audit.service.generated.js';`,
     cached ? `import { CacheService, type CacheDependency } from '${SRC}cache/cache.service.generated.js';` : undefined,
+    searched ? `import { SearchClient } from '${SRC}search/search-client.generated.js';` : undefined,
     `import type { ListQuery, Page } from '${SRC}common/query/list-query.generated.js';`,
     policyImports.length ? `import { ${policyImports.join(', ')} } from '${SRC}security/policies/policies.generated.js';` : undefined,
-    (owned && writes) || f.audited || f.trackViews ? `import { currentContext } from '${SRC}common/request-context/request-context.generated.js';` : undefined,
+    (owned && writes) || f.audited || f.trackViews || tenantSearch ? `import { currentContext } from '${SRC}common/request-context/request-context.generated.js';` : undefined,
     quota ? `import { enforceQuota } from '${SRC}tenancy/quotas.generated.js';` : undefined,
     `import { ${e.name}${f.trackViews ? `, type ${e.name}ReadReceipt` : ''} } from '../models/${e.kebab}.entity.generated.js';`,
     ...(writes ? targets : []).map(t => { const k = singles.find(r => r.target === t)!.targetKebab; return `import { ${t} } from '../../${k}/models/${k}.entity.generated.js';`; }),
@@ -214,6 +218,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     '    protected readonly audit: AuditService,',
     '    protected readonly uow: UnitOfWork,',
     cached ? '    protected readonly cache: CacheService,' : undefined,
+    searched ? '    protected readonly searchEngine: SearchClient,' : undefined,
     '  ) {}',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${e.name}ResponseDto>> {`,
@@ -228,6 +233,21 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       ? `    return this.cache.read(CACHE_SELF, CACHE_DEPS, this.viewer(), JSON.stringify(['id', id]), async () =>\n      ${fieldPolicy ? 'this.present' : `to${e.name}Response`}(await this.uow.run(manager => this.load(id, manager)${scopeArg})));`
       : `    return ${fieldPolicy ? 'this.present' : `to${e.name}Response`}(await this.uow.run(manager => this.load(id, manager)${scopeArg}));`,
     '  }',
+    searched ? lines(
+      '',
+      '  /** Full-text search: the engine ranks ids in the caller\'s scope; the records come through findAll, so every read rule applies. */',
+      `  async search(text: string, page: number, size: number): Promise<Page<${e.name}ResponseDto>> {`,
+      "    if (!this.searchEngine.configured) throw new ServiceUnavailableException('Search is not available.');",
+      `    const scope = { ${tenantSearch ? 'tenant: currentContext()?.tenant?.id' : ''}${tenantSearch && owned ? ', ' : ''}${owned ? "owner: currentRowOwner(POLICY_ENTITY, 'read')" : ''} };`,
+      `    const hits = await this.searchEngine.find(${q(e.kebab)}, text, scope, page, size).catch(() => {`,
+      "      throw new ServiceUnavailableException('Search is not available.');",
+      '    });',
+      '    if (hits.ids.length === 0) return { items: [], page, size, total: hits.total };',
+      "    const found = await this.findAll({ page: 0, size: hits.ids.length, sort: [], where: [{ column: 'id', op: 'in', value: hits.ids }] });",
+      '    const byId = new Map(found.items.map(item => [item.id, item]));',
+      '    return { items: hits.ids.flatMap(id => byId.get(id) ?? []), page, size, total: hits.total };',
+      '  }',
+    ) : undefined,
     cached ? lines(
       '',
       '  /** What the response depends on besides the request: the caller\'s effective roles (field policies) and row scope. */',
@@ -526,6 +546,7 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
     "import * as api from '@nestjs/swagger';",
     `import { ${security} } from '${SRC}security/decorators.generated.js';`,
     `import { parseListQuery } from '${SRC}common/query/list-query.generated.js';`,
+    m.search && e.features.searchable ? `import { parseSearchQuery } from '${SRC}search/search-client.generated.js';` : undefined,
     fieldPolicy ? `import { currentRoles, hiddenFields } from '${SRC}security/policies/policies.generated.js';` : undefined,
     `import { ${e.name}Service } from '../services/${e.kebab}.service.js';`,
     `import { ${[`${e.name}PageDto`, `${e.name}ResponseDto`, e.features.audited ? `${e.name}HistoryEntryDto` : '', e.features.trackViews ? `${e.name}ReceiptDto, ${e.name}ReceiversDto` : ''].filter(Boolean).join(', ')} } from '../dto/${e.kebab}-response.dto.generated.js';`,
@@ -554,6 +575,21 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
       : `    return this.service.findAll(parseListQuery(query, ${UP(e)}_LIST_SPEC)) as Promise<${e.name}PageDto>;`,
     '  }',
     '',
+    ...(m.search && e.features.searchable ? [
+      "  @Get('search')",
+      guard('read'),
+      "  @api.ApiQuery({ name: 'q', required: true, schema: { type: 'string', maxLength: 200 }, description: 'Words to find (simple query syntax: quoted phrases, -word, prefix*)' })",
+      "  @api.ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 0 } })",
+      `  @api.ApiQuery({ name: 'size', required: false, schema: { type: 'integer', minimum: 1, maximum: ${Math.min(50, m.security.maxPageSize)} } })`,
+      `  @api.ApiOkResponse({ type: ${e.name}PageDto })`,
+      "  @api.ApiServiceUnavailableResponse({ description: 'Search engine not available' })",
+      ...resp,
+      `  search(@Query() query: Record<string, unknown>): Promise<${e.name}PageDto> {`,
+      `    const { text, page, size } = parseSearchQuery(query, ${m.security.maxPageSize});`,
+      `    return this.service.search(text, page, size) as Promise<${e.name}PageDto>;`,
+      '  }',
+      '',
+    ] : []),
     "  @Get(':id')",
     guard('read'),
     `  @api.ApiOkResponse({ type: ${e.name}ResponseDto })`,
