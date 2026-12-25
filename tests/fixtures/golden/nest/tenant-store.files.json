@@ -1,6 +1,6 @@
 {
   ".env.example": "shared eaf6b0073472f8d5b0352a5277d2184729d55a02baf61b660e9b4d094288e45f",
-  ".github/workflows/ci.generated.yml": "generated 55e299745abde6a936a95900a5622fc8af3a580c514803b7824726952f571666",
+  ".github/workflows/ci.generated.yml": "generated 3fcdc718d1dce97ddef0e6871855b695ff0256f5cdf382015351d04495fa8c07",
   ".github/workflows/dr-drill.generated.yml": "generated bed851bea5ddb7560fa283efbc90f879830a7a6c504cfb34be79af9e4edd21fa",
   ".github/workflows/security.generated.yml": "generated afe63cd2c21505ee3226faa0510de70fafd20d90e357968a694f44ecc5c857f7",
   ".gitignore": "shared a206d5dc3e8ff1f528b3d5fb90b331bcf7ce09a09ab2efc90d2227308b345604",
