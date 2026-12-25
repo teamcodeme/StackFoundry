@@ -14,6 +14,7 @@ export * from './observability/tracing.js';
 export * from './search/search.js';
 export * from './federation/references.js';
 export * from './graphql/graphql.js';
+export * from './grpc/grpc.js';
 export * from './security/security.js';
 export * from './security/docs.js';
 export * from './security/admin.js';

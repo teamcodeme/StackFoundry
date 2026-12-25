@@ -38,6 +38,8 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (config.api.graphql && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) {
     errors.push(`api.graphql supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the GraphQL endpoint yet`);
   }
+  if (config.api.grpc && config.tenancy.mode !== 'single') errors.push(`api.grpc supports tenancy single for now; tenancy ${config.tenancy.mode} needs the tenant selection on the gRPC listener`);
+  if (config.api.grpc && config.deployment.kubernetes) errors.push('api.grpc is not wired into the Helm chart yet (Service port and NetworkPolicy); generate without deployment.kubernetes or drop api.grpc');
   if (config.api.graphql) {
     const taken = new Set(['Query', 'Mutation', 'Subscription', 'Reference', 'String', 'Int', 'Float', 'Boolean', 'ID']);
     for (const e of ir.entities) if (taken.has(e.name) || ir.entities.some(o => o.name + 'Page' === e.name)) errors.push(`${e.name}: the name is taken in the GraphQL schema (api.graphql); rename the entity`);
@@ -306,11 +308,17 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     identity: frontend !== undefined && config.auth.mode === 'jwt',
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
     ...(config.api.graphql ? { graphql: true } : {}),
+    ...(config.api.grpc ? { grpc: true } : {}),
     search: config.integrations.search && ir.entities.some(e => e.features.searchable === true) ? { provider: config.integrations.search } : undefined,
     messaging: config.integrations.messaging === 'nats' || config.integrations.messaging === 'mqtt' ? { provider: config.integrations.messaging } : undefined,
     observability: { metrics: config.observability.metrics, tracing: config.observability.tracing },
     ...(options.topology ? { topology: options.topology } : {}),
   };
+  if (model.grpc) {
+    // Stable gRPC field numbers come from field names (ADR 0037); two names that hash alike must be renamed.
+    const grpcErrors = nest.grpcContract(model).errors;
+    if (grpcErrors.length) return { errors: grpcErrors };
+  }
   return { model, errors: [] };
 }
 

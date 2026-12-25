@@ -69,7 +69,8 @@ const nestRules: Record<string, CapabilityRule> = {
   // Transactional outbox to NATS JetStream with SSE change streams and AsyncAPI (P5, ADR 0031).
   'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED,
   // Read-only GraphQL over the entity services (P5, ADR 0036).
-  'api.graphql': SUPPORTED, 'api.grpc': planned('P5'),
+  // Read-only gRPC listener with stable field numbers (P5, ADR 0037).
+  'api.graphql': SUPPORTED, 'api.grpc': SUPPORTED,
   // Helm chart with Pod Security restricted and default-deny NetworkPolicies (P5, ADR 0029).
   'deployment.kubernetes': SUPPORTED,
   // Gateway topologies (P5, ADRs 0027 and 0028): an nginx gateway and one NestJS project per service.
