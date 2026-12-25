@@ -139,6 +139,10 @@ export const ProjectConfigSchema = z.strictObject({
     graphql: z.boolean().default(false),
     grpc: z.boolean().default(false),
   }).default({ rest: true, graphql: false, grpc: false }),
+  // Prometheus metrics on a separate port, with alert rules for the API and its recovery signals (ADR 0032).
+  observability: z.strictObject({
+    metrics: z.boolean().default(true),
+  }).default({ metrics: true }),
   deployment: z.strictObject({
     docker: z.boolean().default(true),
     kubernetes: z.boolean().default(false),

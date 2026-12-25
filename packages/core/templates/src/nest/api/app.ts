@@ -86,7 +86,7 @@ import helmet from '@fastify/helmet';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { loadConfig } from '../config/configuration.generated.js';
 import { ProblemFilter } from '../common/errors/problem.filter.generated.js';
-import { requestIdFrom, runWithContext } from '../common/request-context/request-context.generated.js';
+import { requestIdFrom, runWithContext } from '../common/request-context/request-context.generated.js';${m.observability.metrics ? "\nimport { observeRequest, startMetricsServer } from '../observability/metrics.generated.js';" : ''}
 
 export async function createApp(module: Type<unknown>): Promise<NestFastifyApplication> {
   const config = loadConfig();
@@ -103,7 +103,12 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
     void reply.header('x-request-id', requestId);
     void reply.header('cache-control', 'no-store');
     runWithContext({ requestId, ip: request.ip }, done);
-  });
+  });${m.observability.metrics ? `
+  // Request metrics by route template (never the raw URL, so ids cannot explode the label set).
+  fastify.addHook('onResponse', (request, reply, done) => {
+    observeRequest(request.method, request.routeOptions.url ?? 'unmatched', reply.statusCode, reply.elapsedTime / 1000);
+    done();
+  });` : ''}
   const app = await NestFactory.create<NestFastifyApplication>(module, adapter, {
     logger: config.env === 'test' ? ['error'] : ['error', 'warn', 'log'],
   });
@@ -148,7 +153,11 @@ export async function bootstrap(module: Type<unknown>): Promise<NestFastifyAppli
   const config = loadConfig();
   const app = await createApp(module);
   await app.listen({ port: config.port, host: config.host });
-  new Logger('Bootstrap').log(\`Listening on \${config.host}:\${config.port} (\${config.env})\`);
+  new Logger('Bootstrap').log(\`Listening on \${config.host}:\${config.port} (\${config.env})\`);${m.observability.metrics ? `
+  if (config.metrics.enabled) {
+    await startMetricsServer(config.metrics);
+    new Logger('Bootstrap').log(\`Metrics on \${config.metrics.host}:\${config.metrics.port}/metrics\`);
+  }` : ''}
   return app;
 }
 `);

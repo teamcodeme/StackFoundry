@@ -292,6 +292,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     identity: frontend !== undefined && config.auth.mode === 'jwt',
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
     messaging: config.integrations.messaging === 'nats' ? { provider: 'nats' } : undefined,
+    observability: { metrics: config.observability.metrics },
     ...(options.topology ? { topology: options.topology } : {}),
   };
   return { model, errors: [] };

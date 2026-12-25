@@ -85,8 +85,9 @@ persistence:
 integrations:
   search: elasticsearch          # needed by @Searchable entities
   cache: redis
-  messaging: nats                # nats | mqtt | kafka
+  messaging: nats                # nats (outbox + JetStream + SSE, ADR 0031; tenancy single/shared) | mqtt | kafka
 api: { rest: true, graphql: false, grpc: false }
+observability: { metrics: true } # default true: Prometheus metrics on METRICS_PORT and alert rules (ADR 0032)
 deployment: { docker: true, kubernetes: false }
 security:                        # high security is the default for every generated app
   level: high                    # high (default) | standard (needs acceptReducedSecurity: true)

@@ -41,6 +41,8 @@ export interface ProjectModel {
    * same transaction (a trigger); the relay publishes it to NATS JetStream; `GET /api/events` streams it (SSE).
    */
   readonly messaging?: { readonly provider: 'nats' } | undefined;
+  /** Observability (P5, ADR 0032): Prometheus metrics on METRICS_PORT (never the API port), alert rules. */
+  readonly observability: { readonly metrics: boolean };
   /**
    * Microservice mode (P5, ADR 0028): this project is one service of a gateway topology, generated into
    * `services/<service>/`. Its API joins the shared edge network as `<service>-api` and publishes no host port; the
