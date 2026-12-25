@@ -217,7 +217,9 @@ through the other service's API with the caller's token. Part 11 ([ADR 0036](adr
 read-only GraphQL API over the entity services, with the REST API's access rules and bounded documents. Part 12
 ([ADR 0037](adr/0037-grpc-read-api.md)): a read-only gRPC listener with the same rules, TLS in production and field
 numbers derived from field names. Part 13 ([ADR 0038](adr/0038-live-events-resume.md)): live event streams resume
-after a reconnect from `Last-Event-ID`, replaying missed events from the outbox, or ask the client to resync.
+after a reconnect from `Last-Event-ID`, replaying missed events from the outbox, or ask the client to resync. Part 14
+([ADR 0039](adr/0039-event-consumers-inbox.md)): idempotent event consumers through durable JetStream consumers and an
+inbox table, with retries and parking of events a handler keeps failing on.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

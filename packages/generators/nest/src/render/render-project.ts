@@ -113,7 +113,11 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'messaging/broker.generated.ts', t.messagingBroker(m));
     put(src + 'messaging/outbox-relay.generated.ts', t.outboxRelay(m));
     put(src + 'messaging/events.controller.generated.ts', t.eventsController(m));
-    put(src + 'messaging/messaging.module.generated.ts', t.messagingModule());
+    put(src + 'messaging/messaging.module.generated.ts', t.messagingModule(t.hasConsumers(m)));
+    if (t.hasConsumers(m)) {
+      put(src + 'messaging/event-consumer.generated.ts', t.eventConsumer(m));
+      put(src + 'messaging/event-handlers.ts', t.eventHandlersScaffold(m));
+    }
     put('packages/contracts/asyncapi/asyncapi.generated.yaml', t.asyncapi(m));
     put('disaster-recovery/messaging/replay-events.generated.sh', t.replayEventsScript(m), true);
     put('disaster-recovery/runbooks/messaging-recovery.md', t.messagingRunbook(m));
@@ -220,6 +224,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('tests/generated/security/policies.test.ts', t.policiesTest(m));
   if (m.cache) put('tests/generated/security/cache.test.ts', t.cacheTest(m));
   if (m.messaging) put('tests/generated/messaging/outbox.test.ts', t.messagingTest(m));
+  if (t.hasConsumers(m)) put('tests/generated/messaging/consumers.test.ts', t.consumersTest(m));
   if (m.observability.metrics) put('tests/generated/security/metrics.test.ts', t.metricsTest(m));
   if (m.observability.tracing) put('tests/generated/security/tracing.test.ts', t.tracingTest(m));
   if (m.search) put('tests/generated/search/search.test.ts', t.searchTest(m));

@@ -7,6 +7,7 @@
  */
 import type { EntityModel, ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { consumersRunbookSection } from './consumers.js';
 
 /** The default subject prefix: `sf.<project>` (NATS subject tokens: lower case letters, digits, - and _). */
 export const subjectPrefix = (m: ProjectModel): string => `sf.${m.name.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}`;
@@ -94,6 +95,30 @@ export function messagingEvents(m: ProjectModel): string {
         '}',
       ),
     '',
+    m.messaging?.provider === 'nats' ? lines(
+      '/** An event as a consumer receives it (ADR 0039): a CloudEvent, usually from another service. */',
+      'export interface IncomingEvent {',
+      '  readonly id: string;',
+      '  readonly type: string;',
+      '  readonly source: string;',
+      '  readonly specversion?: string;',
+      '  readonly subject?: string;',
+      '  readonly time?: string;',
+      '  readonly datacontenttype?: string;',
+      '  readonly data?: unknown;',
+      '}',
+      '',
+      '/** A consumer of events (apps/api/src/messaging/event-handlers.ts). */',
+      'export interface EventHandler {',
+      '  /** Stable and unique: names the durable consumer and the inbox rows. 1-64 letters, digits, - or _. */',
+      '  readonly name: string;',
+      "  /** Subjects to consume, e.g. 'sf.catalog.product.>'; all must be in the same stream. */",
+      '  readonly subjects: readonly string[];',
+      '  /** Runs in a transaction with the inbox row: return to commit and acknowledge, throw to roll back and retry. */',
+      "  handle(event: IncomingEvent, manager: import('typeorm').EntityManager): Promise<void>;",
+      '}',
+      '',
+    ) : undefined,
     '/** A row of outbox_event, as the relay and the live-event resume read it. */',
     'export interface OutboxRow {',
     '  readonly id: string;',
@@ -164,6 +189,11 @@ function natsBroker(m: ProjectModel): string {
     '',
     '  get prefix(): string {',
     '    return this.config.prefix;',
+    '  }',
+    '',
+    '  /** The connection while connected (event consumers, ADR 0039). */',
+    '  get nats(): NatsConnection | undefined {',
+    '    return this.ready ? this.connection : undefined;',
     '  }',
     '',
     '  onModuleInit(): void {',
@@ -622,17 +652,21 @@ export function eventsController(m: ProjectModel): string {
 }
 
 /** apps/api/src/messaging/messaging.module.generated.ts */
-export function messagingModule(): string {
-  return file(`${GENERATED_TS}
-import { Global, Module } from '@nestjs/common';
-import { MessagingBroker } from './broker.generated.js';
-import { EventsController } from './events.controller.generated.js';
-import { OutboxRelay } from './outbox-relay.generated.js';
-
-@Global()
-@Module({ controllers: [EventsController], providers: [MessagingBroker, OutboxRelay], exports: [MessagingBroker, OutboxRelay] })
-export class MessagingModule {}
-`);
+export function messagingModule(consumers = false): string {
+  return file(lines(
+    GENERATED_TS,
+    "import { Global, Module } from '@nestjs/common';",
+    "import { MessagingBroker } from './broker.generated.js';",
+    consumers ? "import { EventConsumer } from './event-consumer.generated.js';" : undefined,
+    "import { EventsController } from './events.controller.generated.js';",
+    "import { OutboxRelay } from './outbox-relay.generated.js';",
+    '',
+    '@Global()',
+    consumers
+      ? "@Module({ controllers: [EventsController], providers: [MessagingBroker, OutboxRelay, EventConsumer], exports: [MessagingBroker, OutboxRelay, EventConsumer] })"
+      : "@Module({ controllers: [EventsController], providers: [MessagingBroker, OutboxRelay], exports: [MessagingBroker, OutboxRelay] })",
+    'export class MessagingModule {}',
+  ));
 }
 
 /** packages/contracts/asyncapi/asyncapi.generated.yaml — AsyncAPI 3.0 for the change events. */
@@ -793,7 +827,7 @@ event ids they saw will not come again). A tenant restore deletes and re-inserts
 \`deleted\` and \`created\` events for them, unless the restore had to run with triggers off (cyclic foreign keys):
 then announce the restore to consumers and let them resynchronise that tenant.
 
-## Credentials
+${m.messaging?.provider === 'nats' ? consumersRunbookSection() + '\n\n' : ''}## Credentials
 
 ${rights}
 `);
