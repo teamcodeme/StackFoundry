@@ -84,3 +84,21 @@ test('search: refused for schema and database tenancy', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('search: on Kubernetes the API gets the engine secret keys and an egress rule to the engine only', () => {
+  const dir = project('kube-store', d => {
+    const cfg = at(d, 'config/stackfoundry.config.yaml');
+    writeFileSync(cfg, readFileSync(cfg, 'utf8').replace('  messaging: nats\n', '  messaging: nats\n  search: elasticsearch\n'));
+    const jdl = at(d, 'jdl/store.jdl');
+    writeFileSync(jdl, readFileSync(jdl, 'utf8').replace('@paginate(infinite-scroll)\n', '@paginate(infinite-scroll)\n@search(elasticsearch)\n'));
+  });
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    const values = read(dir, 'deploy/helm/kube-store/values.yaml');
+    assert.match(values, /api-secrets: [^\n]*SEARCH_URL, SEARCH_API_KEY/);
+    assert.match(values, /search:\n\s+peers:\n\s+- ipBlock:/);
+    assert.match(values, /searchEngine: true/);
+    assert.match(read(dir, 'deploy/helm/kube-store/templates/network-policies.yaml'), /\{\{- if \$c\.searchEngine \}\}/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

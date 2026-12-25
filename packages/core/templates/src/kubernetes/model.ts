@@ -36,6 +36,8 @@ export interface KubeComponent {
   readonly metricsPort?: number | undefined;
   /** Tracing (ADR 0033): OTLP/HTTP export to a collector in the monitoring namespace (port 4318). */
   readonly tracing?: boolean | undefined;
+  /** Search (ADR 0034): egress to the engine (networkPolicy.search peers and ports). */
+  readonly search?: boolean | undefined;
   /** Verifies tokens against an external identity provider (keycloak/oidc), so it needs egress to it. */
   readonly identityProvider?: boolean | undefined;
   /** Components allowed to call this one (NetworkPolicy ingress). */

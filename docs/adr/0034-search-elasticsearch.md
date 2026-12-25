@@ -12,8 +12,7 @@ deleted records, fields behind a read policy), and it must catch up after crashe
 ## Decision
 1. **Config.** `integrations.search: elasticsearch` plus `@Searchable` on entities. Capabilities
    `feature.searchable` and `integration.search.elasticsearch` are supported by `native-nestjs`, for tenancy single
-   and shared. Schema and database tenancy are refused for now, and so are Kubernetes projects (the chart has no
-   engine secret or egress yet).
+   and shared. Schema and database tenancy are refused for now, and so were Kubernetes projects until the addendum below.
 2. **Queue table, not dual writes.** An `AFTER INSERT OR UPDATE OR DELETE` trigger on every searchable table writes
    `search_queue (resource, resource_id, tenant_id)` in the same transaction. The indexer takes batches in order
    with `FOR UPDATE SKIP LOCKED`, reads each record's **current** row and indexes it, or removes it when it is gone,
@@ -42,3 +41,10 @@ deleted records, fields behind a read policy), and it must catch up after crashe
 Every write to a searchable table pays one extra insert. Search results lag writes by the indexer interval (1 s by
 default). Total counts come from the engine, which is scoped like the read path except for drafts and deletions
 already removed. Highlighting, facets, per-field queries, OpenSearch and the Helm wiring are follow-ups.
+
+## Addendum (2026-12-25): Kubernetes
+The Helm chart now wires search: an API with `@Searchable` entities gets `SEARCH_URL` and `SEARCH_API_KEY` in its
+Secret (empty = no engine: changes wait in `search_queue` and search answers 503) and one more egress rule, to
+`networkPolicy.search.peers` on `networkPolicy.search.ports`. The default peer is any public address on 443 (a
+managed engine); add a podSelector or namespaceSelector peer and port 9200 for an in-cluster engine. Other APIs get
+no such rule. The kind setup leaves `SEARCH_URL` empty.

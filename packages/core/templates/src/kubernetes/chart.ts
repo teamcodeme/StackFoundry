@@ -52,6 +52,7 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     // OTLP/HTTP collector port in the monitoring namespace (0 = no tracing egress).
     tracingPort: c.tracing ? 4318 : 0,
     identityProvider: c.identityProvider === true,
+    searchEngine: c.search === true,
     callers: c.callers,
     upstreams: c.upstreams,
     exposed: c.exposed && c.name === k.entry,
@@ -101,6 +102,9 @@ export function valuesYaml(k: KubernetesModel): string {
         // Prometheus scrapes METRICS_PORT from this namespace only (ADR 0032).
         monitoringNamespace: 'monitoring',
         identityProvider: { peers: [{ ipBlock: { cidr: '0.0.0.0/0', except: PRIVATE } }], ports: [443] },
+        // Search engine (ADR 0034), used only by APIs with @Searchable entities: a managed engine on 443 by default; add a
+        // podSelector/namespaceSelector peer (and port 9200) for an in-cluster one.
+        search: { peers: [{ ipBlock: { cidr: '0.0.0.0/0', except: PRIVATE } }], ports: [443] },
       },
     }),
     '',
@@ -560,6 +564,15 @@ spec:
               kubernetes.io/metadata.name: {{ $root.Values.networkPolicy.monitoringNamespace }}
       ports:
         - { protocol: TCP, port: {{ $c.tracingPort }} }
+    {{- end }}
+    {{- if $c.searchEngine }}
+    # Search engine (ADR 0034).
+    - to:
+        {{- toYaml $root.Values.networkPolicy.search.peers | nindent 8 }}
+      ports:
+        {{- range $root.Values.networkPolicy.search.ports }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
     {{- end }}
     {{- if $c.identityProvider }}
     - to:
