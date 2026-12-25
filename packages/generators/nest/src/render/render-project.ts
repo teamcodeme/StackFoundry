@@ -87,6 +87,10 @@ function renderSources(m: ProjectModel): Rendered[] {
     put('disaster-recovery/mongodb/backup-mongodb.generated.sh', t.mongoBackupScript(m), true);
     put('disaster-recovery/mongodb/restore-mongodb.generated.sh', t.mongoRestoreScript(m), true);
     put('disaster-recovery/runbooks/mongodb-recovery.md', t.mongoRunbook(m));
+    if (t.tenantCollections(m).length) {
+      put('disaster-recovery/mongodb/tenant-documents.generated.mjs', t.tenantDocumentsTool(m), true);
+      put('disaster-recovery/mongodb/restore-tenant-documents.generated.sh', t.restoreTenantDocumentsScript(m), true);
+    }
     put('tests/generated/documents/documents.test.ts', t.documentsTest(m));
     put('tests/generated/disaster-recovery/documents-restore.test.ts', t.documentsDrTest(m));
   }

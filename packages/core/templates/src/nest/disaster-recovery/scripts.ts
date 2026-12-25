@@ -2,6 +2,7 @@ import { auxiliaryTables, type ProjectModel } from '../model.js';
 import { GENERATED_HASH, file } from '../shared/code.js';
 import { pgName } from '../database/schema.js';
 import { TENANT_DDL_LOCK } from '../database/schema-diff.js';
+import { tenantCollections } from '../documents/documents.js';
 
 /** Tables a restore must bring back (entity tables, join tables, audit log, migration history). */
 export function expectedTables(m: ProjectModel): string[] {
@@ -666,7 +667,8 @@ export function exportTenantScript(m: ProjectModel): string {
 # Env:   EXPORT_AGE_RECIPIENT  age public key the archive is encrypted to (the tenant's, or your offboarding key)
 #        EXPORT_DIR            where the archive goes (default disaster-recovery/exports, git-ignored)
 # Output: <project>-tenant-<id>-<time>.tar.age (tenant.json, members.jsonl, one <table>.jsonl per tenant table) and a
-#         .json manifest with row counts and the archive's sha256. The export is recorded in the audit log.
+#         .json manifest with row counts and the archive's sha256. The export is recorded in the audit log.${tenantCollections(m).length ? `
+#         Document entities: documents/<collection>.jsonl (canonical Extended JSON) and documentCounts; needs MONGO_URL.` : ''}
 #         Run it as the schema owner${mode === 'shared' ? ' (row-level security limits every read to the tenant as well)' : ''}.
 # Tables: ${all.join(', ') || '(no tenant tables)'}
 [ $# -eq 2 ] || die "usage: $0 <tenant-id> <database-url>"
@@ -698,11 +700,15 @@ ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\
   n="$(wc -l < "$work/export/$table.jsonl" | tr -d ' ')"
   counts="\${counts:+$counts,}\\"$table\\":$n"
 done
-tar -C "$work/export" -cf "$work/payload" .
+${tenantCollections(m).length ? `# Document entities (ADR 0044): the tenant's MongoDB documents, as canonical Extended JSON, one file per collection.
+: "\${MONGO_URL:?MONGO_URL is required: tenant documents are part of the export}"
+need node
+documents="$(node "$DR_DIR/mongodb/tenant-documents.generated.mjs" export "$tenant" "$work/export/documents")"
+` : ''}tar -C "$work/export" -cf "$work/payload" .
 age --encrypt --recipient "$EXPORT_AGE_RECIPIENT" --output "$EXPORT_DIR/$name.tar.age" "$work/payload"
 sum="$(sha256sum "$EXPORT_DIR/$name.tar.age" | cut -d' ' -f1)"
 cat > "$EXPORT_DIR/$name.json" <<JSON
-{"name":"$name","tenant":"$tenant","createdAt":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","encryption":"age","sha256":"$sum","rowCounts":{$counts}}
+{"name":"$name","tenant":"$tenant","createdAt":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","encryption":"age","sha256":"$sum","rowCounts":{$counts}${tenantCollections(m).length ? ',"documentCounts":$documents' : ''}}
 JSON
 "$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -q -c "INSERT INTO audit_log (action, resource, resource_id, outcome, details, tenant_id) VALUES ('dr.tenant_export', 'tenant', '$tenant', 'success', json_build_object('export', '$name', 'sha256', '$sum'), '$tenant')"
 log "tenant $tenant exported: $EXPORT_DIR/$name.tar.age"

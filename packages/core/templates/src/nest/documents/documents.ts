@@ -746,9 +746,14 @@ export function mongoRunbook(m: ProjectModel): string {
       '',
       '## One tenant',
       '',
-      '`restore-tenant` and `export-tenant` cover the tenant\'s PostgreSQL rows only (for now). To recover one tenant\'s',
-      'documents, restore the archive beside the live data (`RESTORE_TARGET_DATABASE=<name>_restore`), then copy that',
-      'tenant\'s documents back by `tenantId` (delete the live ones with that `tenantId` first), and drop the side database.',
+      '`export-tenant.generated.sh` includes the tenant\'s documents (`documents/<collection>.jsonl`, canonical Extended',
+      'JSON, counted in the manifest); it needs `MONGO_URL` and `MONGO_DATABASE`.',
+      '',
+      'To bring one tenant\'s documents back to a backup: `RESTORE_CONFIRM=<tenant-id>',
+      'disaster-recovery/mongodb/restore-tenant-documents.generated.sh <tenant-id> <archive>`. It restores the archive',
+      'beside the live data, replaces only that tenant\'s documents and drops the side database. Run it from a checkout',
+      'with `npm install` done (it uses the API\'s MongoDB driver), with `MONGO_RESTORE_URL`, `MONGO_URL` and',
+      '`BACKUP_AGE_IDENTITY`. Restore the tenant\'s PostgreSQL rows with `restore-tenant.generated.sh` from the same time.',
     ] : []),
   ));
 }
@@ -986,6 +991,138 @@ describe('document store recovery', { skip: ready ? false : 'needs mongodump, mo
     assert.equal(run.status, 3, run.stderr);
     assert.equal(await t.app.get(MongoStore).collection(${q(d.collection)}).countDocuments(), ids.length);
   });
-});
+${tenantScoped(m, d) ? `
+  it('restores one tenant\\'s documents from the archive and leaves other tenants alone', async () => {
+    const admin = await t.admin();
+    const make = async (token: string, tenant?: string) => {
+      const res = await t.request('POST', '/api/${d.resource}', { token, ...(tenant ? { tenant } : {}), body: { ...${bodyLiteral(d.fields, false)}${(() => { const u = d.fields.find(f => f.unique); return !u ? '' : u.kind === 'uuid' ? `, ${u.name}: crypto.randomUUID()` : u.kind === 'string' ? `, ${u.name}: ${u.example} + '-' + crypto.randomUUID().slice(0, 8)` : `, ${u.name}: ${u.min ?? 1} + Math.floor(Math.random() * 1000)`; })()} } });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return (res.body as { id: string }).id;
+    };
+    const other = await t.createTenant();
+    const outsider = await t.token(t.adminRoles, { member: other });
+    const theirs = await make(outsider, other);
+    const backup = spawnSync('bash', [join(dir, 'backup-mongodb.generated.sh')], { env, encoding: 'utf8' });
+    assert.equal(backup.status, 0, backup.stderr);
+    const snapshot = backup.stdout.trim().split('\\n').pop()!;
+    // After the backup: tenant A loses a document and gains one; tenant B gains one.
+    assert.equal((await t.request('DELETE', \`/api/${d.resource}/\${ids[0]}\`, { token: admin })).status, 204);
+    const added = await make(admin);
+    const theirsLater = await make(outsider, other);
+
+    const refused = spawnSync('bash', [join(dir, 'restore-tenant-documents.generated.sh'), t.tenantId, snapshot], { env, encoding: 'utf8' });
+    assert.equal(refused.status, 2, 'a tenant restore needs RESTORE_CONFIRM');
+    const run = spawnSync('bash', [join(dir, 'restore-tenant-documents.generated.sh'), t.tenantId, snapshot], { env: { ...env, RESTORE_CONFIRM: t.tenantId }, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const coll = t.app.get(MongoStore).collection<{ _id: string; tenantId: string }>(${q(d.collection)});
+    const mine = (await coll.find({ tenantId: t.tenantId }).toArray()).map(x => x._id).sort();
+    assert.deepEqual(mine, [...ids].sort(), 'the tenant is back at the backup');
+    assert.ok(!mine.includes(added));
+    const others = (await coll.find({ tenantId: other }).toArray()).map(x => x._id).sort();
+    assert.deepEqual(others, [theirs, theirsLater].sort(), 'other tenants keep their newer documents');
+    const sides = (await t.app.get(MongoStore).client.db().admin().listDatabases()).databases.map(x => x.name);
+    assert.ok(!sides.some(n => n.includes('_tr_')), 'the side database is dropped');
+
+    const out = join(work, 'tenant-export');
+    const exported = spawnSync('node', [join(dir, 'tenant-documents.generated.mjs'), 'export', t.tenantId, out], { env, encoding: 'utf8' });
+    assert.equal(exported.status, 0, exported.stderr);
+    assert.equal(JSON.parse(exported.stdout)[${q(d.collection)}], ids.length);
+    const lines = readFileSync(join(out, ${q(d.collection + '.jsonl')}), 'utf8').split('\\n').filter(Boolean);
+    assert.ok(lines.every(l => l.includes(t.tenantId)) && !lines.some(l => l.includes(other)), 'only this tenant\\'s documents');
+  });
+` : ''}});
+`);
+}
+
+/** Collections that hold tenant-owned documents (shared tenancy). */
+export const tenantCollections = (m: ProjectModel): string[] => docs(m).filter(d => tenantScoped(m, d)).map(d => d.collection);
+
+/**
+ * disaster-recovery/mongodb/tenant-documents.generated.mjs — one tenant's documents, through the API's own driver:
+ * `export <tenant> <dir>` writes one canonical Extended JSON file per collection; `restore <tenant> <source-db>`
+ * replaces the tenant's live documents with those in <source-db> (a backup restored beside the live data);
+ * `drop <db>` removes such a side database. Documents of other tenants are never read or written.
+ */
+export function tenantDocumentsTool(m: ProjectModel): string {
+  return file(lines(
+    '#!/usr/bin/env node',
+    '// GENERATED by StackFoundry (ADR 0044). One tenant\'s MongoDB documents: export, restore from a side database, drop.',
+    '// Env: MONGO_URL (a user that may read and write the databases involved), MONGO_DATABASE (the live database).',
+    "import { createRequire } from 'node:module';",
+    "import { mkdirSync, writeFileSync } from 'node:fs';",
+    "import { join } from 'node:path';",
+    '',
+    "const require = createRequire(new URL('../../apps/api/package.json', import.meta.url));",
+    "const { BSON, MongoClient } = require('mongodb');",
+    'const { EJSON } = BSON;',
+    `const COLLECTIONS = ${JSON.stringify(tenantCollections(m))};`,
+    `const LIVE = process.env.MONGO_DATABASE || ${q(m.name.replace(/[^A-Za-z0-9_-]/g, '_'))};`,
+    "const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;",
+    "const NAME = /^[A-Za-z0-9_-]{1,63}$/;",
+    'const die = message => { console.error(`tenant-documents: ${message}`); process.exit(2); };',
+    '',
+    'const [command, arg1, arg2] = process.argv.slice(2);',
+    "if (!process.env.MONGO_URL) die('MONGO_URL is required');",
+    "if (!NAME.test(LIVE)) die('MONGO_DATABASE is not a valid database name');",
+    "const client = new MongoClient(process.env.MONGO_URL, { serverSelectionTimeoutMS: 10000, writeConcern: { w: 'majority', journal: true } });",
+    'try {',
+    '  await client.connect();',
+    "  if (command === 'export') {",
+    "    if (!UUID.test(arg1 ?? '') || !arg2) die('usage: export <tenant-id> <dir>');",
+    '    mkdirSync(arg2, { recursive: true });',
+    '    const counts = {};',
+    '    for (const name of COLLECTIONS) {',
+    '      const docs = await client.db(LIVE).collection(name).find({ tenantId: arg1 }).sort({ _id: 1 }).toArray();',
+    "      writeFileSync(join(arg2, `${name}.jsonl`), docs.map(d => EJSON.stringify(d, { relaxed: false }) + '\\n').join(''), { mode: 0o600 });",
+    '      counts[name] = docs.length;',
+    '    }',
+    '    console.log(JSON.stringify(counts));',
+    "  } else if (command === 'restore') {",
+    "    if (!UUID.test(arg1 ?? '') || !NAME.test(arg2 ?? '') || arg2 === LIVE) die('usage: restore <tenant-id> <source-db> (not the live database)');",
+    '    const counts = {};',
+    '    for (const name of COLLECTIONS) {',
+    '      const docs = await client.db(arg2).collection(name).find({ tenantId: arg1 }).toArray();',
+    '      const live = client.db(LIVE).collection(name);',
+    '      // Without a replica set there is no multi-document transaction: delete, then insert in one ordered batch.',
+    "      // A failure in between leaves the tenant's documents missing, never mixed; run the restore again.",
+    '      await live.deleteMany({ tenantId: arg1 });',
+    '      if (docs.length) await live.insertMany(docs, { ordered: true });',
+    '      counts[name] = docs.length;',
+    '    }',
+    '    console.log(JSON.stringify(counts));',
+    "  } else if (command === 'drop') {",
+    "    if (!NAME.test(arg1 ?? '') || arg1 === LIVE) die('usage: drop <side-db> (never the live database)');",
+    '    await client.db(arg1).dropDatabase();',
+    '  } else {',
+    "    die('usage: export <tenant-id> <dir> | restore <tenant-id> <source-db> | drop <side-db>');",
+    '  }',
+    '} finally {',
+    '  await client.close();',
+    '}',
+  ));
+}
+
+/** disaster-recovery/mongodb/restore-tenant-documents.generated.sh — one tenant's documents back from an archive. */
+export function restoreTenantDocumentsScript(m: ProjectModel): string {
+  return file(`#!/usr/bin/env bash
+# GENERATED by StackFoundry (ADR 0044). Restores ONE tenant's MongoDB documents from an archive made by
+# backup-mongodb.generated.sh: the archive is checked and restored beside the live data, the tenant's live documents
+# are replaced with the ones in it, and the side database is dropped. Other tenants are not touched.
+# Usage: restore-tenant-documents.generated.sh <tenant-id> <archive.gz.age>
+# Env:   MONGO_RESTORE_URL (restore role), MONGO_URL (readWrite on the live and side databases), BACKUP_AGE_IDENTITY,
+#        MONGO_DATABASE, RESTORE_CONFIRM=<tenant-id> (required: the tenant's newer documents are replaced).
+set -euo pipefail
+tenant="\${1:?usage: restore-tenant-documents.generated.sh <tenant-id> <archive.gz.age>}"
+archive="\${2:?usage: restore-tenant-documents.generated.sh <tenant-id> <archive.gz.age>}"
+[[ "$tenant" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "tenant id must be a lowercase uuid" >&2; exit 2; }
+[ "\${RESTORE_CONFIRM:-}" = "$tenant" ] || { echo "set RESTORE_CONFIRM=$tenant to replace this tenant's documents" >&2; exit 2; }
+dir="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+live="\${MONGO_DATABASE:-${m.name.replace(/[^A-Za-z0-9_-]/g, '_')}}"
+side="\${live:0:40}_tr_$(printf '%s' "$tenant" | tr -d - | cut -c1-12)"
+cleanup() { node "$dir/tenant-documents.generated.mjs" drop "$side" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+RESTORE_TARGET_DATABASE="$side" bash "$dir/restore-mongodb.generated.sh" "$archive" >/dev/null
+counts="$(node "$dir/tenant-documents.generated.mjs" restore "$tenant" "$side")"
+echo "tenant $tenant documents restored from $archive: $counts"
 `);
 }

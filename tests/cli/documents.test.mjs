@@ -60,6 +60,14 @@ test('documents: collections, strict validators, the REST API, compose and recov
       'tests/generated/documents/documents.test.ts', 'tests/generated/disaster-recovery/documents-restore.test.ts']) assert.ok(existsSync(at(dir, f)), f);
     assert.match(read(dir, 'disaster-recovery/mongodb/backup-mongodb.generated.sh'), /mongodump --uri="\$MONGO_BACKUP_URL" --db="\$database" --archive --gzip \| age -r/);
     assert.match(read(dir, 'disaster-recovery/mongodb/restore-mongodb.generated.sh'), /sha256sum -c --status/);
+    // One tenant's documents: in the tenant export, and restored on their own from an archive.
+    assert.match(read(dir, 'disaster-recovery/export/export-tenant.generated.sh'), /node "\$DR_DIR\/mongodb\/tenant-documents\.generated\.mjs" export "\$tenant" "\$work\/export\/documents"/);
+    assert.match(read(dir, 'disaster-recovery/export/export-tenant.generated.sh'), /"documentCounts":\$documents/);
+    const tool = read(dir, 'disaster-recovery/mongodb/tenant-documents.generated.mjs');
+    assert.match(tool, /const COLLECTIONS = \["patient","visit"\];/);
+    assert.match(tool, /arg2 === LIVE\) die/, 'never restores from the live database onto itself');
+    assert.match(tool, /await live\.deleteMany\(\{ tenantId: arg1 \}\);/);
+    assert.match(read(dir, 'disaster-recovery/mongodb/restore-tenant-documents.generated.sh'), /RESTORE_CONFIRM:-\}" = "\$tenant"/);
     assert.match(read(dir, '.github/workflows/ci.generated.yml'), /mongo:8\.2/);
     assert.match(read(dir, 'apps/api/package.json'), /"mongodb": "8\.0\.0"/);
     const again = cli(dir, 'generate');
