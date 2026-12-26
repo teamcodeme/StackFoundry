@@ -208,7 +208,41 @@ ${install}
         run: |
           if git ls-files | grep -E '(^|/)\\.env$|\\.pem$|\\.key$|id_rsa'; then echo "secret-like files are tracked" && exit 1; fi
           if git grep -nE '(BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|AKIA[0-9A-Z]{16})' -- . ':!*.generated.yml'; then echo "possible secret in the repository" && exit 1; fi
+  # SonarQube (or SonarQube Cloud) analysis with sonar-project.properties. Off until the repository variable
+  # SONAR_HOST_URL and the secret SONAR_TOKEN are set; never runs for pull requests from forks (no secrets there).
+  sonarqube:
+    if: \${{ vars.SONAR_HOST_URL != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: SonarQube scan
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        with:
+          projectBaseDir: .
+        env:
+          SONAR_TOKEN: \${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: \${{ vars.SONAR_HOST_URL }}
 `);
+}
+
+/** sonar-project.properties: what SonarQube analyses. Shared, so your settings are kept on regeneration. */
+export function sonarProperties(name: string): string {
+  return [
+    '# SonarQube analysis (the Security workflow runs it once SONAR_HOST_URL and SONAR_TOKEN are set).',
+    `sonar.projectKey=${name}`,
+    `sonar.projectName=${name}`,
+    'sonar.sources=apps,packages',
+    'sonar.tests=tests',
+    'sonar.exclusions=**/node_modules/**,**/dist/**,**/dist-test/**,**/coverage/**',
+    '# Generated code is analysed for bugs and vulnerabilities but not counted as duplication.',
+    'sonar.cpd.exclusions=**/*.generated.*',
+    'sonar.sourceEncoding=UTF-8',
+    '',
+  ].join('\n');
 }
 
 /** .github/workflows/dr-drill.generated.yml — scheduled restore drill (disasterRecovery.restoreDrill). */
