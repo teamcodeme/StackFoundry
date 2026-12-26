@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless ? { serverless: true } : {}), ...(m.observability.metering ? { metering: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless ? { serverless: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.mobile ? { mobile: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -46,6 +46,13 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('packages/contracts/src/sdk/client.generated.ts', t.sdkClient(m));
   put('packages/contracts/src/sdk/index.generated.ts', t.sdkIndex(m));
   for (const e of m.entities) put(`packages/contracts/src/sdk/${m.domain}/${e.kebab}.client.generated.ts`, t.sdkEntityClient(e, m));
+  // Angular SDK for Ionic apps (ADR 0056).
+  if (m.mobile) {
+    put('packages/sdk-angular/tsconfig.generated.json', t.sdkAngularTsconfig());
+    put('packages/sdk-angular/src/index.generated.ts', t.sdkAngularIndex());
+    put('packages/sdk-angular/src/observe.generated.ts', t.sdkAngularObserve());
+    put('packages/sdk-angular/src/provider.generated.ts', t.sdkAngularProvider(m));
+  }
 
   // API tooling and wiring
   put(api + 'Dockerfile.generated', t.dockerfile());
@@ -330,6 +337,7 @@ export function renderNestProject(m: ProjectModel, migrations: MigrationFiles): 
   const manifests: Rendered[] = [
     { path: 'package.json', content: nest.rootPackageJson(m) },
     { path: 'packages/contracts/package.json', content: nest.contractsPackageJson(m) },
+    ...(m.mobile ? [{ path: 'packages/sdk-angular/package.json', content: nest.sdkAngularPackageJson(m) }] : []),
     { path: 'apps/api/package.json', content: nest.apiPackageJson(m, deriveDependencies(sources)) },
   ];
   const rendered = [...manifests, ...sources];

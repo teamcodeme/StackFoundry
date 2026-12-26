@@ -27,6 +27,9 @@ security:
     Product:
       fields:
         stock: { read: [ROLE_ADMIN] }
+# Ionic apps (ADR 0056): packages/sdk-angular and the Capacitor app origins in CORS.
+mobile:
+  framework: ionic
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

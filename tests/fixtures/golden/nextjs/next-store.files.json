@@ -22,7 +22,7 @@
   "apps/api/src/common/errors/problem.filter.generated.ts": "generated 1074c626821789c6ee92016588af41554b52857a3563e7237f0b963d35ecfb6d",
   "apps/api/src/common/query/list-query.generated.ts": "generated e0dacec151b4861804ff2101a648b73a5e2b0aa841e280c0b9b93a1b50b0a3ea",
   "apps/api/src/common/request-context/request-context.generated.ts": "generated e48a823dda65a36381f45bd1b3fa38b38fe3da57ba2a07550e191629124226aa",
-  "apps/api/src/config/configuration.generated.ts": "generated 101c5f0b33894a6b7a3e1552597c8da8bc1ed63fd324c0af66234c580a3e9049",
+  "apps/api/src/config/configuration.generated.ts": "generated 86faac93b47c661e523bc3a92376c866523e75233a849fb8c12d363402685d23",
   "apps/api/src/database/data-source.generated.ts": "generated 394b46012800052fe3b89ae86db1928571956c55c6b6f0d11604cf38266148a1",
   "apps/api/src/database/migrate.generated.ts": "generated 884cc1c2cd25e6fceea5cfd815679019f197de3385ac45047eaa686c634831a5",
   "apps/api/src/database/migrations/0001-initial-schema.generated.ts": "generated 0681f33c5e7c2aee8a8e350067c6469154e687d1201cf1191156c8233c1d37a0",

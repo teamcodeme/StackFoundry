@@ -26,6 +26,8 @@ export interface ProjectModel {
   readonly kubernetes: boolean;
   /** deployment.serverless (ADR 0054): AWS Lambda handler, AWS SAM template and packaging script. */
   readonly serverless?: 'aws-lambda' | undefined;
+  /** mobile (ADR 0056): packages/sdk-angular for Ionic apps; the Capacitor origins are already in security.corsOrigins. */
+  readonly mobile?: 'ionic' | undefined;
   /** Full-stack mode (P4): the web frontend generated next to the API. Undefined in API-only mode. */
   readonly frontend?: FrontendModel | undefined;
   /**
