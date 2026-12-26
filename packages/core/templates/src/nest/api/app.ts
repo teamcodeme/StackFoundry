@@ -30,6 +30,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.messaging ? "import { MessagingModule } from './messaging/messaging.module.generated.js';" : undefined,
     m.search ? "import { SearchModule } from './search/search.module.generated.js';" : undefined,
     m.storage ? "import { StorageModule } from './storage/storage.module.generated.js';" : undefined,
+    m.observability.metering ? "import { UsageModule } from './observability/usage.module.generated.js';" : undefined,
     m.documents ? "import { DocumentsModule } from './documents/documents.module.generated.js';" : undefined,
     m.graphql ? "import { GraphqlModule } from './graphql/graphql.module.generated.js';" : undefined,
     m.grpc ? "import { GrpcModule } from './grpc/grpc.module.generated.js';" : undefined,
@@ -49,6 +50,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.messaging ? '    MessagingModule,' : undefined,
     m.search ? '    SearchModule,' : undefined,
     m.storage ? '    StorageModule,' : undefined,
+    m.observability.metering ? '    UsageModule,' : undefined,
     m.documents ? '    DocumentsModule,' : undefined,
     m.topology?.references?.length ? '    FederationModule,' : undefined,
     m.graphql ? '    GraphqlModule,' : undefined,
@@ -99,7 +101,7 @@ import helmet from '@fastify/helmet';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { loadConfig } from '../config/configuration.generated.js';
 import { ProblemFilter } from '../common/errors/problem.filter.generated.js';
-import { requestIdFrom, runWithContext } from '../common/request-context/request-context.generated.js';${m.observability.metrics ? "\nimport { observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
+import { requestIdFrom, runWithContext${m.observability.metering ? ', type RequestContext' : ''} } from '../common/request-context/request-context.generated.js';${m.observability.metering ? "\nimport { UsageMeter } from '../observability/usage-meter.generated.js';" : ''}${m.observability.metrics ? "\nimport { observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
 
 export async function createApp(module: Type<unknown>): Promise<NestFastifyApplication> {
   const config = loadConfig();
@@ -123,7 +125,10 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
     const requestId = requestIdFrom(request.headers['x-request-id']);
     void reply.header('x-request-id', requestId);
     void reply.header('cache-control', 'no-store');
-    runWithContext({ requestId, ip: request.ip }, done);
+${m.observability.metering ? `    const context: RequestContext = { requestId, ip: request.ip };
+    // Usage metering (ADR 0055) reads what the guards verified from the same context once the response is sent.
+    (request as unknown as { usageContext?: RequestContext }).usageContext = context;
+    runWithContext(context, done);` : '    runWithContext({ requestId, ip: request.ip }, done);'}
   });${m.observability.tracing ? `
   // A server span per request (ADR 0033), active for the handler and the transactions it opens.
   traceRequests(fastify, config.tracing);` : ''}${m.observability.metrics ? `
@@ -159,7 +164,14 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
     transformOptions: { enableImplicitConversion: false },
     validationError: { target: false, value: false },
   }));
-  app.useGlobalFilters(new ProblemFilter());
+  app.useGlobalFilters(new ProblemFilter());${m.observability.metering ? `
+  const meter = app.get(UsageMeter);
+  fastify.addHook('onResponse', (request, reply, done) => {
+    const route = request.routeOptions.url;
+    // Health probes are not usage; unmatched paths share one counter, so random URLs cannot grow the table.
+    if (!route?.startsWith('/api/health/')) meter.record(\`\${request.method} \${route ?? 'unmatched'}\`, reply.statusCode, reply.elapsedTime, (request as unknown as { usageContext?: RequestContext }).usageContext);
+    done();
+  });` : ''}
   app.enableShutdownHooks();
   if (config.apiDocs) {
     const document = SwaggerModule.createDocument(app, new DocumentBuilder()

@@ -396,7 +396,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     ...(config.deployment.serverless ? { serverless: config.deployment.serverless } : {}),
     search: config.integrations.search && (ir.entities.some(e => e.features.searchable === true) || documentEntities.some(d => d.searchable)) ? { provider: config.integrations.search } : undefined,
     messaging: config.integrations.messaging === 'nats' || config.integrations.messaging === 'mqtt' ? { provider: config.integrations.messaging } : undefined,
-    observability: { metrics: config.observability.metrics, tracing: config.observability.tracing },
+    observability: { metrics: config.observability.metrics, tracing: config.observability.tracing, ...(config.observability.metering ? { metering: true } : {}) },
     ...(options.topology ? { topology: options.topology } : {}),
     ...(documentEntities.length ? { documents: { provider: 'mongodb' as const, entities: documentEntities } } : {}),
   };

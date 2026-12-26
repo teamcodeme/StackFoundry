@@ -133,6 +133,13 @@ export function envExample(m: ProjectModel): string {
       `MESSAGING_SUBJECT_PREFIX=${subjectPrefix(m)}`,
       '',
     ) : undefined,
+    m.observability.metering ? lines(
+      '# Usage metering (ADR 0055): request counts per hour, tenant, caller and route in the usage_counter table.',
+      'METERING_ENABLED=true',
+      '# METERING_FLUSH_MS=10000',
+      '# METERING_RETENTION_DAYS=400',
+      '',
+    ) : undefined,
     m.observability.metrics ? lines(
       '# Prometheus metrics (ADR 0032) on METRICS_PORT, never the API port. Production needs METRICS_TOKEN (32+ characters)',
       '# unless only the monitoring network reaches the port (METRICS_AUTH_EXEMPT_PRIVATE_NETWORK=true).',

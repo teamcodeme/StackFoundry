@@ -82,6 +82,10 @@ function schemas(m: ProjectModel): Record<string, unknown> {
   } };
   const aggValue = { nullable: true, oneOf: [{ type: 'number' }, { type: 'string' }] };
   out['AggregateResult'] = { type: 'object', required: ['fn', 'field', 'groupBy'], properties: { fn: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] }, field: { type: 'string', nullable: true }, groupBy: { type: 'string', nullable: true }, value: aggValue, truncated: { type: 'boolean' }, groups: { type: 'array', items: { type: 'object', required: ['key', 'value'], properties: { key: {}, value: aggValue } } } } };
+  if (m.observability.metering) {
+    out['UsageRow'] = { type: 'object', required: ['key', 'requests', 'clientErrors', 'serverErrors', 'meanMs'], properties: { key: { type: 'string' }, requests: { type: 'integer' }, clientErrors: { type: 'integer' }, serverErrors: { type: 'integer' }, meanMs: { type: 'integer' } } };
+    out['UsageReport'] = { type: 'object', required: ['from', 'to', 'groupBy', 'items'], properties: { from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, groupBy: { type: 'string' }, items: { type: 'array', items: { $ref: '#/components/schemas/UsageRow' } } } };
+  }
   out['AuditPage'] = { type: 'object', required: ['items', 'page', 'size', 'total'], properties: { items: { type: 'array', items: { $ref: '#/components/schemas/AuditEntry' } }, page: { type: 'integer' }, size: { type: 'integer' }, total: { type: 'integer' } } };
   out['Problem'] = { type: 'object', required: ['type', 'title', 'status'], properties: { type: { type: 'string' }, title: { type: 'string' }, status: { type: 'integer' }, detail: { type: 'string' }, errors: { type: 'array', items: { type: 'string' } }, requestId: { type: 'string' } } };
   return out;
@@ -194,6 +198,12 @@ export function openapi(m: ProjectModel): string {
   paths['/api/admin/policies'] = { get: { tags: ['Admin'], operationId: 'listPolicies', parameters: tenantParam, responses: { '200': { description: 'Effective policies', content: json('PolicyMatrix') }, '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
   paths['/api/admin/policies/simulate'] = { post: { tags: ['Admin'], operationId: 'simulatePolicies', parameters: tenantParam, requestBody: { required: true, content: json('SimulatePolicy') }, responses: { '200': { description: 'One decision per permission', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/PolicyDecision' } } } } }, '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
   paths['/api/admin/audit'] = { get: { tags: ['Admin'], operationId: 'listAuditEntries', parameters: [...tenantParam, q('page', { type: 'integer', minimum: 0 }), q('size', { type: 'integer', minimum: 1, maximum: 100 }), ...['action', 'resource', 'resourceId', 'actor'].map(n => q(n, { type: 'string', maxLength: 255 })), q('outcome', { type: 'string', enum: ['success', 'failure'] }), q('from', { type: 'string', format: 'date-time' }), q('to', { type: 'string', format: 'date-time' })], responses: { '200': { description: 'Audit entries, newest first', content: json('AuditPage') }, '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
+  if (m.observability.metering) {
+    // Usage metering (ADR 0055).
+    const usage = [q('from', { type: 'string', format: 'date-time' }), q('to', { type: 'string', format: 'date-time' })];
+    paths['/api/admin/usage'] = { get: { tags: ['Admin'], operationId: 'usageReport', parameters: [...tenantParam, ...usage, q('groupBy', { type: 'string', enum: ['route', 'subject', 'hour'] })], responses: { '200': { description: 'Requests, grouped', content: json('UsageReport') }, '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
+    if (m.tenancy.mode !== 'single') paths['/api/platform/usage'] = { get: { tags: ['Platform'], operationId: 'platformUsageReport', parameters: [...usage, q('groupBy', { type: 'string', enum: ['tenant', 'route', 'subject', 'hour'] }), q('tenant', { type: 'string', format: 'uuid' })], responses: { '200': { description: 'Requests across tenants, grouped', content: json('UsageReport') }, '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
+  }
   paths['/api/health/ready'] = { get: { tags: ['Health'], operationId: 'ready', security: [], responses: { '200': { description: 'Ready' }, '503': problem('Not ready') } } };
   const doc = {
     openapi: '3.0.3',

@@ -6,7 +6,7 @@ import { tenantCollections } from '../documents/documents.js';
 
 /** Tables a restore must bring back (entity tables, join tables, audit log, migration history). */
 export function expectedTables(m: ProjectModel): string[] {
-  const t = new Set<string>(['audit_log', 'migrations', ...(m.messaging ? ['outbox_event'] : []), ...(m.search ? ['search_queue'] : [])]);
+  const t = new Set<string>(['audit_log', 'migrations', ...(m.messaging ? ['outbox_event'] : []), ...(m.search ? ['search_queue'] : []), ...(m.observability.metering ? ['usage_counter'] : [])]);
   for (const e of m.entities) {
     // Schema/database tenancy: tenant tables live in the tenant schemas or databases (the drill checks those separately).
     if ((m.tenancy.mode === 'schema' || m.tenancy.mode === 'database') && e.scope === 'tenant') continue;

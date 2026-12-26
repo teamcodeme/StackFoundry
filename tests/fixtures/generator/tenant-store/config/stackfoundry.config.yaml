@@ -41,3 +41,6 @@ integrations:
   messaging: mqtt
   # Object storage (ADR 0050): Product.image lives in an S3-compatible bucket (MinIO locally), downloads are presigned.
   storage: s3
+# Usage metering (ADR 0055): request counts per hour, tenant, caller and route for tenant admins and the platform.
+observability:
+  metering: true
