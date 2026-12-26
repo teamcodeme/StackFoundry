@@ -77,7 +77,6 @@ deployment; the generator refuses the other combinations with a message.
 ## Not covered (later)
 
 - Helm/Kubernetes wiring, full-stack UIs, and schema or database tenancy.
-- The OpenAPI contract and typed SDK do not list the file routes yet.
 - A generic files API (attachments not tied to a field), direct browser uploads with presigned POST, malware
   scanning hooks, and binary fields on MongoDB documents.
 
@@ -85,3 +84,11 @@ deployment; the generator refuses the other combinations with a message.
 
 Large files stop growing PostgreSQL, backups and responses. Generated apps gain one more store, and with it
 one more backup, restore and drill step. Clients upload a file with one extra call after creating the record.
+
+## Update: contract and SDK
+
+The OpenAPI contract lists the file routes and a `StoredFile` schema. `GET /api/<resource>/{id}/<field>/url`
+returns the same presigned URL as JSON, because a browser app cannot read a cross-origin redirect's `Location`
+and an `<img>` cannot send the bearer token. The typed SDK gains `put<Field>(id, data, contentType)`,
+`<field>Url(id)` and `remove<Field>(id)` per file field; uploads send the raw body with its own media type.
+
