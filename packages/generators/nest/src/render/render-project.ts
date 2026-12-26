@@ -26,6 +26,7 @@ function renderSources(m: ProjectModel): Rendered[] {
 
   // Project root, docs and infrastructure
   put('README.md', t.readme(m));
+  put('AGENTS.md', t.agentsMd(m));
   put('.gitignore', t.gitignore(m));
   put('.env.example', t.envExample(m));
   put(api + 'Dockerfile.generated.dockerignore', t.apiDockerignore());
