@@ -96,7 +96,7 @@ export interface DocumentFieldModel {
   readonly pattern?: string | undefined;
   readonly enumName?: string | undefined;
   readonly enumValues?: readonly string[] | undefined;
-  /** List element (scalar or enum). */
+  /** List element: scalar, enum, or a nested object (an @Embed entity, ADR 0052). */
   readonly element?: DocumentFieldModel | undefined;
   /** Nested object: its fields and the DTO class generated for it. */
   readonly fields?: readonly DocumentFieldModel[] | undefined;

@@ -29,6 +29,29 @@ entity Visit {
     tags    List(String)
 }
 
+/** One prescribed drug (@Embed: stored inside the visit, no collection or API of its own). */
+@Embed
+entity Prescription {
+    string(120) drug required
+    int         doses min(1) max(100)
+    instant     until
+}
+
+/** Who to call (@Embed, one per patient). */
+@Embed
+entity Contact {
+    string(120) name required
+    string(40)  phone
+}
+
+// Embedded entities (ADR 0052): a nested object (OneToOne) or a list of them (OneToMany).
+relationship OneToOne {
+    Patient{emergencyContact} to Contact
+}
+relationship OneToMany {
+    Visit{prescriptions} to Prescription
+}
+
 // References from documents (ADR 0044 part 5): stored as clinicId / patientId, checked on every write.
 relationship ManyToOne {
     Patient{clinic} to Clinic
