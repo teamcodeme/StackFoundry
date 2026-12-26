@@ -7,6 +7,7 @@
  * problem+json body but never the raw response text.
  */
 import type { EntityModel, ProjectModel } from '../model.js';
+import { includableRelations } from '../entity/includes.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 import { featureFilters, sortableOf } from '../entity/model-files.js';
 
@@ -42,6 +43,31 @@ export interface ListQuery<F extends string = string, S extends string = string>
 
 export interface RequestOptions {
   readonly signal?: AbortSignal | undefined;
+}
+
+/** Reads that can expand relations (\`?include=\`, ADR 0049): each named reference comes back as the full record. */
+export interface ReadOptions<I extends string = string> extends RequestOptions {
+  readonly include?: readonly I[] | undefined;
+}
+
+export type AggregateFn = 'count' | 'sum' | 'avg' | 'min' | 'max';
+
+/** GET /api/<resource>/aggregate (ADR 0047): fn over \`field\` (not for count), optionally grouped, with list filters. */
+export interface AggregateQuery<F extends string = string, N extends string = string> {
+  readonly fn?: AggregateFn | undefined;
+  readonly field?: N | undefined;
+  readonly groupBy?: N | undefined;
+  readonly filters?: Partial<Record<F, QueryValue>> | undefined;
+}
+
+/** NUMERIC sums and averages stay strings, so no precision is lost. */
+export interface AggregateResult {
+  readonly fn: AggregateFn;
+  readonly field: string | null;
+  readonly groupBy: string | null;
+  readonly value?: number | string | null;
+  readonly groups?: readonly { readonly key: unknown; readonly value: number | string | null }[];
+  readonly truncated?: boolean;
 }
 
 export interface ApiClientOptions {
@@ -87,6 +113,26 @@ export function toSearchParams(query: ListQuery = {}): URLSearchParams {
     const value = Array.isArray(raw) ? raw.map(String).map(v => v.trim()).filter(v => v !== '').join(',') : String(raw).trim();
     if (value !== '') params.set(key, value);
   }
+  return params;
+}
+
+const NAME = /^[A-Za-z][A-Za-z0-9]*$/;
+
+/** Adds \`include\` (unique, well-formed names only) to read parameters. */
+export function withInclude(params: URLSearchParams, include: readonly string[] | undefined): URLSearchParams {
+  const names = [...new Set(include ?? [])].filter(name => NAME.test(name));
+  if (names.length) params.set('include', names.join(','));
+  return params;
+}
+
+/** Aggregate parameters: fn, field and groupBy, plus the same filters a list takes (no paging or sort). */
+export function toAggregateParams(query: AggregateQuery = {}): URLSearchParams {
+  const params = toSearchParams({ filters: query.filters });
+  params.delete('page');
+  params.delete('size');
+  if (query.fn) params.set('fn', query.fn);
+  if (query.field && NAME.test(query.field)) params.set('field', query.field);
+  if (query.groupBy && NAME.test(query.groupBy)) params.set('groupBy', query.groupBy);
   return params;
 }
 
@@ -177,21 +223,35 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
     ...featureFilters(e).flatMap(([name, ops]) => ops.map(op => `${name}.${op}`)),
   ];
   const sortable = sortableOf(e).filter(x => x !== 'id');
+  const includes = includableRelations(e, m);
+  const aggregatable = ['id', ...e.fields.filter(x => x.filters.length && !x.access).map(x => x.name)];
   const types = [e.name, ...(canCreate(e) ? [`Create${e.name}`] : []), ...(canUpdate(e) ? [`Update${e.name}`] : []), ...(e.features.audited ? [`${e.name}HistoryEntry`] : []), ...(e.features.trackViews ? [`${e.name}Receipt`] : [])];
   const f = e.features;
   return file(lines(
     GENERATED_TS,
     `import { ${P}, type ${types.join(', type ')} } from '../../${m.domain}/${e.kebab}.contract.generated.js';`,
-    "import { type ApiClient, type ListQuery, type Page, type RequestOptions, itemPath, toSearchParams } from '../client.generated.js';",
+    `import { type AggregateQuery, type AggregateResult, type ApiClient, type ListQuery, type Page, ${includes.length ? 'type ReadOptions, ' : ''}type RequestOptions, itemPath, toAggregateParams, toSearchParams${includes.length ? ', withInclude' : ''} } from '../client.generated.js';`,
     '',
     `/** Filters and sort fields the API accepts on GET /api/${e.resource}. */`,
     `export type ${e.name}Filter = ${filters.length ? filters.map(x => q(x)).join(' | ') : 'never'};`,
     `export type ${e.name}Sort = ${sortable.length ? sortable.map(x => q(x)).join(' | ') : 'never'};`,
     `export type ${e.name}ListQuery = ListQuery<${e.name}Filter, ${e.name}Sort>;`,
+    `/** Fields that can be measured or grouped by in aggregate(). */`,
+    `export type ${e.name}AggregateField = ${aggregatable.length ? aggregatable.map(x => q(x)).join(' | ') : 'never'};`,
+    includes.length ? `/** Relations get() and list() can expand (ADR 0049). */\nexport type ${e.name}Include = ${includes.map(r => q(r.name)).join(' | ')};` : undefined,
     '',
     `export class ${sdkClientName(e)} {`,
     '  constructor(private readonly api: ApiClient) {}',
     '',
+    ...(includes.length ? [
+      `  list(query: ${e.name}ListQuery = {}, options: ReadOptions<${e.name}Include> = {}): Promise<Page<${e.name}>> {`,
+      `    return this.api.request<Page<${e.name}>>('GET', ${P}, { query: withInclude(toSearchParams(query), options.include), signal: options.signal });`,
+      '  }',
+      '',
+      `  get(id: string, options: ReadOptions<${e.name}Include> = {}): Promise<${e.name}> {`,
+      `    return this.api.request<${e.name}>('GET', itemPath(${P}, id), { query: withInclude(new URLSearchParams(), options.include), signal: options.signal });`,
+      '  }',
+    ] : [
     `  list(query: ${e.name}ListQuery = {}, options: RequestOptions = {}): Promise<Page<${e.name}>> {`,
     `    return this.api.request<Page<${e.name}>>('GET', ${P}, { query: toSearchParams(query), signal: options.signal });`,
     '  }',
@@ -199,10 +259,21 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
     `  get(id: string, options: RequestOptions = {}): Promise<${e.name}> {`,
     `    return this.api.request<${e.name}>('GET', itemPath(${P}, id), { signal: options.signal });`,
     '  }',
+    ]),
+    '',
+    `  /** Count, sum, avg, min or max over the records a list with the same filters returns (ADR 0047). */`,
+    `  aggregate(query: AggregateQuery<${e.name}Filter, ${e.name}AggregateField> = {}, options: RequestOptions = {}): Promise<AggregateResult> {`,
+    `    return this.api.request<AggregateResult>('GET', \`\${${P}}/aggregate\`, { query: toAggregateParams(query), signal: options.signal });`,
+    '  }',
     canCreate(e) ? lines(
       '',
       `  create(body: Create${e.name}): Promise<${e.name}> {`,
       `    return this.api.request<${e.name}>('POST', ${P}, { body });`,
+      '  }',
+      '',
+      `  /** Creates 1 to 100 records in one transaction: all of them, or none (ADR 0048). */`,
+      `  createMany(items: readonly Create${e.name}[]): Promise<${e.name}[]> {`,
+      `    return this.api.request<${e.name}[]>('POST', \`\${${P}}/bulk\`, { body: { items } });`,
       '  }',
       '',
       `  replace(id: string, body: Create${e.name}): Promise<${e.name}> {`,
@@ -219,6 +290,11 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
       '',
       '  remove(id: string): Promise<void> {',
       `    return this.api.request<void>('DELETE', itemPath(${P}, id));`,
+      '  }',
+      '',
+      '  /** Deletes 1 to 100 records in one transaction: all of them, or none (ADR 0048). */',
+      '  removeMany(ids: readonly string[]): Promise<void> {',
+      `    return this.api.request<void>('POST', \`\${${P}}/bulk-delete\`, { body: { ids } });`,
       '  }',
     ) : undefined,
     f.audited ? lines('', `  /** Changes from the audit log, newest first (@Audited). */`, `  history(id: string, options: RequestOptions = {}): Promise<${e.name}HistoryEntry[]> {`, `    return this.api.request<${e.name}HistoryEntry[]>('GET', \`\${itemPath(${P}, id)}/history\`, { signal: options.signal });`, '  }') : undefined,
