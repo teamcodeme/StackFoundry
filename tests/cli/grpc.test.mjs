@@ -1,4 +1,5 @@
-// Read-only gRPC (P5, ADR 0037): a second listener over the entity services, with field numbers that never change.
+// Read-only gRPC (P5, ADR 0037): a second listener over the entity services, with field numbers that never change,
+// and gRPC-Web for browsers on the HTTP port (ADR 0051).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,6 +34,13 @@ test('grpc: the contract, the guarded listener, and field numbers that survive n
     assert.match(server, /addService\(healthDefinition\[HEALTH_SERVICE\]/, 'standard health service');
     assert.match(read(dir, 'apps/api/src/grpc/grpc.definition.generated.ts'), /"HealthCheckRequest"/);
     assert.match(server, /'grpc\.max_receive_message_length': 65536/);
+    // gRPC-Web (ADR 0051): same handlers on the HTTP port, off unless GRPC_WEB_ENABLED.
+    assert.match(server, /scope\.post\('\/api\/grpc-web\/:service\/:method'/);
+    assert.match(server, /if \(this\.config\.grpc\.webEnabled\) this\.mountGrpcWeb\(\);/);
+    assert.match(server, /bodyLimit: 65_536/);
+    assert.match(read(dir, 'apps/api/src/config/configuration.generated.ts'), /webEnabled: bool\(env, 'GRPC_WEB_ENABLED', false\)/);
+    assert.match(read(dir, '.env.example'), /^GRPC_WEB_ENABLED=false$/m);
+    assert.match(read(dir, 'apps/api/src/bootstrap/bootstrap.generated.ts'), /'x-grpc-web', 'x-user-agent'/);
     assert.match(read(dir, 'apps/api/src/config/configuration.generated.ts'), /gRPC needs GRPC_TLS_CERT_FILE and GRPC_TLS_KEY_FILE in production/);
     assert.match(read(dir, 'infrastructure/docker/compose.generated.yaml'), /127\.0\.0\.1:50051:50051/);
     assert.ok(existsSync(at(dir, 'tests/generated/grpc/grpc.test.ts')));

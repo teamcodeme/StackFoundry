@@ -152,6 +152,8 @@ export function envExample(m: ProjectModel): string {
       'GRPC_PORT=50051',
       'GRPC_TLS_CERT_FILE=',
       'GRPC_TLS_KEY_FILE=',
+      '# gRPC-Web for browsers (ADR 0051) on the HTTP port at /api/grpc-web/<package.Service>/<Method>: off unless true.',
+      'GRPC_WEB_ENABLED=false',
       '',
     ) : undefined,
     m.topology?.references?.length ? lines(
