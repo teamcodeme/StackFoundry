@@ -232,7 +232,7 @@
   "packages/contracts/src/core/size.enum.contract.generated.ts": "generated c31b1b9bb8c1cfaadfa44769199975f32a8f73b60484d2fc397169fe1743cbcd",
   "packages/contracts/src/core/tag.contract.generated.ts": "generated 54edb60547bf00f586e94abfefa32de57dc53a1ebca6fa9bc72e9226e8af7d42",
   "packages/contracts/src/index.generated.ts": "generated 45545709d766bd257fa8f9c10093a2c85f7cbd6d0c494af23628081c3a2df049",
-  "packages/contracts/src/sdk/client.generated.ts": "generated 01eda2fb5e4f7d7ac0097871f20b8f600e132bbfab6c09850d0e709839a3982e",
+  "packages/contracts/src/sdk/client.generated.ts": "generated 2be2484055753186d5a1665954c6329837c7805f8dde8c0bd50c9abf9bbe1fbe",
   "packages/contracts/src/sdk/core/announcement.client.generated.ts": "generated c9fe947a5f6aa68634ba9e8d41b62d73565575cd4d2509ca85017c8d01916ed9",
   "packages/contracts/src/sdk/core/article-tag.client.generated.ts": "generated 8c09f6cef522b5da080b2c85c56e9c71c5df25afd3f6812fb31764a93cf0d786",
   "packages/contracts/src/sdk/core/article.client.generated.ts": "generated 365f9f329ff7c19099b5de0d1e3bf47e63e75ad639181a44de4e4d97ac248296",

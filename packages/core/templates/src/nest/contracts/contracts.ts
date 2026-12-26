@@ -39,6 +39,8 @@ function schemas(m: ProjectModel): Record<string, unknown> {
       const ref: Record<string, unknown> = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' }, ...(r.displayField && r.displayField !== 'id' ? { [r.displayField]: {} } : {}) } };
       resp[r.name] = r.side === 'many-to-many-owner' ? { type: 'array', items: ref } : { ...ref, ...(r.required ? {} : { nullable: true }) };
     }
+    // Stored files (ADR 0050): what the API checked, never the bucket key.
+    for (const f of e.files ?? []) resp[f.name] = { $ref: '#/components/schemas/StoredFile', nullable: true };
     if (e.features.audited) Object.assign(resp, { createdBy: { type: 'string', nullable: true }, createdDate: { type: 'string', format: 'date-time' }, lastModifiedBy: { type: 'string', nullable: true }, lastModifiedDate: { type: 'string', format: 'date-time' } });
     if (e.features.draftable) Object.assign(resp, { isDraft: { type: 'boolean' }, draftOfId: { type: 'string', format: 'uuid', nullable: true } });
     if (e.features.audited) out[`${e.name}HistoryEntry`] = { type: 'object', required: ['occurredAt', 'actor', 'action'], properties: { occurredAt: { type: 'string', format: 'date-time' }, actor: { type: 'string', nullable: true }, action: { type: 'string' } } };
@@ -47,12 +49,13 @@ function schemas(m: ProjectModel): Record<string, unknown> {
       out[`${e.name}Receipt`] = { type: 'object', required: ['receiver', 'seen', 'seenAt'], properties: { receiver: { type: 'string' }, seen: { type: 'boolean' }, seenAt: { type: 'string', format: 'date-time', nullable: true } } };
     }
     // Fields with a read policy are left out for callers who may not see them (ADR 0021), so they are optional.
-    const hideable = new Set(e.fields.filter(f => f.access?.read).flatMap(f => [f.name, ...(f.kind === 'imageBlob' ? [f.name + 'ContentType'] : [])]));
+    const hideable = new Set([...e.fields.filter(f => f.access?.read).flatMap(f => [f.name, ...(f.kind === 'imageBlob' ? [f.name + 'ContentType'] : [])]), ...(e.files ?? []).filter(f => f.access?.read).map(f => f.name)]);
     out[e.name] = { type: 'object', required: Object.keys(resp).filter(k => !hideable.has(k)), properties: resp };
     if (e.actions.includes('create')) out[`Create${e.name}`] = write(true);
     if (e.actions.includes('update')) out[`Update${e.name}`] = write(false);
     out[`${e.name}Page`] = { type: 'object', required: ['items', 'page', 'size', 'total'], properties: { items: { type: 'array', items: { $ref: `#/components/schemas/${e.name}` } }, page: { type: 'integer' }, size: { type: 'integer' }, total: { type: 'integer' } } };
   }
+  if (m.entities.some(e => e.files?.length)) out['StoredFile'] = { type: 'object', required: ['contentType', 'size', 'sha256'], properties: { contentType: { type: 'string' }, size: { type: 'integer', minimum: 0 }, sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' } } };
   if (m.frontend) {
     const names = { type: 'array', items: { type: 'string' } };
     out['Account'] = { type: 'object', required: ['subject', 'username', 'roles', 'permissions', 'fields', ...(m.tenancy.mode !== 'single' ? ['tenantId'] : [])], properties: { subject: { type: 'string' }, username: { type: 'string', nullable: true }, roles: names, ...(m.tenancy.mode !== 'single' ? { tenantId: { type: 'string', format: 'uuid', nullable: true } } : {}), permissions: names, fields: { type: 'object', description: 'Per entity: fields hidden from the caller and fields they may not set (field policies)', additionalProperties: { type: 'object', required: ['hidden', 'readOnly'], properties: { hidden: names, readOnly: names } } } } };
@@ -135,6 +138,23 @@ export function openapi(m: ProjectModel): string {
     if (e.actions.includes('delete')) paths[`/api/${e.resource}/bulk-delete`] = { post: { tags: [e.name], operationId: `deleteMany${e.name}`, ...sec('delete'),
       requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['ids'], properties: { ids: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', format: 'uuid' } } } } } } },
       responses: { '204': { description: 'Deleted (all or none)' }, '404': problem('One of the records was not found; nothing was deleted'), '409': problem('Still referenced'), ...errs('delete') } } };
+    // Stored files (ADR 0050): raw-body upload, presigned download, delete.
+    if (e.actions.includes('update')) for (const f of e.files ?? []) {
+      const cap = f.name[0]!.toUpperCase() + f.name.slice(1);
+      const types = f.image ? ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] : ['application/octet-stream'];
+      paths[`/api/${e.resource}/{id}/${f.kebab}`] = {
+        put: { tags: [e.name], operationId: `put${e.name}${cap}`, ...sec('update'), parameters: [idParam],
+          description: `The file as the raw request body, at most ${f.maxBytes} bytes${f.image ? '; PNG, JPEG, GIF or WebP, matching Content-Type' : '; send its own media type'}.`,
+          requestBody: { required: true, content: Object.fromEntries(types.map(t => [t, { schema: { type: 'string', format: 'binary' } }])) },
+          responses: { '200': { description: 'Stored', content: json(e.name) }, '404': problem('Not found'), '413': problem('File too large'), '415': problem('Wrong or missing media type'), '503': problem('File storage unavailable'), ...errs('update') } },
+        get: { tags: [e.name], operationId: `get${e.name}${cap}`, ...sec('read'), parameters: [idParam],
+          responses: { '302': { description: 'Redirect to a short-lived presigned URL of the file', headers: { Location: { schema: { type: 'string', format: 'uri' } } } }, '404': problem('Not found, or no file'), ...errs('read') } },
+        delete: { tags: [e.name], operationId: `delete${e.name}${cap}`, ...sec('update'), parameters: [idParam],
+          responses: { '204': { description: 'File removed' }, '404': problem('Not found, or no file'), ...errs('update') } },
+      };
+      paths[`/api/${e.resource}/{id}/${f.kebab}/url`] = { get: { tags: [e.name], operationId: `get${e.name}${cap}Url`, ...sec('read'), parameters: [idParam],
+        responses: { '200': { description: 'The presigned URL as JSON, for browser apps', content: { 'application/json': { schema: { type: 'object', required: ['url'], properties: { url: { type: 'string', format: 'uri' } } } } } }, '404': problem('Not found, or no file'), ...errs('read') } } };
+    }
     // Full-text search (ADR 0034).
     if (m.search && e.features.searchable) paths[`/api/${e.resource}/search`] = { get: { tags: [e.name], operationId: `search${e.name}`, ...sec('read'), parameters: [
       { name: 'q', in: 'query', required: true, schema: { type: 'string', minLength: 1, maxLength: 200 } },
@@ -199,6 +219,7 @@ export function entityContract(e: EntityModel, m: ProjectModel): string {
   return file(lines(
     GENERATED_TS,
     ...enums.map(n => `import type { ${n} } from './${m.enums.find(x => x.name === n)!.kebab}.enum.contract.generated.js';`),
+    e.files?.length ? "import type { StoredFile } from '../index.generated.js';" : undefined,
     '',
     `export interface ${e.name} {`,
     '  id: string;',
@@ -208,6 +229,7 @@ export function entityContract(e: EntityModel, m: ProjectModel): string {
     ...ownerMany(e).map(r => `  ${r.name}: { id: string${r.displayField && r.displayField !== 'id' ? `; ${r.displayField}?: unknown` : ''} }[];`),
     ...(e.features.audited ? ['  createdBy: string | null;', '  createdDate: string;', '  lastModifiedBy: string | null;', '  lastModifiedDate: string;'] : []),
     ...(e.features.draftable ? ['  isDraft: boolean;', '  draftOfId: string | null;'] : []),
+    ...(e.files ?? []).map(f => `${f.access?.read ? '  /** Only for callers who may see it (field policy). */\n' : ''}  /** In object storage: GET ${e.resource}/{id}/${f.kebab} redirects to it. */\n  ${f.name}${f.access?.read ? '?' : ''}: StoredFile | null;`),
     '}',
     e.features.audited ? lines('', `/** GET ${e.resource}/{id}/history (@Audited) */`, `export interface ${e.name}HistoryEntry {`, '  occurredAt: string;', '  actor: string | null;', '  action: string;', '}') : undefined,
     e.features.trackViews ? lines('', `/** Read receipts (@TrackViews) */`, `export interface ${e.name}Receipt {`, '  receiver: string;', '  seen: boolean;', '  seenAt: string | null;', '}') : undefined,
@@ -241,6 +263,7 @@ export function contractsIndex(m: ProjectModel): string {
     '  errors?: string[];',
     '  requestId?: string;',
     '}',
+    m.entities.some(e => e.files?.length) ? lines('', '/** What the API knows about a stored file (ADR 0050). The bucket key is never shown. */', 'export interface StoredFile {', '  contentType: string;', '  size: number;', '  sha256: string;', '}') : undefined,
     '',
     m.frontend ? "export * from './platform/account.contract.generated.js';" : undefined,
     ...m.enums.map(en => `export * from './${m.domain}/${en.kebab}.enum.contract.generated.js';`),

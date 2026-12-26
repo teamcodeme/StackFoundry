@@ -143,6 +143,8 @@ function isProblem(body: unknown): body is Problem {
 export interface Call {
   readonly query?: URLSearchParams | undefined;
   readonly body?: unknown;
+  /** A file sent as the raw request body with its own media type (object storage uploads, ADR 0050). */
+  readonly file?: { readonly data: Blob | ArrayBuffer; readonly contentType: string } | undefined;
   readonly headers?: Readonly<Record<string, string>> | undefined;
   /** Send the access token (default true). Sign-in calls set false. */
   readonly auth?: boolean | undefined;
@@ -168,10 +170,11 @@ export class ApiClient {
       const token = call.auth === false ? null : this.options.accessToken?.() ?? null;
       if (token) headers['authorization'] = \`Bearer \${token}\`;
       if (call.body !== undefined) headers['content-type'] = 'application/json';
+      if (call.file) headers['content-type'] = call.file.contentType;
       return this.fetcher(url, {
         method,
         headers,
-        body: call.body === undefined ? null : JSON.stringify(call.body),
+        body: call.file ? call.file.data : call.body === undefined ? null : JSON.stringify(call.body),
         // Same origin only: cookies (the HttpOnly refresh token) never go to another site.
         credentials: 'same-origin',
         redirect: 'error',
@@ -297,6 +300,25 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
       `    return this.api.request<void>('POST', \`\${${P}}/bulk-delete\`, { body: { ids } });`,
       '  }',
     ) : undefined,
+    ...(canUpdate(e) ? e.files ?? [] : []).map(x => {
+      const cap = x.name[0]!.toUpperCase() + x.name.slice(1);
+      return lines(
+        '',
+        `  /** Uploads the ${x.name} file (at most ${x.maxBytes} bytes${x.image ? '; PNG, JPEG, GIF or WebP' : ''}). */`,
+        `  put${cap}(id: string, data: Blob | ArrayBuffer, contentType: string): Promise<${e.name}> {`,
+        `    return this.api.request<${e.name}>('PUT', \`\${itemPath(${P}, id)}/${x.kebab}\`, { file: { data, contentType } });`,
+        '  }',
+        '',
+        `  /** A short-lived presigned URL of the ${x.name} file, for an <img> or a download link. */`,
+        `  ${x.name}Url(id: string, options: RequestOptions = {}): Promise<{ url: string }> {`,
+        `    return this.api.request<{ url: string }>('GET', \`\${itemPath(${P}, id)}/${x.kebab}/url\`, { signal: options.signal });`,
+        '  }',
+        '',
+        `  remove${cap}(id: string): Promise<void> {`,
+        `    return this.api.request<void>('DELETE', \`\${itemPath(${P}, id)}/${x.kebab}\`);`,
+        '  }',
+      );
+    }),
     f.audited ? lines('', `  /** Changes from the audit log, newest first (@Audited). */`, `  history(id: string, options: RequestOptions = {}): Promise<${e.name}HistoryEntry[]> {`, `    return this.api.request<${e.name}HistoryEntry[]>('GET', \`\${itemPath(${P}, id)}/history\`, { signal: options.signal });`, '  }') : undefined,
     f.softDelete && e.actions.includes('delete') ? lines('', '  /** Brings back a deleted record (@SoftDelete). */', `  restore(id: string): Promise<${e.name}> {`, `    return this.api.request<${e.name}>('POST', \`\${itemPath(${P}, id)}/restore\`);`, '  }') : undefined,
     f.draftable && canUpdate(e) ? lines(
