@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { canonicalize, type Application, type Entity, type FieldType, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
 import { PROJECT_LAYOUT_VERSION, planWrites, sha256, type GeneratedFile } from '@teamcodeme/stackfoundry-generator-core';
 import { KUBERNETES_IN_CONFIG, buildModel } from '@teamcodeme/stackfoundry-generator-nest';
-import { gateway as gw, kubernetes as k8s } from '@teamcodeme/stackfoundry-templates';
+import { gateway as gw, kubernetes as k8s, nest } from '@teamcodeme/stackfoundry-templates';
 import { ProjectFs } from '../utils/write-files.js';
 import { CONFIG_IN_PROJECT, GenerationError, planRegeneration, type PlanInput, type RegenerationPlan } from './pipeline.js';
 import { SNAPSHOT, readPrevious } from './state.js';
@@ -109,7 +109,6 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   if (config.mode !== 'api') errors.push('a gateway topology is API-only for now (mode: api); a web frontend in front of the gateway comes later in Phase 5');
   if (config.auth.mode !== 'keycloak' && config.auth.mode !== 'oidc') errors.push(`a gateway topology needs auth.mode keycloak or oidc (one identity provider for every service); '${config.auth.mode}' would share a signing secret between services`);
   if (config.tenancy.mode !== 'single') errors.push(`a gateway topology supports tenancy.mode single for now; '${config.tenancy.mode}' across services comes with federation later in Phase 5`);
-  if (config.api.grpc) errors.push('api.grpc is not supported in gateway topologies yet (the gateway routes HTTP only); drop api.grpc or generate a single project');
   if (!topo.services.length) errors.push('the topology has no service that owns entities');
   if (errors.length) throw new GenerationError(errors);
 
@@ -146,7 +145,10 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     const references = crossReferences(input.ir, app.name).map(r => {
       const own = input.ir.entities.find(e => e.name === r.entity)!;
       if (own.fields.some(f => f.name === r.property)) errors.push(`services/${name}: ${r.entity}.${r.property} is both a field and the reference to ${r.target}; rename one of them`);
-      return { entity: r.entity, property: r.property, target: r.target, service: r.targetService.toLowerCase(), resource: resourceOf.get(r.target)!, required: r.required };
+      // With api.grpc every service serves its read API over gRPC too (ADR 0046): the check uses Get<Target> there.
+      const targetModel = prepared.find(p => p.name === r.targetService.toLowerCase())?.model;
+      const rpc = config.api.grpc && targetModel ? { package: nest.grpcPackage(targetModel), service: nest.grpcService(targetModel), method: `Get${r.target}` } : undefined;
+      return { entity: r.entity, property: r.property, target: r.target, service: r.targetService.toLowerCase(), resource: resourceOf.get(r.target)!, required: r.required, ...(rpc ? { rpc } : {}) };
     });
     const where = `services/${name}`;
     const fs = new ProjectFs(join(input.outDir, where));

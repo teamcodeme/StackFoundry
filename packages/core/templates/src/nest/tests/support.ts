@@ -1,6 +1,6 @@
 import { auxiliaryTables, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
-import { referenceUrlVariable, referencedServices } from '../federation/references.js';
+import { grpcReferences, referenceGrpcVariable, referenceUrlVariable, referencedServices } from '../federation/references.js';
 
 const API = '../../../apps/api/src/';
 const entityPath = (m: ProjectModel, e: EntityModel, sub: string) => `${API}modules/${m.domain}/entities/${e.kebab}/${sub}`;
@@ -29,6 +29,7 @@ export function testApp(m: ProjectModel): string {
   const perDatabase = m.tenancy.mode === 'database';
   // Cross-service references (ADR 0035): a local stub stands in for the other services.
   const remoteServices = referencedServices(m);
+  const grpcRefs = grpcReferences(m);
   const testRole = m.name.replace(/-/g, '_') + '_rls_test';
   const rolesClaim = mode === 'keycloak' ? '{ realm_access: { roles } }' : '{ roles }';
   return file(`${GENERATED_TS}
@@ -41,7 +42,8 @@ import 'reflect-metadata';
 import { ${shared ? 'createHash, ' : ''}randomBytes, randomUUID } from 'node:crypto';
 ${mode === 'jwt' ? '' : "import { createServer, type Server } from 'node:http';\nimport type { AddressInfo } from 'node:net';"}
 ${mode === 'jwt' ? "import { SignJWT, type JWTPayload } from 'jose';" : "import { SignJWT, exportJWK, generateKeyPair, type JWTPayload } from 'jose';"}
-import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';${grpcRefs ? `
+import { Server as GrpcServer, ServerCredentials, status as grpcStatus, type ServerUnaryCall, type UntypedServiceImplementation, type sendUnaryData } from '@grpc/grpc-js';` : ''}
 import type { DataSource } from 'typeorm';${m.documents ? `
 import { MongoStore } from '../../../apps/api/src/documents/mongo-store.generated.js';
 import { DOCUMENT_COLLECTIONS } from '../../../apps/api/src/documents/collections.generated.js';` : ''}
@@ -190,7 +192,27 @@ ${shared ? `  // Owner connection: run migrations, create the RLS-bound login ro
   await new Promise<void>(resolve => remoteServer.listen(0, '127.0.0.1', () => resolve()));
   const remoteUrl = \`http://127.0.0.1:\${(remoteServer.address() as AddressInfo).port}\`;
 ${remoteServices.map(s => `  process.env[${q(referenceUrlVariable(s))}] = env[${q(referenceUrlVariable(s))}] ?? remoteUrl;`).join('\n')}
-` : ''}  const { AppModule } = await import('${API}app.module.js');
+${grpcRefs ? `  // The same stand-in over gRPC (ADR 0046): the checks call Get<Target>; HTTP-like statuses map to gRPC codes.
+  const { REMOTE_REFERENCES, referenceDefinition } = await import('${API}federation/remote-references.generated.js');
+  const CODES: Record<number, grpcStatus> = { 401: grpcStatus.UNAUTHENTICATED, 403: grpcStatus.PERMISSION_DENIED, 404: grpcStatus.NOT_FOUND };
+  const grpcStub = new GrpcServer();
+  const handlers = new Map<string, UntypedServiceImplementation>();
+  for (const ref of Object.values(REMOTE_REFERENCES) as { resource: string; rpc: string; method: string }[]) {
+    const service = handlers.get(ref.rpc) ?? {};
+    service[ref.method] = (call: ServerUnaryCall<{ id?: string }, unknown>, callback: sendUnaryData<unknown>) => {
+      const id = String(call.request?.id ?? '');
+      const authorization = call.metadata.get('authorization')[0];
+      remote.requests.push({ path: \`/api/\${ref.resource}/\${id}\`, authorization: typeof authorization === 'string' ? authorization : undefined });
+      const answer = remote.status ?? (!authorization ? 401 : remote.missing.has(id) ? 404 : 200);
+      if (answer === 200) callback(null, { id });
+      else callback({ code: CODES[answer] ?? grpcStatus.UNAVAILABLE, details: 'test stub' });
+    };
+    handlers.set(ref.rpc, service);
+  }
+  for (const [name, service] of handlers) grpcStub.addService(referenceDefinition[name] as Parameters<GrpcServer['addService']>[0], service);
+  const grpcPort = await new Promise<number>((resolve, reject) => grpcStub.bindAsync('127.0.0.1:0', ServerCredentials.createInsecure(), (e, port) => (e ? reject(e) : resolve(port))));
+${remoteServices.map(s => `  process.env[${q(referenceGrpcVariable(s))}] = env[${q(referenceGrpcVariable(s))}] ?? \`127.0.0.1:\${grpcPort}\`;`).join('\n')}
+` : ''}` : ''}  const { AppModule } = await import('${API}app.module.js');
   const { createApp } = await import('${API}bootstrap/bootstrap.generated.js');
   const { DataSource: DataSourceClass } = await import('typeorm');
   const app = await createApp(AppModule);
@@ -284,7 +306,8 @@ ${perSchema ? `      // Global tables in public and the default tenant's tables 
       await migrator.close();` : ''}${shared ? `
       await dataSource.destroy();` : ''}
 ${mode === 'jwt' ? '' : '      await new Promise<void>(resolve => server.close(() => resolve()));'}${remoteServices.length ? `
-      await new Promise<void>(resolve => remoteServer.close(() => resolve()));` : ''}
+      await new Promise<void>(resolve => remoteServer.close(() => resolve()));` : ''}${grpcRefs ? `
+      grpcStub.forceShutdown();` : ''}
     },
   };
   return ctx;

@@ -1,6 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, SCAFFOLD_HASH, file, lines, zone } from '../shared/code.js';
-import { referenceUrlVariable } from '../federation/references.js';
+import { referenceGrpcVariable, referenceUrlVariable } from '../federation/references.js';
 import { hasStandby, postgresSettings, standbyCompose } from '../disaster-recovery/standby.js';
 import { subjectPrefix } from '../messaging/messaging.js';
 
@@ -153,6 +153,12 @@ export function envExample(m: ProjectModel): string {
       '# Cross-service references (ADR 0035): base URL of each referenced service (default http://<service>-api:3000 on',
       '# the edge network). Production needs https:// unless REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK=true.',
       ...[...new Set(m.topology.references.map(r => r.service))].sort().map(s => `${referenceUrlVariable(s)}=http://localhost:8080`),
+      ...(m.topology.references.some(r => r.rpc) ? [
+        '# With api.grpc the checks call Get<Target> on the gRPC listener (ADR 0046): host:port per service (default',
+        '# <service>-api:50051). Production needs REFERENCES_GRPC_TLS=true unless REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK=true.',
+        ...[...new Set(m.topology.references.map(r => r.service))].sort().map(s => `${referenceGrpcVariable(s)}=localhost:50051`),
+        'REFERENCES_GRPC_TLS=false',
+      ] : []),
       'REFERENCES_TIMEOUT_MS=3000',
       '',
     ) : undefined,

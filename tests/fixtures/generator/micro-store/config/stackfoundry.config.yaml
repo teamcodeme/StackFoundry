@@ -8,6 +8,9 @@ project:
 schema:
   - ../jdl
 mode: api
+api:
+  # Read-only gRPC on every service; orders checks catalog products over gRPC (ADR 0046).
+  grpc: true
 backend:
   language: nodejs
   framework: nestjs

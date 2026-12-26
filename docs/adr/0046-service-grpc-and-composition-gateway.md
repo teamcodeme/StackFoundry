@@ -1,6 +1,6 @@
 # ADR 0046: Service-to-service gRPC and the composition gateway
 
-- Status: proposed
+- Status: accepted (2026-12-26, Diya); build 1a (#98) and 1b done
 - Date: 2026-12-26
 - Phase: P5 (part of #39, follows ADR 0028, 0035, 0037 and 0043)
 
@@ -129,3 +129,14 @@ Diya agreed to these choices on 2026-12-26:
 - The composer is one more service to run, but it holds no state.
 - Writes through compositions, GraphQL output from the composer, and the console's Keycloak management are
   follow-ups.
+
+## Build 1b (2026-12-26)
+With `api.grpc` in a gateway topology, the reference checks of ADR 0035 call `Get<Target>` on the other service's
+gRPC listener (`REFERENCE_<SERVICE>_GRPC_ADDR`, default `<service>-api:50051`), with the caller's token, request id
+and trace context as metadata. The client is generated with a minimal descriptor (only the `id` field; protobuf
+skips the rest). Each check has a deadline (`REFERENCES_TIMEOUT_MS`), UNAVAILABLE is retried twice with backoff
+and jitter, and a breaker per service fails fast for 10 s after 5 failures within 30 s. Production needs
+`REFERENCES_GRPC_TLS=true` or the private-network exemption. Compose reaches `<service>-api:50051` on the edge
+network. In Kubernetes, referencing pods carry `stackfoundry.io/grpc-client: "true"` and get egress to the target's
+gRPC port. Without `api.grpc` the checks stay on REST. The gateway still routes HTTP only. micro-store now has
+`api.grpc: true`. The generated references test serves the same stub over gRPC and adds a retry and breaker test.

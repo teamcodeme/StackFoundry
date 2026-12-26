@@ -59,6 +59,8 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     searchEngine: c.search === true,
     callers: c.callers,
     upstreams: c.upstreams,
+    // Calls another service's gRPC port (ADR 0046): the pod carries the label the target's NetworkPolicy admits.
+    grpcClient: c.upstreams.some(u => u.grpc),
     exposed: c.exposed && c.name === k.entry,
   };
 }
@@ -171,7 +173,11 @@ capabilities:
 {{- end }}
 {{- range .c.upstreams }}
 - name: {{ .env }}
+  {{- if .grpc }}
+  value: {{ printf "%s.%s.svc.cluster.local:%v" .component $.root.Release.Namespace .port | quote }}
+  {{- else }}
   value: {{ printf "http://%s.%s.svc.cluster.local:%v" .component $.root.Release.Namespace .port | quote }}
+  {{- end }}
 {{- end }}
 {{- end }}
 `);
@@ -221,6 +227,9 @@ spec:
         stackfoundry.io/role: {{ $c.role }}
         {{- with $c.database }}
         stackfoundry.io/database-client: {{ . }}
+        {{- end }}
+        {{- if $c.grpcClient }}
+        stackfoundry.io/grpc-client: "true"
         {{- end }}
         {{- if $c.cachePeers }}
         stackfoundry.io/cache-client: {{ $name }}
