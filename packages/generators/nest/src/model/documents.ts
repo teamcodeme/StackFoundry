@@ -141,8 +141,10 @@ export function buildDocumentEntity(input: DocumentInput, errors: string[]): nes
   const readOnly = e.features['readOnly'] === true;
   const actions: CrudAction[] = readOnly ? ['read'] : ['read', 'create', 'update', 'delete'];
   const publicActions = [...e.publicActions].filter(a => actions.includes(a)).sort((a, b) => actions.indexOf(a) - actions.indexOf(b));
-  const access = entityPolicy({ name: e.name, scope: input.scope, actions, publicActions, fields: [], relations: [] }, input.policyConfig, { shared: input.shared, platformRole: input.platformRole }, errors);
-  if (input.policyConfig?.fields) errors.push(`${e.name}: field policies are not supported on document entities yet`);
+  // Field policies apply to top-level fields (a nested object is hidden or protected as a whole).
+  const policyFields = fields.map(f => ({ name: f.name, version: f.version === true, required: f.required, unique: f.unique, tsDefault: f.tsDefault, kind: f.kind }));
+  const access = entityPolicy({ name: e.name, scope: input.scope, actions, publicActions, fields: policyFields as never, relations: [] }, input.policyConfig, { shared: input.shared, platformRole: input.platformRole }, errors);
+  const accessOf = new Map((access.fields as readonly { name: string; access?: DocumentFieldModel['access'] }[]).filter(f => f.access).map(f => [f.name, f.access!]));
   const versions = fields.filter(f => f.version);
   if (versions.length > 1) errors.push(`${e.name}: only one @Version field is allowed`);
   const filters = fields.filter(f => FILTERS[f.kind] && !f.version).map(f => ({ name: f.name, kind: LIST_KIND[f.kind]!, ops: FILTERS[f.kind]!, enumValues: f.enumValues }));
@@ -150,7 +152,7 @@ export function buildDocumentEntity(input: DocumentInput, errors: string[]): nes
   return {
     name: e.name, kebab: kebab(e.name), camel: camel(e.name), scope: input.scope, resource: plural(kebab(e.name)),
     collection: e.tableName ?? snake(e.name), doc: e.doc, actions, publicActions, policy: access.policy,
-    audited: e.features['audited'] === true, ...(e.features['softDelete'] === true ? { softDelete: true } : {}), versionField: versions[0]?.name, fields, filters, sortable,
+    audited: e.features['audited'] === true, ...(e.features['softDelete'] === true ? { softDelete: true } : {}), versionField: versions[0]?.name, fields: fields.map(f => accessOf.has(f.name) ? { ...f, access: accessOf.get(f.name) } : f), filters, sortable,
     dir: `apps/api/src/modules/${input.domain}/documents/${kebab(e.name)}`,
   };
 }

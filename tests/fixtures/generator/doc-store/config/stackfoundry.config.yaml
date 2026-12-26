@@ -30,6 +30,11 @@ security:
     origins:
       - https://clinic.example.com
   policies:
+    Patient:
+      # Field policy on a document (ADR 0044 part 8): only admins see or set the birth date.
+      fields:
+        birthDate:
+          read: [ROLE_ADMIN]
     Visit:
       create: [ROLE_USER, ROLE_ADMIN]
       update: [ROLE_USER, ROLE_ADMIN]

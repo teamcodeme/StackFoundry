@@ -78,6 +78,8 @@ export interface DocumentFieldModel {
   readonly unique: boolean;
   /** @Version: optimistic lock, set by the service (1 on create, +1 on each change), required by PATCH. */
   readonly version?: boolean | undefined;
+  /** Field policy (top-level fields): roles that may read / write it; others never see it, and their values are ignored. */
+  readonly access?: { readonly read?: readonly string[] | undefined; readonly write?: readonly string[] | undefined } | undefined;
   /** Schema default (a TypeScript literal), top-level scalars and enums only: applied when create or PUT omits the field. */
   readonly tsDefault?: string | undefined;
   /** A ManyToOne reference (`<field>Id`): the service checks the caller can read the record before every write. */
