@@ -102,7 +102,8 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
   const config = loadConfig();
   const adapter = new FastifyAdapter({
     bodyLimit: config.bodyLimitBytes,
-    trustProxy: config.trustProxy,
+    // Trust exactly TRUST_PROXY hops, never all: the client address is the entry the outermost trusted proxy wrote.
+    trustProxy: config.trustProxy > 0 ? (_address: string, hop: number) => hop < config.trustProxy : false,
     maxParamLength: 200,
     logger: false,
     return503OnClosing: true,
