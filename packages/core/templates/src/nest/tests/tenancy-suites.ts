@@ -263,9 +263,14 @@ export function platformApiTest(m: ProjectModel): string {
   const probe = e ? `/api/${e.resource}` : undefined;
   // Quotas: a tenant-owned entity created through the API whose create needs no other records' owner.
   const quotaEntity = tenantEntities(m).find(x => x.actions.includes('create') && x.policy.rows === 'all' && !x.publicActions.includes('create'));
+  // @Federated (ADR 0053): cross-tenant reads for the platform role.
+  const fedEntity = m.tenancy.mode === 'shared' ? tenantEntities(m).find(x => x.features.federated) : undefined;
+  const hiddenField = fedEntity?.fields.find(f => f.access?.read && !f.access.read.includes(m.tenancy.platformRole));
+  const fixtureNames = [...(quotaEntity ? [`${quotaEntity.camel}Body`] : []), ...(fedEntity ? [`insert${fedEntity.name}`, 'setFixtureTenant'] : [])];
   return file(lines(
     header(`Platform API (/api/platform/tenants): needs ${m.tenancy.platformRole} in the token.`),
-    quotaEntity ? `import { ${quotaEntity.camel}Body } from '../support/fixtures.generated.js';` : undefined,
+    fixtureNames.length ? `import { ${fixtureNames.join(', ')} } from '../support/fixtures.generated.js';` : undefined,
+    fedEntity ? "import { UnitOfWork } from '../../../apps/api/src/database/unit-of-work.generated.js';" : undefined,
     '',
     "describe('platform API', () => {",
     '  let t: TestApp;',
@@ -341,6 +346,39 @@ export function platformApiTest(m: ProjectModel): string {
       "    assert.equal(second.status, 409, 'quota reached');",
       "    assert.equal((await call('PUT', url, platform, { quotas: {} })).status, 200);",
       `    assert.equal((await t.request('POST', '/api/${quotaEntity.resource}', { token: admin, body: await ${quotaEntity.camel}Body(t.dataSource) })).status, 201, 'no limit again');`,
+      '  });',
+    ) : undefined,
+    fedEntity ? lines(
+      '',
+      `  it('reads ${fedEntity.name} across tenants for the platform role only (@Federated), read-only and per selected tenant', async () => {`,
+      `    const url = '/api/${fedEntity.resource}/federated';`,
+      '    await t.reset();',
+      '    const other = await t.createTenant();',
+      `    const mine = await insert${fedEntity.name}(t.dataSource);`,
+      '    setFixtureTenant(other);',
+      `    const theirs = await insert${fedEntity.name}(t.dataSource);`,
+      '    setFixtureTenant(t.tenantId);',
+      "    const all = await call('GET', `${url}?size=100`, platform);",
+      '    assert.equal(all.status, 200, JSON.stringify(all.body));',
+      '    const seen = new Map(all.body.items.map((x: { tenantId: string; record: { id: string } }) => [x.record.id, x.tenantId]));',
+      "    assert.equal(seen.get(mine.id), t.tenantId);",
+      "    assert.equal(seen.get(theirs.id), other);",
+      '    assert.equal(all.body.total, 2);',
+      hiddenField ? `    assert.equal(all.body.items[0].record.${hiddenField.name}, undefined, 'field policies still apply');` : undefined,
+      "    const one = await call('GET', `${url}?tenants=${other}`, platform);",
+      '    assert.deepEqual(one.body.items.map((x: { record: { id: string } }) => x.record.id), [theirs.id]);',
+      "    assert.equal((await call('GET', `${url}?tenants=${randomUUID()}`, platform)).status, 400, 'unknown tenant');",
+      "    assert.equal((await call('GET', `${url}?tenants=not-a-uuid`, platform)).status, 400);",
+      "    assert.equal((await call('GET', `${url}?tenants=${other},${other}`, platform)).status, 400, 'repeated tenant');",
+      "    await call('PATCH', `/api/platform/tenants/${other}`, platform, { status: 'suspended' });",
+      "    assert.equal((await call('GET', `${url}?tenants=${other}`, platform)).status, 400, 'suspended tenants are not read');",
+      "    assert.ok(!(await call('GET', url, platform)).body.items.some((x: { tenantId: string }) => x.tenantId === other), 'nor included by default');",
+      "    await call('PATCH', `/api/platform/tenants/${other}`, platform, { status: 'active' });",
+      "    assert.equal((await call('GET', url, undefined)).status, 401);",
+      "    assert.equal((await call('GET', url, await t.admin())).status, 403, 'tenant administrators cannot read across tenants');",
+      "    assert.equal((await t.request('GET', url, { token: await t.admin() })).status, 403, 'not even with a tenant header');",
+      '    // A federated read transaction is read-only: nothing can be written through it.',
+      `    await assert.rejects(t.app.get(UnitOfWork).runFederated([other], manager => manager.query(${q(`DELETE FROM "${fedEntity.table}"`)})), /read-only transaction/);`,
       '  });',
     ) : undefined,
     '});',

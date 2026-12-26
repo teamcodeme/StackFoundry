@@ -376,6 +376,8 @@ export interface EntityFeaturesModel {
   readonly activeStatus: boolean;
   /** @Searchable: indexed in the search engine, GET /search (ADR 0034). */
   readonly searchable: boolean;
+  /** @Federated (shared tenancy, tenancy.federation): GET /federated reads across tenants for the platform role (ADR 0053). */
+  readonly federated: boolean;
 }
 
 /** Properties and columns the features add (not request fields; the service sets them). */

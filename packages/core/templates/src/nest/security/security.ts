@@ -21,7 +21,7 @@ export const TENANT_SCOPE = 'stackfoundry:tenant-scope';
  * name an active tenant the caller is a member of. \`global\`: shared reference data; the header is optional.
  * \`none\`: no tenant (health, platform API). Ignored in single-tenant projects.
  */
-export const TenantScope = (scope: 'tenant' | 'global' | 'none'): ${m.frontend ? 'ClassDecorator & MethodDecorator' : 'ClassDecorator'} => SetMetadata(TENANT_SCOPE, scope);
+export const TenantScope = (scope: 'tenant' | 'global' | 'none'): ${m.frontend || m.entities.some(e => e.features.federated) ? 'ClassDecorator & MethodDecorator' : 'ClassDecorator'} => SetMetadata(TENANT_SCOPE, scope);
 ${m.frontend ? `
 export const AUTHENTICATED = 'stackfoundry:authenticated';
 /** Any signed-in caller may call this handler (the caller's own account view); no data permission is involved. */
@@ -186,8 +186,11 @@ export function policies(m: ProjectModel): string {
   // checks its own <entity>:read.
   if (m.graphql) rows.push(`  'graphql:query': { public: false, roles: [${[...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort().map(q).join(', ')}] },`);
   if (shared) rows.push(`  'platform:tenants': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
+  // @Federated (ADR 0053): cross-tenant reads, platform role only.
+  const federated = shared && m.entities.some(e => e.features.federated);
+  if (federated) rows.push(`  'platform:federated': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
   const platformPermissions = shared
-    ? ['platform:tenants', ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
+    ? ['platform:tenants', ...(federated ? ['platform:federated'] : []), ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
     : [];
   const rowPolicies = policyEntities.filter(e => e.policy.rows === 'owner')
     .map(e => `  ${q(e.kebab)}: { rows: 'owner', bypass: [${e.policy.rowsBypass.map(q).join(', ')}] },`);

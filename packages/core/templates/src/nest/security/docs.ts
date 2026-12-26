@@ -42,6 +42,8 @@ export function accessPolicies(m: ProjectModel): string {
   permissions['admin:policies'] = { public: false, roles: ['ROLE_ADMIN'], endpoints: ['GET /api/admin/policies', 'POST /api/admin/policies/simulate'] };
   permissions['admin:audit'] = { public: false, roles: ['ROLE_ADMIN'], endpoints: ['GET /api/admin/audit'] };
   if (shared) permissions['platform:tenants'] = { public: false, roles: [m.tenancy.platformRole], endpoints: ['/api/platform/tenants'] };
+  const federated = m.entities.filter(e => e.features.federated);
+  if (shared && federated.length) permissions['platform:federated'] = { public: false, roles: [m.tenancy.platformRole], endpoints: federated.map(e => `/api/${e.resource}/federated`) };
   const rows: Record<string, unknown> = {};
   for (const e of m.entities.filter(x => x.policy.rows === 'owner')) rows[e.kebab] = { rows: 'owner', column: 'owner_subject', bypass: [...e.policy.rowsBypass] };
   const fields: Record<string, unknown> = {};

@@ -1,5 +1,6 @@
-/** A product in the catalogue. */
+/** A product in the catalogue. Platform administrators can read it across tenants (@Federated, ADR 0053). */
 @paginate(infinite-scroll)
+@Federated
 entity Product (store_product) {
   /** Display name */
   name String required minlength(2) maxlength(100)

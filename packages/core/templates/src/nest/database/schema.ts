@@ -61,6 +61,11 @@ export interface DbTable {
   readonly indexes: readonly DbIndex[];
   /** Shared tenancy: row-level security policy name (ENABLE + FORCE + policy on tenant_id). */
   readonly rlsPolicy?: string | undefined;
+  /**
+   * @Federated (ADR 0053): a second, SELECT-only policy that opens the table inside a federated read transaction
+   * (app.federated = 'on', set only by UnitOfWork.runFederated for the platform role), limited to app.federated_tenants.
+   */
+  readonly federatedPolicy?: string | undefined;
   /** Schema/database tenancy: `tenant` tables exist once per tenant schema or database, the others once in `public`. */
   readonly placement?: 'tenant' | undefined;
 }
@@ -128,6 +133,14 @@ export function baseSchemaOf(m: ProjectModel): DbSchema {
   const perSchema = m.tenancy.mode === 'schema';
   const perDatabase = m.tenancy.mode === 'database';
   const tenantOwned = (e: EntityModel) => shared && e.scope === 'tenant';
+  // @Federated entities, and the tenant tables their responses join (owner-side references), are readable in a
+  // federated read transaction; nothing else is.
+  const federatedReadable = new Set<string>();
+  for (const e of m.entities) if (shared && e.features.federated) {
+    federatedReadable.add(e.name);
+    for (const r of e.relations) if (r.writable) federatedReadable.add(r.target);
+  }
+  const fed = (e: EntityModel, table: string): { federatedPolicy?: string } => (tenantOwned(e) && federatedReadable.has(e.name) ? { federatedPolicy: pgName(`federated_read_${table}`) } : {});
   const placed = (e: EntityModel): { placement?: 'tenant' } => ((perSchema || perDatabase) && e.scope === 'tenant' ? { placement: 'tenant' } : {});
   const routines: DbRoutine[] = [];
   const tables: DbTable[] = [];
@@ -288,11 +301,12 @@ $fn$` });
           ],
           indexes: [{ name: pgName(`ix_${jt.name}_${jt.targetColumn}`), columns: [other] }],
           ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${jt.name}`) } : {}),
+          ...fed(e, jt.name),
           ...placed(e),
         });
       }
     }
-    tables.push({ key: e.name, name: pgName(e.table), kind: 'entity', columns, constraints, indexes, ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${e.table}`) } : {}), ...placed(e) });
+    tables.push({ key: e.name, name: pgName(e.table), kind: 'entity', columns, constraints, indexes, ...(owned ? { rlsPolicy: pgName(`tenant_isolation_${e.table}`) } : {}), ...fed(e, e.table), ...placed(e) });
     if (e.receiptTable) {
       // Read receipts (trackViews): who was asked to read a record and when they first did. Removed with the record.
       const rt = e.receiptTable;

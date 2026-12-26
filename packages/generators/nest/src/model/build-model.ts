@@ -50,7 +50,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (frontend && frontend.provider === 'crudforge') errors.push('frontend.provider crudforge is not available yet: CRUDForge 1.0.4 needs numeric ids (issue #51); use provider: native');
   if (config.auth.mode === 'local') errors.push('auth.mode local (server sessions) is planned for P4; use jwt, keycloak or oidc');
   if (config.tenancy.mode === 'hybrid') errors.push('tenancy.mode hybrid (placement per tenant) is planned for P5; the NestJS generator supports single, shared (row-level security), schema (schema per tenant) and database (database per tenant)');
-  if (config.tenancy.federation) errors.push('tenancy.federation is planned for P5');
+  if (config.tenancy.federation && config.tenancy.mode !== 'shared') errors.push(`tenancy.federation (@Federated reads, ADR 0053) supports tenancy.mode shared for now, not ${config.tenancy.mode}`);
   if ((ir.deployments ?? []).some(d => d.type === 'kubernetes') && !config.deployment.kubernetes) errors.push(KUBERNETES_IN_CONFIG);
   /** Multi-tenant (shared or schema): tenant registry, membership, global entities, platform role. */
   const shared = config.tenancy.mode === 'shared' || config.tenancy.mode === 'schema' || config.tenancy.mode === 'database';
@@ -172,7 +172,12 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       audited: e.features.audited === true, softDelete: e.features.softDelete === true, draftable: e.features.draftable === true,
       trackViews: e.features.trackViews === true, archiveStatus: e.features.archiveStatus === true, activeStatus: e.features.activeStatus === true,
       searchable: e.features.searchable === true && config.integrations.search !== undefined,
+      federated: e.features.federated === true,
     };
+    if (features.federated) {
+      if (config.tenancy.mode !== 'shared') errors.push(`${e.name}: @Federated reads support tenancy shared for now (tenancy ${config.tenancy.mode} keeps each tenant in its own schema or database)`);
+      else if (scopeOf(e.name) === 'global') errors.push(`${e.name}: @Federated has no effect on shared reference data (@tenancy(${e.tenancy})); remove it`);
+    }
     // @ArchiveStatus / @ActiveStatus add a boolean field unless the schema declares it already (as go-duck does).
     const statusFields: Field[] = [];
     const statusField = (on: boolean, name: string, value: boolean, doc: string) => {
@@ -226,6 +231,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       { name: e.name, scope: scopeOf(e.name), actions, publicActions, fields, relations },
       config.security.policies?.[e.name], { shared, platformRole: PLATFORM_ROLE }, errors,
     );
+    if (access.policy.rows === 'owner' && features.federated) errors.push(`${e.name}: @Federated cannot be combined with rows: owner (a cross-tenant read would ignore who owns each row)`);
     if (access.policy.rows === 'owner') {
       claim('ownerSubject', 'the row owner (rows: owner)');
       if (columns.has('owner_subject')) errors.push(`${e.name}: column 'owner_subject' is reserved for the row owner (rows: owner)`);
