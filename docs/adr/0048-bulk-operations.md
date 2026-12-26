@@ -49,3 +49,12 @@ Generated contract tests cover a 2-item create, a failing item that saves nothin
 101-item bodies, a bulk delete that fails on one unknown id and keeps everything, and a successful bulk
 delete. The access-control matrix includes both endpoints, and the owner-row policy test checks that
 another subject's bulk delete is refused and that a forged `ownerSubject` is a 400.
+
+## Update: MongoDB documents
+
+`@Document` entities have the same `POST /bulk` and `POST /bulk-delete` endpoints and limits. The generated MongoDB runs without multi-document transactions, so "all or none" works differently:
+
+- **Bulk create:** every item is checked first (validation, field policies, references). Then one ordered `insertMany` runs. If an insert fails, for example on a duplicate unique value, the documents already written are deleted again before the error (409) is returned. A reader can briefly see them in that window.
+- **Bulk delete:** first counts that every id is one the caller may delete (404 otherwise, nothing deleted), then deletes them one by one with the normal delete, so events, drafts and audit work as usual. If a document is deleted concurrently in between, that one is reported as 404 after the earlier ones are gone.
+
+A generated document test covers both paths, including the duplicate rollback and the unknown-id refusal.
