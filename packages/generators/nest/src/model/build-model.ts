@@ -82,7 +82,6 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     if (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database') errors.push(`document entities support tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into MongoDB yet`);
     if (options.topology) errors.push('document entities are not supported in microservice topologies yet');
     if (config.mode === 'fullstack') errors.push('document entities need mode: api for now (the web screens do not render nested documents yet)');
-    if (config.api.grpc) errors.push('document entities are not exposed through gRPC yet; drop api.grpc');
     // A document entity may hold ManyToOne references (`Doc{field} to Target`): stored as `<field>Id`.
     const refs = new Map<string, { field: Field; reference: nest.DocumentReferenceModel }[]>();
     for (const r of ir.relationships) {
