@@ -30,6 +30,8 @@ test('grpc: the contract, the guarded listener, and field numbers that survive n
     const server = read(dir, 'apps/api/src/grpc/grpc.server.generated.ts');
     assert.match(server, /ListProducts: this\.unary\('product:read'/);
     assert.match(server, /TokenVerifier/);
+    assert.match(server, /addService\(healthDefinition\[HEALTH_SERVICE\]/, 'standard health service');
+    assert.match(read(dir, 'apps/api/src/grpc/grpc.definition.generated.ts'), /"HealthCheckRequest"/);
     assert.match(server, /'grpc\.max_receive_message_length': 65536/);
     assert.match(read(dir, 'apps/api/src/config/configuration.generated.ts'), /gRPC needs GRPC_TLS_CERT_FILE and GRPC_TLS_KEY_FILE in production/);
     assert.match(read(dir, 'infrastructure/docker/compose.generated.yaml'), /127\.0\.0\.1:50051:50051/);
