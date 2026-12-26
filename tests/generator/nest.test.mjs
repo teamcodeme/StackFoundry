@@ -235,9 +235,9 @@ test('access policies shape the generated code: owner column, redaction, admin A
   const service = file(`${entities}product/services/product.service.generated.ts`);
   assert.match(service, /redact\(toProductResponse\(entity\), hiddenFields\(POLICY_ENTITY/);
   assert.match(service, /policy\.fields\.ignored/);
-  assert.match(file(`${entities}product/controllers/product.controller.generated.ts`), /parseListQuery\(query, PRODUCT_LIST_SPEC, hiddenFields\(POLICY_ENTITY, currentRoles\(PRODUCT_PERMISSIONS\.read\)\)\)/);
+  assert.match(file(`${entities}product/controllers/product.controller.generated.ts`), /parseListQuery\((?:query|rest), PRODUCT_LIST_SPEC, hiddenFields\(POLICY_ENTITY, currentRoles\(PRODUCT_PERMISSIONS\.read\)\)\)/);
   assert.match(file(`${entities}product/dto/product-response.dto.generated.ts`), /stock\?: number \| null;/);
-  assert.doesNotMatch(file(`${entities}customer/services/customer.service.generated.ts`), /redact|currentRowOwner/, 'entities without policies are unchanged');
+  assert.doesNotMatch(file(`${entities}customer/services/customer.service.generated.ts`), /hiddenFields\(POLICY_ENTITY|currentRowOwner\(POLICY_ENTITY/, 'entities without policies are unchanged');
   assert.match(file('apps/api/src/security/policies/policies.controller.generated.ts'), /@Controller\('admin\/policies'\)/);
   assert.match(file('apps/api/src/audit/audit-history.controller.generated.ts'), /@RequirePermission\('admin:audit'\)/);
   const suite = file('tests/generated/security/policies.test.ts');

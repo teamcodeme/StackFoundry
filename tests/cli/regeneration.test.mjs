@@ -96,7 +96,7 @@ test('regeneration: wider access needs --approve access; owner rows add a migrat
   // Wider: ROLE_USER may now update products, and stock is no longer hidden from ROLE_USER.
   edit(dir, config, s => s.replace('      update: [ROLE_EDITOR, ROLE_ADMIN]\n', '      update: [ROLE_EDITOR, ROLE_ADMIN, ROLE_USER]\n')
     .replace('        stock: { read: [ROLE_EDITOR, ROLE_ADMIN], write: [ROLE_ADMIN] }\n', '        stock: { write: [ROLE_ADMIN] }\n')
-    .replace('    ProductOrder:\n', '    Customer:\n      rows: owner\n    ProductOrder:\n'));
+    .replace('      read: [ROLE_EDITOR, ROLE_ADMIN]\n', '      read: [ROLE_EDITOR, ROLE_ADMIN]\n      rows: owner\n'));
   const blocked = cli(dir, 'generate');
   assert.equal(blocked.exitCode, 1);
   assert.match(blocked.stderr, /weaker +access\.product:update: \["ROLE_ADMIN","ROLE_EDITOR"\] -> \["ROLE_ADMIN","ROLE_EDITOR","ROLE_USER"\]  \(wider access: needs --approve access:product:update or --approve access\)/);

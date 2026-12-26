@@ -1,5 +1,6 @@
 import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { includableRelations } from '../entity/includes.js';
 
 const header = (what: string) => lines(
   GENERATED_TS,
@@ -21,11 +22,11 @@ const same = (f: FieldModel, a: string, b: string) => (f.kind === 'instant' || f
 export function contractTest(e: EntityModel, m: ProjectModel): string {
   // Shared reference data (global entities) is written with the platform role and no tenant header.
   const platform = m.tenancy.mode !== 'single' && e.scope === 'global';
-  const out = contractTestBody(e);
+  const out = contractTestBody(e, m);
   return platform ? out.replace("admin = await t.admin();", 'admin = await t.platformAdmin();').replace(/\{ token: admin/g, '{ token: admin, tenant: null') : out;
 }
 
-function contractTestBody(e: EntityModel): string {
+function contractTestBody(e: EntityModel, m: ProjectModel): string {
   const title = q(`${e.name} API contract`);
   const base = `/api/${e.resource}`;
   if (e.exampleBlocker) {
@@ -36,9 +37,15 @@ function contractTestBody(e: EntityModel): string {
   const patchField = e.fields.find(f => !f.version && !f.unique && f.example2 !== undefined && f.example2 !== f.example && ['string', 'text', 'integer', 'long', 'boolean', 'enum', 'date', 'decimal'].includes(f.kind));
   const required = e.fields.find(f => f.required && !f.version && f.tsDefault === undefined);
   const ver = e.versionField;
+  // ?include= (ADR 0049): checked on the first relation whose target the test can create the same way.
+  const incRel = create ? includableRelations(e, m).find(r => {
+    const t = m.entities.find(x => x.name === r.target)!;
+    return t.name !== e.name && t.scope === e.scope && t.actions.includes('create') && !t.exampleBlocker && !t.fields.some(f => f.access) && t.policy.rows !== 'owner';
+  }) : undefined;
+  const incTarget = incRel ? m.entities.find(x => x.name === incRel.target)! : undefined;
   return file(lines(
     header(`Contract tests for /api/${e.resource} against a real PostgreSQL database.`),
-    `import { ${e.camel}Body, insert${e.name} } from '../support/fixtures.generated.js';`,
+    `import { ${[`${e.camel}Body`, incTarget ? `${incTarget.camel}Body` : '', `insert${e.name}`].filter(Boolean).join(', ')} } from '../support/fixtures.generated.js';`,
     '',
     `describe(${title}, () => {`,
     '  let t: TestApp;',
@@ -97,6 +104,31 @@ function contractTestBody(e: EntityModel): string {
     `      assert.equal((await t.request('GET', \`${base}/aggregate?\${bad}\`, { token: admin })).status, 400, bad);`,
     '    }',
     '  });',
+    incRel && incTarget ? lines(
+      '',
+      `  it('expands ${incRel.name} with ?include=, as its own read shows it', async () => {`,
+      `    const target = await t.request('POST', '/api/${incTarget.resource}', { token: admin, body: await ${incTarget.camel}Body(t.dataSource) });`,
+      '    assert.equal(target.status, 201, JSON.stringify(target.body));',
+      `    const body = { ...(await ${e.camel}Body(t.dataSource)), ${incRel.dtoProperty}: ${incRel.side === 'many-to-many-owner' ? '[target.body.id]' : 'target.body.id'} };`,
+      `    const created = await t.request('POST', '${base}', { token: admin, body });`,
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      `    const read = await t.request('GET', \`/api/${incTarget.resource}/\${target.body.id}\`, { token: admin });`,
+      '    const expected = { ...read.body };',
+      ...incTarget.relations.filter(r => r.side === 'many-to-many-owner').map(r => `    delete expected[${q(r.name)}];`),
+      `    const one = await t.request('GET', \`${base}/\${created.body.id}?include=${incRel.name}\`, { token: admin });`,
+      '    assert.equal(one.status, 200, JSON.stringify(one.body));',
+      `    assert.deepEqual(one.body.${incRel.name}, ${incRel.side === 'many-to-many-owner' ? '[expected]' : 'expected'});`,
+      `    const plain = await t.request('GET', \`${base}/\${created.body.id}\`, { token: admin });`,
+      `    assert.deepEqual(plain.body.${incRel.name}, created.body.${incRel.name}, 'without include the reference stays as it was');`,
+      `    const list = await t.request('GET', \`${base}?id.equals=\${created.body.id}&include=${incRel.name}\`, { token: admin });`,
+      '    assert.equal(list.status, 200, JSON.stringify(list.body));',
+      `    assert.deepEqual(list.body.items[0].${incRel.name}, one.body.${incRel.name});`,
+      `    for (const bad of ['notARelation', '${incRel.name},${incRel.name}', 'constructor', '__proto__', '']) {`,
+      `      assert.equal((await t.request('GET', \`${base}/\${created.body.id}?include=\${bad}\`, { token: admin })).status, 400, bad);`,
+      `      assert.equal((await t.request('GET', \`${base}?include=\${bad}\`, { token: admin })).status, 400, bad);`,
+      '    }',
+      '  });',
+    ) : undefined,
     create ? lines(
       '',
       "  it('creates many records in one transaction, all or none', async () => {",
@@ -202,6 +234,17 @@ export function accessControlTest(m: ProjectModel): string {
       cases.push(`  { entity: ${q(e.name)}, method: ${q(method)}, path: (id: string) => \`${path}\`, action: ${q(action)}, public: ${isPublic}, roles: [${roles}]${m.tenancy.mode !== 'single' ? `, platform: ${platform}` : ''} },`);
     }
   }
+  // ?include= (ADR 0049): a role that may read the entity but not the included target gets 403, not the target.
+  const includeCases: string[] = [];
+  for (const e of m.entities) {
+    if (e.publicActions.includes('read')) continue;
+    for (const r of includableRelations(e, m)) {
+      const t = m.entities.find(x => x.name === r.target)!;
+      if (t.publicActions.includes('read')) continue;
+      const role = (e.policy.roles.read ?? []).find(x => !(t.policy.roles.read ?? []).includes(x));
+      if (role) includeCases.push(`  { path: ${q(`/api/${e.resource}`)}, include: ${q(r.name)}, role: ${q(role)} },`);
+    }
+  }
   return file(lines(
     header('Every endpoint is deny-by-default: tokens are verified, and each action needs its permission.'),
     '',
@@ -249,6 +292,20 @@ export function accessControlTest(m: ProjectModel): string {
     '      assert.ok(allowed.status !== 401 && allowed.status !== 403, `expected access, got ${allowed.status}`);',
     '    });',
     '  }',
+    includeCases.length ? lines(
+      '',
+      'const INCLUDES = [',
+      ...includeCases,
+      '];',
+      '',
+      '  for (const c of INCLUDES) {',
+      "    it(`${c.path}?include=${c.include} needs the target's read permission`, async () => {",
+      '      const token = await t.token([c.role]);',
+      '      assert.notEqual((await t.request(\'GET\', c.path, { token })).status, 403);',
+      '      assert.equal((await t.request(\'GET\', `${c.path}?include=${c.include}`, { token })).status, 403);',
+      '    });',
+      '  }',
+    ).replace("\nconst INCLUDES", "\n  const INCLUDES").replace(/\n  \{ path/g, '\n    { path').replace("\n];", "\n  ];") : undefined,
     '',
     "  it('rejects tokens signed with alg none', async () => {",
     "    const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');",

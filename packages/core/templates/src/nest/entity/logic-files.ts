@@ -2,6 +2,7 @@ import { referenceChecks } from '../federation/references.js';
 import { OWNER_PROPERTY, entityClasses, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
 import { SRC, isBinary, isDateTime, ownerMany, ownerSingle } from './types.js';
+import { expandMethod, includableRelations, includeTargets, includesImports } from './includes.js';
 
 const UP = (e: EntityModel) => e.name.toUpperCase();
 const ownedEntity = (m: ProjectModel, name: string) => m.entities.find(x => x.name === name)?.policy.rows === 'owner';
@@ -169,9 +170,10 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   // Global entities (shared tenancy) run without a tenant; tenant-owned ones require it (UnitOfWork fails closed).
   const scopeArg = e.scope === 'global' ? ", 'global'" : '';
   const cached = m.cache !== undefined;
+  const inc = includeTargets(e, m);
   const policyImports = [
-    owned || refChecks.some(c => c.includes('currentRowOwner')) ? 'currentRowOwner' : '',
-    fieldPolicy || cached ? 'currentRoles' : '', fieldPolicy ? 'hiddenFields' : '', fieldPolicy && writes ? 'readOnlyFields' : '', fieldPolicy ? 'redact' : '', fieldPolicy && writes ? 'writable' : '',
+    owned || refChecks.some(c => c.includes('currentRowOwner')) || inc.some(t => t.policy.rows === 'owner') ? 'currentRowOwner' : '',
+    fieldPolicy || cached || inc.length ? 'currentRoles' : '', fieldPolicy || inc.length ? 'hiddenFields' : '', fieldPolicy && writes ? 'readOnlyFields' : '', fieldPolicy || inc.length ? 'redact' : '', fieldPolicy && writes ? 'writable' : '',
   ].filter(Boolean);
   const present = fieldPolicy ? 'row => this.present(row)' : `to${e.name}Response`;
   const ownerArg = (action: string) => (owned ? `, currentRowOwner(POLICY_ENTITY, ${q(action)})` : '');
@@ -184,6 +186,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   const source = file(lines(
     GENERATED_TS,
     `import { ${[(refChecks.length && writes) || f.draftable ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException', searched ? 'ServiceUnavailableException' : ''].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    inc.length ? "import { In } from 'typeorm';" : undefined,
     `import type { EntityManager${singles.length && writes ? ', EntityTarget, ObjectLiteral' : ''} } from 'typeorm';`,
     `import { UnitOfWork } from '${SRC}database/unit-of-work.generated.js';`,
     `import { AuditService } from '${SRC}audit/audit.service.generated.js';`,
@@ -196,6 +199,8 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     quota ? `import { enforceQuota } from '${SRC}tenancy/quotas.generated.js';` : undefined,
     `import { ${e.name}${f.trackViews ? `, type ${e.name}ReadReceipt` : ''} } from '../models/${e.kebab}.entity.generated.js';`,
     ...(writes ? targets : []).map(t => { const k = singles.find(r => r.target === t)!.targetKebab; return `import { ${t} } from '../../${k}/models/${k}.entity.generated.js';`; }),
+    ...inc.filter(t => t.name !== e.name && !(writes && targets.includes(t.name))).map(t => `import { ${t.name} } from '../../${t.kebab}/models/${t.kebab}.entity.generated.js';`),
+    ...includesImports(e, m, SRC),
     `import { ${e.name}Repository } from '../repositories/${e.kebab}.repository.generated.js';`,
     `import { ${writes ? `apply${e.name}Dto, ` : ''}to${e.name}Response } from '../mappers/${e.kebab}.mapper.generated.js';`,
     writes ? `import { validate${e.name} } from '../validators/${e.kebab}.validator.generated.js';` : undefined,
@@ -260,6 +265,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       ? `    return this.cache.read(CACHE_SELF, CACHE_DEPS, this.viewer(), JSON.stringify(['id', id]), async () =>\n      ${fieldPolicy ? 'this.present' : `to${e.name}Response`}(await this.uow.run(manager => this.load(id, manager)${scopeArg})));`
       : `    return ${fieldPolicy ? 'this.present' : `to${e.name}Response`}(await this.uow.run(manager => this.load(id, manager)${scopeArg}));`,
     '  }',
+    expandMethod(e, m, scopeArg),
     searched ? lines(
       '',
       '  /** Full-text search: the engine ranks ids in the caller\'s scope; the records come through findAll, so every read rule applies. */',
@@ -616,23 +622,28 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
     ...(e.publicActions.length === e.actions.length ? [] : ["  @api.ApiUnauthorizedResponse({ description: 'Missing or invalid token' })", "  @api.ApiForbiddenResponse({ description: 'Not allowed' })"]),
   ];
   const idPipe = "@Param('id', new ParseUUIDPipe()) id: string";
+  const includes = includableRelations(e, m);
+  const INC = `${UP(e)}_INCLUDES`;
+  const includeQuery = includes.length
+    ? `  @api.ApiQuery({ name: 'include', required: false, schema: { type: 'string' }, description: 'Comma-separated relations to show as full records: ${includes.map(r => r.name).join(', ')}' })`
+    : undefined;
   const security = [e.publicActions.length ? 'Public' : '', e.publicActions.length < e.actions.length ? 'RequirePermission' : '', shared && e.scope === 'global' ? 'TenantScope' : ''].filter(Boolean).join(', ');
   return file(lines(
     GENERATED_TS,
-    `import { ${[writes || e.actions.includes('update') ? 'Body' : '', 'Controller', e.actions.includes('delete') ? 'Delete' : '', 'Get', e.actions.includes('delete') || e.features.trackViews || e.features.draftable ? 'HttpCode' : '', 'Param', 'ParseUUIDPipe', e.actions.includes('update') ? 'Patch' : '', writes || e.actions.includes('delete') ? 'Post' : '', writes ? 'Put' : '', 'Query'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    `import { ${[writes || e.actions.includes('update') ? 'Body' : '', 'Controller', e.actions.includes('delete') ? 'Delete' : '', includes.length ? 'ForbiddenException' : '', 'Get', e.actions.includes('delete') || e.features.trackViews || e.features.draftable ? 'HttpCode' : '', 'Param', 'ParseUUIDPipe', e.actions.includes('update') ? 'Patch' : '', writes || e.actions.includes('delete') ? 'Post' : '', writes ? 'Put' : '', 'Query'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
     "import * as api from '@nestjs/swagger';",
     writes || e.actions.includes('delete') ? `import { ${[ 'ArrayMaxSize', 'ArrayMinSize', e.actions.includes('delete') ? 'ArrayUnique' : '', 'IsArray', e.actions.includes('delete') ? 'IsUUID' : '', writes ? 'ValidateNested' : ''].filter(Boolean).join(', ')} } from 'class-validator';` : undefined,
     writes ? "import { Type } from 'class-transformer';" : undefined,
     `import { ${security} } from '${SRC}security/decorators.generated.js';`,
-    `import { parseAggregateQuery, parseListQuery } from '${SRC}common/query/list-query.generated.js';`,
+    `import { parseAggregateQuery, ${includes.length ? 'parseInclude, ' : ''}parseListQuery } from '${SRC}common/query/list-query.generated.js';`,
     m.search && e.features.searchable ? `import { parseSearchQuery } from '${SRC}search/search-client.generated.js';` : undefined,
-    fieldPolicy ? `import { currentRoles, hiddenFields } from '${SRC}security/policies/policies.generated.js';` : undefined,
+    fieldPolicy || includes.length ? `import { ${['currentRoles', fieldPolicy ? 'hiddenFields' : '', includes.length ? 'isAllowed' : ''].filter(Boolean).join(', ')} } from '${SRC}security/policies/policies.generated.js';` : undefined,
     `import { ${e.name}Service } from '../services/${e.kebab}.service.js';`,
     `import { ${[`${e.name}PageDto`, `${e.name}ResponseDto`, e.features.audited ? `${e.name}HistoryEntryDto` : '', e.features.trackViews ? `${e.name}ReceiptDto, ${e.name}ReceiversDto` : ''].filter(Boolean).join(', ')} } from '../dto/${e.kebab}-response.dto.generated.js';`,
     writes ? `import { Create${e.name}Dto } from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
     e.actions.includes('update') ? `import { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
     `import { ${e.name}ListQuery } from '../dto/${e.kebab}-query.dto.generated.js';`,
-    `import { ${[`${UP(e)}_LIST_SPEC`, e.publicActions.length < e.actions.length ? P : '', fieldPolicy ? 'POLICY_ENTITY' : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';`,
+    `import { ${[includes.length ? INC : '', `${UP(e)}_LIST_SPEC`, e.publicActions.length < e.actions.length ? P : '', fieldPolicy ? 'POLICY_ENTITY' : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';`,
     '',
     e.actions.includes('create') ? lines(
       `/** Body of POST /api/${e.resource}/bulk. Each item is checked like a single create (unknown properties refused). */`,
@@ -674,11 +685,23 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
     `  @${e.name}ListQuery()`,
     `  @api.ApiOkResponse({ type: ${e.name}PageDto })`,
     ...resp,
+    includeQuery,
+    includes.length ? lines(
+      `  async findAll(@Query() query: Record<string, unknown>): Promise<${e.name}PageDto> {`,
+      '    const { include: rawInclude, ...rest } = query;',
+      '    const include = this.includes(rawInclude);',
+      fieldPolicy
+        ? `    // Fields hidden from the caller cannot be filtered or sorted on (that would reveal their values).\n    const page = await this.service.findAll(parseListQuery(rest, ${UP(e)}_LIST_SPEC, hiddenFields(POLICY_ENTITY, currentRoles(${P}.read))));`
+        : `    const page = await this.service.findAll(parseListQuery(rest, ${UP(e)}_LIST_SPEC));`,
+      `    return { ...page, items: await this.service.expand(page.items, include) } as ${e.name}PageDto;`,
+      '  }',
+    ) : lines(
     `  findAll(@Query() query: Record<string, unknown>): Promise<${e.name}PageDto> {`,
     fieldPolicy
       ? `    // Fields hidden from the caller cannot be filtered or sorted on (that would reveal their values).\n    return this.service.findAll(parseListQuery(query, ${UP(e)}_LIST_SPEC, hiddenFields(POLICY_ENTITY, currentRoles(${P}.read)))) as Promise<${e.name}PageDto>;`
       : `    return this.service.findAll(parseListQuery(query, ${UP(e)}_LIST_SPEC)) as Promise<${e.name}PageDto>;`,
     '  }',
+    ),
     '',
     ...(e.actions.includes('create') ? [
       "  @Post('bulk')",
@@ -738,9 +761,28 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
     `  @api.ApiOkResponse({ type: ${e.name}ResponseDto })`,
     "  @api.ApiNotFoundResponse({ description: 'Not found' })",
     ...resp,
+    includeQuery,
+    includes.length ? lines(
+      `  async findOne(${idPipe}, @Query('include') rawInclude?: unknown): Promise<${e.name}ResponseDto> {`,
+      '    const include = this.includes(rawInclude);',
+      '    const [one] = await this.service.expand([await this.service.findOne(id)], include);',
+      '    return one!;',
+      '  }',
+      '',
+      '  /** Validates `include` and checks that the caller may read every target it names (403 otherwise). */',
+      '  private includes(raw: unknown): string[] {',
+      `    const include = parseInclude(raw, ${INC});`,
+      '    for (const name of include) {',
+      `      const permission = ${INC}[name];`,
+      "      if (permission && !isAllowed(currentRoles(permission), permission)) throw new ForbiddenException(`You do not have permission to read '${name}'.`);",
+      '    }',
+      '    return include;',
+      '  }',
+    ) : lines(
     `  findOne(${idPipe}): Promise<${e.name}ResponseDto> {`,
     '    return this.service.findOne(id);',
     '  }',
+    ),
     writes ? lines(
       '',
       '  @Post()',
