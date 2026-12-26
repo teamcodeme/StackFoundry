@@ -25,7 +25,6 @@ Response: `{ fn, field, groupBy, value }`, or `{ fn, field, groupBy, groups: [{ 
 - **Cost.** There is no paging. The groups are capped at 100, and the existing rate limits and statement timeout apply.
 
 ### Not covered
-- MongoDB document entities. These need a `$group` pipeline, which is planned later.
 - GraphQL and gRPC aggregate operations.
 - The typed SDK in `packages/contracts`. The endpoint is in the OpenAPI document, so generated clients from it can call it.
 - The response is not cached. It always reads the database.
@@ -36,3 +35,7 @@ Response: `{ fn, field, groupBy, value }`, or `{ fn, field, groupBy, groups: [{ 
   - the contract test checks that the count equals the list total, that a group by id works, that a sum works where the entity has a numeric filter, and that bad parameters (including prototype keys) are refused;
   - the access-control matrix includes the aggregate endpoint;
   - the policy suite checks that the count sees only the caller's own rows, and that grouping by a hidden field is refused.
+
+## Update: MongoDB documents
+
+`@Document` entities now have the same endpoint, built as one `$match` + `$group` pipeline. It uses the same parser (whitelist, hidden fields, prototype keys refused) and the same scope as the document list: the tenant, owner rows, soft delete and drafts. Averages are strings and other values are numbers, as for relational entities. One difference: MongoDB's `$sum` over a field that no document has gives `0`, not `null`. A generated document test checks the count against the list total, a group by id, a sum, and the 400 cases.
