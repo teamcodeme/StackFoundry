@@ -1,6 +1,7 @@
 import { AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS, OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
 import { pgName } from '../database/schema.js';
 import { GENERATED_TS, file, jsdoc, lines, q } from '../shared/code.js';
+import { includesConstant } from './includes.js';
 import { SRC, apiProperty, dtoType, enumImport, enumsUsed, isBinary, ownerMany, ownerSingle, validators } from './types.js';
 
 /** models/<entity>.entity.generated.ts — TypeORM entity. Columns are bound by name; schema changes go through migrations. */
@@ -405,6 +406,7 @@ export function constantsFile(e: EntityModel, m: ProjectModel): string {
     "  defaultSort: 'id',",
     '  maxPageSize: MAX_PAGE_SIZE,',
     '};',
+    includesConstant(e, m),
   ));
 }
 

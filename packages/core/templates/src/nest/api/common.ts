@@ -165,6 +165,52 @@ function single(raw: unknown, name: string): string {
   return raw;
 }
 
+/**
+ * Parses \`include\` (ADR 0049): a comma-separated list of relation names from \`allowed\`, each at most once. Anything
+ * else is a 400, so a typo never silently returns the plain references.
+ */
+export function parseInclude(raw: unknown, allowed: Readonly<Record<string, unknown>>): string[] {
+  if (raw === undefined) return [];
+  const names = single(raw, 'include').split(',').map(name => name.trim());
+  const seen = new Set<string>();
+  for (const name of names) {
+    if (!Object.prototype.hasOwnProperty.call(allowed, name)) bad(\`Cannot include '\${name.slice(0, 64)}'. Allowed: \${Object.keys(allowed).join(', ')}.\`);
+    if (seen.has(name)) bad(\`'\${name}' is included more than once.\`);
+    seen.add(name);
+  }
+  return names;
+}
+
+type IncludeRef = { readonly id: string };
+
+/** The ids an \`include\`d relation references across \`items\` (single references and arrays), each once. */
+export function includeIds(items: readonly Record<string, unknown>[], relation: string): string[] {
+  const ids = new Set<string>();
+  for (const item of items) {
+    const value = item[relation];
+    for (const ref of Array.isArray(value) ? value : value && typeof value === 'object' ? [value] : []) ids.add((ref as IncludeRef).id);
+  }
+  return [...ids];
+}
+
+/** Replaces each reference to a record in \`found\` with that record; references to anything else stay as they are. */
+export function expandRefs(items: Record<string, unknown>[], relation: string, found: ReadonlyMap<string, object>): void {
+  const swap = (ref: unknown) => found.get((ref as IncludeRef).id) ?? ref;
+  for (const item of items) {
+    const value = item[relation];
+    if (Array.isArray(value)) item[relation] = value.map(swap);
+    else if (value && typeof value === 'object') item[relation] = swap(value);
+  }
+}
+
+/** A shallow copy of \`value\` without \`names\`. */
+export function withoutKeys<T extends object>(value: T, names: readonly string[]): T {
+  if (names.length === 0) return value;
+  const copy = { ...value } as Record<string, unknown>;
+  for (const name of names) delete copy[name];
+  return copy as T;
+}
+
 function convert(value: string, spec: FilterSpec, name: string): unknown {
   switch (spec.kind) {
     case 'string': return value;
