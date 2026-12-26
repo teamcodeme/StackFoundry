@@ -1,0 +1,131 @@
+# ADR 0046: Service-to-service gRPC and the composition gateway
+
+- Status: proposed
+- Date: 2026-12-26
+- Phase: P5 (part of #39, follows ADR 0028, 0035, 0037 and 0043)
+
+## Context
+Diya asked (2026-12-26) for three things, with go-duck as the reference:
+
+1. Services of a topology talk to each other over **gRPC**, and those calls must be stable. A stack that can't serve
+   gRPC well (PHP, for example) needs an equivalent.
+2. The gateway is a **normal gateway plus a composition gateway**. Someone picks two or more APIs (REST, GraphQL or
+   gRPC), maps and joins their fields, and publishes the result as a new API. Example: owners come from an identity
+   service and warehouses and stock from a warehouse service; together they make one "owner overview" API.
+3. A composed API can be **open** at the gateway while the services behind it stay closed. The gateway then calls
+   them with its own credentials. **Keycloak** holds a role per API, and clients get those roles.
+
+Today:
+- Each service has a read-only gRPC API (ADR 0037) that is now reachable in Kubernetes (PR 95).
+- Services check each other's records over REST, with the caller's token (ADR 0035).
+- The gateway is nginx (ADR 0028, 0043). It routes and authenticates but can't join responses.
+
+Diya agreed to these choices on 2026-12-26:
+- Compositions are defined in files now. The visual composer comes in Studio (P6).
+- nginx stays at the edge, with a generated Node composition gateway behind it.
+- Open APIs are opt-in, one by one, and always have rate limits, a field allowlist and audit logs.
+- Keycloak roles and clients are generated into the realm import at build time. The console manages them later.
+- The open MongoDB PRs are finished first.
+
+## Decision
+
+### A. Calls between services
+1. **Contracts.** Each service keeps publishing `packages/contracts/proto/api.generated.proto`. When one service
+   calls another, the topology build generates a typed client from the target's contract:
+   `apps/api/src/clients/<target>.client.generated.ts`. Each read method returns plain objects.
+2. **One call API, two transports.** Each backend declares a capability, `rpc: grpc | rest`. NestJS and Go serve gRPC.
+   PHP/Laravel serves REST with the proto3 JSON mapping of the same messages. The generated client picks the
+   transport from the target's capability, so call sites don't change if a service moves to another stack.
+3. **Credentials.** There are two modes, chosen per call site:
+   - `caller`: forward the caller's token. This is the ADR 0035 behaviour and stays the default for reference checks.
+   - `service`: use the calling service's own Keycloak service account (client credentials). The token is cached
+     until 30 s before it expires. This mode is for work no user is waiting on, such as event consumers, sagas and the
+     composition gateway. Each service account gets only the `<entity>:read` roles its call sites need. The build
+     works these out and writes them into the realm import.
+4. **Stability.** Every client gets:
+   - A deadline on every call (`RPC_TIMEOUT_MS`, default 3 s).
+   - Retries only for reads and only on `UNAVAILABLE`, at most 2, with exponential backoff and jitter.
+   - A circuit breaker per target. It opens after 5 failures in 30 s and tries one call again after 10 s.
+   - One long-lived channel per target, with keepalive.
+   - Request id and `traceparent` sent as metadata.
+   - Metrics per target and method: latency, codes and breaker state.
+   Each server also adds the standard `grpc.health.v1` service, and Kubernetes probes and the client both use it.
+5. **References over gRPC.** The ADR 0035 reference check calls `Get<Entity>` when the target serves gRPC and
+   falls back to REST otherwise. The status mapping stays the same.
+6. **Security in transit.** Inside a namespace, traffic is plaintext but restricted: NetworkPolicy plus a token on
+   every call (PR 95). `security.serviceTls: mtls` adds cert-manager certificates and makes TLS on the listener
+   mandatory. Compose uses the private edge network.
+7. **Scope.** Calls between services stay reads. Writes go through REST or events and sagas (ADR 0031, 0042).
+
+### B. Composition gateway
+1. **Placement.** A new generated Node (Fastify) service, `composer`, runs behind nginx. nginx routes
+   `/api/compose/*` (callers must sign in) and `/open/*` (open APIs) to it. Everything else is unchanged.
+2. **Definitions.** Each composed API lives in `compositions/<name>.composition.yaml`. The config lists the folder
+   under `gateway.compositions`. Example:
+   ```yaml
+   name: owner-overview
+   method: GET
+   path: /owners/{ownerId}/overview
+   exposure: authenticated        # or open
+   roles: [api:owner-overview]    # generated into Keycloak; clients are granted it below
+   rateLimit: { perMinute: 60 }
+   steps:
+     owner:      { service: identity,  call: GetOwner,       with: { id: "{path.ownerId}" } }
+     warehouses: { service: warehouse, call: ListWarehouses, with: { ownerId: "{owner.id}", size: 100 } }
+     stock:      { service: warehouse, call: ListStockItems, forEach: "{warehouses.items}", with: { warehouseId: "{item.id}" } }
+   response:
+     owner: { id: "{owner.id}", name: "{owner.name}" }
+     warehouseCount: "{count(warehouses.items)}"
+     warehouses:
+       forEach: "{warehouses.items}"
+       fields: { id: "{item.id}", name: "{item.name}", stockCount: "{count(stock[item.id].items)}" }
+   clients:
+     - { clientId: partner-portal, grant: client_credentials }
+   ```
+   A step's `call` names a gRPC method, a REST operation (`GET /api/warehouses`) or a GraphQL query of a service in
+   the topology.
+3. **Checked at generate time.** Services, operations and fields must exist in the contracts. Expressions must point
+   at earlier steps. There can be no cycles. Every `forEach` has a bound (at most 100 items, 10 calls at once).
+   Types must match. An open API can't select tenants freely: in shared tenancy it must name a fixed tenant, or it is
+   refused. Errors use new `NK31xx` codes that point at the line.
+4. **Runtime.**
+   - Steps that don't depend on each other run in parallel.
+   - Every step has a deadline. The whole request has a budget (default 5 s).
+   - Each source is either `required` (the API answers 503 problem+json with `Retry-After`, as in ADR 0043) or
+     `optional` (the value is `null` and a `Composition-Partial` header is set).
+   - Only the fields mapped in `response` leave the gateway. That mapping is the field allowlist.
+   - Caching per API (Redis TTL) is off by default.
+5. **Authentication.**
+   - `authenticated` APIs check the caller's Keycloak token and require the API's role (`api:<name>`). Steps then
+     forward the caller's token (`as: caller`, the default) or use the composer's service account (`as: service`).
+   - `open` APIs take no token. They always use the composer's service account, and the build refuses them without
+     `rateLimit`. They audit every call: client address, API, outcome and latency, never response bodies.
+6. **Keycloak.** The realm import gains:
+   - A role `api:<name>` for each composition.
+   - The clients listed under `clients`, with those roles.
+   - A `composer` service-account client that has only the read roles its steps need.
+   The console manages these later.
+7. **Contract and tests.**
+   - The composer publishes an OpenAPI document for every composition.
+   - Generated tests run each composition against stub services: happy path, a missing role, open-API rate limits,
+     an optional source down, a required source down, and fields left out of the mapping that must not leak.
+   - CI runs micro-store with one composition end to end.
+8. **Disaster recovery.** The composer is stateless, and its definitions are in git. The runbook covers rotating the
+   service-account secret and running with the composer down: nginx answers 503 for `/api/compose` and `/open`, and
+   the services stay reachable.
+
+### C. Order of work (one PR each)
+1. gRPC health service, generated clients with deadline, retry and breaker, and reference checks over gRPC.
+2. Service accounts (client credentials) and the roles the build works out in the realm import.
+3. Composer service: file format, validation, runtime, authenticated APIs.
+4. Open APIs, Keycloak API roles and clients.
+5. Compose, Helm and kind wiring, plus a micro-store composition in CI.
+6. P6: the visual composer in Studio writes the same composition files.
+
+## Consequences
+- Services get typed, bounded and observable calls with a REST fallback for stacks without gRPC.
+- New APIs can be built from existing ones without changing any service, and opening one is an explicit,
+  rate-limited, audited choice.
+- The composer is one more service to run, but it holds no state.
+- Writes through compositions, GraphQL output from the composer, and the console's Keycloak management are
+  follow-ups.
