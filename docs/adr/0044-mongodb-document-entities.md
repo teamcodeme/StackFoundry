@@ -33,7 +33,7 @@ security and disaster-recovery guarantees when a second store holds data.
 
 ## Not yet (refused with a reason)
 Relationships other than a ManyToOne from a document (see part 5), defaults on nested
-or list fields, drafts, read receipts, search, embedded entities, messaging, GraphQL/gRPC, full-stack
+or list fields, read receipts, search, embedded entities, messaging, GraphQL/gRPC, full-stack
 screens, microservice topologies, and schema/database tenancy.
 
 Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON
@@ -82,6 +82,17 @@ Part 8 (field policies): `security.policies.<Document>.fields` works as for rela
 (a nested object is hidden or protected as a whole) with the same config checks. Fields the caller may not read are
 left out of every response and cannot be filtered or sorted on (400). Values the caller may not set are dropped and
 audited (`policy.fields.ignored`), and a PUT keeps their stored value.
+
+Part 9 (drafts): `@Draftable` on a document entity stores `isDraft` and `draftOfId`. `POST /{id}/draft` (update
+permission, audited as `draft`) copies the fields and references into a new draft owned by the caller, with its own
+version. A draft is changed with PUT and PATCH like any document. Lists leave drafts out unless the query filters on
+`isDraft` or `draftOfId`. `POST /{id}/publish` writes the draft's fields onto the original (fields the caller may not
+set keep their stored value; the original's version is checked and bumped, so a change made to it in the meantime
+answers 409), removes the draft and is audited as `publish` on the original. Without a transaction these are two
+steps: if removing the draft fails it stays, and publishing it again writes the same content. Unique indexes cover
+published documents only (`isDraft: false`), so a draft can hold its original's values. Deleting a document removes
+its drafts. At start-up the store sets `isDraft: false` on documents written before the annotation, before it
+builds the indexes. A reference to a document entity can still name a draft; that is not refused yet.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

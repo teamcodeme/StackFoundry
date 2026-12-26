@@ -72,6 +72,8 @@ export function documentValidator(d: DocumentEntityModel, m: ProjectModel): Reco
   }
   // Not required: documents written before @SoftDelete was added have no deletedAt, and MongoDB treats missing as null.
   if (d.softDelete) extra['deletedAt'] = { bsonType: ['date', 'null'] };
+  // Not required either: the store fills isDraft/draftOfId on documents written before @Draftable at start-up.
+  if (d.draftable) { extra['isDraft'] = { bsonType: 'bool' }; extra['draftOfId'] = { bsonType: ['string', 'null'], pattern: UUID_PATTERN }; }
   return { $jsonSchema: objectSchema(d.fields, extra, req) };
 }
 
@@ -82,8 +84,10 @@ export function documentIndexes(d: DocumentEntityModel, m: ProjectModel): { name
   if (tenant) out.push({ name: 'tenant', key: { tenantId: 1 } });
   if (d.policy.rows === 'owner') out.push({ name: 'owner', key: tenant ? { tenantId: 1, ownerSubject: 1 } : { ownerSubject: 1 } });
   for (const f of d.fields.filter(x => x.unique)) {
-    out.push({ name: `unique_${f.name}`, key: tenant ? { tenantId: 1, [f.name]: 1 } : { [f.name]: 1 }, unique: true, ...(f.required && !d.softDelete ? {} : { partialFilterExpression: { ...(f.required ? {} : { [f.name]: { $exists: true } }), ...(d.softDelete ? { deletedAt: null } : {}) } }) });
+    // Drafts copy their original's values, so only published documents (isDraft false) count for uniqueness.
+    out.push({ name: `unique_${f.name}`, key: tenant ? { tenantId: 1, [f.name]: 1 } : { [f.name]: 1 }, unique: true, ...(f.required && !d.softDelete && !d.draftable ? {} : { partialFilterExpression: { ...(f.required ? {} : { [f.name]: { $exists: true } }), ...(d.softDelete ? { deletedAt: null } : {}), ...(d.draftable ? { isDraft: false } : {}) } }) });
   }
+  if (d.draftable) out.push({ name: 'drafts', key: tenant ? { tenantId: 1, draftOfId: 1 } : { draftOfId: 1 } });
   return out;
 }
 
@@ -97,11 +101,13 @@ export function documentCollections(m: ProjectModel): string {
     '  readonly name: string;',
     '  readonly validator: Document;',
     '  readonly indexes: readonly (IndexDescription & { readonly name: string })[];',
+    '  /** Values set at start-up on documents that lack them (properties added by a later schema, e.g. @Draftable). */',
+    '  readonly backfill?: Readonly<Record<string, unknown>>;',
     '}',
     '',
     '/** One entry per @Document entity. The store applies them at start-up (create, or collMod when they changed). */',
     'export const DOCUMENT_COLLECTIONS: readonly CollectionSpec[] = [',
-    ...docs(m).map(d => `  { name: ${q(d.collection)}, validator: ${JSON.stringify(documentValidator(d, m))}, indexes: ${JSON.stringify(documentIndexes(d, m))} },`),
+    ...docs(m).map(d => `  { name: ${q(d.collection)}, validator: ${JSON.stringify(documentValidator(d, m))}, indexes: ${JSON.stringify(documentIndexes(d, m))}${d.draftable ? ", backfill: { isDraft: false, draftOfId: null }" : ''} },`),
     '];',
   ));
 }
@@ -158,6 +164,10 @@ export class MongoStore implements OnModuleInit, OnApplicationShutdown {
         await this.db.command({ collMod: spec.name, validator: spec.validator, validationLevel: 'strict', validationAction: 'error' });
       } else {
         await this.db.createCollection(spec.name, { validator: spec.validator, validationLevel: 'strict', validationAction: 'error' });
+      }
+      // Before the indexes: a partial unique index on isDraft must see every published document.
+      for (const [key, value] of Object.entries(spec.backfill ?? {})) {
+        await this.db.collection(spec.name).updateMany({ [key]: { $exists: false } }, { $set: { [key]: value } });
       }
       if (spec.indexes.length) await this.db.collection(spec.name).createIndexes([...spec.indexes]);
     }
@@ -344,6 +354,10 @@ export function documentDto(d: DocumentEntityModel, m: ProjectModel): string {
     "  @api.ApiProperty({ type: 'string', format: 'uuid' })",
     '  id!: string;',
     ...d.fields.flatMap(responseProperty),
+    ...(d.draftable ? [
+      "  @api.ApiProperty({ type: 'boolean', description: 'A draft (@Draftable): not listed unless asked for; publish it to apply it' })", '  isDraft!: boolean;',
+      "  @api.ApiPropertyOptional({ type: 'string', format: 'uuid', nullable: true, description: 'The document this draft changes' })", '  draftOfId?: string | null;',
+    ] : []),
     ...(d.audited ? [
       "  @api.ApiPropertyOptional({ type: 'string', nullable: true })", '  createdBy?: string | null;',
       "  @api.ApiProperty({ type: 'string', format: 'date-time' })", '  createdDate!: string;',
@@ -430,7 +444,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
   const guardWrite = (action: 'create' | 'update') => fieldPolicy && writes ? `    dto = await this.writable(dto, '${action}');` : undefined;
   return file(lines(
     GENERATED_TS,
-    `import { ${refs.length ? 'BadRequestException, ' : ''}${d.versionField && writes ? 'ConflictException, ' : ''}Injectable, NotFoundException } from '@nestjs/common';`,
+    `import { ${refs.length || (d.draftable && writes) ? 'BadRequestException, ' : ''}${d.versionField && writes ? 'ConflictException, ' : ''}Injectable, NotFoundException } from '@nestjs/common';`,
     ...targets.map(r => r.document
       ? `import { ${refService(r)} } from '../../${r.kebab}/services/${r.kebab}.service.generated.js';`
       : `import { ${refService(r)} } from '${SRC_FROM_DOC}modules/${m.domain}/entities/${r.kebab}/services/${r.kebab}.service.js';`),
@@ -495,7 +509,9 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     '  }',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${d.name}ResponseDto>> {`,
-    "    const filter = { ...toFilter(query.where), ...this.scope('read') } as Filter<Stored>;",
+    d.draftable
+      ? "    // Drafts (@Draftable) are listed only when asked for: isDraft.equals=true or draftOfId.equals=<id>.\n    const drafts = query.where.some(w => w.column === 'isDraft' || w.column === 'draftOfId');\n    const filter = { ...toFilter(query.where), ...this.scope('read'), ...(drafts ? {} : { isDraft: false }) } as Filter<Stored>;"
+      : "    const filter = { ...toFilter(query.where), ...this.scope('read') } as Filter<Stored>;",
     "    const sort: Sort = Object.fromEntries([...query.sort.map(s => [s.column, s.direction === 'ASC' ? 1 : -1] as const), ['_id', 1] as const]);",
     '    try {',
     '      const [items, total] = await Promise.all([',
@@ -526,6 +542,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       owner ? "      ownerSubject: currentContext()?.principal?.subject ?? '',"  : undefined,
       d.versionField ? `      ${d.versionField}: 1,` : undefined,
       d.softDelete ? '      deletedAt: null,' : undefined,
+      d.draftable ? '      isDraft: false, draftOfId: null,' : undefined,
       d.audited ? '      createdBy: actor, createdDate: now, lastModifiedBy: actor, lastModifiedDate: now,' : undefined,
       '    };',
       "    try { await this.collection.insertOne(doc); } catch (err) { return this.store.translate(err); }",
@@ -538,7 +555,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       "    const current = await this.load(id, 'update');",
       guardWrite('update'),
       checks('dto'),
-      `    const next: Stored = { _id: id, ...toDates(structuredClone(${values(d)}) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''}${d.softDelete ? ', deletedAt: null' : ''} };`,
+      `    const next: Stored = { _id: id, ...toDates(structuredClone(${values(d)}) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''}${d.softDelete ? ', deletedAt: null' : ''}${d.draftable ? ", isDraft: current['isDraft'] === true, draftOfId: current['draftOfId'] ?? null" : ''} };`,
       fieldPolicy ? `    // Fields the caller may not set keep their stored value: they are neither cleared nor reset to a default.\n    for (const k of readOnlyFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:update`)}))) { if (current[k] === undefined) delete next[k]; else next[k] = current[k]; }` : undefined,
       "    try { await this.collection.replaceOne({ _id: id, ...this.scope('update') } as Filter<Stored>, next); } catch (err) { return this.store.translate(err); }",
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
@@ -574,6 +591,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
         '    let deleted: number;',
         `    try { deleted = (await this.collection.updateOne({ _id: id, ...this.scope('delete') } as Filter<Stored>, { $set: { deletedAt: new Date()${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} } })).modifiedCount; } catch (err) { return this.store.translate(err); }`,
         "    if (!deleted) throw new NotFoundException('Not found.');",
+        d.draftable ? '    await this.dropDrafts(id);' : undefined,
         `    await this.audit.change('delete', ${UP(d)}_RESOURCE, id);`,
         '  }',
         '',
@@ -590,10 +608,73 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
         '    let deleted: number;',
         "    try { deleted = (await this.collection.deleteOne({ _id: id, ...this.scope('delete') } as Filter<Stored>)).deletedCount; } catch (err) { return this.store.translate(err); }",
         "    if (!deleted) throw new NotFoundException('Not found.');",
+        d.draftable ? '    await this.dropDrafts(id);' : undefined,
         `    await this.audit.change('delete', ${UP(d)}_RESOURCE, id);`,
         '  }',
       ]),
       '',
+      ...(d.draftable ? [
+        `  /** What a draft copies from its original and publishes back: the fields, not the id, version${owner ? ', owner' : ''} or stamps. */`,
+        `  private static readonly CONTENT = [${d.fields.filter(f => !f.version).map(f => q(f.name)).join(', ')}] as const;`,
+        '',
+        `  /** Copies a document into a new draft owned by the caller (update permission). The original is unchanged until the draft is published. */`,
+        `  async draft(id: string): Promise<${d.name}ResponseDto> {`,
+        "    const original = await this.load(id, 'update');",
+        `    if (original['isDraft'] === true) throw new BadRequestException(${q(`This ${d.name} is a draft already; change it or publish it.`)});`,
+        d.audited ? "    const now = new Date();\n    const actor = currentContext()?.principal?.subject ?? null;" : undefined,
+        '    const doc: Stored = {',
+        '      _id: randomUUID(),',
+        `      ...Object.fromEntries(${d.name}DocumentService.CONTENT.filter(k => original[k] !== undefined).map(k => [k, structuredClone(original[k])])),`,
+        tenant ? "      tenantId: original['tenantId']," : undefined,
+        owner ? "      ownerSubject: currentContext()?.principal?.subject ?? '',"  : undefined,
+        d.versionField ? `      ${d.versionField}: 1,` : undefined,
+        d.softDelete ? '      deletedAt: null,' : undefined,
+        '      isDraft: true, draftOfId: id,',
+        d.audited ? '      createdBy: actor, createdDate: now, lastModifiedBy: actor, lastModifiedDate: now,' : undefined,
+        '    };',
+        "    try { await this.collection.insertOne(doc); } catch (err) { return this.store.translate(err); }",
+        `    await this.audit.change('draft', ${UP(d)}_RESOURCE, doc._id);`,
+        '    return VISIBLE(doc);',
+        '  }',
+        '',
+        '  /**',
+        "   * Publishes a draft: its fields replace the original's and the draft is removed. Fields the caller may not set",
+        '   * keep their stored value. Without a transaction the two steps are separate: if removing the draft fails, it stays',
+        '   * and publishing it again writes the same content.',
+        '   */',
+        `  async publish(id: string): Promise<${d.name}ResponseDto> {`,
+        "    const draft = await this.load(id, 'update');",
+        `    if (draft['isDraft'] !== true) throw new BadRequestException(${q(`This ${d.name} is not a draft.`)});`,
+        "    const originalId = draft['draftOfId'] as string | null;",
+        '    if (!originalId) {',
+        `      try { await this.collection.updateOne({ _id: id, ...this.scope('update') } as Filter<Stored>, { $set: { isDraft: false${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} } }); } catch (err) { return this.store.translate(err); }`,
+        `      await this.audit.change('publish', ${UP(d)}_RESOURCE, id);`,
+        '      return this.findOne(id);',
+        '    }',
+        "    const original = await this.load(originalId, 'update');",
+        fieldPolicy ? `    const keep = new Set<string>(readOnlyFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:update`)})));` : '    const keep = new Set<string>();',
+        '    const next: Stored = { ...original };',
+        `    for (const k of ${d.name}DocumentService.CONTENT) {`,
+        '      if (keep.has(k)) continue;',
+        '      if (draft[k] === undefined) delete next[k]; else next[k] = draft[k];',
+        '    }',
+        d.versionField ? `    next[${q(d.versionField)}] = (original[${q(d.versionField)}] as number) + 1;` : undefined,
+        d.audited ? "    next['lastModifiedBy'] = currentContext()?.principal?.subject ?? null;\n    next['lastModifiedDate'] = new Date();" : undefined,
+        '    let matched: number;',
+        d.versionField
+          ? `    // The original's version in the filter: a change made to it since the draft was loaded wins, and this answers 409.\n    try { matched = (await this.collection.replaceOne({ _id: originalId, ${d.versionField}: original[${q(d.versionField)}], ...this.scope('update') } as Filter<Stored>, next)).matchedCount; } catch (err) { return this.store.translate(err); }\n    if (!matched) throw new ConflictException('The record was changed by someone else; reload it and retry.');`
+          : "    try { matched = (await this.collection.replaceOne({ _id: originalId, ...this.scope('update') } as Filter<Stored>, next)).matchedCount; } catch (err) { return this.store.translate(err); }\n    if (!matched) throw new NotFoundException('Not found.');",
+        "    try { await this.collection.deleteOne({ _id: id, isDraft: true } as Filter<Stored>); } catch (err) { return this.store.translate(err); }",
+        `    await this.audit.change('publish', ${UP(d)}_RESOURCE, originalId);`,
+        '    return VISIBLE(next);',
+        '  }',
+        '',
+        "  /** Drafts of a deleted document go with it (whoever owns them): there is nothing left to publish them to. */",
+        '  private async dropDrafts(id: string): Promise<void> {',
+        `    try { await this.collection.deleteMany({ draftOfId: id, isDraft: true${tenant ? ", tenantId: currentContext()!.tenant!.id" : ''} } as Filter<Stored>); } catch (err) { return this.store.translate(err); }`,
+        '  }',
+        '',
+      ] : []),
       ...(refs.length ? [
         '  /** Each reference given must name a record the caller can read (same tenant, row and read policies); otherwise 400. */',
         `  private async checkReferences(dto: { ${refs.map(f => `readonly ${f.name}?: string | null`).join('; ')} }): Promise<void> {`,
@@ -725,6 +806,28 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
       `  remove(${idPipe}): Promise<void> {`,
       '    return this.service.remove(id);',
       '  }',
+      ...(d.draftable ? [
+        '',
+        "  @Post(':id/draft')",
+        guard('update'),
+        `  @api.ApiCreatedResponse({ type: ${d.name}ResponseDto, description: 'The new draft' })`,
+        "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+        ...resp,
+        `  draft(${idPipe}): Promise<${d.name}ResponseDto> {`,
+        '    return this.service.draft(id);',
+        '  }',
+        '',
+        "  @Post(':id/publish')",
+        guard('update'),
+        '  @HttpCode(200)',
+        `  @api.ApiOkResponse({ type: ${d.name}ResponseDto, description: 'The published document' })`,
+        "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+        "  @api.ApiConflictResponse({ description: 'Duplicate unique value, or the original changed' })",
+        ...resp,
+        `  publish(${idPipe}): Promise<${d.name}ResponseDto> {`,
+        '    return this.service.publish(id);',
+        '  }',
+      ] : []),
       ...(d.softDelete ? [
         '',
         "  @Post(':id/restore')",
@@ -1072,6 +1175,43 @@ export function documentsTest(m: ProjectModel): string {
       '  });',
       '',
     ))),
+    ...(d.draftable && d.actions.includes('update') ? [
+      "  it('drafts: a copy is changed apart from the original and published back', async () => {",
+      '    const created = await create();',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      "    const drafted = await t.request('POST', `${BASE}/${id}/draft`, { token: admin });",
+      '    assert.equal(drafted.status, 201, JSON.stringify(drafted.body));',
+      '    const draft = drafted.body as Record<string, unknown>;',
+      "    assert.equal(draft['isDraft'], true);",
+      "    assert.equal(draft['draftOfId'], id);",
+      ...(uniq ? [`    assert.equal(draft[${q(uniq.name)}], (created.body as Record<string, unknown>)[${q(uniq.name)}], 'a draft may hold its original\\'s unique values');`] : []),
+      "    const list = await t.request('GET', `${BASE}?size=100`, { token: admin });",
+      "    assert.ok(!(list.body as { items: { id: string }[] }).items.some(i => i.id === draft['id']), 'lists leave drafts out');",
+      "    const mine = await t.request('GET', `${BASE}?draftOfId.equals=${id}`, { token: admin });",
+      "    assert.deepEqual((mine.body as { items: { id: string }[] }).items.map(i => i.id), [draft['id']], 'drafts are listed when asked for');",
+      "    assert.equal((await t.request('POST', `${BASE}/${draft['id']}/draft`, { token: admin })).status, 400, 'a draft cannot be drafted');",
+      "    assert.equal((await t.request('POST', `${BASE}/${id}/publish`, { token: admin })).status, 400, 'only a draft can be published');",
+      ...(scalar ? [
+        `    const changed = await t.request('PATCH', \`\${BASE}/\${draft['id']}\`, { token: admin, body: { ${scalar.name}: 'Changed in a draft'${d.versionField ? `, ${d.versionField}: 1` : ''} } });`,
+        '    assert.equal(changed.status, 200, JSON.stringify(changed.body));',
+        "    const before = await t.request('GET', `${BASE}/${id}`, { token: admin });",
+        `    assert.notEqual((before.body as Record<string, unknown>)[${q(scalar.name)}], 'Changed in a draft', 'the original is unchanged until publish');`,
+      ] : []),
+      "    const published = await t.request('POST', `${BASE}/${draft['id']}/publish`, { token: admin });",
+      '    assert.equal(published.status, 200, JSON.stringify(published.body));',
+      "    assert.equal((published.body as Record<string, unknown>)['id'], id, 'publishing writes to the original');",
+      "    assert.equal((published.body as Record<string, unknown>)['isDraft'], false);",
+      ...(scalar ? [`    assert.equal((published.body as Record<string, unknown>)[${q(scalar.name)}], 'Changed in a draft');`] : []),
+      ...(d.versionField ? [`    assert.equal((published.body as Record<string, unknown>)[${q(d.versionField)}], 2, 'publishing bumps the original\\'s version');`] : []),
+      "    assert.equal((await t.request('GET', `${BASE}/${draft['id']}`, { token: admin })).status, 404, 'the draft is gone once published');",
+      "    const again = await t.request('POST', `${BASE}/${id}/draft`, { token: admin });",
+      '    assert.equal(again.status, 201);',
+      "    assert.equal((await t.request('DELETE', `${BASE}/${id}`, { token: admin })).status, 204);",
+      "    assert.equal((await t.request('GET', `${BASE}/${(again.body as { id: string }).id}`, { token: admin })).status, 404, 'drafts of a deleted document go with it');",
+      '  });',
+      '',
+    ] : []),
     ...(d.softDelete ? [
       "  it('soft-deletes: reads leave the document out, restore brings it back', async () => {",
       '    const b = body();',

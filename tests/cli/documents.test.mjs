@@ -45,7 +45,11 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(dto, /export class UpdatePatientDto \{[\s\S]*?@v\.IsInt\(\)\n {2}@v\.Min\(1\)\n {2}revision!: number;/, 'PATCH must send the version');
     assert.match(versioned, /return \{ tenantId, deletedAt: null \};/, '@SoftDelete: every query leaves deleted documents out');
     assert.match(versioned, /updateOne\(\{ _id: id, \.\.\.this\.scope\('delete'\) \} as Filter<Stored>, \{ \$set: \{ deletedAt: new Date\(\)/, '@SoftDelete: DELETE keeps the document');
-    assert.match(collections, /"name":"unique_mrn","key":\{"tenantId":1,"mrn":1\},"unique":true,"partialFilterExpression":\{"deletedAt":null\}/, '@SoftDelete: unique among live documents');
+    assert.match(collections, /"name":"unique_mrn","key":\{"tenantId":1,"mrn":1\},"unique":true,"partialFilterExpression":\{"deletedAt":null,"isDraft":false\}/, '@SoftDelete and @Draftable: unique among live, published documents');
+    assert.match(collections, /backfill: \{ isDraft: false, draftOfId: null \}/, '@Draftable: older documents get isDraft at start-up');
+    assert.match(versioned, /\.\.\.\(drafts \? \{\} : \{ isDraft: false \}\)/, '@Draftable: lists leave drafts out unless asked');
+    assert.match(versioned, /async publish\(id: string\)/, '@Draftable: publish');
+    assert.match(versioned, /private async dropDrafts\(id: string\)/, '@Draftable: drafts go with their original');
     assert.match(versioned, /await this\.clinicRefs\.findOne\(dto\.clinicId\)/, 'a reference is checked through the target service (its read rules apply)');
     assert.match(versioned, /throw new BadRequestException\('clinicId: no Clinic with that id'\)/);
     assert.match(read(dir, 'apps/api/src/documents/documents.module.generated.ts'), /imports: \[ClinicModule\]/);
@@ -110,7 +114,8 @@ test('documents: unsupported combinations are refused with a reason', () => {
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('float temp', 'float temp default=36.6')), /Patient\.clinicalData\.vitals\.temp: default values are supported on top-level scalar and enum fields of document entities only/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship OneToMany { Patient{notes} to Visit{author} }\n'), /document entities support ManyToOne references only/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship ManyToOne { Patient{lastVisit} to Visit }\n'), /Patient and Visit refer to each other/],
-    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @Draftable\nentity Visit {')), /Visit: @Draftable is not supported on document entities yet/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @TrackViews\nentity Visit {')), /Visit: @TrackViews is not supported on document entities yet/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    boolean isDraft')), /Visit\.isDraft: the name is reserved/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    string  ownerSubject')), /Visit\.ownerSubject: the name is reserved/],
   ];
   for (const [edit, message] of cases) {

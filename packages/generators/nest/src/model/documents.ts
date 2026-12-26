@@ -14,7 +14,7 @@ type FilterOp = nest.FilterOp;
 /** Nesting deeper than this is refused (the compiler already caps it at 8). */
 const MAX_DEPTH = 5;
 /** Names the generated documents use themselves. */
-const RESERVED = new Set(['_id', 'id', 'tenantId', 'ownerSubject', 'createdBy', 'createdDate', 'lastModifiedBy', 'lastModifiedDate', 'version']);
+const RESERVED = new Set(['_id', 'id', 'tenantId', 'ownerSubject', 'createdBy', 'createdDate', 'lastModifiedBy', 'lastModifiedDate', 'version', 'deletedAt', 'isDraft', 'draftOfId']);
 const SCALARS = new Set(['string', 'text', 'integer', 'long', 'float', 'double', 'boolean', 'date', 'instant', 'uuid']);
 const FILTERS: Readonly<Record<string, readonly FilterOp[]>> = {
   string: ['equals', 'notEquals', 'in', 'contains', 'specified'],
@@ -127,7 +127,7 @@ export interface DocumentInput {
 }
 
 const UNSUPPORTED_FEATURES: readonly [string, string][] = [
-  ['draftable', '@Draftable'], ['trackViews', '@TrackViews'], ['searchable', '@Searchable'],
+  ['trackViews', '@TrackViews'], ['searchable', '@Searchable'],
   ['archiveStatus', '@ArchiveStatus'], ['activeStatus', '@ActiveStatus'],
 ];
 
@@ -139,6 +139,8 @@ export function buildDocumentEntity(input: DocumentInput, errors: string[]): nes
   for (const f of fields) if (RESERVED.has(f.name)) errors.push(`${e.name}.${f.name}: the name is reserved in generated documents; rename the field`);
   if (errors.length > before) return undefined;
   const readOnly = e.features['readOnly'] === true;
+  const draftable = e.features['draftable'] === true;
+  if (draftable && readOnly) errors.push(`${e.name}: @Draftable needs a writable entity (drafts are written)`);
   const actions: CrudAction[] = readOnly ? ['read'] : ['read', 'create', 'update', 'delete'];
   const publicActions = [...e.publicActions].filter(a => actions.includes(a)).sort((a, b) => actions.indexOf(a) - actions.indexOf(b));
   // Field policies apply to top-level fields (a nested object is hidden or protected as a whole).
@@ -147,12 +149,16 @@ export function buildDocumentEntity(input: DocumentInput, errors: string[]): nes
   const accessOf = new Map((access.fields as readonly { name: string; access?: DocumentFieldModel['access'] }[]).filter(f => f.access).map(f => [f.name, f.access!]));
   const versions = fields.filter(f => f.version);
   if (versions.length > 1) errors.push(`${e.name}: only one @Version field is allowed`);
-  const filters = fields.filter(f => FILTERS[f.kind] && !f.version).map(f => ({ name: f.name, kind: LIST_KIND[f.kind]!, ops: FILTERS[f.kind]!, enumValues: f.enumValues }));
+  const filters = [
+    ...fields.filter(f => FILTERS[f.kind] && !f.version).map(f => ({ name: f.name, kind: LIST_KIND[f.kind]!, ops: FILTERS[f.kind]!, enumValues: f.enumValues })),
+    // Drafts are listed only when asked for: isDraft.equals=true or draftOfId.equals=<id>.
+    ...(draftable ? [{ name: 'isDraft', kind: 'boolean', ops: ['equals'] as FilterOp[], enumValues: undefined }, { name: 'draftOfId', kind: 'uuid', ops: ['equals'] as FilterOp[], enumValues: undefined }] : []),
+  ];
   const sortable = ['id', ...fields.filter(f => f.kind !== 'object' && f.kind !== 'list' && f.kind !== 'text').map(f => f.name), ...(e.features['audited'] === true ? ['createdDate', 'lastModifiedDate'] : [])];
   return {
     name: e.name, kebab: kebab(e.name), camel: camel(e.name), scope: input.scope, resource: plural(kebab(e.name)),
     collection: e.tableName ?? snake(e.name), doc: e.doc, actions, publicActions, policy: access.policy,
-    audited: e.features['audited'] === true, ...(e.features['softDelete'] === true ? { softDelete: true } : {}), versionField: versions[0]?.name, fields: fields.map(f => accessOf.has(f.name) ? { ...f, access: accessOf.get(f.name) } : f), filters, sortable,
+    audited: e.features['audited'] === true, ...(e.features['softDelete'] === true ? { softDelete: true } : {}), ...(draftable ? { draftable: true } : {}), versionField: versions[0]?.name, fields: fields.map(f => accessOf.has(f.name) ? { ...f, access: accessOf.get(f.name) } : f), filters, sortable,
     dir: `apps/api/src/modules/${input.domain}/documents/${kebab(e.name)}`,
   };
 }
