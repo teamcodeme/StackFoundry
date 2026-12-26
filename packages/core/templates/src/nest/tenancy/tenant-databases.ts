@@ -1,5 +1,6 @@
 import { entityClasses, type ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { tenantRestoreOrder } from '../disaster-recovery/scripts.js';
 
 /**
  * Database per tenant (tenancy.mode database, ADR 0023). The control database (DATABASE_URL) holds the tenant
@@ -106,6 +107,9 @@ export function tenantDatabasesRuntime(m: ProjectModel): string {
  * inside a request.
  */
 export function tenantMigrator(m: ProjectModel): string {
+  const hybrid = m.tenancy.mode === 'hybrid';
+  const order = hybrid ? tenantRestoreOrder(m) : undefined;
+  const moveOrder = order ? [...order.tables, ...order.joins] : [];
   return file(`${GENERATED_TS}
 // Tenant migrator (ADR 0023). Every migration class may carry static tenantUp/tenantDown statements: the part of
 // the schema that lives in tenant databases. This applies them to each tenant database in order, one transaction
@@ -132,7 +136,13 @@ export interface MigrateResult { readonly provisioned: string[]; readonly migrat
 const LOCK = "SELECT pg_advisory_lock(hashtext('stackfoundry:tenant-databases'))";
 const UNLOCK = "SELECT pg_advisory_unlock(hashtext('stackfoundry:tenant-databases'))";
 const ROLE = /^[a-z_][a-z0-9_]{0,62}$/;
-const ident = (name: string) => '"' + name.replace(/"/g, '""') + '"';
+const ident = (name: string) => '"' + name.replace(/"/g, '""') + '"';${hybrid ? `
+const TENANT_ID = ${TENANT_ID_RE};
+/** Hybrid tenancy (ADR 0058): tenant tables, parents first, in the order a move copies them. */
+const MOVE_ORDER: readonly string[] = ${JSON.stringify(moveOrder)};
+const MOVE_BATCH = 500;
+
+export interface MoveResult { readonly tenant: string; readonly to: 'shared' | 'dedicated'; readonly rows: Record<string, number> }` : ''}
 
 export class TenantMigrator {
   private constructor(
@@ -225,7 +235,67 @@ export class TenantMigrator {
     });
   }
 
-  private async provisionUnlocked(tenantId: string): Promise<void> {
+${hybrid ? `  /**
+   * Hybrid tenancy (ADR 0058): moves one tenant's rows between the pool and its own database. The tenant is marked
+   * \`moving\` (the API answers 503) while its rows are copied in one transaction on the target, parents first, and
+   * the row count of every table is checked against the source. Only then does the registry switch placement, and
+   * the source rows are deleted. An interrupted move leaves the tenant \`moving\` with the source intact: run it again.
+   */
+  async move(tenantId: string, to: 'shared' | 'dedicated'): Promise<MoveResult> {
+    if (!TENANT_ID.test(tenantId)) throw new Error('tenant id must be a lowercase uuid');
+    if (to !== 'shared' && to !== 'dedicated') throw new Error('move target must be shared or dedicated');${order!.cyclic ? `
+    throw new Error('this schema has cyclic foreign keys between tenant tables: moving tenants is not supported for it yet');` : `
+    return this.locked(async () => {
+      const from = to === 'dedicated' ? 'shared' : 'dedicated';
+      const [row] = await this.control.query('SELECT placement, status FROM tenant WHERE id = $1', [tenantId]) as { placement: string; status: string }[];
+      if (!row) throw new Error('unknown tenant ' + tenantId);
+      if (row.placement === to) throw new Error(\`tenant \${tenantId} is already \${to}\`);
+      if (row.placement !== from && row.placement !== 'moving') throw new Error(\`tenant \${tenantId} is \${row.placement}\`);
+      await this.control.query("UPDATE tenant SET placement = 'moving' WHERE id = $1", [tenantId]);
+      if (to === 'dedicated') await this.provisionUnlocked(tenantId);
+      return this.withTenant(tenantId, async dedicated => {
+        const source = to === 'dedicated' ? this.control : dedicated;
+        const target = to === 'dedicated' ? dedicated : this.control;
+        const rows: Record<string, number> = {};
+        // Row-level security is forced on tenant tables, for the owner too: both sides select the tenant.
+        await target.transaction(async t => {
+          await t.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+          // A rerun after an interrupted move starts from an empty target.
+          for (const table of [...MOVE_ORDER].reverse()) await t.query(\`DELETE FROM \${ident(table)} WHERE tenant_id = $1\`, [tenantId]);
+          await source.transaction(async s => {
+            await s.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+            await s.query('SET TRANSACTION READ ONLY');
+            for (const table of MOVE_ORDER) {
+              let copied = 0;
+              for (;;) {
+                // The tenant is not served while moving, so its rows do not change between pages.
+                const page = await s.query(\`SELECT row_to_json(x) AS r FROM \${ident(table)} x WHERE tenant_id = $1 ORDER BY ctid LIMIT \${MOVE_BATCH} OFFSET \${copied}\`, [tenantId]) as { r: unknown }[];
+                if (!page.length) break;
+                await t.query(\`INSERT INTO \${ident(table)} SELECT * FROM json_populate_recordset(NULL::\${ident(table)}, $1::json)\`, [JSON.stringify(page.map(p => p.r))]);
+                copied += page.length;
+              }
+              const count = async (q: { query: (sql: string, params: unknown[]) => Promise<unknown> }) => ((await q.query(\`SELECT count(*)::int AS n FROM \${ident(table)} WHERE tenant_id = $1\`, [tenantId])) as { n: number }[])[0]!.n;
+              const [inSource, inTarget] = [await count(s), await count(t)];
+              if (inSource !== copied || inTarget !== copied) throw new Error(\`move verification failed for \${table}: source \${inSource}, copied \${copied}, target \${inTarget}\`);
+              rows[table] = copied;
+            }
+          });
+        });
+        await this.control.query('UPDATE tenant SET placement = $2 WHERE id = $1', [tenantId, to]);
+        await source.transaction(async s => {
+          await s.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+          for (const table of [...MOVE_ORDER].reverse()) await s.query(\`DELETE FROM \${ident(table)} WHERE tenant_id = $1\`, [tenantId]);
+        });
+        await this.control.query(
+          "INSERT INTO audit_log (action, resource, resource_id, outcome, details, tenant_id) VALUES ('tenant.move', 'tenant', $1, 'success', $2, $3)",
+          [tenantId, JSON.stringify({ from: row.placement, to, rows }), tenantId],
+        );
+        return { tenant: tenantId, to, rows };
+      });
+    });`}
+  }
+
+` : ''}  private async provisionUnlocked(tenantId: string): Promise<void> {
     const name = tenantDatabaseName(tenantId);
     const [tenant] = await this.control.query('SELECT status FROM tenant WHERE id = $1', [tenantId]) as { status: string }[];
     if (!tenant) throw new Error('unknown tenant ' + tenantId);
@@ -316,7 +386,7 @@ export class TenantMigrator {
 }
 
 /** apps/api/src/database/tenants.generated.ts — operator CLI for tenant databases (npm run tenants:*). */
-export function tenantsCli(): string {
+export function tenantsCli(hybrid = false): string {
   return file(`${GENERATED_TS}
 // Tenant databases (ADR 0023), run with the schema owner's DATABASE_URL:
 //   status          print every tenant's database, status and version as JSON
@@ -324,7 +394,10 @@ export function tenantsCli(): string {
 //   provision <id>  create (or finish creating) one tenant's database
 //   revert <n>      run tenantDown of the last n migrations in every tenant database, newest first (tenants only;
 //                   migrate.generated.js --revert reverts both)
-//   watch [secs]    keep provisioning tenants created through the platform API (the tenant-provisioner service)
+//   watch [secs]    keep provisioning tenants created through the platform API (the tenant-provisioner service)${hybrid ? `
+//   move <id> dedicated|shared
+//                   hybrid tenancy (ADR 0058): move one tenant's rows between the pool and its own database,
+//                   verified row by table, audited; the tenant is not served while it moves` : ''}
 import 'reflect-metadata';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { TENANT_MIGRATIONS, TenantMigrator } from './tenant-migrator.generated.js';
@@ -360,8 +433,12 @@ try {
       if (result.provisioned.length || result.failed.length) console.log(JSON.stringify(result));
       await sleep(seconds * 1000);
     }
-  } else {
-    throw new Error('usage: tenants status | migrate | provision <id> | revert <n> | watch [seconds]');
+  }${hybrid ? ` else if (command === 'move' && value) {
+    const to = process.argv[4];
+    if (to !== 'dedicated' && to !== 'shared') throw new Error('usage: tenants move <id> dedicated|shared');
+    console.log(JSON.stringify(await migrator.move(value, to)));
+  }` : ''} else {
+    throw new Error(${hybrid ? "'usage: tenants status | migrate | provision <id> | revert <n> | watch [seconds] | move <id> dedicated|shared'" : "'usage: tenants status | migrate | provision <id> | revert <n> | watch [seconds]'"});
   }
 } finally {
   await migrator.close();

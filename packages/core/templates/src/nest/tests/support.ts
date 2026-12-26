@@ -80,8 +80,10 @@ export interface TestApp {
   provisionTenants(): Promise<void>;` : ''}${hybrid ? `
   /** Owner connection to a dedicated tenant's database, for fixtures and assertions. */
   tenantDataSource(tenant: string): Promise<DataSource>;
-  /** Hybrid tenancy: gives an (empty) tenant its own database at this build's version and marks it dedicated. */
-  dedicateTenant(tenant: string): Promise<void>;` : ''}
+  /** Hybrid tenancy: gives a tenant its own database at this build's version and marks it dedicated. */
+  dedicateTenant(tenant: string): Promise<void>;
+  /** Hybrid tenancy: the tenant move tool (tenants:move), as the owner. */
+  moveTenant(tenant: string, to: 'shared' | 'dedicated'): Promise<{ rows: Record<string, number> }>;` : ''}
   token(roles?: readonly string[], claims?: TokenOptions): Promise<string>;
   /** A token with a valid shape signed by an untrusted key. */
   foreignToken(): Promise<string>;
@@ -288,10 +290,8 @@ ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js
     }
     return source;
   };
-  const dedicateTenant = async (tenant: string): Promise<void> => {
-    await migrator.provision(tenant);
-    await dataSource.query("UPDATE tenant SET placement = 'dedicated' WHERE id = $1", [tenant]);
-  };` : ''}
+  const moveTenant = (tenant: string, to: 'shared' | 'dedicated') => migrator.move(tenant, to);
+  const dedicateTenant = async (tenant: string): Promise<void> => { await moveTenant(tenant, 'dedicated'); };` : ''}
   const tenantId = await createTenant();
   setFixtureTenant(tenantId);
 ` : ''}
@@ -311,7 +311,8 @@ ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js
     tenantDataSource,
     provisionTenants,` : ''}${hybrid ? `
     tenantDataSource,
-    dedicateTenant,` : ''}
+    dedicateTenant,
+    moveTenant,` : ''}
     token: async (roles = [], claims = {}) => {
       const { expiresIn, iss, aud, ${shared ? 'member, tenantRoles, ' : ''}...rest } = claims;
       ${shared ? `const sub = typeof rest.sub === 'string' ? rest.sub : 'user-' + randomUUID();

@@ -9,7 +9,7 @@
   "apps/api/Dockerfile.generated.dockerignore": "generated 9d1baff553bf9d6853e37d1d695b51d8a3f6901e0d2bf7f2126992aedbccf48c",
   "apps/api/eslint.config.generated.mjs": "generated af57fde7c0e19c0c22b7916f3c5022d924a39dfeec48ad18ff09513656d70907",
   "apps/api/eslint.config.mjs": "custom cea16ace743c9963efaa0c44bcdf50eee0f180023f47ccc5f7180b57abf3a90e",
-  "apps/api/package.json": "shared 69a5ee0a54ea1dca8b35b1ab3ef52f708e076939a12f5df291bdef28a7ea01c1",
+  "apps/api/package.json": "shared 374feb4cf42445ea10032d10f7ee459a02f6f161fea3856b7ac6d6beb0228423",
   "apps/api/src/app.module.generated.ts": "generated 5b56880b46bacd97c8c1921f7f5bd6db0101d9e104aa570757b5e52a81fd2dfe",
   "apps/api/src/app.module.ts": "custom 502f4dc314bf23923a64137679c5ed9cb536e9eb06cc1a4dc95797d5cb6cd2a9",
   "apps/api/src/audit/audit-history.controller.generated.ts": "generated a9b142b66f1f5e10796e0efca4a93d2f2e5eb7f932a7763c59d2dd004e516923",
@@ -26,8 +26,8 @@
   "apps/api/src/database/migrations/0001-initial-schema.generated.ts": "generated e09c10fb9d9c84231b23b0849913df7d01339cd3a5ac1022a1ab756c8aebc963",
   "apps/api/src/database/migrations/index.generated.ts": "generated 6346fe8f435e4afbedfef9fcc140d6fb619b01fe3799817b6a8f9a331398a3b4",
   "apps/api/src/database/tenant-databases.generated.ts": "generated 939030771eb547ea94afb99221110c03d1bbb395f6ee5a438512676dbe846562",
-  "apps/api/src/database/tenant-migrator.generated.ts": "generated 9918b1b95a5c63d8d5307af716b5da9013052210db9dc783bdcf9e5d26ed051f",
-  "apps/api/src/database/tenants.generated.ts": "generated ac04ebc9d948cdc4afd8a86b31c35b1031760409cd47a6ef64bb80071aa7c8df",
+  "apps/api/src/database/tenant-migrator.generated.ts": "generated 155d554fc6fc5e259ba0eeaa34dad895c7b6164ab5b7bbd37feec50c502eafa8",
+  "apps/api/src/database/tenants.generated.ts": "generated a7a0310a23f0266755c8d2fc8a48b42e492dc4725cd2013394435dc1fc3804ff",
   "apps/api/src/database/unit-of-work.generated.ts": "generated 96e19379b58fe142d1e673e62957ae33fe7d5826706cbdd2e975b49f12fb2786",
   "apps/api/src/health/health.controller.generated.ts": "generated 3c5141629966c1f5ee82109f6ffa466053a369d0a89689622685130f7561a34b",
   "apps/api/src/health/health.module.generated.ts": "generated b99741a468f83b530e131d3302c2e56baf4b4a743a39ed985354f182f8bc8a45",
@@ -278,8 +278,8 @@
   "tests/generated/security/rate-limit.test.ts": "generated 1b868d85ae819e81888b6b29ef862790e80ae93756a4e68c3bd5f17af4ca44b2",
   "tests/generated/security/trusted-proxy.test.ts": "generated c77d145e921e1caa0a97ecb91690d288c3aaca08bea7fa8def72c791ad7bedee",
   "tests/generated/support/fixtures.generated.ts": "generated 5779714b08628fc2cf0c5a2f428dd5200e741b971359e8b626b4fae43b58410d",
-  "tests/generated/support/test-app.ts": "generated f2c1758c2f355a9030afa0781f7b44f9faf368a494589ad0d886533c35e437bb",
+  "tests/generated/support/test-app.ts": "generated d6655cbfdf106178962cbb6ef6b595bb207c4776688d39e7227b653c4c03688d",
   "tests/generated/tenancy/platform-api.test.ts": "generated af214fa4bc3605c36e5ec10a1f588a0d6849c001ff83f6127e53db248524ebf3",
   "tests/generated/tenancy/tenant-isolation.test.ts": "generated 47bd977df4578c24102ed15b65cd8cdedefc5c7a066eb5016bcd72cee386fdac",
-  "tests/generated/tenancy/tenant-placement.test.ts": "generated 9e7cd674ffaf7bef62bd89e8a78d1d92974852535c4650e3e8daa2191a33dcd2"
+  "tests/generated/tenancy/tenant-placement.test.ts": "generated ce7c5e6d460999516014b2a32e944ec78fdb0726ea3dc7951034e9d0870c941f"
 }
