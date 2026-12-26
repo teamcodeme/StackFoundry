@@ -127,7 +127,7 @@ jobs:
           docker run -d --name mqtt --user 1883:1883 -p 127.0.0.1:1883:1883 eclipse-mosquitto:2.0 sh -c 'mosquitto_passwd -b -c /tmp/passwd ci ci-only-password && printf "listener 1883\nallow_anonymous false\npassword_file /tmp/passwd\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
           for port in 4222 1883; do for i in $(seq 1 30); do (echo > "/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 1; done; done
       - name: Elasticsearch (search fixtures only)
-        if: matrix.fixture == 'demo-store'
+        if: matrix.fixture == 'demo-store' || matrix.fixture == 'doc-store'
         run: |
           docker run -d --name search -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e ELASTIC_PASSWORD=ci-only-password -e xpack.security.http.ssl.enabled=false -e ES_JAVA_OPTS="-Xms512m -Xmx512m" elasticsearch:9.6.0
           for i in $(seq 1 90); do curl -fsS -u elastic:ci-only-password 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' >/dev/null 2>&1 && break; sleep 2; done

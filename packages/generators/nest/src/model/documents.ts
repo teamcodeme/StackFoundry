@@ -124,10 +124,12 @@ export interface DocumentInput {
   readonly enums: readonly EnumDef[];
   readonly policyConfig: NonNullable<ProjectConfig['security']['policies']>[string] | undefined;
   readonly domain: string;
+  /** integrations.search is set. */
+  readonly search?: boolean;
 }
 
 const UNSUPPORTED_FEATURES: readonly [string, string][] = [
-  ['trackViews', '@TrackViews'], ['searchable', '@Searchable'],
+  ['trackViews', '@TrackViews'],
   ['archiveStatus', '@ArchiveStatus'], ['activeStatus', '@ActiveStatus'],
 ];
 
@@ -158,7 +160,7 @@ export function buildDocumentEntity(input: DocumentInput, errors: string[]): nes
   return {
     name: e.name, kebab: kebab(e.name), camel: camel(e.name), scope: input.scope, resource: plural(kebab(e.name)),
     collection: e.tableName ?? snake(e.name), doc: e.doc, actions, publicActions, policy: access.policy,
-    audited: e.features['audited'] === true, ...(e.features['softDelete'] === true ? { softDelete: true } : {}), ...(draftable ? { draftable: true } : {}), versionField: versions[0]?.name, fields: fields.map(f => accessOf.has(f.name) ? { ...f, access: accessOf.get(f.name) } : f), filters, sortable,
+    audited: e.features['audited'] === true, ...(e.features['softDelete'] === true ? { softDelete: true } : {}), ...(draftable ? { draftable: true } : {}), ...(e.features['searchable'] === true && input.search ? { searchable: true } : {}), versionField: versions[0]?.name, fields: fields.map(f => accessOf.has(f.name) ? { ...f, access: accessOf.get(f.name) } : f), filters, sortable,
     dir: `apps/api/src/modules/${input.domain}/documents/${kebab(e.name)}`,
   };
 }

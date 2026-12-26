@@ -8,9 +8,14 @@
  */
 import type { DocumentEntityModel, DocumentFieldModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { documentSearchFields, searchableDocuments } from '../search/search.js';
 
 const SRC_FROM_DOC = '../../../../../';
 const docs = (m: ProjectModel): readonly DocumentEntityModel[] => m.documents?.entities ?? [];
+/** Writes carry pending events in the document (ADR 0044 parts 10 and 11): for messaging, or to queue search updates. */
+export const tracked = (m: ProjectModel, d: DocumentEntityModel): boolean => !!m.messaging || (!!m.search && searchableDocuments(m).includes(d));
+/** Some document entity carries events: the DocumentEvents service is generated. */
+export const anyTracked = (m: ProjectModel): boolean => docs(m).some(d => tracked(m, d));
 const tenantScoped = (m: ProjectModel, d: DocumentEntityModel): boolean => m.tenancy.mode !== 'single' && d.scope === 'tenant';
 const UP = (d: DocumentEntityModel) => d.name.toUpperCase();
 const UUID_PATTERN = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
@@ -74,7 +79,7 @@ export function documentValidator(d: DocumentEntityModel, m: ProjectModel): Reco
   if (d.softDelete) extra['deletedAt'] = { bsonType: ['date', 'null'] };
   // Not required either: the store fills isDraft/draftOfId on documents written before @Draftable at start-up.
   // Change events (ADR 0044 part 10): pending events ride in the document until they reach the outbox.
-  if (m.messaging) { extra['_events'] = { bsonType: 'array', items: { bsonType: 'object', required: ['eventId', 'action', 'occurredAt'], additionalProperties: false, properties: { eventId: { bsonType: 'string', pattern: UUID_PATTERN }, action: { enum: ['created', 'updated', 'deleted'] }, occurredAt: { bsonType: 'date' } } } }; extra['_deleting'] = { bsonType: 'bool' }; }
+  if (tracked(m, d)) { extra['_events'] = { bsonType: 'array', items: { bsonType: 'object', required: ['eventId', 'action', 'occurredAt'], additionalProperties: false, properties: { eventId: { bsonType: 'string', pattern: UUID_PATTERN }, action: { enum: ['created', 'updated', 'deleted'] }, occurredAt: { bsonType: 'date' } } } }; extra['_deleting'] = { bsonType: 'bool' }; }
   if (d.draftable) { extra['isDraft'] = { bsonType: 'bool' }; extra['draftOfId'] = { bsonType: ['string', 'null'], pattern: UUID_PATTERN }; }
   return { $jsonSchema: objectSchema(d.fields, extra, req) };
 }
@@ -111,7 +116,7 @@ export function documentCollections(m: ProjectModel): string {
     '',
     '/** One entry per @Document entity. The store applies them at start-up (create, or collMod when they changed). */',
     'export const DOCUMENT_COLLECTIONS: readonly CollectionSpec[] = [',
-    ...docs(m).map(d => `  { name: ${q(d.collection)}, validator: ${JSON.stringify(documentValidator(d, m))}, indexes: ${JSON.stringify(documentIndexes(d, m))}${d.draftable ? ", backfill: { isDraft: false, draftOfId: null }" : ''}${m.messaging ? `, events: ${q(d.name)}` : ''} },`),
+    ...docs(m).map(d => `  { name: ${q(d.collection)}, validator: ${JSON.stringify(documentValidator(d, m))}, indexes: ${JSON.stringify(documentIndexes(d, m))}${d.draftable ? ", backfill: { isDraft: false, draftOfId: null }" : ''}${tracked(m, d) ? `, events: ${q(d.name)}` : ''} },`),
     '];',
   ));
 }
@@ -446,13 +451,15 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
   const checks = (from: string) => refs.length ? `    await this.checkReferences(${from});` : undefined;
   const fieldPolicy = d.fields.some(f => f.access);
   // Change events (ADR 0044 part 10): each write carries its event in the document; flush hands it to the outbox.
-  const ev = !!m.messaging && writes;
+  const ev = tracked(m, d) && writes;
+  const searched = !!m.search && searchableDocuments(m).includes(d);
   const push = (action: string) => ev ? `, $push: { _events: this.events.pending('${action}') as never }` : '';
   const flush = (id: string) => ev ? `    await this.events.flush(${UP(d)}_COLLECTION, ${q(d.name)}, ${id});` : undefined;
   const guardWrite = (action: 'create' | 'update') => fieldPolicy && writes ? `    dto = await this.writable(dto, '${action}');` : undefined;
   return file(lines(
     GENERATED_TS,
-    `import { ${refs.length || (d.draftable && writes) ? 'BadRequestException, ' : ''}${d.versionField && writes ? 'ConflictException, ' : ''}Injectable, NotFoundException } from '@nestjs/common';`,
+    `import { ${refs.length || (d.draftable && writes) ? 'BadRequestException, ' : ''}${d.versionField && writes ? 'ConflictException, ' : ''}Injectable, NotFoundException${searched ? ', ServiceUnavailableException' : ''} } from '@nestjs/common';`,
+    searched ? `import { SearchClient } from '${SRC_FROM_DOC}search/search-client.generated.js';` : undefined,
     ...targets.map(r => r.document
       ? `import { ${refService(r)} } from '../../${r.kebab}/services/${r.kebab}.service.generated.js';`
       : `import { ${refService(r)} } from '${SRC_FROM_DOC}modules/${m.domain}/entities/${r.kebab}/services/${r.kebab}.service.js';`),
@@ -492,7 +499,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     '}',
     '',
     `const VISIBLE = (doc: Stored): ${d.name}ResponseDto => {`,
-    `  const { ${[tenant ? 'tenantId' : '', owner ? 'ownerSubject' : '', d.softDelete ? 'deletedAt' : '', m.messaging ? '_events' : '', m.messaging ? '_deleting' : ''].filter(Boolean).map(k => `${k}: _${k.replace(/^_/, '')}`).join(', ')}${tenant || owner || d.softDelete || m.messaging ? ', ' : ''}...rest } = doc;`,
+    `  const { ${[tenant ? 'tenantId' : '', owner ? 'ownerSubject' : '', d.softDelete ? 'deletedAt' : '', tracked(m, d) ? '_events' : '', tracked(m, d) ? '_deleting' : ''].filter(Boolean).map(k => `${k}: _${k.replace(/^_/, '')}`).join(', ')}${tenant || owner || d.softDelete || tracked(m, d) ? ', ' : ''}...rest } = doc;`,
     fieldPolicy
       ? `  // Field policies: fields the caller may not read are left out of every response.\n  return redact(toJson(rest) as ${d.name}ResponseDto, hiddenFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:read`)})));`
       : `  return toJson(rest) as ${d.name}ResponseDto;`,
@@ -500,7 +507,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     '',
     '@Injectable()',
     `export class ${d.name}DocumentService {`,
-    `  constructor(private readonly store: MongoStore, private readonly audit: AuditService${ev ? ', private readonly events: DocumentEvents' : ''}${targets.map(r => `, private readonly ${r.entity[0]!.toLowerCase() + r.entity.slice(1)}Refs: ${refService(r)}`).join('')}) {}`,
+    `  constructor(private readonly store: MongoStore, private readonly audit: AuditService${ev ? ', private readonly events: DocumentEvents' : ''}${searched ? ', private readonly searchEngine: SearchClient' : ''}${targets.map(r => `, private readonly ${r.entity[0]!.toLowerCase() + r.entity.slice(1)}Refs: ${refService(r)}`).join('')}) {}`,
     '',
     '  private get collection() {',
     `    return this.store.collection<Stored>(${UP(d)}_COLLECTION);`,
@@ -514,7 +521,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       "    if (!tenantId) throw new NotFoundException('Not found.');",
     ) : undefined,
     owner ? `    const ownerSubject = currentRowOwner(${UP(d)}_POLICY, action);` : '    void action;',
-    `    return { ${[tenant ? 'tenantId' : '', owner ? '...(ownerSubject !== undefined ? { ownerSubject } : {})' : '', d.softDelete ? 'deletedAt: null' : '', m.messaging ? '_deleting: { $exists: false }' : ''].filter(Boolean).join(', ')} };`,
+    `    return { ${[tenant ? 'tenantId' : '', owner ? '...(ownerSubject !== undefined ? { ownerSubject } : {})' : '', d.softDelete ? 'deletedAt: null' : '', tracked(m, d) ? '_deleting: { $exists: false }' : ''].filter(Boolean).join(', ')} };`,
     '  }',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${d.name}ResponseDto>> {`,
@@ -537,6 +544,21 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     "    if (!doc) throw new NotFoundException('Not found.');",
     '    return VISIBLE(doc);',
     '  }',
+    ...(searched ? [
+      '',
+      "  /** Full-text search (ADR 0044 part 11): the engine ranks ids in the caller's scope; the documents come through findAll, so every read rule applies. */",
+      `  async search(text: string, page: number, size: number): Promise<Page<${d.name}ResponseDto>> {`,
+      "    if (!this.searchEngine.configured) throw new ServiceUnavailableException('Search is not available.');",
+      `    const scope = { ${[tenant ? 'tenant: currentContext()?.tenant?.id' : '', owner ? `owner: currentRowOwner(${UP(d)}_POLICY, 'read')` : ''].filter(Boolean).join(', ')} };`,
+      `    const hits = await this.searchEngine.find(${q(d.kebab)}, text, scope, page, size).catch(() => {`,
+      "      throw new ServiceUnavailableException('Search is not available.');",
+      '    });',
+      '    if (hits.ids.length === 0) return { items: [], page, size, total: hits.total };',
+      "    const found = await this.findAll({ page: 0, size: hits.ids.length, sort: [], where: [{ column: '_id', op: 'in', value: hits.ids }] } as unknown as ListQuery);",
+      '    const byId = new Map(found.items.map(item => [item.id, item]));',
+      '    return { items: hits.ids.flatMap(id => byId.get(id) ?? []), page, size, total: hits.total };',
+      '  }',
+    ] : []),
     ...(writes ? [
       '',
       `  async create(dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
@@ -770,6 +792,7 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
     "import * as api from '@nestjs/swagger';",
     `import { ${security} } from '${SRC_FROM_DOC}security/decorators.generated.js';`,
     `import { parseListQuery, type ListSpec } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
+    m.search && searchableDocuments(m).includes(d) ? `import { parseSearchQuery } from '${SRC_FROM_DOC}search/search-client.generated.js';` : undefined,
     d.fields.some(f => f.access) ? `import { currentRoles, hiddenFields } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
     `import { ${d.name}DocumentService } from '../services/${d.kebab}.service.generated.js';`,
     `import { ${[writes ? `Create${d.name}Dto, Update${d.name}Dto, ` : '']}${d.name}PageDto, ${d.name}ResponseDto, ${UP(d)}_LIST_SPEC${d.publicActions.length < d.actions.length ? `, ${P}` : ''} } from '../dto/${d.kebab}.dto.generated.js';`,
@@ -794,6 +817,21 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
       : `    return this.service.findAll(parseListQuery(query, ${UP(d)}_LIST_SPEC as unknown as ListSpec)) as Promise<${d.name}PageDto>;`,
     '  }',
     '',
+    ...(m.search && searchableDocuments(m).includes(d) ? [
+      "  @Get('search')",
+      guard('read'),
+      "  @api.ApiQuery({ name: 'q', required: true, schema: { type: 'string', maxLength: 200 }, description: 'Words to find (simple query syntax: quoted phrases, -word, prefix*)' })",
+      "  @api.ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 0 } })",
+      `  @api.ApiQuery({ name: 'size', required: false, schema: { type: 'integer', minimum: 1, maximum: ${Math.min(50, m.security.maxPageSize)} } })`,
+      `  @api.ApiOkResponse({ type: ${d.name}PageDto })`,
+      "  @api.ApiServiceUnavailableResponse({ description: 'Search engine not available' })",
+      ...resp,
+      `  search(@Query() query: Record<string, unknown>): Promise<${d.name}PageDto> {`,
+      `    const { text, page, size } = parseSearchQuery(query, ${m.security.maxPageSize});`,
+      `    return this.service.search(text, page, size) as Promise<${d.name}PageDto>;`,
+      '  }',
+      '',
+    ] : []),
     "  @Get(':id')",
     guard('read'),
     `  @api.ApiOkResponse({ type: ${d.name}ResponseDto })`,
@@ -889,7 +927,7 @@ export function documentsModule(m: ProjectModel): string {
     GENERATED_TS,
     "import { Global, Module } from '@nestjs/common';",
     "import { MongoStore } from './mongo-store.generated.js';",
-    m.messaging ? "import { DocumentEvents } from './document-events.generated.js';" : undefined,
+    anyTracked(m) ? "import { DocumentEvents } from './document-events.generated.js';" : undefined,
     ...docs(m).flatMap(d => [
       `import { ${d.name}DocumentController } from '${base(d)}/controllers/${d.kebab}.controller.generated.js';`,
       `import { ${d.name}DocumentService } from '${base(d)}/services/${d.kebab}.service.generated.js';`,
@@ -900,8 +938,8 @@ export function documentsModule(m: ProjectModel): string {
     '@Module({',
     referencedModules(m).length ? `  // References from documents are checked through these modules' services (read rules apply).\n  imports: [${referencedModules(m).map(r => `${r.name}Module`).join(', ')}],` : undefined,
     `  controllers: [${docs(m).map(d => `${d.name}DocumentController`).join(', ')}],`,
-    `  providers: [MongoStore, ${m.messaging ? 'DocumentEvents, ' : ''}${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
-    `  exports: [MongoStore, ${m.messaging ? 'DocumentEvents, ' : ''}${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
+    `  providers: [MongoStore, ${anyTracked(m) ? 'DocumentEvents, ' : ''}${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
+    `  exports: [MongoStore, ${anyTracked(m) ? 'DocumentEvents, ' : ''}${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
     '})',
     'export class DocumentsModule {}',
   ));
@@ -916,6 +954,7 @@ export function documentsModule(m: ProjectModel): string {
  */
 export function documentEvents(m: ProjectModel): string {
   const multi = m.tenancy.mode !== 'single';
+  const searched = m.search ? searchableDocuments(m).map(d => d.name) : [];
   return file(lines(
     GENERATED_TS,
     "import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';",
@@ -928,6 +967,7 @@ export function documentEvents(m: ProjectModel): string {
     'export interface PendingEvent { eventId: string; action: DocumentChange; occurredAt: Date }',
     "type Carrier = { _id: string; _events?: PendingEvent[]; _deleting?: boolean; tenantId?: string };",
     '',
+    searched.length ? `/** Document entities whose changes are queued for the search index. */\nconst SEARCHED = new Set<string>(${JSON.stringify(searched)});\n` : undefined,
     '/** How often the sweep looks for events a request could not hand over (milliseconds). */',
     'const SWEEP_MS = 5_000;',
     '',
@@ -952,10 +992,14 @@ export function documentEvents(m: ProjectModel): string {
     '      const events = doc?._events ?? [];',
     '      if (!doc || (!events.length && !doc._deleting)) return;',
     '      for (const e of events) {',
-    multi
+    !m.messaging ? undefined : multi
       ? "        await this.data.query('INSERT INTO outbox_event (event_id, occurred_at, tenant_id, resource, action, resource_id) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (event_id) DO NOTHING', [e.eventId, e.occurredAt, doc.tenantId ?? null, resource, e.action, id]);"
       : "        await this.data.query('INSERT INTO outbox_event (event_id, occurred_at, resource, action, resource_id) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (event_id) DO NOTHING', [e.eventId, e.occurredAt, resource, e.action, id]);",
     '      }',
+    searched.length ? lines(
+      '      // Search (part 11): one queue row per flush; the indexer reads the current document, so duplicates are harmless.',
+      `      if (events.length && SEARCHED.has(resource)) await this.data.query(${q(`INSERT INTO search_queue (resource, resource_id${multi ? ', tenant_id' : ''}) VALUES ($1, $2${multi ? ', $3' : ''})`)}, [resource, id${multi ? ', doc.tenantId ?? null' : ''}]);`,
+    ) : undefined,
     '      // A deleted document was kept only to carry its last event; once that is in the outbox it goes.',
     '      if (doc._deleting) await coll.deleteOne({ _id: id, _deleting: true });',
     '      else await coll.updateOne({ _id: id }, { $pull: { _events: { eventId: { $in: events.map(e => e.eventId) } } } });',
@@ -1130,6 +1174,8 @@ export function documentsTest(m: ProjectModel): string {
   const scalar = d.fields.find(f => f.required && (f.kind === 'string' || f.kind === 'text') && !f.unique && !f.pattern);
   const filterable = d.filters.find(f => f.ops.includes('equals') && f.kind === 'string' && !d.fields.find(x => x.name === f.name)!.unique && !d.fields.find(x => x.name === f.name)!.pattern);
   const needsToken = !d.publicActions.includes('read');
+  // Search (ADR 0044 part 11): a free-text field of a searchable document entity to put a unique word in.
+  const searchField = m.search && searchableDocuments(m).includes(d) && d.actions.includes('delete') ? documentSearchFields(d).find(f => f.kind !== 'enum' && !f.unique && !f.pattern) : undefined;
   const createRole = d.publicActions.includes('create') ? undefined : d.policy.roles['create'];
   return file(lines(
     GENERATED_TS,
@@ -1142,6 +1188,8 @@ export function documentsTest(m: ProjectModel): string {
     "import { startTestApp, type TestApp } from '../support/test-app.js';",
     "import { MongoStore } from '../../../apps/api/src/documents/mongo-store.generated.js';",
     m.messaging ? "import { DataSource } from 'typeorm';" : undefined,
+    searchField ? "import { SearchIndexer } from '../../../apps/api/src/search/search-indexer.generated.js';" : undefined,
+    searchField ? "import { SearchClient } from '../../../apps/api/src/search/search-client.generated.js';" : undefined,
     '',
     `const BASE = '/api/${d.resource}';`,
     "// CI must run this suite: there a missing TEST_MONGO_URL fails instead of skipping.",
@@ -1395,6 +1443,48 @@ export function documentsTest(m: ProjectModel): string {
       '',
     ] : []),
     '});',
+    ...(searchField ? [
+      '',
+      "// Search on documents (ADR 0044 part 11) against TEST_SEARCH_URL: each change queues the document, the indexer reads it",
+      "// from MongoDB, search finds it through the normal read path, and deleted documents leave the index.",
+      "const SEARCH_URL = process.env['TEST_SEARCH_URL'];",
+      "describe('document search', { skip: SKIP || (SEARCH_URL || process.env['CI'] === 'true' ? false : 'set TEST_SEARCH_URL to a disposable Elasticsearch') }, () => {",
+      '  let t: TestApp;',
+      '  let admin: string;',
+      '  let indexer: SearchIndexer;',
+      "  const prefix = 'sfdoc-' + randomUUID().slice(0, 8);",
+      '  const word = `zq${randomUUID().slice(0, 8)}`;',
+      '  const drain = async () => { while ((await indexer.runOnce()).indexed > 0) { /* drain */ } };',
+      '',
+      '  before(async () => {',
+      "    assert.ok(SEARCH_URL, 'TEST_SEARCH_URL is required in CI');",
+      "    t = await startTestApp({ SEARCH_URL: SEARCH_URL!, SEARCH_INDEX_PREFIX: prefix, SEARCH_INDEXER_ENABLED: 'false', SEARCH_REFRESH: 'true' });",
+      '    admin = await t.admin();',
+      '    indexer = t.app.get(SearchIndexer);',
+      '  });',
+      '',
+      '  after(async () => {',
+      `    await t?.app.get(SearchClient).drop(${q(d.kebab)}).catch(() => undefined);`,
+      '    await t?.close();',
+      '  });',
+      '',
+      "  it('finds a document by its text and drops it once deleted', async () => {",
+      `    const created = await t.request('POST', BASE, { token: admin, body: { ...body(), ${searchField.name}: \`alpha \${word}\` } });`,
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      "    const queued = await t.dataSource.query('SELECT count(*)::int AS n FROM search_queue WHERE resource_id = $1', [id]) as { n: number }[];",
+      "    assert.ok(queued[0]!.n >= 1, 'the write queued the document');",
+      '    await drain();',
+      "    const found = await t.request('GET', `${BASE}/search?q=${word}`, { token: admin });",
+      '    assert.equal(found.status, 200, JSON.stringify(found.body));',
+      "    assert.deepEqual((found.body as { items: { id: string }[] }).items.map(i => i.id), [id]);",
+      "    assert.equal((await t.request('DELETE', `${BASE}/${id}`, { token: admin })).status, 204);",
+      '    await drain();',
+      "    const gone = await t.request('GET', `${BASE}/search?q=${word}`, { token: admin });",
+      "    assert.equal((gone.body as { total: number }).total, 0, 'deleted documents leave the index');",
+      '  });',
+      '});',
+    ] : []),
   ));
 }
 
