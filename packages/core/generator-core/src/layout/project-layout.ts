@@ -35,6 +35,7 @@ const ROOT: readonly LayoutEntry[] = [
   s('README.md'),
   s('.gitignore'),
   s('.env.example'),
+  s('sonar-project.properties'),
   g('packages/contracts/openapi/openapi.generated.yaml'),
   g('packages/contracts/src/index.generated.ts'),
   g('packages/contracts/src/sdk/client.generated.ts'),
