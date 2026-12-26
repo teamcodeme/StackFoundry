@@ -1,20 +1,25 @@
 # A composed API (ADR 0046): one product from catalog with its order lines from orders, as one response.
 # Only the fields mapped under response leave the composer. Callers need the Keycloak role api:product-sales.
+# The steps read with the composer's own account (as: service), so the partner-portal client can call it too.
 name: product-sales
 method: GET
 path: /products/{productId}/sales
 exposure: authenticated
 rateLimit: { perMinute: 60 }
 steps:
-  product: { service: catalog, call: "GET /api/products/{path.productId}" }
+  product: { service: catalog, call: "GET /api/products/{path.productId}", as: service }
   lines:
     service: orders
     call: GET /api/order-lines
     query: { productId.equals: "{product.id}", size: 100 }
     optional: true
+    as: service
 response:
   product: { id: "{product.id}", sku: "{product.sku}", name: "{product.name}" }
   lineCount: "{count(lines.items)}"
   lines:
     forEach: "{lines.items}"
     fields: { id: "{item.id}", quantity: "{item.quantity}", unitPrice: "{item.unitPrice}" }
+# Machines that may call this API with client credentials (role api:product-sales, audience composer-api).
+clients:
+  - { clientId: partner-portal, grant: client_credentials }

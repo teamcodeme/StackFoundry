@@ -37,13 +37,16 @@ export interface CompositionModel {
   /** The path under /api/compose, Fastify style (`/products/:productId/sales`). */
   readonly path: string;
   readonly params: readonly string[];
-  readonly exposure: 'authenticated';
+  /** authenticated: /api/compose, token + api:<name>; open: /open, no token, the composer's own account. */
+  readonly exposure: 'authenticated' | 'open';
   /** The Keycloak role a caller needs: api:<name>. */
   readonly role: string;
   readonly rateLimitPerMinute: number;
   readonly timeoutMs: number;
   readonly steps: readonly CompositionStepModel[];
   readonly response: Readonly<Record<string, CompositionResponseNode>>;
+  /** Machine clients granted the role (client credentials). */
+  readonly clients: readonly string[];
   /** Entity fields each step returns (used by the generated tests' stubs). */
   readonly fields: Readonly<Record<string, readonly string[]>>;
 }
@@ -56,6 +59,8 @@ export interface ComposerModel {
   readonly compositions: readonly CompositionModel[];
 }
 
+/** The URL prefix of an API: /api/compose (signed in) or /open (no token). */
+export const routePrefix = (c: Pick<CompositionModel, 'exposure'>): string => (c.exposure === 'open' ? '/open' : '/api/compose');
 export const apiRole = (name: string): string => `api:${name}`;
 /** <SERVICE>_URL: base URL of a service's API, as the composer sees it. */
 export const composerUpstreamVariable = (service: string): string => `${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_URL`;

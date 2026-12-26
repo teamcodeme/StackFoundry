@@ -215,3 +215,31 @@ The composer service, for authenticated APIs over REST:
   microservices job.
 - **Not yet.** The nginx route `/api/compose/*`, compose, Helm and kind come with build 5, so the composer is not
   deployed by this build.
+
+## Build 4 (2026-12-26)
+Open APIs, the composer's own account, and API clients:
+- **Open APIs.** `exposure: open` is served at `/open/<path>` with no token. The checks:
+  - it needs `rateLimit`, per client address;
+  - every step uses the composer's own account, and an explicit `as: caller` is refused;
+  - it has no `api:<name>` role and no `clients`.
+  Every call logs the API, the client address, the status, the latency and the failing source, never bodies. A
+  token a caller sends to an open API is ignored.
+- **The composer's own account.** Generated only when an open API or an `as: service` step exists:
+  - the steps are pre-scanned before the services are built, so each owning service accepts
+    `service:<entity>:read` for exactly the entities the composer reads (and nothing else);
+  - the realm gets `composer-service` with client credentials, `fullScopeAllowed: false`, an audience per service it
+    reads, and the secret `${COMPOSER_SERVICE_CLIENT_SECRET}`;
+  - the composer reads its secret as `COMPOSER_CLIENT_SECRET`.
+- **API clients.** `clients: [{ clientId, grant: client_credentials }]` on an authenticated API creates that client in
+  the realm. It gets only the `composer-api` audience and the API's role, and its secret is
+  `${<CLIENT>_CLIENT_SECRET}`. Its token is valid only at the composer, so an API with clients must read with
+  `as: service`, and the build says so. The API role stays the gate.
+- **Verified.**
+  - Composer tests pass 12/12: the open happy path with the composer's account, a sent token ignored, sources down,
+    the rate limit, and the existing cases.
+  - CLI tests cover the realm (clients, scope mappings, audiences, policies) and three new refusals.
+  - Locally, with real Keycloak 26.4, catalog, orders and the composer: the open `product-card` returned only id,
+    name and price for a seeded product. `product-sales` with the `partner-portal` token returned the product and its
+    lines. The partner token is refused by catalog directly (401). The composer's own token reads products and is
+    refused categories (403).
+  - CI runs the same end to end in the microservices job.
