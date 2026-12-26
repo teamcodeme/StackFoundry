@@ -45,3 +45,7 @@ Contract tests create a related record through the API, expand it on a single re
 with the target's own read, and check the 400 cases. The access-control suite checks the 403 for every
 relation whose target a reader of the entity cannot read. The demo-store fixture now limits customer reads to
 staff, so this check runs in CI.
+
+## Update: MongoDB documents
+
+Writable `@Document` entities accept `?include=` on list and read too. Each reference field `<name>Id` can be included as `<name>`, whether it points at another document or at a relational entity. The target records are read through the target's own service (`findAll` with `id in`), so its row scope and field policies apply. The caller needs the target's read permission (403 otherwise), unknown or repeated names give 400, and a reference the caller can't see comes back as `null`. Read-only documents have no includes yet, because their services don't hold the target services.

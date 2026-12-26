@@ -444,6 +444,21 @@ const values = (d: DocumentEntityModel): string => d.fields.some(f => f.tsDefaul
 
 const refService = (r: NonNullable<DocumentFieldModel['reference']>): string => r.document ? `${r.entity}DocumentService` : `${r.entity}Service`;
 
+/**
+ * Relations a document read can expand with `?include=` (ADR 0049): its references, named without the `Id` suffix
+ * (`clinicId` -> `clinic`). Only writable documents, whose services already hold the target services for the
+ * reference checks. Each maps to the target's read permission, or null where reading the target is public.
+ */
+export function documentIncludes(d: DocumentEntityModel, m: ProjectModel): { name: string; field: DocumentFieldModel; permission: string | null }[] {
+  if (!d.actions.includes('create')) return [];
+  return d.fields.filter(f => f.reference && f.name.endsWith('Id') && f.name.length > 2).map(f => {
+    const r = f.reference!;
+    const target = r.document ? m.documents?.entities.find(x => x.name === r.entity) : m.entities.find(x => x.name === r.entity);
+    const open = !!target && target.publicActions.includes('read');
+    return { name: f.name.slice(0, -2), field: f, permission: open ? null : `${r.kebab}:read` };
+  });
+}
+
 export function documentService(d: DocumentEntityModel, m: ProjectModel): string {
   const tenant = tenantScoped(m, d);
   const owner = d.policy.rows === 'owner';
@@ -568,6 +583,27 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     "    if (!doc) throw new NotFoundException('Not found.');",
     '    return VISIBLE(doc);',
     '  }',
+    ...(documentIncludes(d, m).length ? [
+      '',
+      '  /**',
+      '   * ?include= (ADR 0049): each named reference comes back in full, read through its own service, so the',
+      '   * target\'s row scope and field policies apply. A reference the caller cannot see (or that is gone) is null.',
+      '   */',
+      `  async expand(items: readonly ${d.name}ResponseDto[], include: readonly string[]): Promise<Record<string, unknown>[]> {`,
+      '    const out = items.map(item => ({ ...item }) as Record<string, unknown>);',
+      '    for (const name of include) {',
+      ...documentIncludes(d, m).flatMap(inc => [
+        `      if (name === ${q(inc.name)}) {`,
+        `        const ids = [...new Set(out.map(item => item[${q(inc.field.name)}]).filter((v): v is string => typeof v === 'string'))];`,
+        `        const found = ids.length ? (await this.${inc.field.reference!.entity[0]!.toLowerCase() + inc.field.reference!.entity.slice(1)}Refs.findAll({ page: 0, size: ids.length, sort: [], where: [{ column: ${q(inc.field.reference!.document ? '_id' : 'id')}, op: 'in', value: ids }] } as unknown as ListQuery)).items as readonly { id: string }[] : [];`,
+        '        const byId = new Map(found.map(x => [x.id, x]));',
+        `        for (const item of out) item[${q(inc.name)}] = typeof item[${q(inc.field.name)}] === 'string' ? byId.get(item[${q(inc.field.name)}] as string) ?? null : null;`,
+        '      }',
+      ]),
+      '    }',
+      '    return out;',
+      '  }',
+    ] : []),
     ...(searched ? [
       '',
       "  /** Full-text search (ADR 0044 part 11): the engine ranks ids in the caller's scope; the documents come through findAll, so every read rule applies. */",
@@ -858,12 +894,12 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
   ];
   return file(lines(
     GENERATED_TS,
-    `import { ${['Body', 'Controller', writes ? 'Delete' : '', 'Get', writes ? 'HttpCode' : '', 'Param', 'ParseUUIDPipe', writes ? 'Patch' : '', writes ? 'Post' : '', writes ? 'Put' : '', 'Query'].filter(x => x && (writes || x !== 'Body')).join(', ')} } from '@nestjs/common';`,
+    `import { ${['Body', 'Controller', writes ? 'Delete' : '', documentIncludes(d, m).length ? 'ForbiddenException' : '', 'Get', writes ? 'HttpCode' : '', 'Param', 'ParseUUIDPipe', writes ? 'Patch' : '', writes ? 'Post' : '', writes ? 'Put' : '', 'Query'].filter(x => x && (writes || x !== 'Body')).join(', ')} } from '@nestjs/common';`,
     "import * as api from '@nestjs/swagger';",
     `import { ${security} } from '${SRC_FROM_DOC}security/decorators.generated.js';`,
-    `import { parseAggregateQuery, parseListQuery, type ListSpec } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
+    `import { parseAggregateQuery, ${documentIncludes(d, m).length ? 'parseInclude, ' : ''}parseListQuery, type ListSpec } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
     m.search && searchableDocuments(m).includes(d) ? `import { parseSearchQuery } from '${SRC_FROM_DOC}search/search-client.generated.js';` : undefined,
-    d.fields.some(f => f.access) ? `import { currentRoles, hiddenFields } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
+    d.fields.some(f => f.access) || documentIncludes(d, m).length ? `import { ${['currentRoles', d.fields.some(f => f.access) ? 'hiddenFields' : '', documentIncludes(d, m).length ? 'isAllowed' : ''].filter(Boolean).join(', ')} } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
     writes ? "import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsUUID, ValidateNested } from 'class-validator';\nimport { Type } from 'class-transformer';" : undefined,
     `import { ${d.name}DocumentService } from '../services/${d.kebab}.service.generated.js';`,
     `import { ${[writes ? `Create${d.name}Dto, Update${d.name}Dto, ` : '']}${d.name}PageDto, ${d.name}ResponseDto, ${UP(d)}_LIST_SPEC${d.publicActions.length < d.actions.length ? `, ${P}` : ''} } from '../dto/${d.kebab}.dto.generated.js';`,
@@ -906,11 +942,24 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
     ...params,
     `  @api.ApiOkResponse({ type: ${d.name}PageDto })`,
     ...resp,
+    ...(documentIncludes(d, m).length ? [
+      `  @api.ApiQuery({ name: 'include', required: false, schema: { type: 'string' }, description: 'Comma-separated references to return in full: ${documentIncludes(d, m).map(i => i.name).join(', ')}' })`,
+      "  @api.ApiForbiddenResponse({ description: 'Not allowed to read an included relation' })",
+      `  async findAll(@Query() query: Record<string, unknown>): Promise<${d.name}PageDto> {`,
+      '    const { include: rawInclude, ...rest } = query;',
+      '    const include = this.includes(rawInclude);',
+      d.fields.some(f => f.access)
+        ? `    const page = await this.service.findAll(parseListQuery(rest, ${UP(d)}_LIST_SPEC as unknown as ListSpec, hiddenFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:read`)}))));`
+        : `    const page = await this.service.findAll(parseListQuery(rest, ${UP(d)}_LIST_SPEC as unknown as ListSpec));`,
+      `    return (include.length ? { ...page, items: await this.service.expand(page.items, include) } : page) as ${d.name}PageDto;`,
+      '  }',
+    ] : [
     `  findAll(@Query() query: Record<string, unknown>): Promise<${d.name}PageDto> {`,
     d.fields.some(f => f.access)
       ? `    // Fields hidden from the caller cannot be filtered or sorted on (that would reveal their values).\n    return this.service.findAll(parseListQuery(query, ${UP(d)}_LIST_SPEC as unknown as ListSpec, hiddenFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:read`)})))) as Promise<${d.name}PageDto>;`
       : `    return this.service.findAll(parseListQuery(query, ${UP(d)}_LIST_SPEC as unknown as ListSpec)) as Promise<${d.name}PageDto>;`,
     '  }',
+    ]),
     '',
     "  @Get('aggregate')",
     guard('read'),
@@ -946,9 +995,31 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
     `  @api.ApiOkResponse({ type: ${d.name}ResponseDto })`,
     "  @api.ApiNotFoundResponse({ description: 'Not found' })",
     ...resp,
+    ...(documentIncludes(d, m).length ? [
+      `  @api.ApiQuery({ name: 'include', required: false, schema: { type: 'string' }, description: 'Comma-separated references to return in full: ${documentIncludes(d, m).map(i => i.name).join(', ')}' })`,
+      "  @api.ApiForbiddenResponse({ description: 'Not allowed to read an included relation' })",
+      `  async findOne(${idPipe}, @Query('include') rawInclude?: unknown): Promise<${d.name}ResponseDto> {`,
+      '    const include = this.includes(rawInclude);',
+      '    const record = await this.service.findOne(id);',
+      `    return include.length ? (await this.service.expand([record], include))[0] as unknown as ${d.name}ResponseDto : record;`,
+      '  }',
+      '',
+      `  private static readonly INCLUDES: Readonly<Record<string, string | null>> = { ${documentIncludes(d, m).map(i => `${i.name}: ${i.permission === null ? 'null' : q(i.permission)}`).join(', ')} };`,
+      '',
+      '  /** Validates `include` and checks that the caller may read every target it names (403 otherwise). */',
+      '  private includes(raw: unknown): string[] {',
+      `    const include = parseInclude(raw, ${d.name}DocumentController.INCLUDES);`,
+      '    for (const name of include) {',
+      `      const permission = ${d.name}DocumentController.INCLUDES[name];`,
+      "      if (permission && !isAllowed(currentRoles(permission), permission)) throw new ForbiddenException(`You do not have permission to read '${name}'.`);",
+      '    }',
+      '    return include;',
+      '  }',
+    ] : [
     `  findOne(${idPipe}): Promise<${d.name}ResponseDto> {`,
     '    return this.service.findOne(id);',
     '  }',
+    ]),
     ...(writes ? [
       '',
       '  @Post()',
@@ -1529,6 +1600,15 @@ export function documentsTest(m: ProjectModel): string {
       `    const others = { ...${bodyLiteral(x.fields, false)}, ${f.name}: (target.body as { id: string }).id };`,
       `    const linked = await t.request('POST', '/api/${x.resource}', { token: admin, body: others });`,
       '    assert.equal(linked.status, 201, JSON.stringify(linked.body));',
+      ...(documentIncludes(x, m).some(i => i.field === f) ? [
+        `    const expanded = await t.request('GET', \`/api/${x.resource}/\${(linked.body as { id: string }).id}?include=${f.name.slice(0, -2)}\`, { token: admin });`,
+        '    assert.equal(expanded.status, 200, JSON.stringify(expanded.body));',
+        "    const own = await t.request('GET', `${BASE}/${(target.body as { id: string }).id}`, { token: admin });",
+        `    assert.deepEqual((expanded.body as Record<string, unknown>)[${q(f.name.slice(0, -2))}], own.body, 'the included record is the target as its own read shows it');`,
+        `    const listed = await t.request('GET', \`/api/${x.resource}?id.equals=\${(linked.body as { id: string }).id}&include=${f.name.slice(0, -2)}\`, { token: admin });`,
+        `    assert.deepEqual((listed.body as { items: Record<string, unknown>[] }).items[0]![${q(f.name.slice(0, -2))}], own.body);`,
+        `    for (const bad of ['nothing', '${f.name.slice(0, -2)},${f.name.slice(0, -2)}', '']) assert.equal((await t.request('GET', \`/api/${x.resource}?include=\${bad}\`, { token: admin })).status, 400, bad);`,
+      ] : []),
       `    const dangling = await t.request('POST', '/api/${x.resource}', { token: admin, body: { ...others, ${f.name}: randomUUID() } });`,
       '    assert.equal(dangling.status, 400, JSON.stringify(dangling.body));',
       ...(d.draftable && d.actions.includes('update') ? [
