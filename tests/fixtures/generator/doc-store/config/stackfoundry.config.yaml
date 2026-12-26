@@ -20,6 +20,8 @@ tenancy:
 api:
   # Read-only GraphQL (ADR 0036); document entities answer through their own services (ADR 0044 part 12).
   graphql: true
+  # Read-only gRPC (ADR 0037); documents answer through their services (ADR 0044 part 13), on Kubernetes too.
+  grpc: true
 persistence:
   relational: postgresql
   document: mongodb

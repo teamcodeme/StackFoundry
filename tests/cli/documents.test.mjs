@@ -118,10 +118,7 @@ test('documents: collections, strict validators, the REST API, compose and recov
 });
 
 test('documents: gRPC reads go through the document service', () => {
-  const dir = project(d => editFile(d, 'config/stackfoundry.config.yaml', s => s
-    .replace('  graphql: true\n', '  graphql: true\n  grpc: true\n')
-    .replace('  kubernetes: true\n', '')
-    .replace('provider: kubernetes', 'provider: env')));
+  const dir = project();
   try {
     const out = cli(dir, 'generate');
     assert.equal(out.exitCode, 0, out.stderr);
