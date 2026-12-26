@@ -1,6 +1,7 @@
 import { apply } from './commands/apply.js';
 import { convert } from './commands/convert.js';
 import { generate } from './commands/generate.js';
+import { init } from './commands/init.js';
 import { inspect } from './commands/inspect.js';
 import { plan } from './commands/plan.js';
 import { validate } from './commands/validate.js';
@@ -13,6 +14,8 @@ export const HELP = [
   'StackFoundry — One blueprint. Every stack.',
   '',
   'Usage:',
+  '  stackfoundry init     [dir] [--name name] [--frontend angular|react|nextjs] [--auth jwt|keycloak|oidc]',
+  '                        [--tenancy single|shared|schema|database]',
   '  stackfoundry validate [schema...] [--config file] [--format human|json]',
   '  stackfoundry inspect  [schema...] [--config file] [--format json|human] [--canonical]',
   '  stackfoundry convert  <schema> --to jdl|gdl [--out file] [--allow-loss]',
@@ -21,6 +24,8 @@ export const HELP = [
   '  stackfoundry plan     [schema...] [same options as generate] [--save plan.json]',
   '  stackfoundry apply    [schema...] [same options as generate] [--plan plan.json]',
   '  stackfoundry --help | --version',
+  '',
+  'init writes a starter config and schema into a new or empty folder (high security and a DR plan included).',
   '',
   'Schemas are .jdl or .gdl files or directories. Without schema arguments, the files listed in',
   'stackfoundry.config.yaml (or .yml/.json) in the current directory or its config/ folder are used.',
@@ -46,6 +51,7 @@ export function run(args: readonly string[], version: string, host: Host = { cwd
   const [command, ...rest] = args;
   try {
     switch (command) {
+      case 'init': return init(rest, host);
       case 'validate': return validate(rest, host);
       case 'inspect': return inspect(rest, host);
       case 'convert': return convert(rest, host);
