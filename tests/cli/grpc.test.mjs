@@ -62,7 +62,8 @@ test('grpc: off by default, refused with schema tenancy', () => {
     assert.equal(existsSync(at(off, 'apps/api/src/grpc')), false);
   } finally { rmSync(off, { recursive: true, force: true }); }
   for (const [name, why] of [['schema-store', /api\.grpc supports tenancy single and shared/]]) {
-    const dir = project(name, d => writeFileSync(config(d), readFileSync(config(d), 'utf8') + 'api:\n  grpc: true\n'));
+    // schema-store is also the serverless fixture (ADR 0054): take Lambda out so the tenancy refusal is the one left.
+    const dir = project(name, d => writeFileSync(config(d), readFileSync(config(d), 'utf8').replace('deployment:\n  serverless: aws-lambda\n', '').replace('provider: aws-secrets-manager', 'provider: env') + 'api:\n  grpc: true\n'));
     try {
       const r = cli(dir, 'generate');
       assert.notEqual(r.exitCode, 0, name);

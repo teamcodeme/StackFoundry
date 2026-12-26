@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless ? { serverless: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -129,6 +129,13 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'storage/storage.module.generated.ts', t.storageModule());
     put('disaster-recovery/storage/check-objects.generated.mjs', t.checkObjectsTool(m), true);
     put('disaster-recovery/runbooks/object-storage-recovery.md', t.storageRunbook(m));
+  }
+  if (m.serverless) {
+    put(src + 'serverless/lambda.generated.ts', t.lambdaHandler(m));
+    put('infrastructure/serverless/template.generated.yaml', t.samTemplate(m));
+    put('infrastructure/serverless/package.generated.sh', t.serverlessPackageScript(), true);
+    put('tests/generated/serverless/lambda.test.ts', t.lambdaTest(m));
+    put('disaster-recovery/runbooks/serverless-recovery.md', t.serverlessRunbook(m));
   }
   if (m.search) {
     put(src + 'search/search-client.generated.ts', t.searchClient(m));

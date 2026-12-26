@@ -150,6 +150,8 @@ export const ProjectConfigSchema = z.strictObject({
   deployment: z.strictObject({
     docker: z.boolean().default(true),
     kubernetes: z.boolean().default(false),
+    // AWS Lambda behind an API Gateway HTTP API (ADR 0054): a handler, an AWS SAM template and a packaging script.
+    serverless: z.enum(['aws-lambda']).optional(),
   }).default({ docker: true, kubernetes: false }),
   security: SecurityConfigSchema.default({
     level: 'high', acceptReducedSecurity: false, encryptionAtRest: true, auditLog: true, rateLimiting: true, secrets: { provider: 'env' }, cors: { origins: [] },
@@ -184,7 +186,20 @@ export const ProjectConfigSchema = z.strictObject({
   if (sec.level === 'standard' && !sec.acceptReducedSecurity) {
     ctx.addIssue({ code: 'custom', path: ['security', 'level'], message: 'security.level: standard needs security.acceptReducedSecurity: true (high is the default)' });
   }
-  if (sec.secrets.provider !== 'env' && !c.deployment.kubernetes) {
+  if (c.deployment.serverless) {
+    const why = (path: string[], message: string) => ctx.addIssue({ code: 'custom', path, message: `serverless (ADR 0054): ${message}` });
+    if (c.mode !== 'api') why(['deployment', 'serverless'], 'supports mode: api; the web apps need a static host');
+    if (c.deployment.kubernetes) why(['deployment', 'serverless'], 'choose either deployment.kubernetes or deployment.serverless');
+    if (c.integrations.messaging) why(['integrations', 'messaging'], 'the outbox relay and event consumers need a long-running process');
+    if (c.integrations.search) why(['integrations', 'search'], 'the search indexer needs a long-running process');
+    if (c.integrations.cache) why(['integrations', 'cache'], 'the response cache is not wired for Lambda yet');
+    if (c.api.grpc) why(['api', 'grpc'], 'API Gateway HTTP APIs carry HTTP/1.1 and HTTP/2 requests to Lambda, not gRPC listeners');
+    if (c.persistence.document) why(['persistence', 'document'], 'document entities are not wired for Lambda yet');
+    if (c.tenancy.mode === 'database') why(['tenancy', 'mode'], 'one connection pool per tenant database does not fit short-lived instances');
+    if (sec.secrets.provider !== 'env' && sec.secrets.provider !== 'aws-secrets-manager') why(['security', 'secrets', 'provider'], 'secrets come from AWS Secrets Manager (aws-secrets-manager) or env');
+    if (sec.level === 'high' && sec.secrets.provider !== 'aws-secrets-manager') why(['security', 'secrets', 'provider'], 'high security on Lambda needs security.secrets.provider: aws-secrets-manager');
+  }
+  if (sec.secrets.provider !== 'env' && !c.deployment.kubernetes && !(c.deployment.serverless && sec.secrets.provider === 'aws-secrets-manager')) {
     ctx.addIssue({ code: 'custom', path: ['security', 'secrets', 'provider'], message: `secret provider '${sec.secrets.provider}' is delivered through Kubernetes (Secrets or the External Secrets Operator); set deployment.kubernetes: true or use env` });
   }
   if (sec.level === 'high' && sec.secrets.provider === 'env' && c.deployment.kubernetes) {

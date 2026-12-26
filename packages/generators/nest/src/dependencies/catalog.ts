@@ -30,6 +30,9 @@ export const CATALOG: Readonly<Record<string, string>> = {
   // Object storage (integrations.storage: s3, ADR 0050): S3 client and presigned URLs, AWS S3 or any S3-compatible server.
   '@aws-sdk/client-s3': '3.1197.0',
   '@aws-sdk/s3-request-presigner': '3.1197.0',
+  // AWS Lambda (deployment.serverless: aws-lambda, ADR 0054): Fastify adapter and the secret loaded at cold start.
+  '@fastify/aws-lambda': '6.4.2',
+  '@aws-sdk/client-secrets-manager': '3.1197.0',
   graphql: '17.1.0',
   '@grpc/grpc-js': '1.14.7',
   '@grpc/proto-loader': '0.8.1',
