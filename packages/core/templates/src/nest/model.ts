@@ -126,6 +126,8 @@ export interface DocumentEntityModel {
   readonly softDelete?: boolean | undefined;
   /** @Draftable: POST /{id}/draft copies a document into a draft (isDraft, draftOfId); POST /{id}/publish writes it back. */
   readonly draftable?: boolean | undefined;
+  /** @Searchable with integrations.search: top-level text fields every reader may see are indexed (ADR 0044 part 11). */
+  readonly searchable?: boolean | undefined;
   /** The @Version field, if any (top level). */
   readonly versionField?: string | undefined;
   readonly fields: readonly DocumentFieldModel[];

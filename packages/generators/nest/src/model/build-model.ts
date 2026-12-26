@@ -107,7 +107,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       for (const { field } of own) if (e.fields.some(f => f.name === field.name)) errors.push(`${e.name}.${field.name}: the field clashes with the reference of the same name; remove the uuid field`);
       const d = buildDocumentEntity({
         entity: { name: e.name, tableName: e.tableName, doc: e.doc, fields: [...e.fields, ...own.map(x => x.field)], publicActions: [...e.publicActions], features: e.features as Record<string, unknown> },
-        scope: scopeOf(e.name), shared, platformRole: PLATFORM_ROLE, enums: ir.enums, policyConfig: config.security.policies?.[e.name], domain: DOMAIN,
+        scope: scopeOf(e.name), shared, platformRole: PLATFORM_ROLE, enums: ir.enums, policyConfig: config.security.policies?.[e.name], domain: DOMAIN, search: config.integrations.search !== undefined,
       }, errors);
       if (d) documentEntities.push({ ...d, fields: d.fields.map(f => { const r = own.find(x => x.field.name === f.name); return r ? { ...f, reference: r.reference } : f; }) });
     }
@@ -348,7 +348,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
     ...(config.api.graphql ? { graphql: true } : {}),
     ...(config.api.grpc ? { grpc: true } : {}),
-    search: config.integrations.search && ir.entities.some(e => e.features.searchable === true) ? { provider: config.integrations.search } : undefined,
+    search: config.integrations.search && (ir.entities.some(e => e.features.searchable === true) || documentEntities.some(d => d.searchable)) ? { provider: config.integrations.search } : undefined,
     messaging: config.integrations.messaging === 'nats' || config.integrations.messaging === 'mqtt' ? { provider: config.integrations.messaging } : undefined,
     observability: { metrics: config.observability.metrics, tracing: config.observability.tracing },
     ...(options.topology ? { topology: options.topology } : {}),

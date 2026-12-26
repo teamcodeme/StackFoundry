@@ -187,7 +187,7 @@
   "apps/api/src/sagas/saga-runner.generated.ts": "generated b72e423f3a73dd2926a74c22425bf638697989e2a3bbff421d95f30da544fbb4",
   "apps/api/src/sagas/saga.types.generated.ts": "generated 4fd7483f86c25817fcbf8f6a1c649c8a2d6e5f437fda0b938a4b06c3fe11dcb6",
   "apps/api/src/sagas/sagas.ts": "custom fdb7be4b0b39a030f901b2b60b4d9d9ce01e8bd77731962ae2910fcb2a43ec24",
-  "apps/api/src/search/search-client.generated.ts": "generated e5dc5659a745439778253f711102afee3c181654935c9f8fdbba05e097b6585a",
+  "apps/api/src/search/search-client.generated.ts": "generated 154fcbd02a358b2687cc70a59cc7f4138dc00b27506763d5dfc5143b997b1682",
   "apps/api/src/search/search-indexer.generated.ts": "generated 114055c0fd783916dc8988f35548634ed08788d947773fee760662c0a0dd501e",
   "apps/api/src/search/search.module.generated.ts": "generated 464f24ace865b00883ef94f1b7afd1e0330986a6af85172396ef513221d3109b",
   "apps/api/src/security/auth/token-verifier.generated.ts": "generated d068c6c6f9a23b2da0a50a0047b76d39be246f6ca0a88dfed668e2c06a81c6e4",

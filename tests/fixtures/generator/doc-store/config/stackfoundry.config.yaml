@@ -45,3 +45,5 @@ disasterRecovery:
 integrations:
   # Change events (ADR 0044 part 10): document changes reach the same outbox and NATS subjects as relational ones.
   messaging: nats
+  # Full-text search (ADR 0044 part 11): @Searchable documents are indexed from MongoDB through the same queue.
+  search: elasticsearch

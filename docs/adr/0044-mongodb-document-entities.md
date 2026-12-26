@@ -33,7 +33,7 @@ security and disaster-recovery guarantees when a second store holds data.
 
 ## Not yet (refused with a reason)
 Relationships other than a ManyToOne from a document (see part 5), defaults on nested
-or list fields, read receipts, search, embedded entities, GraphQL/gRPC, full-stack
+or list fields, read receipts, embedded entities, GraphQL/gRPC, full-stack
 screens, microservice topologies, and schema/database tenancy.
 
 Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON
@@ -103,6 +103,14 @@ document. A sweep every 5 seconds finishes whatever an outage or crash left behi
 its change was written. A hard delete first marks the document `_deleting` (invisible to every read) with its event,
 and the flush removes it once the event is in the outbox. Until then its unique values stay taken, normally for
 milliseconds. Events stay thin: ids only, never field values.
+
+Part 11 (search): `@Searchable` on a document entity with `integrations.search` indexes its top-level string, text
+and enum fields that have no read policy (references excluded), plus the tenant and owner for scoping. Writes carry a
+pending event as in part 10 (also without messaging), and the flush adds a `search_queue` row; the existing indexer
+reads the current document from MongoDB (not deleted, not a draft, not on its way out) and indexes or removes it.
+`GET /{resource}/search` asks the engine for ids in the caller's scope and loads the documents through `findAll`,
+so tenant, row, draft and field rules apply. `reindex.generated.sh` queues document entities through
+`reindex-documents.generated.mjs` (needs `MONGO_URL`).
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no
