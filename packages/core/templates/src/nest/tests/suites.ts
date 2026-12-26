@@ -76,6 +76,27 @@ function contractTestBody(e: EntityModel): string {
     '    assert.equal(res.body.total, 1);',
     '    assert.equal(res.body.items[0].id, row.id);',
     '  });',
+    '',
+    "  it('aggregates over the same rows a list returns, and refuses what a list refuses', async () => {",
+    `    const row = await insert${e.name}(t.dataSource);`,
+    `    const list = await t.request('GET', '${base}?size=1', { token: admin });`,
+    `    const count = await t.request('GET', '${base}/aggregate', { token: admin });`,
+    '    assert.equal(count.status, 200, JSON.stringify(count.body));',
+    "    assert.equal(count.body.fn, 'count');",
+    '    assert.equal(count.body.value, list.body.total);',
+    `    const grouped = await t.request('GET', \`${base}/aggregate?groupBy=id&id.equals=\${row.id}\`, { token: admin });`,
+    '    assert.equal(grouped.status, 200, JSON.stringify(grouped.body));',
+    '    assert.deepEqual(grouped.body.groups, [{ key: row.id, value: 1 }]);',
+    '    assert.equal(grouped.body.truncated, false);',
+    ...(e.fields.filter(f => f.filters.length > 0 && !f.access && ['integer', 'long', 'float', 'double', 'decimal'].includes(f.kind)).slice(0, 1).map(f => lines(
+      `    const sum = await t.request('GET', \`${base}/aggregate?fn=sum&field=${f.name}&id.equals=\${row.id}\`, { token: admin });`,
+      '    assert.equal(sum.status, 200, JSON.stringify(sum.body));',
+      `    assert.equal(Number(sum.body.value), Number(row.${f.name}));`,
+    ))),
+    `    for (const bad of ['fn=median', 'fn=sum', 'fn=count&field=id', 'groupBy=notAField', 'groupBy=constructor', 'fn=sum&field=__proto__', 'page=1', 'notAField.equals=1']) {`,
+    `      assert.equal((await t.request('GET', \`${base}/aggregate?\${bad}\`, { token: admin })).status, 400, bad);`,
+    '    }',
+    '  });',
     create ? lines(
       '',
       "  it('creates, replaces, updates and deletes', async () => {",
@@ -136,7 +157,7 @@ export function accessControlTest(m: ProjectModel): string {
   const cases: string[] = [];
   for (const e of m.entities) {
     const base = `/api/${e.resource}`;
-    const eps: [string, string, string][] = [['GET', base, 'read'], ['GET', `${base}/\${id}`, 'read']];
+    const eps: [string, string, string][] = [['GET', base, 'read'], ['GET', `${base}/aggregate`, 'read'], ['GET', `${base}/\${id}`, 'read']];
     if (e.actions.includes('create')) eps.push(['POST', base, 'create'], ['PUT', `${base}/\${id}`, 'update']);
     if (e.actions.includes('update')) eps.push(['PATCH', `${base}/\${id}`, 'update']);
     if (e.actions.includes('delete')) eps.push(['DELETE', `${base}/\${id}`, 'delete']);

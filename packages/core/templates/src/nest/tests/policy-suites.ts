@@ -155,6 +155,10 @@ export function policiesTest(m: ProjectModel): string {
       '    const listed = await t.request(\'GET\', `${base}?id.equals=${id}`, { token: bob });',
       '    assert.equal(listed.status, 200);',
       '    assert.equal(listed.body.total, 0);',
+      "    const counted = await t.request('GET', `${base}/aggregate?id.equals=${id}`, { token: bob });",
+      "    assert.equal(counted.status, 200);",
+      "    assert.equal(counted.body.value, 0, 'aggregates count only the caller\\'s rows');",
+      "    assert.equal((await t.request('GET', `${base}/aggregate?id.equals=${id}`, { token: alice })).body.value, 1);",
       '    for (const [method, body] of [[\'PATCH\', {}], [\'PUT\', {}], [\'DELETE\', undefined]] as const) {',
       '      const res = await t.request(method, `${base}/${id}`, { token: bob, body });',
       '      assert.ok(res.status === 403 || res.status === 404 || res.status === 400, `${method} by another subject: ${res.status}`);',
@@ -179,6 +183,7 @@ export function policiesTest(m: ProjectModel): string {
       `    assert.equal(${q(hidden.name)} in page.body.items[0], false);`,
       hidden.filters.length ? `    assert.equal((await t.request('GET', \`/api/${fieldEntity.resource}?${hidden.name}.${hidden.filters[0]}=\${encodeURIComponent(String(${hidden.example}))}\`, { token: reader })).status, 400, 'no filtering on a hidden field');` : undefined,
       hidden.sortable ? `    assert.equal((await t.request('GET', '/api/${fieldEntity.resource}?sort=${hidden.name},desc', { token: reader })).status, 400, 'no sorting on a hidden field');` : undefined,
+      hidden.filters.length ? `    assert.equal((await t.request('GET', '/api/${fieldEntity.resource}/aggregate?groupBy=${hidden.name}', { token: reader })).status, 400, 'no grouping by a hidden field');` : undefined,
       `    const full = await t.request('GET', \`/api/${fieldEntity.resource}/\${row.id}\`, { token: await t.admin() });`,
       `    assert.equal(${q(hidden.name)} in full.body, true);`,
       m.frontend ? lines(
