@@ -33,7 +33,7 @@ security and disaster-recovery guarantees when a second store holds data.
 
 ## Not yet (refused with a reason)
 Relationships other than a ManyToOne from a document (see part 5), defaults on nested
-or list fields, read receipts, embedded entities, gRPC, full-stack
+or list fields, read receipts, gRPC, full-stack
 screens, microservice topologies, and schema/database tenancy.
 
 Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON

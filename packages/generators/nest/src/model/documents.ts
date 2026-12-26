@@ -94,6 +94,14 @@ function mapDocField(f: Field, enums: readonly EnumDef[], owner: string, path: s
   if (t.kind === 'list') {
     if (f.unique) errors.push(`${where}: a list cannot be unique`);
     const el = t.element;
+    if (el.kind === 'object') {
+      // A list of nested objects (OneToMany to an @Embed entity, ADR 0052): one class for the entries.
+      if (depth >= MAX_DEPTH) { errors.push(`${where}: documents may nest at most ${MAX_DEPTH} levels`); return undefined; }
+      const entry = mapDocField({ ...f, type: el, required: true, unique: false }, enums, owner, path, depth, errors);
+      if (!entry) return undefined;
+      const element: DocumentFieldModel = { ...entry, required: true, unique: false, doc: undefined };
+      return { ...base, kind: 'list', element, example: `[${element.example}]`, example2: `[${element.example2}]` };
+    }
     const kind = el.kind === 'enum' ? 'enum' : el.kind === 'scalar' ? el.scalar : el.kind;
     if (el.kind !== 'enum' && !(el.kind === 'scalar' && SCALARS.has(el.scalar))) { errors.push(`${where}: lists of ${kind} are not supported on document entities yet`); return undefined; }
     const en = el.kind === 'enum' ? enums.find(e => e.name === el.enum) : undefined;

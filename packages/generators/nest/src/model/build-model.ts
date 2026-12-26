@@ -1,4 +1,4 @@
-import { recoveryTargets, durationMinutes, type Field, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
+import { recoveryTargets, durationMinutes, type Field, type FieldType, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
 import { LAYOUT_VERSION, PROJECT_LAYOUT_VERSION } from '@teamcodeme/stackfoundry-generator-core';
 import { nest } from '@teamcodeme/stackfoundry-templates';
 import { FieldError, mapField } from './fields.js';
@@ -69,8 +69,44 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   }
   for (const e of ir.entities) {
     for (const s of ENTITY_CLASS_SUFFIXES) if (ir.entities.some(o => o.name === e.name + s)) errors.push(`entity '${e.name + s}' collides with the generated class of '${e.name}'`);
-    if (e.embedded) errors.push(`${e.name}: embedded entities are planned for P5`);
     if (e.tenancy !== 'inherit' && !shared) errors.push(`${e.name}: @tenancy(${e.tenancy}) needs tenancy.mode shared or schema`);
+  }
+
+  // Embedded entities (@Embed, ADR 0052): no collection, table or API of their own. A document holds one as a nested
+  // object (OneToOne / ManyToOne `Doc{field} to Embedded`) or a list of them (OneToMany).
+  const embeddedNames = new Set(ir.entities.filter(e => e.embedded).map(e => e.name));
+  const embeds = new Map<string, Field[]>();
+  if (embeddedNames.size) {
+    const used = new Set<string>();
+    for (const e of ir.entities.filter(x => x.embedded)) {
+      const on = Object.entries(e.features).filter(([, v]) => v === true).map(([k]) => k);
+      if (on.length) errors.push(`${e.name}: an embedded entity has no records of its own, so it cannot have ${on.join(', ')}`);
+      if (e.tenancy !== 'inherit') errors.push(`${e.name}: an embedded entity takes the tenancy of the document that holds it; remove @tenancy`);
+      if (config.security.policies?.[e.name]) errors.push(`${e.name}: an embedded entity has no API of its own, so security.policies.${e.name} has no effect; remove it`);
+    }
+    for (const r of ir.relationships) {
+      if (!embeddedNames.has(r.from.entity) && !embeddedNames.has(r.to.entity)) continue;
+      const where = `relationship ${r.kind} ${r.from.entity} -> ${r.to.entity}`;
+      if (embeddedNames.has(r.from.entity)) { errors.push(`${where}: an embedded entity cannot hold relationships; nest the data in its fields instead`); continue; }
+      const holder = ir.entities.find(x => x.name === r.from.entity);
+      if (!holder || holder.storage !== 'document') { errors.push(`${where}: only document entities (@Document) can embed ${r.to.entity} for now`); continue; }
+      if (r.kind === 'ManyToMany') { errors.push(`${where}: embed with OneToOne or ManyToOne (one nested object) or OneToMany (a list of them)`); continue; }
+      if (!r.from.field) { errors.push(`${where}: name the field on the document, as ${r.from.entity}{name} to ${r.to.entity}`); continue; }
+      const target = ir.entities.find(x => x.name === r.to.entity)!;
+      const object: FieldType = { kind: 'object', fields: target.fields };
+      const field: Field = {
+        name: r.from.field, type: r.kind === 'OneToMany' ? { kind: 'list', element: object } : object,
+        required: r.from.required, unique: false, version: false, constraints: {},
+        doc: target.doc ?? (r.kind === 'OneToMany' ? `${r.to.entity} entries embedded in this ${r.from.entity}.` : `The ${r.to.entity} embedded in this ${r.from.entity}.`),
+      };
+      const list = embeds.get(r.from.entity) ?? [];
+      if (list.some(f => f.name === field.name) || holder.fields.some(f => f.name === field.name)) errors.push(`${r.from.entity}.${field.name}: the embedded field clashes with another field of the same name`);
+      list.push(field);
+      embeds.set(r.from.entity, list);
+      used.add(r.to.entity);
+    }
+    for (const n of embeddedNames) if (!used.has(n)) errors.push(`${n}: embedded entity is not embedded anywhere; add a relationship from a document entity, as Doc{field} to ${n}`);
+    ir = { ...ir, entities: ir.entities.filter(e => !e.embedded), relationships: ir.relationships.filter(r => !embeddedNames.has(r.from.entity) && !embeddedNames.has(r.to.entity)) };
   }
 
   // Document entities (ADR 0044) go to MongoDB; everything below builds the relational ones.
@@ -104,7 +140,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       const own = refs.get(e.name) ?? [];
       for (const { field } of own) if (e.fields.some(f => f.name === field.name)) errors.push(`${e.name}.${field.name}: the field clashes with the reference of the same name; remove the uuid field`);
       const d = buildDocumentEntity({
-        entity: { name: e.name, tableName: e.tableName, doc: e.doc, fields: [...e.fields, ...own.map(x => x.field)], publicActions: [...e.publicActions], features: e.features as Record<string, unknown> },
+        entity: { name: e.name, tableName: e.tableName, doc: e.doc, fields: [...e.fields, ...(embeds.get(e.name) ?? []), ...own.map(x => x.field)], publicActions: [...e.publicActions], features: e.features as Record<string, unknown> },
         scope: scopeOf(e.name), shared, platformRole: PLATFORM_ROLE, enums: ir.enums, policyConfig: config.security.policies?.[e.name], domain: DOMAIN, search: config.integrations.search !== undefined,
       }, errors);
       if (d) documentEntities.push({ ...d, fields: d.fields.map(f => { const r = own.find(x => x.field.name === f.name); return r ? { ...f, reference: r.reference } : f; }) });
