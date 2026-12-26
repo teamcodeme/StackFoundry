@@ -365,7 +365,7 @@
   "packages/contracts/src/core/tag.contract.generated.ts": "generated 54edb60547bf00f586e94abfefa32de57dc53a1ebca6fa9bc72e9226e8af7d42",
   "packages/contracts/src/index.generated.ts": "generated 6e0ed0b1f60b26d34c730c31b7fae046bdfc1486be9f6ac9de64aadea263d2f7",
   "packages/contracts/src/platform/account.contract.generated.ts": "generated 08f8acb6fe744af16a6f3d7001838dd393d5b6efbb459d34f64fca7f7135e44f",
-  "packages/contracts/src/sdk/client.generated.ts": "generated 01eda2fb5e4f7d7ac0097871f20b8f600e132bbfab6c09850d0e709839a3982e",
+  "packages/contracts/src/sdk/client.generated.ts": "generated 2be2484055753186d5a1665954c6329837c7805f8dde8c0bd50c9abf9bbe1fbe",
   "packages/contracts/src/sdk/core/announcement.client.generated.ts": "generated c9fe947a5f6aa68634ba9e8d41b62d73565575cd4d2509ca85017c8d01916ed9",
   "packages/contracts/src/sdk/core/country.client.generated.ts": "generated ea8598ccdd294069b86d3150e1a98aa09352a53f39eb72f164848b5e474e5db1",
   "packages/contracts/src/sdk/core/customer.client.generated.ts": "generated 9a79e36bcf2927c2672992412ecadecf03399397e2d9d2b6d6a83a3520f80204",

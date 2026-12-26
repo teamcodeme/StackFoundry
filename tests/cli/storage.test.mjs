@@ -50,6 +50,16 @@ test('storage: image fields become bucket references with checked uploads and pr
     assert.ok(existsSync(at(dir, 'disaster-recovery/storage/check-objects.generated.mjs')));
     assert.ok(existsSync(at(dir, 'disaster-recovery/runbooks/object-storage-recovery.md')));
     assert.ok(existsSync(at(dir, 'tests/generated/storage/object-storage.test.ts')));
+    // The contract and the typed SDK know the file routes.
+    const openapi = read(dir, 'packages/contracts/openapi/openapi.generated.yaml');
+    assert.match(openapi, /"\/api\/products\/\{id\}\/image":/);
+    assert.match(openapi, /"\/api\/products\/\{id\}\/image\/url":/);
+    assert.match(openapi, /\n {4}StoredFile:/);
+    assert.match(read(dir, 'packages/contracts/src/index.generated.ts'), /export interface StoredFile \{/);
+    const sdk = read(dir, 'packages/contracts/src/sdk/core/product.client.generated.ts');
+    assert.match(sdk, /putImage\(id: string, data: Blob \| ArrayBuffer, contentType: string\): Promise<Product>/);
+    assert.match(sdk, /imageUrl\(id: string/);
+    assert.match(sdk, /removeImage\(id: string\): Promise<void>/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
