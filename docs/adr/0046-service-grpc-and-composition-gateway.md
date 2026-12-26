@@ -140,3 +140,30 @@ and jitter, and a breaker per service fails fast for 10 s after 5 failures withi
 network. In Kubernetes, referencing pods carry `stackfoundry.io/grpc-client: "true"` and get egress to the target's
 gRPC port. Without `api.grpc` the checks stay on REST. The gateway still routes HTTP only. micro-store now has
 `api.grpc: true`. The generated references test serves the same stub over gRPC and adds a retry and breaker test.
+
+## Build 2 (2026-12-26)
+Service accounts, as decided in A.3, with these choices:
+- **Roles.** A service that references another service's entity gets the role `service:<entity>:read` (kebab entity
+  name). The owning service adds that role to the entity's read roles, and to `rowsBypass` when rows are
+  owner-scoped, because a service account owns no rows. Public reads need no role. Nothing else is granted. On an
+  existing project the widening shows in the security diff and needs `--approve access:<entity>:read`.
+- **Realm import.** With `auth.mode: keycloak` the topology root gets `infrastructure/keycloak/realm.generated.json`:
+  - every policy role;
+  - a `<service>-api` audience client per service, with every login flow off;
+  - a `<service>-service` client for each caller: client credentials only, `fullScopeAllowed: false`, an audience
+    mapper per target, and a service-account user with exactly its roles.
+  The client secret is the placeholder `${<SERVICE>_SERVICE_CLIENT_SECRET}`, which Keycloak fills from its environment
+  at import, so no secret is in git. With `oidc` the same clients and roles are listed in the topology doc.
+- **Runtime.** `ServiceAccount` (`federation/service-account.generated.ts`) runs the client-credentials grant with HTTP
+  Basic (`SERVICE_CLIENT_ID`, `SERVICE_CLIENT_SECRET` of 32+ characters, and `SERVICE_TOKEN_URL`, which defaults to
+  the Keycloak token endpoint and must be https in production). It caches the token until 30 s before it expires, runs
+  one refresh at a time, and drops the token when a target answers 401/UNAUTHENTICATED. The account is used only
+  inside `runAsService(fn)` (AsyncLocalStorage). A user's request always forwards the user's token, so the account can
+  never widen what a user reaches. Without a configured secret, service-mode calls answer 503.
+- **Tests.**
+  - The generated references test checks that a check with neither a caller nor `runAsService` is refused, that two
+    checks inside `runAsService` share one token, and that a user's request still sends the user's token.
+  - CI imports the realm into a real Keycloak 26.4 and checks the `orders-service` token. A wrong secret is refused.
+    The token carries the `catalog-api` audience and only `service:product:read`. catalog, trusting that Keycloak,
+    answers 200 for products, 403 for categories and 403 for a create.
+- Typed clients with `as: caller | service` (A.1, A.3) move to build 3, where the composer is their first user.

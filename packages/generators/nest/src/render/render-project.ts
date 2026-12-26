@@ -118,6 +118,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   }
   if (t.remoteReferences(m).length) {
     put(src + 'federation/remote-references.generated.ts', t.referencesClient(m));
+    put(src + 'federation/service-account.generated.ts', t.serviceAccountFile(m));
     put(src + 'federation/federation.module.generated.ts', t.referencesModule());
     put('disaster-recovery/federation/check-references.generated.sh', t.referencesCheckScript(m), true);
     put('disaster-recovery/runbooks/cross-service-references.md', t.referencesRunbook(m));

@@ -4,6 +4,7 @@
  * is 404 at the edge. Every service verifies the caller's token itself (the gateway is not a trust boundary for
  * authorization); the gateway adds rate limiting, body limits, request ids and security headers.
  */
+import { realmDoc, type RealmModel } from './keycloak.js';
 import { GENERATED_HASH, file, lines } from '../nest/shared/code.js';
 
 export interface GatewayServiceModel {
@@ -24,6 +25,8 @@ export interface GatewayModel {
   readonly rateLimitPerMinute: number;
   readonly bodyLimitBytes: number;
   readonly services: readonly GatewayServiceModel[];
+  /** auth.mode keycloak: the realm import (ADR 0046). */
+  readonly realm?: RealmModel | undefined;
 }
 
 const envName = (service: string) => `${service.replace(/[^A-Za-z0-9]/g, '_').toUpperCase()}_UPSTREAM`;
@@ -334,6 +337,7 @@ export function topologyDoc(g: GatewayModel): string {
     '3. `GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh`.',
     '4. Partial failure: stop one service, run `bash tests/generated/gateway/partial-failure.generated.sh <service>` (its',
     '   routes answer 503 with Retry-After, the others keep working), start it again and rerun the smoke test.',
+    ...(g.realm ? ['', ...realmDoc(g.realm)] : []),
   ));
 }
 

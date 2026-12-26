@@ -318,11 +318,43 @@ jobs:
             GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh
             port=$((port + 1))
           done
+      - name: Service account against a real Keycloak (realm import, client credentials, ADR 0046)
+        env:
+          KC: http://localhost:8180/realms/micro-store
+        run: |
+          secret=$(openssl rand -hex 24)
+          docker run -d --name keycloak -p 8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            -e ORDERS_SERVICE_CLIENT_SECRET="$secret" -v "$APP_DIR/infrastructure/keycloak:/opt/keycloak/data/import:ro" \
+            quay.io/keycloak/keycloak:26.4 start-dev --import-realm
+          for _ in $(seq 1 60); do curl -sf "$KC" >/dev/null && break; sleep 3; done
+          curl -sf "$KC" >/dev/null
+          tokenurl="$KC/protocol/openid-connect/token"
+          # A wrong secret is refused; the imported secret (from Keycloak's environment) works.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u orders-service:wrong -d grant_type=client_credentials "$tokenurl")" = 401
+          token=$(curl -sf -u "orders-service:$secret" -d grant_type=client_credentials "$tokenurl" | jq -r .access_token)
+          # The token names catalog-api as audience and carries only the service role.
+          TOKEN="$token" node -e '
+            const c = JSON.parse(Buffer.from(process.env.TOKEN.split(".")[1], "base64url"));
+            const aud = [].concat(c.aud ?? []); const roles = c.realm_access?.roles ?? [];
+            if (!aud.includes("catalog-api")) throw new Error("aud: " + JSON.stringify(c.aud));
+            if (!roles.includes("service:product:read") || roles.includes("ROLE_USER") || roles.includes("ROLE_ADMIN")) throw new Error("roles: " + roles);'
+          # catalog, trusting this Keycloak, lets orders' account read products and nothing else.
+          (cd "$APP_DIR/services/catalog/apps/api" && NODE_ENV=development PORT=8091 HOST=127.0.0.1 \
+            DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_catalog" \
+            OIDC_ISSUER_URL="$KC" OIDC_AUDIENCE=catalog-api KEYCLOAK_CLIENT_ID=catalog-api METRICS_PORT=9191 \
+            nohup node dist/main.js > /tmp/api-catalog-kc.log 2>&1 &)
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8091/api/health/live >/dev/null && break; sleep 1; done
+          code() { curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $token" "$@"; }
+          test "$(code http://127.0.0.1:8091/api/products)" = 200
+          test "$(code http://127.0.0.1:8091/api/categories)" = 403
+          test "$(code -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:8091/api/products)" = 403
+          echo "orders-service: products 200, categories 403, create 403"
       - name: Logs
         if: failure()
         run: |
           cat /tmp/api-*.log || true
           docker logs gateway || true
+          docker logs keycloak 2>&1 | tail -100 || true
 
   generated-kubernetes:
     # Proves the Kubernetes target (P5, ADR 0029): generate a gateway topology (micro-store) and a full-stack app with a

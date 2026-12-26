@@ -189,6 +189,7 @@ const NEST_GRAPHQL: readonly LayoutEntry[] = [
 /** Cross-service references (ADR 0035): a service of a gateway topology that references another service's records. */
 const NEST_REFERENCES: readonly LayoutEntry[] = [
   g('apps/api/src/federation/remote-references.generated.ts'),
+  g('apps/api/src/federation/service-account.generated.ts'),
   g('apps/api/src/federation/federation.module.generated.ts'),
   g('disaster-recovery/federation/check-references.generated.sh'),
   s('disaster-recovery/runbooks/cross-service-references.md'),
