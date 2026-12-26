@@ -4,6 +4,7 @@
   ".github/workflows/dr-drill.generated.yml": "generated 27c0c33cdccaea9ce18ef5a818f5c62eca0b7a9c1cffeacf6c1a86c088f3924a",
   ".github/workflows/security.generated.yml": "generated 9cc52da48a5eb889b767e9b68caf95ef5f0a04945515582d4ec09263def71fc9",
   ".gitignore": "shared a206d5dc3e8ff1f528b3d5fb90b331bcf7ce09a09ab2efc90d2227308b345604",
+  "AGENTS.md": "shared 413dff2285531afa5de9b063779ea5dd5ea5ae905b6633025d4f5ba59c4e627b",
   "apps/api/Dockerfile.generated": "generated 179f9020b7681326324f06a264165c6e658bcc442a1a76266232af2f5de80bcc",
   "apps/api/Dockerfile.generated.dockerignore": "generated 9d1baff553bf9d6853e37d1d695b51d8a3f6901e0d2bf7f2126992aedbccf48c",
   "apps/api/eslint.config.generated.mjs": "generated af57fde7c0e19c0c22b7916f3c5022d924a39dfeec48ad18ff09513656d70907",

@@ -33,6 +33,7 @@ const ext = entry('external-provider');
 const ROOT: readonly LayoutEntry[] = [
   c('config/stackfoundry.config.yaml'),
   s('README.md'),
+  s('AGENTS.md'),
   s('.gitignore'),
   s('.env.example'),
   s('sonar-project.properties'),
