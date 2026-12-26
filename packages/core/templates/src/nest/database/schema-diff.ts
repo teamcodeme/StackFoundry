@@ -366,7 +366,7 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
       if (oldIdx.has(indexKey(i))) continue;
       tstep(now, 9, { id: `create-index:${display(now.key)}.${i.name}`, safety: i.unique && was ? 'may-fail' : 'safe', summary: `create ${i.unique ? 'unique ' : ''}index ${i.name}${i.unique && was ? ' (fails if existing rows hold duplicates)' : ''}`, up: [A.createIndex(now, i)], down: [`DROP INDEX ${q(i.name)}`] });
     }
-    if (now.rlsPolicy && !was?.rlsPolicy) step(10, { id: `enable-rls:${display(now.key)}`, safety: 'safe', summary: `row-level security on ${now.name}`, up: A.rlsUp(now), down: A.rlsDown(now) });
+    if (now.rlsPolicy && !was?.rlsPolicy) tstep(now, 10, { id: `enable-rls:${display(now.key)}`, safety: 'safe', summary: `row-level security on ${now.name}`, up: A.rlsUp(now), down: A.rlsDown(now) });
     // @Federated (ADR 0053): the cross-tenant read policy comes and goes with the annotation.
     const fedWas = was?.federatedPolicy;
     if (now.federatedPolicy && !fedWas) {

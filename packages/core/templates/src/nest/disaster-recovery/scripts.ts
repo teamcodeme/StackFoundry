@@ -69,7 +69,7 @@ started=$(date +%s)
 case "$MODE" in
   logical)
     need "$PG_DUMP"
-    log "pg_dump -> $name"${m.tenancy.mode === 'database' ? `
+    log "pg_dump -> $name"${(m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') ? `
     # Database tenancy: one archive holds the control database and every provisioned tenant database.
     need "$PSQL"
     need tar
@@ -78,7 +78,7 @@ case "$MODE" in
     : > "$work/bundle/tenants.txt"
     # (a database before its first migration has no registry yet)
     if [ "$("$PSQL" "$DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -c "SELECT to_regclass('public.tenant') IS NOT NULL")" = t ]; then
-      "$PSQL" "$DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -c "SELECT database_name FROM tenant WHERE status IN ('active', 'suspended') ORDER BY created_at, id" > "$work/bundle/tenants.txt"
+      "$PSQL" "$DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -c "SELECT database_name FROM tenant WHERE status IN ('active', 'suspended')${m.tenancy.mode === 'hybrid' ? " AND placement = 'dedicated'" : ''} ORDER BY created_at, id" > "$work/bundle/tenants.txt"
     fi
     while read -r db; do
       [ -n "$db" ] || continue
@@ -102,7 +102,7 @@ if [ "$MODE" = logical ]; then
   need "$PG_RESTORE"
   need "$PSQL"
   # The archive must be readable before it is encrypted and kept: a backup nobody can restore is no backup.
-  ${m.tenancy.mode === 'database' ? 'for archive in "$work/bundle/control.dump" "$work"/bundle/tenants/*.dump; do [ -f "$archive" ] || continue; "$PG_RESTORE" --list "$archive" >/dev/null || die "pg_dump wrote an unreadable archive: $(basename "$archive")"; done' : '"$PG_RESTORE" --list "$work/payload" >/dev/null || die "pg_dump wrote an unreadable archive"'}
+  ${(m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') ? 'for archive in "$work/bundle/control.dump" "$work"/bundle/tenants/*.dump; do [ -f "$archive" ] || continue; "$PG_RESTORE" --list "$archive" >/dev/null || die "pg_dump wrote an unreadable archive: $(basename "$archive")"; done' : '"$PG_RESTORE" --list "$work/payload" >/dev/null || die "pg_dump wrote an unreadable archive"'}
   # Row counts of the tables that exist (a pre-migration backup runs against the previous schema).
   counts="$("$PSQL" "$DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -c "${rowCountSql(m)}")"
 fi
@@ -149,7 +149,7 @@ export function restoreDatabaseScript(m: ProjectModel): string {
   return file(`${header(`Restore one logical backup of the ${m.name} database into a target database.`)}
 # Usage: restore-database.generated.sh <backup.age> <target-database-url>
 # Env:   BACKUP_AGE_IDENTITY (path to the age private key file)
-#        RESTORE_CONFIRM must equal the target database name when the target is not empty (protects production).${m.tenancy.mode === 'database' ? `
+#        RESTORE_CONFIRM must equal the target database name when the target is not empty (protects production).${(m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') ? `
 #        Database tenancy: every tenant database in the backup is restored on the target's server under its own name,
 #        prefixed with RESTORE_TENANT_PREFIX (required: drills and checks use one; empty for a real restore, which
 #        replaces the tenant databases of that server). Needs CREATEDB. The API role
@@ -180,7 +180,7 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 age --decrypt --identity "$BACKUP_AGE_IDENTITY" --output "$work/payload" "$backup"
-started=$(date +%s)${m.tenancy.mode === 'database' ? `
+started=$(date +%s)${(m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') ? `
 need tar
 mkdir -p "$work/bundle"
 tar -C "$work/bundle" -xf "$work/payload"
@@ -268,7 +268,7 @@ log "data directory prepared at $datadir\${target_time:+ (target time $target_ti
 /** disaster-recovery/drills/restore-drill.generated.sh — automated restore drill that measures RPO and RTO. */
 export function restoreDrillScript(m: ProjectModel): string {
   const tables = expectedTables(m);
-  const perDatabase = m.tenancy.mode === 'database';
+  const perDatabase = m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid';
   const tenantTables = [...new Set(m.entities.filter(e => e.scope === 'tenant').flatMap(e => [pgName(e.table), ...auxiliaryTables(e).map(pgName)]))].sort();
   return file(`${header(`Restore drill for ${m.name}: restores the newest backup into a scratch database, checks it and measures RPO/RTO.`)}
 # Targets (tier ${m.dr.tier}): RPO ${m.dr.rpo} (${m.dr.rpoMinutes * 60}s), RTO ${m.dr.rto} (${m.dr.rtoMinutes * 60}s). Schedule: ${m.dr.restoreDrill}.
@@ -323,7 +323,7 @@ trigger="$("$PSQL" "$scratch_url" -AtX -c "SELECT count(*) FROM pg_trigger WHERE
 orphans="$("$PSQL" "$scratch_url" -AtX -c "SELECT count(*) FROM tenant t LEFT JOIN pg_namespace n ON n.nspname = t.schema_name WHERE n.oid IS NULL")"
 [ "$orphans" = 0 ] || failures+=("$orphans tenant(s) without their schema")` : ''}${perDatabase ? `
 # Every tenant that was in service has its database back, with its tables and migration history.
-for db in $("$PSQL" "$scratch_url" -AtX -c "SELECT database_name FROM tenant WHERE status IN ('active', 'suspended')"); do
+for db in $("$PSQL" "$scratch_url" -AtX -c "SELECT database_name FROM tenant WHERE status IN ('active', 'suspended')${m.tenancy.mode === 'hybrid' ? " AND placement = 'dedicated'" : ''}"); do
   url="$(db_url "$admin_db_url" "$tenant_prefix$db")"
   if [ "$("$PSQL" "$admin_db_url" -AtX -c "SELECT count(*) FROM pg_database WHERE datname = '$tenant_prefix$db'")" != 1 ]; then failures+=("tenant database $db missing"); continue; fi
   for t in ${tenantTables.join(' ')}; do
@@ -423,7 +423,16 @@ cleanup() { "$PSQL" "$target" -AtX -q -c "DROP DATABASE IF EXISTS \\"$scratch\\"
 trap cleanup EXIT
 started=$(date +%s)
 age --decrypt --identity "$BACKUP_AGE_IDENTITY" --output "$work/payload" "$backup"
-"$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \\"$scratch\\""
+${m.tenancy.mode === 'hybrid' ? `# Hybrid tenancy: the backup bundles the pool (control.dump) and the dedicated tenant databases. A shared tenant's
+# rows are in the pool; dedicated tenants are restored with the database tenancy procedure (ADR 0058 build 2).
+need tar
+mkdir -p "$work/bundle"
+tar -C "$work/bundle" -xf "$work/payload"
+[ -f "$work/bundle/control.dump" ] || die "not a hybrid-tenancy backup (control.dump missing)"
+mv "$work/bundle/control.dump" "$work/payload"
+placement="$("$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT placement FROM tenant WHERE id = '$tenant'")"
+[ "$placement" = shared ] || die "tenant $tenant is $placement on the target: this script restores shared tenants only"
+` : ''}"$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \\"$scratch\\""
 "$PG_RESTORE" --dbname="$scratch_url" --no-owner --no-privileges --single-transaction --exit-on-error "$work/payload"
 
 # Same schema on both sides, or the column-by-column copy would be wrong.
@@ -433,7 +442,7 @@ exists="$("$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -c "SELECT count(*) FRO
 [ "$exists" = 1 ] || die "tenant $tenant is not in this backup"
 
 # Copy the tenant's rows out of the scratch database (superuser or BYPASSRLS, or the tenant setting, sees them).
-"$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT * FROM tenant WHERE id = '$tenant') TO '$work/tenant.copy'"
+"$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT ${m.tenancy.mode === 'hybrid' ? 'id, slug, name, status, quotas, created_at' : '*'} FROM tenant WHERE id = '$tenant') TO '$work/tenant.copy'"
 "$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT * FROM tenant_member WHERE tenant_id = '$tenant') TO '$work/tenant_member.copy'"
 ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n' : ''}for table in ${all.join(' ')}; do
   "$PSQL" "$scratch_url" -AtX -q -v ON_ERROR_STOP=1 -c "BEGIN" -c "SELECT set_config('app.tenant_id', '$tenant', true)" \\
@@ -447,10 +456,14 @@ done
   echo "SELECT set_config('app.tenant_id', '$tenant', true);"
 ${cyclic ? '  echo "SET LOCAL session_replication_role = replica;"\n' : ''}  ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n  ' : ''}for table in ${[...all].reverse().join(' ')}; do echo "DELETE FROM \\"$table\\" WHERE tenant_id = '$tenant';"; done
   echo "DELETE FROM tenant_member WHERE tenant_id = '$tenant';"
-  echo "CREATE TEMP TABLE restore_tenant (LIKE tenant) ON COMMIT DROP;"
+${m.tenancy.mode === 'hybrid' ? `  # Hybrid: placement, schema_version and the generated database_name stay as they are on the target.
+  echo "CREATE TEMP TABLE restore_tenant ON COMMIT DROP AS SELECT id, slug, name, status, quotas, created_at FROM tenant WITH NO DATA;"
+  echo "\\copy restore_tenant FROM '$work/tenant.copy'"
+  echo "INSERT INTO tenant (id, slug, name, status, quotas, created_at) SELECT * FROM restore_tenant ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, status = EXCLUDED.status;"
+` : `  echo "CREATE TEMP TABLE restore_tenant (LIKE tenant) ON COMMIT DROP;"
   echo "\\copy restore_tenant FROM '$work/tenant.copy'"
   echo "INSERT INTO tenant SELECT * FROM restore_tenant ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, status = EXCLUDED.status;"
-  echo "\\copy tenant_member FROM '$work/tenant_member.copy'"
+`}  echo "\\copy tenant_member FROM '$work/tenant_member.copy'"
   ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n  ' : ''}for table in ${all.join(' ')}; do echo "\\copy \\"$table\\" FROM '$work/$table.copy'"; done
   echo "INSERT INTO audit_log (action, resource, resource_id, outcome, details${m.tenancy.mode !== 'single' ? ', tenant_id' : ''}) VALUES ('dr.tenant_restore', 'tenant', '$tenant', 'success', json_build_object('backup', '$(basename "$backup")')${m.tenancy.mode !== 'single' ? ", '$tenant'" : ''});"
   echo "COMMIT;"
@@ -763,7 +776,7 @@ if [ "$VERIFY" = restore ]; then
   : "\${MIGRATION_VERIFY_DATABASE_URL:?MIGRATION_VERIFY_DATABASE_URL (empty scratch database) is required to verify the backup; MIGRATION_VERIFY=checksum skips it (not for production)}"
   : "\${BACKUP_AGE_IDENTITY:?BACKUP_AGE_IDENTITY is required to verify the backup by restoring it}"
   [ "$MIGRATION_VERIFY_DATABASE_URL" != "$DATABASE_URL" ] || die "MIGRATION_VERIFY_DATABASE_URL must not be the database being migrated"
-${m.tenancy.mode === 'database' ? `  # Database tenancy: the tenant databases are restored next to the scratch database under a prefix, then dropped.
+${(m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') ? `  # Database tenancy: the tenant databases are restored next to the scratch database under a prefix, then dropped.
   verify_prefix="v$(date -u +%H%M%S)$$_"
   drop_verify_tenants() {
     for db in $("$PSQL" "$MIGRATION_VERIFY_DATABASE_URL" -AtX -c "SELECT datname FROM pg_database WHERE datname LIKE '\${verify_prefix}t%'" 2>/dev/null); do
@@ -805,7 +818,7 @@ case "$ON_FAILURE" in
     fi ;;
   restore)
     log "restoring the verified pre-migration backup"
-    ${m.tenancy.mode === 'database' ? 'RESTORE_TENANT_PREFIX="" ' : ''}bash "$DR_DIR/restore/restore-database.generated.sh" "$backup" "$DATABASE_URL" ;;
+    ${(m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') ? 'RESTORE_TENANT_PREFIX="" ' : ''}bash "$DR_DIR/restore/restore-database.generated.sh" "$backup" "$DATABASE_URL" ;;
   none) ;;
 esac
 cat > "$report" <<JSON
@@ -832,7 +845,7 @@ case "$1" in
     # shellcheck disable=SC2086
     $MIGRATE_CMD --revert "$2" ;;
   restore)
-    ${m.tenancy.mode === 'database' ? 'RESTORE_TENANT_PREFIX="" ' : ''}bash "$DR_DIR/restore/restore-database.generated.sh" "$2" "$DATABASE_URL" ;;
+    ${(m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') ? 'RESTORE_TENANT_PREFIX="" ' : ''}bash "$DR_DIR/restore/restore-database.generated.sh" "$2" "$DATABASE_URL" ;;
   *) die "usage: $0 revert <n> | restore <backup.age>" ;;
 esac
 log "rollback ($1) finished"

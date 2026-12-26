@@ -27,6 +27,7 @@ export function testApp(m: ProjectModel): string {
   const shared = m.tenancy.mode !== 'single';
   const perSchema = m.tenancy.mode === 'schema';
   const perDatabase = m.tenancy.mode === 'database';
+  const hybrid = m.tenancy.mode === 'hybrid';
   // Cross-service references (ADR 0035): a local stub stands in for the other services.
   const remoteServices = referencedServices(m);
   const grpcRefs = grpcReferences(m);
@@ -76,7 +77,11 @@ export interface TestApp {
   /** Owner connection to a tenant's database (default: the test tenant), for fixtures and assertions. */
   tenantDataSource(tenant?: string, options?: { fresh?: boolean }): Promise<DataSource>;
   /** Runs the tenant migrator as the owner: provisions waiting tenants, migrates the others. */
-  provisionTenants(): Promise<void>;` : ''}
+  provisionTenants(): Promise<void>;` : ''}${hybrid ? `
+  /** Owner connection to a dedicated tenant's database, for fixtures and assertions. */
+  tenantDataSource(tenant: string): Promise<DataSource>;
+  /** Hybrid tenancy: gives an (empty) tenant its own database at this build's version and marks it dedicated. */
+  dedicateTenant(tenant: string): Promise<void>;` : ''}
   token(roles?: readonly string[], claims?: TokenOptions): Promise<string>;
   /** A token with a valid shape signed by an untrusted key. */
   foreignToken(): Promise<string>;
@@ -183,6 +188,17 @@ ${shared ? `  // Owner connection: run migrations, create the RLS-bound login ro
   };
   await provisionTenants();
   const ownerDatabase = loadDatabaseConfig();
+  const tenantSources = new Map<string, Promise<DataSource>>();` : ''}${hybrid ? `
+  // Hybrid tenancy: dedicated tenant databases are created by the migrator (owner) with CONNECT and data rights for
+  // this role; dedicated tenants left by an earlier run on this database are brought to the current version first.
+  process.env['TENANT_APP_ROLE'] = '${testRole}';
+  const { TenantMigrator } = await import('${API}database/tenant-migrator.generated.js');
+  const { TENANT_ENTITIES, tenantDataSourceOptions } = await import('${API}database/tenant-databases.generated.js');
+  const { loadDatabaseConfig } = await import('${API}config/configuration.generated.js');
+  const migrator = await TenantMigrator.open();
+  const migrated = await migrator.migrate();
+  if (migrated.failed.length) throw new Error('tenant migrator: ' + JSON.stringify(migrated.failed));
+  const ownerDatabase = loadDatabaseConfig();
   const tenantSources = new Map<string, Promise<DataSource>>();` : ''}
   const appUrl = new URL(adminUrl);
   appUrl.username = '${testRole}';
@@ -263,7 +279,19 @@ ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js
     return source;
   };
   const { setTenantDataSources } = await import('./fixtures.generated.js');
-  setTenantDataSources(tenantDataSource);` : ''}
+  setTenantDataSources(tenantDataSource);` : ''}${hybrid ? `
+  const tenantDataSource = async (tenant: string): Promise<DataSource> => {
+    let source = tenantSources.get(tenant);
+    if (!source) {
+      source = new DataSourceClass({ ...tenantDataSourceOptions(ownerDatabase, adminUrl, tenant, 2), entities: TENANT_ENTITIES }).initialize();
+      tenantSources.set(tenant, source);
+    }
+    return source;
+  };
+  const dedicateTenant = async (tenant: string): Promise<void> => {
+    await migrator.provision(tenant);
+    await dataSource.query("UPDATE tenant SET placement = 'dedicated' WHERE id = $1", [tenant]);
+  };` : ''}
   const tenantId = await createTenant();
   setFixtureTenant(tenantId);
 ` : ''}
@@ -281,7 +309,9 @@ ${shared ? `  const { setFixtureTenant } = await import('./fixtures.generated.js
     createTenant,
     platformAdmin: () => ctx.token([${q(m.tenancy.platformRole)}], { member: false }),` : ''}${perDatabase ? `
     tenantDataSource,
-    provisionTenants,` : ''}
+    provisionTenants,` : ''}${hybrid ? `
+    tenantDataSource,
+    dedicateTenant,` : ''}
     token: async (roles = [], claims = {}) => {
       const { expiresIn, iss, aud, ${shared ? 'member, tenantRoles, ' : ''}...rest } = claims;
       ${shared ? `const sub = typeof rest.sub === 'string' ? rest.sub : 'user-' + randomUUID();
@@ -322,7 +352,7 @@ ${perSchema ? `      // Global tables in public and the default tenant's tables 
     },
     close: async () => {${m.documents ? `
       await app.get(MongoStore).db.dropDatabase().catch(() => undefined);` : ''}
-      await app.close();${perDatabase ? `
+      await app.close();${perDatabase || hybrid ? `
       await Promise.allSettled([...tenantSources.values()].map(source => source.then(ds => ds.destroy())));
       await migrator.close();` : ''}${shared ? `
       await dataSource.destroy();` : ''}
