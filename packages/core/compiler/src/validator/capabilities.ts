@@ -58,7 +58,8 @@ const nestRules: Record<string, CapabilityRule> = {
   'mode.fullstack': SUPPORTED,
   // @Document entities in MongoDB next to PostgreSQL, with nested object fields (P5, ADR 0044).
   'storage.document': SUPPORTED, 'persistence.mongodb': SUPPORTED, 'type.object': SUPPORTED,
-  'entity.embedded': planned('P5', 'embedded entities: use a nested object field of the document instead'),
+  // @Embed entities nested in documents as an object or a list of objects (P5, ADR 0052).
+  'entity.embedded': SUPPORTED,
   'tenancy.hybrid': planned('P5'),
   'tenancy.federation': planned('P5'), 'feature.federated': planned('P5'),
   'integration.*': planned('P5'),

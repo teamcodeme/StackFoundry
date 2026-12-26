@@ -117,6 +117,21 @@ test('documents: collections, strict validators, the REST API, compose and recov
   }
 });
 
+test('documents: @Embed entities become a nested object or a list of them (ADR 0052)', () => {
+  const dir = project();
+  try {
+    assert.equal(cli(dir, 'generate').exitCode, 0);
+    const visit = read(dir, 'apps/api/src/modules/core/documents/visit/dto/visit.dto.generated.ts');
+    assert.match(visit, /export class VisitPrescriptions \{/);
+    assert.match(visit, /type: \(\) => \[VisitPrescriptions\], maxItems: 1000/);
+    assert.match(visit, /@v\.ValidateNested\(\{ each: true \}\)\n {2}@Type\(\(\) => VisitPrescriptions\)\n {2}prescriptions\?: \(VisitPrescriptions\)\[\];/);
+    assert.match(read(dir, 'apps/api/src/modules/core/documents/patient/dto/patient.dto.generated.ts'), /emergencyContact\?: PatientEmergencyContact;/);
+    // No collection, module or API of their own.
+    assert.equal(existsSync(at(dir, 'apps/api/src/modules/core/documents/prescription')), false);
+    assert.equal(existsSync(at(dir, 'apps/api/src/modules/core/entities/prescription')), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('documents: gRPC reads go through the document service', () => {
   const dir = project();
   try {
@@ -147,6 +162,11 @@ test('documents: unsupported combinations are refused with a reason', () => {
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @TrackViews\nentity Visit {')), /Visit: @TrackViews is not supported on document entities yet/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    boolean isDraft')), /Visit\.isDraft: the name is reserved/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    string  ownerSubject')), /Visit\.ownerSubject: the name is reserved/],
+    // Embedded entities (ADR 0052).
+    [d => editFile(d, 'jdl/store.jdl', s => s + '\nrelationship OneToOne { Clinic{contact} to Contact }\n'), /only document entities \(@Document\) can embed Contact/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship ManyToMany { Visit{contacts} to Contact }\n'), /embed with OneToOne or ManyToOne/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Embed\nentity Contact', '@Embed @Audited\nentity Contact')), /Contact: an embedded entity has no records of its own, so it cannot have audited/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('Patient{emergencyContact} to Contact', 'Patient{emergencyContact} to Prescription')), /Contact: embedded entity is not embedded anywhere/],
   ];
   for (const [edit, message] of cases) {
     const dir = project(edit);

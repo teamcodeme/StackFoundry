@@ -27,7 +27,12 @@ const MAX_LIST = 1000;
 /** Every nested object class of a document, deepest first (so each class is declared before it is used). */
 function objectClasses(fields: readonly DocumentFieldModel[]): DocumentFieldModel[] {
   const out: DocumentFieldModel[] = [];
-  const walk = (fs: readonly DocumentFieldModel[]) => { for (const f of fs) if (f.kind === 'object') { walk(f.fields!); out.push(f); } };
+  const walk = (fs: readonly DocumentFieldModel[]) => {
+    for (const f of fs) {
+      const obj = f.kind === 'object' ? f : f.kind === 'list' && f.element!.kind === 'object' ? f.element! : undefined;
+      if (obj) { walk(obj.fields!); out.push(obj); }
+    }
+  };
   walk(fields);
   return out;
 }
@@ -221,6 +226,7 @@ export function toDates(value: Record<string, unknown>, shape: InstantShape): Re
     if (v === undefined || v === null) continue;
     if (s === true && typeof v === 'string') value[key] = new Date(v);
     else if (s === 'list' && Array.isArray(v)) value[key] = v.map(x => (typeof x === 'string' ? new Date(x) : x));
+    else if (typeof s === 'object' && Array.isArray(v)) for (const x of v) { if (x && typeof x === 'object') toDates(x as Record<string, unknown>, s); }
     else if (typeof s === 'object' && typeof v === 'object') toDates(v as Record<string, unknown>, s);
   }
   return value;
@@ -277,6 +283,7 @@ function openapi(f: DocumentFieldModel): string {
   };
   const doc = f.doc ? `, description: ${q(f.doc)}` : '';
   if (f.kind === 'object') return `type: () => ${f.className}${doc}`;
+  if (f.kind === 'list' && f.element!.kind === 'object') return `type: () => [${f.element!.className}], maxItems: ${MAX_LIST}${doc}`;
   if (f.kind === 'list') return `type: 'array', maxItems: ${MAX_LIST}, items: { ${base(f.element!)} }${doc}`;
   return base(f) + doc;
 }
@@ -300,7 +307,9 @@ function validators(f: DocumentFieldModel, each = false): string[] {
     case 'uuid': out.push(`@v.IsUUID('all'${opt(e)})`); break;
     case 'enum': out.push(`@v.IsIn([${f.enumValues!.map(q).join(', ')}]${opt(e)})`); break;
     case 'list':
-      out.push('@v.IsArray()', `@v.ArrayMaxSize(${MAX_LIST})`, ...validators(f.element!, true));
+      out.push('@v.IsArray()', `@v.ArrayMaxSize(${MAX_LIST})`, ...(f.element!.kind === 'object'
+        ? ['@v.IsObject({ each: true })', '@v.ValidateNested({ each: true })', `@Type(() => ${f.element!.className})`]
+        : validators(f.element!, true)));
       break;
     case 'object':
       out.push('@v.IsObject()', '@v.ValidateNested()', `@Type(() => ${f.className})`);
@@ -421,6 +430,7 @@ function instantShape(fields: readonly DocumentFieldModel[]): string {
   const parts = fields.flatMap(f => {
     if (f.kind === 'instant') return [`${f.name}: true`];
     if (f.kind === 'list' && f.element!.kind === 'instant') return [`${f.name}: 'list'`];
+    if (f.kind === 'list' && f.element!.kind === 'object') { const inner = instantShape(f.element!.fields!); return inner === '{}' ? [] : [`${f.name}: ${inner}`]; }
     if (f.kind === 'object') { const inner = instantShape(f.fields!); return inner === '{}' ? [] : [`${f.name}: ${inner}`]; }
     return [];
   });
