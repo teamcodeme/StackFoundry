@@ -77,7 +77,8 @@ export class SourceError extends Error {
 function url(base, step, scope) {
   if (step.kind === 'get') {
     const id = resolve(step.id, scope);
-    if (id === null || id === undefined || id === '') throw new SourceError(step.name, 404, 'not-found');
+    // '.' and '..' would be resolved as path segments by the URL parser: never a record id.
+    if (id === null || id === undefined || id === '' || id === '.' || id === '..') throw new SourceError(step.name, 404, 'not-found');
     return base + '/api/' + step.resource + '/' + encodeURIComponent(String(id));
   }
   const qs = new URLSearchParams();
@@ -504,6 +505,16 @@ describe('composed APIs', () => {
       }
     });
   }
+
+  it('never lets a path parameter climb out of the resource path', async () => {
+    const c = COMPOSITIONS.find(x => x.params.length && x.steps.some(s => s.kind === 'get'));
+    if (!c) return;
+    seen.length = 0;
+    const t = await token([c.role]);
+    const res = await fetch(base + '/api/compose' + c.path.replace(/:([A-Za-z0-9_]+)/, '%2E%2E'), { headers: { authorization: 'Bearer ' + t } });
+    assert.ok([400, 404].includes(res.status), 'got ' + res.status);
+    assert.ok(seen.every(x => /^\/api\/[a-z0-9-]+(\/[^/]+)?$/.test(x.path) && !x.path.endsWith('/..')), JSON.stringify(seen));
+  });
 
   it('has no route outside the composed APIs', async () => {
     assert.equal((await fetch(base + '/api/compose/unknown')).status, 404);
