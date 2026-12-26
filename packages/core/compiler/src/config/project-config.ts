@@ -208,7 +208,7 @@ export const ProjectConfigSchema = z.strictObject({
     if (c.observability.metering) why(['observability', 'metering'], 'usage counts are batched in memory and would be lost when an instance is frozen');
     if (c.api.grpc) why(['api', 'grpc'], 'API Gateway HTTP APIs carry HTTP/1.1 and HTTP/2 requests to Lambda, not gRPC listeners');
     if (c.persistence.document) why(['persistence', 'document'], 'document entities are not wired for Lambda yet');
-    if (c.tenancy.mode === 'database') why(['tenancy', 'mode'], 'one connection pool per tenant database does not fit short-lived instances');
+    if (c.tenancy.mode === 'database' || c.tenancy.mode === 'hybrid') why(['tenancy', 'mode'], 'one connection pool per tenant database does not fit short-lived instances');
     if (sec.secrets.provider !== 'env' && sec.secrets.provider !== 'aws-secrets-manager') why(['security', 'secrets', 'provider'], 'secrets come from AWS Secrets Manager (aws-secrets-manager) or env');
     if (sec.level === 'high' && sec.secrets.provider !== 'aws-secrets-manager') why(['security', 'secrets', 'provider'], 'high security on Lambda needs security.secrets.provider: aws-secrets-manager');
   }
@@ -236,7 +236,7 @@ export const ProjectConfigSchema = z.strictObject({
   if (sec.level === 'high' && (!dr.backups.offsite || !dr.backups.immutable)) {
     ctx.addIssue({ code: 'custom', path: ['disasterRecovery', 'backups', dr.backups.offsite ? 'immutable' : 'offsite'], message: 'high security requires offsite, immutable backups (ransomware protection)' });
   }
-  if (c.integrations.messaging && (c.tenancy.mode === 'schema' || c.tenancy.mode === 'database')) {
+  if (c.integrations.messaging && (c.tenancy.mode === 'schema' || c.tenancy.mode === 'database' || c.tenancy.mode === 'hybrid')) {
     ctx.addIssue({ code: 'custom', path: ['integrations', 'messaging'], message: `messaging (transactional outbox) supports tenancy single and shared for now; tenancy ${c.tenancy.mode} keeps tenant tables outside one outbox` });
   }
   if (c.tenancy.federation && c.tenancy.mode === 'single') {

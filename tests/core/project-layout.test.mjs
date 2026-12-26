@@ -123,5 +123,8 @@ test('shared tenancy adds the tenancy, platform and tenant-restore paths; single
   const database = paths({ mode: 'api', tenancy: 'database' });
   for (const p of ['apps/api/src/database/tenant-databases.generated.ts', 'apps/api/src/database/tenant-migrator.generated.ts', 'apps/api/src/database/tenants.generated.ts', 'apps/api/src/tenancy/tenant.guard.generated.ts']) assert.ok(database.includes(p), p);
   assert.ok(!database.includes('apps/api/src/database/tenant-schemas.generated.ts') && !schema.includes('apps/api/src/database/tenant-databases.generated.ts'));
-  assert.throws(() => planProjectLayout({ mode: 'api', tenancy: 'hybrid' }), /tenancy/);
+  // Hybrid (ADR 0058): shared-tenancy paths plus the dedicated-database tooling.
+  const hybrid = paths({ mode: 'api', tenancy: 'hybrid' });
+  for (const p of ['apps/api/src/database/tenant-databases.generated.ts', 'apps/api/src/database/tenant-migrator.generated.ts', 'apps/api/src/tenancy/tenant.guard.generated.ts']) assert.ok(hybrid.includes(p), p);
+  assert.throws(() => planProjectLayout({ mode: 'api', tenancy: 'pooled' }), /tenancy/);
 });

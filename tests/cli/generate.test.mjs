@@ -89,7 +89,7 @@ test('generate: json output, --out and the capability gate', () => {
     assert.equal(cli(dir, 'generate', '--out', out).exitCode, 0);
     assert.ok(existsSync(join(out, 'apps/api/src/main.ts')));
 
-    writeFileSync(at(dir, 'config/stackfoundry.config.yaml'), read(dir, 'config/stackfoundry.config.yaml') + 'tenancy:\n  mode: hybrid\n');
+    writeFileSync(at(dir, 'config/stackfoundry.config.yaml'), read(dir, 'config/stackfoundry.config.yaml').replace(/^tenancy:\n  mode: \w+\n/m, '').replace(/^  messaging: \w+\n/m, '') + 'tenancy:\n  mode: hybrid\n');
     const gated = cli(dir, 'generate');
     assert.equal(gated.exitCode, 1);
     assert.match(gated.stderr, /tenancy\.hybrid/);

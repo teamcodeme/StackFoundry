@@ -194,7 +194,8 @@ export interface FrontendModel {
  * log and global entities, and the unit of work runs tenant work on the tenant's own connection pool.
  */
 export interface TenancyModel {
-  readonly mode: 'single' | 'shared' | 'schema' | 'database';
+  /** hybrid (ADR 0058): shared pool with RLS plus dedicated databases for chosen tenants (registry placement). */
+  readonly mode: 'single' | 'shared' | 'schema' | 'database' | 'hybrid';
   /** Request header that selects the tenant (multi-tenant modes). */
   readonly header: string;
   /** Token role for the platform API (tenants, members) and for writing global entities. */
@@ -423,3 +424,7 @@ export const OWNER_PROPERTY = 'ownerSubject';
 
 /** A tenant registry, membership, the tenant guard and the platform API (every mode but `single`). */
 export const multiTenant = (m: Pick<ProjectModel, 'tenancy'>): boolean => m.tenancy.mode !== 'single';
+/** Tenant rows carry tenant_id behind RLS: shared, and hybrid in its pool and dedicated databases (ADR 0058). */
+export const rowLevelTenancy = (m: Pick<ProjectModel, 'tenancy'>): boolean => m.tenancy.mode === 'shared' || m.tenancy.mode === 'hybrid';
+/** Tenants (all, or the dedicated ones in hybrid) have their own database, migrator and provisioner (ADRs 0023, 0058). */
+export const dedicatedDatabases = (m: Pick<ProjectModel, 'tenancy'>): boolean => m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid';

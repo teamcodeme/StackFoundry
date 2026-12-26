@@ -196,10 +196,11 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
   const A = new View(after);
   const steps: Draft[] = [];
   const step = (phase: number, s: Omit<MigrationStep, 'kind'> & { kind?: string }) => steps.push({ phase, kind: s.kind ?? s.id.slice(0, s.id.indexOf(':')), ...s });
+  const stepAny = step;
   /** A step on a table: in schema tenancy, tenant tables are changed in every tenant schema. */
   const tstep = (t: DbTable, phase: number, s: Omit<MigrationStep, 'kind'> & { kind?: string }) => step(phase, t.placement === 'tenant' ? { ...s, scope: 'tenant' } : s);
   // Database tenancy: an enum type exists in the database of the tables that use it (never both, see the model).
-  const perDatabase = after.tenancy === 'database';
+  const perDatabase = after.tenancy === 'database' || after.tenancy === 'hybrid';
   const tenantEnum = (view: View, key: string) => view.schema.tables.some(t => t.placement === 'tenant' && t.columns.some(c => c.type === `enum:${key}`));
   const estep = (key: string, phase: number, s: Omit<MigrationStep, 'kind'> & { kind?: string }) =>
     step(phase, perDatabase && (tenantEnum(A, key) || tenantEnum(B, key)) ? { ...s, scope: 'tenant' } : s);
@@ -217,6 +218,7 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
   // Routines
   const routineChanges = (r: DbRoutine, old: DbRoutine | undefined) => {
     const replace = /^CREATE OR REPLACE /.test(r.create);
+    const step = (phase: number, s: Omit<MigrationStep, 'kind'> & { kind?: string }) => stepAny(phase, r.placement === 'tenant' ? { ...s, scope: 'tenant' } : s);
     if (!old) step(r.phase === 'pre' ? 0 : 14, { id: `create-routine:${r.key}`, safety: 'safe', summary: `create ${r.key}`, up: [r.create], down: [r.drop] });
     else if (old.create !== r.create) {
       step(r.phase === 'pre' ? 0 : 14, { id: `replace-routine:${r.key}`, safety: 'safe', summary: `update ${r.key}`, up: replace ? [r.create] : [old.drop, r.create], down: replace ? [old.create] : [r.drop, old.create] });

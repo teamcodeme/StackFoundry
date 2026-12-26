@@ -1,6 +1,6 @@
 /** NestJS (Fastify + TypeORM + PostgreSQL) templates, grouped by the part of the generated project they render. */
 export type * from './model.js';
-export { OWNER_COLUMN, OWNER_PROPERTY, AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS, ARCHIVED_FIELD, ACTIVE_FIELD, auxiliaryTables, entityClasses, multiTenant } from './model.js';
+export { OWNER_COLUMN, OWNER_PROPERTY, AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS, ARCHIVED_FIELD, ACTIVE_FIELD, auxiliaryTables, entityClasses, multiTenant, rowLevelTenancy, dedicatedDatabases } from './model.js';
 export * from './api/app.js';
 export * from './api/common.js';
 export * from './api/config.js';

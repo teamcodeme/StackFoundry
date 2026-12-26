@@ -20,7 +20,7 @@ export type MessagingSelection = 'nats' | 'mqtt';
 export type CacheSelection = 'redis' | 'valkey';
 
 /** Tenancy modes with a planned layout. `shared` adds the tenant registry, tenant guard and platform API. */
-export type TenancySelection = 'single' | 'shared' | 'schema' | 'database';
+export type TenancySelection = 'single' | 'shared' | 'schema' | 'database' | 'hybrid';
 
 export interface FrontendDelegation {
   readonly provider: 'crudforge';
@@ -50,7 +50,7 @@ export function validateSelection(value: unknown): GenerationSelection {
   if (selection.messaging !== undefined && selection.messaging !== 'nats' && selection.messaging !== 'mqtt') throw new Error('Unsupported messaging selection');
   if (selection.kubernetes !== undefined && typeof selection.kubernetes !== 'boolean') throw new Error('Unsupported kubernetes selection');
   if (selection.cache !== undefined && selection.cache !== 'redis' && selection.cache !== 'valkey') throw new Error('Unsupported cache selection');
-  if (selection.tenancy !== undefined && selection.tenancy !== 'single' && selection.tenancy !== 'shared' && selection.tenancy !== 'schema' && selection.tenancy !== 'database') throw new Error('Unsupported tenancy selection');
+  if (selection.tenancy !== undefined && selection.tenancy !== 'single' && selection.tenancy !== 'shared' && selection.tenancy !== 'schema' && selection.tenancy !== 'database' && selection.tenancy !== 'hybrid') throw new Error('Unsupported tenancy selection');
   planBackend(selection.backend);
   planAuthentication(selection.auth);
   const { mode, frontend, frontendGenerator } = selection;

@@ -79,6 +79,8 @@ export interface DbEnum {
 /** Functions and triggers. `pre` objects are created before tables, `post` after. */
 export interface DbRoutine {
   readonly key: string;
+  /** hybrid (ADR 0058): also created in every dedicated tenant database. */
+  readonly placement?: 'tenant';
   readonly phase: 'pre' | 'post';
   readonly create: string;
   readonly drop: string;
@@ -86,7 +88,7 @@ export interface DbRoutine {
 
 export interface DbSchema {
   readonly schemaVersion: typeof SCHEMA_SNAPSHOT_VERSION;
-  readonly tenancy: 'single' | 'shared' | 'schema' | 'database';
+  readonly tenancy: 'single' | 'shared' | 'schema' | 'database' | 'hybrid';
   readonly routines: readonly DbRoutine[];
   readonly enums: readonly DbEnum[];
   readonly tables: readonly DbTable[];
@@ -128,10 +130,12 @@ const TENANT_TABLE = '@tenant';
  * adds it, since it is rendered from the tenant tables' DDL). Pure and deterministic.
  */
 export function baseSchemaOf(m: ProjectModel): DbSchema {
-  const shared = m.tenancy.mode === 'shared';
+  // Hybrid (ADR 0058): shared-mode tables and RLS everywhere, plus the dedicated-database registry columns.
+  const hybrid = m.tenancy.mode === 'hybrid';
+  const shared = m.tenancy.mode === 'shared' || hybrid;
   const multi = m.tenancy.mode !== 'single';
   const perSchema = m.tenancy.mode === 'schema';
-  const perDatabase = m.tenancy.mode === 'database';
+  const perDatabase = m.tenancy.mode === 'database' || hybrid;
   const tenantOwned = (e: EntityModel) => shared && e.scope === 'tenant';
   // @Federated entities, and the tenant tables their responses join (owner-side references), are readable in a
   // federated read transaction; nothing else is.
@@ -149,7 +153,7 @@ export function baseSchemaOf(m: ProjectModel): DbSchema {
   if (shared) {
     // The tenant of the current transaction (SET LOCAL by the unit of work). NULL when unset: policies then match no
     // row and the NOT NULL tenant columns reject inserts, so a missing tenant context fails closed.
-    routines.push({ key: 'current_tenant_id', phase: 'pre', drop: 'DROP FUNCTION IF EXISTS "current_tenant_id"()', create: `CREATE OR REPLACE FUNCTION "current_tenant_id"() RETURNS uuid LANGUAGE sql STABLE AS $fn$
+    routines.push({ key: 'current_tenant_id', phase: 'pre', ...(hybrid ? { placement: 'tenant' as const } : {}), drop: 'DROP FUNCTION IF EXISTS "current_tenant_id"()', create: `CREATE OR REPLACE FUNCTION "current_tenant_id"() RETURNS uuid LANGUAGE sql STABLE AS $fn$
   SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid
 $fn$` });
   }
@@ -165,12 +169,15 @@ $fn$` });
         ...(perSchema ? [col('schema_name', 'schema_name', "varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED", false)] : []),
         // Database tenancy: the tenant's database, and the migration its database is at (the tenant migrator sets it).
         ...(perDatabase ? [col('database_name', 'database_name', "varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED", false), col('schema_version', 'schema_version', 'integer', true, '0')] : []),
+        // Hybrid: where the tenant's rows live; only the move tool changes it (ADR 0058).
+        ...(hybrid ? [col('placement', 'placement', 'varchar(16)', true, "'shared'")] : []),
       ],
       constraints: [
         { kind: 'pk', name: 'pk_tenant', columns: ['id'], inline: true },
         { kind: 'unique', name: 'uq_tenant_slug', columns: ['slug'], inline: true },
         { kind: 'check', name: 'ck_tenant_slug', columns: ['slug'], suffix: 'format', check: "{0} ~ '^[a-z0-9][a-z0-9-]{1,62}$'", inline: true },
-        { kind: 'check', name: 'ck_tenant_status', columns: ['status'], suffix: 'values', check: perDatabase ? "{0} IN ('provisioning', 'active', 'suspended', 'failed')" : "{0} IN ('active', 'suspended')", inline: true },
+        { kind: 'check', name: 'ck_tenant_status', columns: ['status'], suffix: 'values', check: perDatabase && !hybrid ? "{0} IN ('provisioning', 'active', 'suspended', 'failed')" : "{0} IN ('active', 'suspended')", inline: true },
+        ...(hybrid ? [{ kind: 'check' as const, name: 'ck_tenant_placement', columns: ['placement'], suffix: 'values', check: "{0} IN ('shared', 'dedicated', 'moving')", inline: true }] : []),
       ],
       indexes: [],
     });
@@ -236,7 +243,8 @@ $fn$` });
     const scoped = (key: string) => (owned ? ['tenant_id', key] : [key]);
     const constraints: DbConstraint[] = [{ kind: 'pk', name: pgName(`pk_${e.table}`), columns: ['id'], inline: true }];
     // In shared tenancy uniqueness is per tenant, and (tenant_id, id) is the target of tenant-scoped foreign keys.
-    if (owned) constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_tenant_id_id`), columns: ['tenant_id', 'id'], inline: true }, tenantFk(e.table));
+    // Hybrid: no foreign key to the registry, which only the pool has; RLS and NOT NULL still bind every row to a tenant.
+    if (owned) constraints.push({ kind: 'unique', name: pgName(`uq_${e.table}_tenant_id_id`), columns: ['tenant_id', 'id'], inline: true }, ...(hybrid ? [] : [tenantFk(e.table)]));
     const indexes: DbIndex[] = [];
     // Soft-deleted rows and drafts (ADR 0025) do not hold unique values: uniqueness is a partial unique index over the
     // live, published rows, so a draft can copy its original and a deleted value can be used again.
