@@ -42,3 +42,6 @@ security:
 disasterRecovery:
   tier: standard
   restoreDrill: weekly
+integrations:
+  # Change events (ADR 0044 part 10): document changes reach the same outbox and NATS subjects as relational ones.
+  messaging: nats

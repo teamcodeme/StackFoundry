@@ -73,6 +73,8 @@ export function documentValidator(d: DocumentEntityModel, m: ProjectModel): Reco
   // Not required: documents written before @SoftDelete was added have no deletedAt, and MongoDB treats missing as null.
   if (d.softDelete) extra['deletedAt'] = { bsonType: ['date', 'null'] };
   // Not required either: the store fills isDraft/draftOfId on documents written before @Draftable at start-up.
+  // Change events (ADR 0044 part 10): pending events ride in the document until they reach the outbox.
+  if (m.messaging) { extra['_events'] = { bsonType: 'array', items: { bsonType: 'object', required: ['eventId', 'action', 'occurredAt'], additionalProperties: false, properties: { eventId: { bsonType: 'string', pattern: UUID_PATTERN }, action: { enum: ['created', 'updated', 'deleted'] }, occurredAt: { bsonType: 'date' } } } }; extra['_deleting'] = { bsonType: 'bool' }; }
   if (d.draftable) { extra['isDraft'] = { bsonType: 'bool' }; extra['draftOfId'] = { bsonType: ['string', 'null'], pattern: UUID_PATTERN }; }
   return { $jsonSchema: objectSchema(d.fields, extra, req) };
 }
@@ -103,11 +105,13 @@ export function documentCollections(m: ProjectModel): string {
     '  readonly indexes: readonly (IndexDescription & { readonly name: string })[];',
     '  /** Values set at start-up on documents that lack them (properties added by a later schema, e.g. @Draftable). */',
     '  readonly backfill?: Readonly<Record<string, unknown>>;',
+    '  /** The entity name change events carry (as the outbox trigger records relational ones); set with messaging. */',
+    '  readonly events?: string;',
     '}',
     '',
     '/** One entry per @Document entity. The store applies them at start-up (create, or collMod when they changed). */',
     'export const DOCUMENT_COLLECTIONS: readonly CollectionSpec[] = [',
-    ...docs(m).map(d => `  { name: ${q(d.collection)}, validator: ${JSON.stringify(documentValidator(d, m))}, indexes: ${JSON.stringify(documentIndexes(d, m))}${d.draftable ? ", backfill: { isDraft: false, draftOfId: null }" : ''} },`),
+    ...docs(m).map(d => `  { name: ${q(d.collection)}, validator: ${JSON.stringify(documentValidator(d, m))}, indexes: ${JSON.stringify(documentIndexes(d, m))}${d.draftable ? ", backfill: { isDraft: false, draftOfId: null }" : ''}${m.messaging ? `, events: ${q(d.name)}` : ''} },`),
     '];',
   ));
 }
@@ -441,6 +445,10 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
   const targets = [...new Map(refs.map(f => [f.reference!.entity, f.reference!])).values()];
   const checks = (from: string) => refs.length ? `    await this.checkReferences(${from});` : undefined;
   const fieldPolicy = d.fields.some(f => f.access);
+  // Change events (ADR 0044 part 10): each write carries its event in the document; flush hands it to the outbox.
+  const ev = !!m.messaging && writes;
+  const push = (action: string) => ev ? `, $push: { _events: this.events.pending('${action}') as never }` : '';
+  const flush = (id: string) => ev ? `    await this.events.flush(${UP(d)}_COLLECTION, ${q(d.name)}, ${id});` : undefined;
   const guardWrite = (action: 'create' | 'update') => fieldPolicy && writes ? `    dto = await this.writable(dto, '${action}');` : undefined;
   return file(lines(
     GENERATED_TS,
@@ -450,6 +458,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       : `import { ${refService(r)} } from '${SRC_FROM_DOC}modules/${m.domain}/entities/${r.kebab}/services/${r.kebab}.service.js';`),
     "import { randomUUID } from 'node:crypto';",
     "import type { Filter, Sort } from 'mongodb';",
+    ev ? `import { DocumentEvents } from '${SRC_FROM_DOC}documents/document-events.generated.js';` : undefined,
     `import { MongoStore, toDates, toJson${writes && d.fields.some(f => f.tsDefault !== undefined) ? ', withDefaults' : ''} } from '${SRC_FROM_DOC}documents/mongo-store.generated.js';`,
     `import type { ListQuery, Page } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
     `import { AuditService } from '${SRC_FROM_DOC}audit/audit.service.generated.js';`,
@@ -483,7 +492,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     '}',
     '',
     `const VISIBLE = (doc: Stored): ${d.name}ResponseDto => {`,
-    `  const { ${[tenant ? 'tenantId' : '', owner ? 'ownerSubject' : '', d.softDelete ? 'deletedAt' : ''].filter(Boolean).map(k => `${k}: _${k}`).join(', ')}${tenant || owner || d.softDelete ? ', ' : ''}...rest } = doc;`,
+    `  const { ${[tenant ? 'tenantId' : '', owner ? 'ownerSubject' : '', d.softDelete ? 'deletedAt' : '', m.messaging ? '_events' : '', m.messaging ? '_deleting' : ''].filter(Boolean).map(k => `${k}: _${k.replace(/^_/, '')}`).join(', ')}${tenant || owner || d.softDelete || m.messaging ? ', ' : ''}...rest } = doc;`,
     fieldPolicy
       ? `  // Field policies: fields the caller may not read are left out of every response.\n  return redact(toJson(rest) as ${d.name}ResponseDto, hiddenFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:read`)})));`
       : `  return toJson(rest) as ${d.name}ResponseDto;`,
@@ -491,7 +500,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     '',
     '@Injectable()',
     `export class ${d.name}DocumentService {`,
-    `  constructor(private readonly store: MongoStore, private readonly audit: AuditService${targets.map(r => `, private readonly ${r.entity[0]!.toLowerCase() + r.entity.slice(1)}Refs: ${refService(r)}`).join('')}) {}`,
+    `  constructor(private readonly store: MongoStore, private readonly audit: AuditService${ev ? ', private readonly events: DocumentEvents' : ''}${targets.map(r => `, private readonly ${r.entity[0]!.toLowerCase() + r.entity.slice(1)}Refs: ${refService(r)}`).join('')}) {}`,
     '',
     '  private get collection() {',
     `    return this.store.collection<Stored>(${UP(d)}_COLLECTION);`,
@@ -505,7 +514,7 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       "    if (!tenantId) throw new NotFoundException('Not found.');",
     ) : undefined,
     owner ? `    const ownerSubject = currentRowOwner(${UP(d)}_POLICY, action);` : '    void action;',
-    `    return { ${[tenant ? 'tenantId' : '', owner ? '...(ownerSubject !== undefined ? { ownerSubject } : {})' : '', d.softDelete ? 'deletedAt: null' : ''].filter(Boolean).join(', ')} };`,
+    `    return { ${[tenant ? 'tenantId' : '', owner ? '...(ownerSubject !== undefined ? { ownerSubject } : {})' : '', d.softDelete ? 'deletedAt: null' : '', m.messaging ? '_deleting: { $exists: false }' : ''].filter(Boolean).join(', ')} };`,
     '  }',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${d.name}ResponseDto>> {`,
@@ -544,8 +553,10 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       d.softDelete ? '      deletedAt: null,' : undefined,
       d.draftable ? '      isDraft: false, draftOfId: null,' : undefined,
       d.audited ? '      createdBy: actor, createdDate: now, lastModifiedBy: actor, lastModifiedDate: now,' : undefined,
+      ev ? "      _events: [this.events.pending('created')]," : undefined,
       '    };',
       "    try { await this.collection.insertOne(doc); } catch (err) { return this.store.translate(err); }",
+      flush('id'),
       `    await this.audit.change('create', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(doc);',
       '  }',
@@ -557,7 +568,9 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       checks('dto'),
       `    const next: Stored = { _id: id, ...toDates(structuredClone(${values(d)}) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''}${d.softDelete ? ', deletedAt: null' : ''}${d.draftable ? ", isDraft: current['isDraft'] === true, draftOfId: current['draftOfId'] ?? null" : ''} };`,
       fieldPolicy ? `    // Fields the caller may not set keep their stored value: they are neither cleared nor reset to a default.\n    for (const k of readOnlyFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:update`)}))) { if (current[k] === undefined) delete next[k]; else next[k] = current[k]; }` : undefined,
+      ev ? "    next['_events'] = [...((current['_events'] as unknown[] | undefined) ?? []), this.events.pending('updated')];" : undefined,
       "    try { await this.collection.replaceOne({ _id: id, ...this.scope('update') } as Filter<Stored>, next); } catch (err) { return this.store.translate(err); }",
+      flush('id'),
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(next);',
       '  }',
@@ -577,10 +590,11 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       '    let doc: Stored | null;',
       '    try {',
       d.versionField
-        ? `      set[${q(d.versionField)}] = expected + 1;\n      // The version in the filter makes the check and the change one atomic step: a concurrent change loses.\n      doc = await this.collection.findOneAndUpdate({ _id: id, ${d.versionField}: expected, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { returnDocument: 'after' });`
-        : "      doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { returnDocument: 'after' });",
+        ? `      set[${q(d.versionField)}] = expected + 1;\n      // The version in the filter makes the check and the change one atomic step: a concurrent change loses.\n      doc = await this.collection.findOneAndUpdate({ _id: id, ${d.versionField}: expected, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {})${push('updated')} }, { returnDocument: 'after' });`
+        : `      doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {})${push('updated')} }, { returnDocument: 'after' });`,
       '    } catch (err) { return this.store.translate(err); }',
       d.versionField ? "    if (!doc) throw new ConflictException('The record was changed by someone else; reload it and retry.');" : "    if (!doc) throw new NotFoundException('Not found.');",
+      flush('id'),
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(doc);',
       '  }',
@@ -589,7 +603,8 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
         '  /** Soft delete: the document stays (backups, tenant export and restore keep it) but every read leaves it out. */',
         '  async remove(id: string): Promise<void> {',
         '    let deleted: number;',
-        `    try { deleted = (await this.collection.updateOne({ _id: id, ...this.scope('delete') } as Filter<Stored>, { $set: { deletedAt: new Date()${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} } })).modifiedCount; } catch (err) { return this.store.translate(err); }`,
+        `    try { deleted = (await this.collection.updateOne({ _id: id, ...this.scope('delete') } as Filter<Stored>, { $set: { deletedAt: new Date()${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} }${push('updated')} })).modifiedCount; } catch (err) { return this.store.translate(err); }`,
+        flush('id'),
         "    if (!deleted) throw new NotFoundException('Not found.');",
         d.draftable ? '    await this.dropDrafts(id);' : undefined,
         `    await this.audit.change('delete', ${UP(d)}_RESOURCE, id);`,
@@ -598,16 +613,20 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
         '  /** Brings a deleted document back (delete permission). A unique value taken in the meantime answers 409. */',
         `  async restore(id: string): Promise<${d.name}ResponseDto> {`,
         '    let doc: Stored | null;',
-        `    try { doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('delete'), deletedAt: { $ne: null } } as Filter<Stored>, { $set: { deletedAt: null${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} } }, { returnDocument: 'after' }); } catch (err) { return this.store.translate(err); }`,
+        `    try { doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('delete'), deletedAt: { $ne: null } } as Filter<Stored>, { $set: { deletedAt: null${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} }${push('updated')} }, { returnDocument: 'after' }); } catch (err) { return this.store.translate(err); }`,
         "    if (!doc) throw new NotFoundException('Not found.');",
+        flush('id'),
         `    await this.audit.change('restore', ${UP(d)}_RESOURCE, id);`,
         '    return VISIBLE(doc);',
         '  }',
       ] : [
         '  async remove(id: string): Promise<void> {',
         '    let deleted: number;',
-        "    try { deleted = (await this.collection.deleteOne({ _id: id, ...this.scope('delete') } as Filter<Stored>)).deletedCount; } catch (err) { return this.store.translate(err); }",
+        ev
+          ? "    // Kept for a moment, invisible to every read, to carry its 'deleted' event; the flush removes it.\n    try { deleted = (await this.collection.updateOne({ _id: id, ...this.scope('delete') } as Filter<Stored>, { $set: { _deleting: true }, $push: { _events: this.events.pending('deleted') } } as never)).modifiedCount; } catch (err) { return this.store.translate(err); }"
+          : "    try { deleted = (await this.collection.deleteOne({ _id: id, ...this.scope('delete') } as Filter<Stored>)).deletedCount; } catch (err) { return this.store.translate(err); }",
         "    if (!deleted) throw new NotFoundException('Not found.');",
+        flush('id'),
         d.draftable ? '    await this.dropDrafts(id);' : undefined,
         `    await this.audit.change('delete', ${UP(d)}_RESOURCE, id);`,
         '  }',
@@ -630,9 +649,11 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
         d.versionField ? `      ${d.versionField}: 1,` : undefined,
         d.softDelete ? '      deletedAt: null,' : undefined,
         '      isDraft: true, draftOfId: id,',
+        ev ? "      _events: [this.events.pending('created')]," : undefined,
         d.audited ? '      createdBy: actor, createdDate: now, lastModifiedBy: actor, lastModifiedDate: now,' : undefined,
         '    };',
         "    try { await this.collection.insertOne(doc); } catch (err) { return this.store.translate(err); }",
+        flush('doc._id'),
         `    await this.audit.change('draft', ${UP(d)}_RESOURCE, doc._id);`,
         '    return VISIBLE(doc);',
         '  }',
@@ -647,7 +668,8 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
         `    if (draft['isDraft'] !== true) throw new BadRequestException(${q(`This ${d.name} is not a draft.`)});`,
         "    const originalId = draft['draftOfId'] as string | null;",
         '    if (!originalId) {',
-        `      try { await this.collection.updateOne({ _id: id, ...this.scope('update') } as Filter<Stored>, { $set: { isDraft: false${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} } }); } catch (err) { return this.store.translate(err); }`,
+        `      try { await this.collection.updateOne({ _id: id, ...this.scope('update') } as Filter<Stored>, { $set: { isDraft: false${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} }${push('updated')} }); } catch (err) { return this.store.translate(err); }`,
+        ev ? `  ${flush('id')}` : undefined,
         `      await this.audit.change('publish', ${UP(d)}_RESOURCE, id);`,
         '      return this.findOne(id);',
         '    }',
@@ -660,18 +682,32 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
         '    }',
         d.versionField ? `    next[${q(d.versionField)}] = (original[${q(d.versionField)}] as number) + 1;` : undefined,
         d.audited ? "    next['lastModifiedBy'] = currentContext()?.principal?.subject ?? null;\n    next['lastModifiedDate'] = new Date();" : undefined,
+        ev ? "    next['_events'] = [...((original['_events'] as unknown[] | undefined) ?? []), this.events.pending('updated')];" : undefined,
         '    let matched: number;',
         d.versionField
           ? `    // The original's version in the filter: a change made to it since the draft was loaded wins, and this answers 409.\n    try { matched = (await this.collection.replaceOne({ _id: originalId, ${d.versionField}: original[${q(d.versionField)}], ...this.scope('update') } as Filter<Stored>, next)).matchedCount; } catch (err) { return this.store.translate(err); }\n    if (!matched) throw new ConflictException('The record was changed by someone else; reload it and retry.');`
           : "    try { matched = (await this.collection.replaceOne({ _id: originalId, ...this.scope('update') } as Filter<Stored>, next)).matchedCount; } catch (err) { return this.store.translate(err); }\n    if (!matched) throw new NotFoundException('Not found.');",
-        "    try { await this.collection.deleteOne({ _id: id, isDraft: true } as Filter<Stored>); } catch (err) { return this.store.translate(err); }",
+        ev
+          ? "    try { await this.collection.updateOne({ _id: id, isDraft: true } as Filter<Stored>, { $set: { _deleting: true }, $push: { _events: this.events.pending('deleted') } } as never); } catch (err) { return this.store.translate(err); }"
+          : "    try { await this.collection.deleteOne({ _id: id, isDraft: true } as Filter<Stored>); } catch (err) { return this.store.translate(err); }",
+        flush('originalId'),
+        flush('id'),
         `    await this.audit.change('publish', ${UP(d)}_RESOURCE, originalId);`,
         '    return VISIBLE(next);',
         '  }',
         '',
         "  /** Drafts of a deleted document go with it (whoever owns them): there is nothing left to publish them to. */",
         '  private async dropDrafts(id: string): Promise<void> {',
-        `    try { await this.collection.deleteMany({ draftOfId: id, isDraft: true${tenant ? ", tenantId: currentContext()!.tenant!.id" : ''} } as Filter<Stored>); } catch (err) { return this.store.translate(err); }`,
+        ev ? lines(
+          `    const filter = { draftOfId: id, isDraft: true, _deleting: { $exists: false }${tenant ? ", tenantId: currentContext()!.tenant!.id" : ''} } as Filter<Stored>;`,
+          '    try {',
+          '      // One by one: each draft carries its own deleted event.',
+          '      for (const draft of await this.collection.find(filter, { projection: { _id: 1 } }).toArray()) {',
+          "        await this.collection.updateOne({ _id: draft._id } as Filter<Stored>, { $set: { _deleting: true }, $push: { _events: this.events.pending('deleted') } } as never);",
+          `        await this.events.flush(${UP(d)}_COLLECTION, ${q(d.name)}, draft._id);`,
+          '      }',
+          '    } catch (err) { return this.store.translate(err); }',
+        ) : `    try { await this.collection.deleteMany({ draftOfId: id, isDraft: true${tenant ? ", tenantId: currentContext()!.tenant!.id" : ''} } as Filter<Stored>); } catch (err) { return this.store.translate(err); }`,
         '  }',
         '',
       ] : []),
@@ -853,6 +889,7 @@ export function documentsModule(m: ProjectModel): string {
     GENERATED_TS,
     "import { Global, Module } from '@nestjs/common';",
     "import { MongoStore } from './mongo-store.generated.js';",
+    m.messaging ? "import { DocumentEvents } from './document-events.generated.js';" : undefined,
     ...docs(m).flatMap(d => [
       `import { ${d.name}DocumentController } from '${base(d)}/controllers/${d.kebab}.controller.generated.js';`,
       `import { ${d.name}DocumentService } from '${base(d)}/services/${d.kebab}.service.generated.js';`,
@@ -863,10 +900,96 @@ export function documentsModule(m: ProjectModel): string {
     '@Module({',
     referencedModules(m).length ? `  // References from documents are checked through these modules' services (read rules apply).\n  imports: [${referencedModules(m).map(r => `${r.name}Module`).join(', ')}],` : undefined,
     `  controllers: [${docs(m).map(d => `${d.name}DocumentController`).join(', ')}],`,
-    `  providers: [MongoStore, ${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
-    `  exports: [MongoStore, ${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
+    `  providers: [MongoStore, ${m.messaging ? 'DocumentEvents, ' : ''}${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
+    `  exports: [MongoStore, ${m.messaging ? 'DocumentEvents, ' : ''}${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
     '})',
     'export class DocumentsModule {}',
+  ));
+}
+
+/**
+ * apps/api/src/documents/document-events.generated.ts — change events for document entities (ADR 0044 part 10).
+ * MongoDB without a replica set has no multi-document transactions, so each write stores its event inside the changed
+ * document (one atomic write). The event is then copied into the PostgreSQL outbox (event_id is unique, so a copy made
+ * twice is one event) and removed from the document; a sweep finishes whatever a crash or outage left behind. From the
+ * outbox on, document events travel exactly like relational ones.
+ */
+export function documentEvents(m: ProjectModel): string {
+  const multi = m.tenancy.mode !== 'single';
+  return file(lines(
+    GENERATED_TS,
+    "import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';",
+    "import { randomUUID } from 'node:crypto';",
+    "import { DataSource } from 'typeorm';",
+    "import { DOCUMENT_COLLECTIONS } from './collections.generated.js';",
+    "import { MongoStore } from './mongo-store.generated.js';",
+    '',
+    "export type DocumentChange = 'created' | 'updated' | 'deleted';",
+    'export interface PendingEvent { eventId: string; action: DocumentChange; occurredAt: Date }',
+    "type Carrier = { _id: string; _events?: PendingEvent[]; _deleting?: boolean; tenantId?: string };",
+    '',
+    '/** How often the sweep looks for events a request could not hand over (milliseconds). */',
+    'const SWEEP_MS = 5_000;',
+    '',
+    '@Injectable()',
+    'export class DocumentEvents implements OnApplicationBootstrap, OnApplicationShutdown {',
+    "  private readonly logger = new Logger('DocumentEvents');",
+    '  private timer: NodeJS.Timeout | undefined;',
+    '  private sweeping = false;',
+    '',
+    '  constructor(private readonly store: MongoStore, private readonly data: DataSource) {}',
+    '',
+    '  /** A new event, to be written by the same update as the change it describes. */',
+    '  pending(action: DocumentChange): PendingEvent {',
+    '    return { eventId: randomUUID(), action, occurredAt: new Date() };',
+    '  }',
+    '',
+    '  /** Hands a document\'s pending events to the outbox. Never throws: what fails here, the sweep does later. */',
+    '  async flush(collection: string, resource: string, id: string): Promise<void> {',
+    '    try {',
+    '      const coll = this.store.collection<Carrier>(collection);',
+    '      const doc = await coll.findOne({ _id: id }, { projection: { _events: 1, _deleting: 1, tenantId: 1 } });',
+    '      const events = doc?._events ?? [];',
+    '      if (!doc || (!events.length && !doc._deleting)) return;',
+    '      for (const e of events) {',
+    multi
+      ? "        await this.data.query('INSERT INTO outbox_event (event_id, occurred_at, tenant_id, resource, action, resource_id) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (event_id) DO NOTHING', [e.eventId, e.occurredAt, doc.tenantId ?? null, resource, e.action, id]);"
+      : "        await this.data.query('INSERT INTO outbox_event (event_id, occurred_at, resource, action, resource_id) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (event_id) DO NOTHING', [e.eventId, e.occurredAt, resource, e.action, id]);",
+    '      }',
+    '      // A deleted document was kept only to carry its last event; once that is in the outbox it goes.',
+    '      if (doc._deleting) await coll.deleteOne({ _id: id, _deleting: true });',
+    '      else await coll.updateOne({ _id: id }, { $pull: { _events: { eventId: { $in: events.map(e => e.eventId) } } } });',
+    '    } catch (err) {',
+    '      this.logger.warn(`events of ${collection}/${id} left for the sweep: ${(err as Error).message}`);',
+    '    }',
+    '  }',
+    '',
+    '  onApplicationBootstrap(): void {',
+    '    this.timer = setInterval(() => void this.sweep(), SWEEP_MS);',
+    '    this.timer.unref();',
+    '  }',
+    '',
+    '  onApplicationShutdown(): void {',
+    '    if (this.timer) clearInterval(this.timer);',
+    '  }',
+    '',
+    '  /** Finds documents that still hold events (or are waiting to be removed) and hands them over. */',
+    '  async sweep(): Promise<void> {',
+    '    if (this.sweeping) return;',
+    '    this.sweeping = true;',
+    '    try {',
+    '      for (const spec of DOCUMENT_COLLECTIONS) {',
+    '        if (!spec.events) continue;',
+    '        const stuck = await this.store.collection<Carrier>(spec.name).find({ $or: [{ \'_events.0\': { $exists: true } }, { _deleting: true }] }, { projection: { _id: 1 } }).limit(500).toArray();',
+    '        for (const doc of stuck) await this.flush(spec.name, spec.events, doc._id);',
+    '      }',
+    '    } catch (err) {',
+    "      this.logger.warn(`sweep failed: ${(err as Error).message}`);",
+    '    } finally {',
+    '      this.sweeping = false;',
+    '    }',
+    '  }',
+    '}',
   ));
 }
 
@@ -1018,6 +1141,7 @@ export function documentsTest(m: ProjectModel): string {
     "import { after, before, describe, it } from 'node:test';",
     "import { startTestApp, type TestApp } from '../support/test-app.js';",
     "import { MongoStore } from '../../../apps/api/src/documents/mongo-store.generated.js';",
+    m.messaging ? "import { DataSource } from 'typeorm';" : undefined,
     '',
     `const BASE = '/api/${d.resource}';`,
     "// CI must run this suite: there a missing TEST_MONGO_URL fails instead of skipping.",
@@ -1175,6 +1299,22 @@ export function documentsTest(m: ProjectModel): string {
       '  });',
       '',
     ))),
+    ...(m.messaging && d.actions.includes('update') && d.actions.includes('delete') ? [
+      "  it('records each change in the outbox, once, and leaves nothing pending in the document', async () => {",
+      '    const created = await create();',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      `    assert.equal((await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: {${d.versionField ? ` ${d.versionField}: 1 ` : ''}} })).status, 200);`,
+      "    assert.equal((await t.request('DELETE', `${BASE}/${id}`, { token: admin })).status, 204);",
+      `    const rows = await t.app.get(DataSource).query('SELECT action FROM outbox_event WHERE resource = $1 AND resource_id = $2 ORDER BY id', [${q(d.name)}, id]) as { action: string }[];`,
+      `    assert.deepEqual(rows.map(r => r.action), ['created', 'updated', ${q(d.softDelete ? 'updated' : 'deleted')}]);`,
+      `    const stored = await t.app.get(MongoStore).collection(${q(d.collection)}).findOne({ _id: id } as never);`,
+      d.softDelete
+        ? "    assert.deepEqual(stored?.['_events'], [], 'events leave the document once they are in the outbox');"
+        : "    assert.equal(stored, null, 'a deleted document goes once its event is in the outbox');",
+      '  });',
+      '',
+    ] : []),
     ...(d.draftable && d.actions.includes('update') ? [
       "  it('drafts: a copy is changed apart from the original and published back', async () => {",
       '    const created = await create();',
