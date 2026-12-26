@@ -133,6 +133,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   if (config.mode !== 'api') errors.push('a gateway topology is API-only for now (mode: api); a web frontend in front of the gateway comes later in Phase 5');
   if (config.auth.mode !== 'keycloak' && config.auth.mode !== 'oidc') errors.push(`a gateway topology needs auth.mode keycloak or oidc (one identity provider for every service); '${config.auth.mode}' would share a signing secret between services`);
   if (config.tenancy.mode !== 'single') errors.push(`a gateway topology supports tenancy.mode single for now; '${config.tenancy.mode}' across services comes with federation later in Phase 5`);
+  if (config.integrations.apiManager) errors.push('integrations.apiManager (ADR 0057) publishes one API; a gateway topology already has its own gateway');
   if (config.mobile) errors.push('mobile (ADR 0056) adds app origins to one API; a gateway topology sets CORS at the gateway, which does not support it yet');
   if (config.deployment.serverless) errors.push('deployment.serverless (ADR 0054) deploys one API; a gateway topology runs on Docker Compose or Kubernetes');
   if (!topo.services.length) errors.push('the topology has no service that owns entities');

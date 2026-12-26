@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless ? { serverless: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.mobile ? { mobile: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless ? { serverless: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -46,6 +46,14 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('packages/contracts/src/sdk/client.generated.ts', t.sdkClient(m));
   put('packages/contracts/src/sdk/index.generated.ts', t.sdkIndex(m));
   for (const e of m.entities) put(`packages/contracts/src/sdk/${m.domain}/${e.kebab}.client.generated.ts`, t.sdkEntityClient(e, m));
+  // WSO2 API Manager project (ADR 0057).
+  if (m.apiManager === 'wso2') {
+    put('infrastructure/wso2/api.generated.yaml', t.wso2ApiYaml(m));
+    put('infrastructure/wso2/swagger.generated.yaml', t.wso2Definition(m));
+    put('infrastructure/wso2/deployment-environments.generated.yaml', t.wso2DeploymentEnvironments());
+    put('infrastructure/wso2/import.generated.sh', t.wso2ImportScript(m), true);
+    put('infrastructure/wso2/README.md', t.wso2Readme(m));
+  }
   // Angular SDK for Ionic apps (ADR 0056).
   if (m.mobile) {
     put('packages/sdk-angular/tsconfig.generated.json', t.sdkAngularTsconfig());

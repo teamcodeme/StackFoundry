@@ -396,6 +396,7 @@ export function architectureDoc(m: ProjectModel): string {
     '- `apps/api/src/modules/' + m.domain + '/entities/<entity>/`: models, dto, repositories, services, controllers, mappers, validators, constants, testing',
     '- `apps/api/src/{config,security,audit,database,health,common,bootstrap}/`: cross-cutting code',
     '- `packages/contracts/`: OpenAPI, TypeScript contracts and the typed API client (`sdk/`, `createSdk`) for clients',
+    m.apiManager === 'wso2' ? '- `infrastructure/wso2/`: an apictl project for WSO2 API Manager built from the contract; import it with `import.generated.sh` (ADR 0057, see its README).' : undefined,
     m.mobile ? '- `packages/sdk-angular/`: the same SDK as Angular providers for Ionic apps (`provideStackFoundry({ baseUrl, accessToken, refresh })`, `injectSdk()`, `injectApi()` for Observables). Sign in with OIDC and PKCE in the system browser; the API allows the Capacitor origins `capacitor://localhost` and `https://localhost` (ADR 0056).' : undefined,
     '- `security/`, `disaster-recovery/`: security baseline, policies, runbooks, backup and restore tooling',
     '- `tests/generated/` (rewritten) and `tests/custom/` (yours)',

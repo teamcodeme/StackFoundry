@@ -28,6 +28,8 @@ export interface ProjectModel {
   readonly serverless?: 'aws-lambda' | undefined;
   /** mobile (ADR 0056): packages/sdk-angular for Ionic apps; the Capacitor origins are already in security.corsOrigins. */
   readonly mobile?: 'ionic' | undefined;
+  /** integrations.apiManager (ADR 0057): infrastructure/wso2/ apictl project from the contract. */
+  readonly apiManager?: 'wso2' | undefined;
   /** Full-stack mode (P4): the web frontend generated next to the API. Undefined in API-only mode. */
   readonly frontend?: FrontendModel | undefined;
   /**

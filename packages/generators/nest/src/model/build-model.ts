@@ -399,6 +399,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     ...(config.api.grpc ? { grpc: true } : {}),
     ...(config.deployment.serverless ? { serverless: config.deployment.serverless } : {}),
     ...(config.mobile ? { mobile: config.mobile.framework } : {}),
+    ...(config.integrations.apiManager ? { apiManager: config.integrations.apiManager } : {}),
     search: config.integrations.search && (ir.entities.some(e => e.features.searchable === true) || documentEntities.some(d => d.searchable)) ? { provider: config.integrations.search } : undefined,
     messaging: config.integrations.messaging === 'nats' || config.integrations.messaging === 'mqtt' ? { provider: config.integrations.messaging } : undefined,
     observability: { metrics: config.observability.metrics, tracing: config.observability.tracing, ...(config.observability.metering ? { metering: true } : {}) },

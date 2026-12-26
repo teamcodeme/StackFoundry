@@ -93,6 +93,11 @@ function schemas(m: ProjectModel): Record<string, unknown> {
 
 /** packages/contracts/openapi/openapi.generated.yaml — the API contract, derived from the same model as the code. */
 export function openapi(m: ProjectModel): string {
+  return file(`${GENERATED_HASH}\n${yaml(openapiDocument(m))}`);
+}
+
+/** The OpenAPI 3.0.3 document as an object (the contract file, and the WSO2 API definition, ADR 0057). */
+export function openapiDocument(m: ProjectModel): { readonly paths: Record<string, unknown> } & Record<string, unknown> {
   const problem = (d: string) => ({ description: d, content: { 'application/problem+json': { schema: { $ref: '#/components/schemas/Problem' } } } });
   const json = (ref: string) => ({ 'application/json': { schema: { $ref: `#/components/schemas/${ref}` } } });
   const paths: Record<string, unknown> = {};
@@ -212,7 +217,7 @@ export function openapi(m: ProjectModel): string {
     paths,
     components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } }, schemas: schemas(m) },
   };
-  return file(`${GENERATED_HASH}\n${yaml(doc)}`);
+  return doc;
 }
 
 /** packages/contracts/src/<domain>/<entity>.contract.generated.ts — TypeScript types for API clients. */
