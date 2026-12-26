@@ -33,7 +33,7 @@ security and disaster-recovery guarantees when a second store holds data.
 
 ## Not yet (refused with a reason)
 Relationships other than a ManyToOne from a document (see part 5), defaults on nested
-or list fields, read receipts, search, embedded entities, messaging, GraphQL/gRPC, full-stack
+or list fields, read receipts, search, embedded entities, GraphQL/gRPC, full-stack
 screens, microservice topologies, and schema/database tenancy.
 
 Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON
@@ -93,6 +93,16 @@ steps: if removing the draft fails it stays, and publishing it again writes the 
 published documents only (`isDraft: false`), so a draft can hold its original's values. Deleting a document removes
 its drafts. At start-up the store sets `isDraft: false` on documents written before the annotation, before it
 builds the indexes. A reference to a document entity can still name a draft; that is not refused yet.
+
+Part 10 (change events): with `integrations.messaging`, document changes reach the same PostgreSQL outbox, NATS or
+MQTT subjects, live stream and AsyncAPI as relational ones (resource = entity name, actions created/updated/deleted;
+a soft delete or restore is an update). MongoDB without a replica set has no multi-document transactions, so each
+write stores its event in the changed document (`_events`, one atomic write). The request then copies it into
+`outbox_event` (`ON CONFLICT (event_id) DO NOTHING`, so a copy made twice is one event) and pulls it from the
+document. A sweep every 5 seconds finishes whatever an outage or crash left behind, so an event exists exactly when
+its change was written. A hard delete first marks the document `_deleting` (invisible to every read) with its event,
+and the flush removes it once the event is in the outbox. Until then its unique values stay taken, normally for
+milliseconds. Events stay thin: ids only, never field values.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

@@ -83,7 +83,6 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     if (options.topology) errors.push('document entities are not supported in microservice topologies yet');
     if (config.mode === 'fullstack') errors.push('document entities need mode: api for now (the web screens do not render nested documents yet)');
     if (config.api.graphql || config.api.grpc) errors.push('document entities are not exposed through GraphQL or gRPC yet; drop api.graphql / api.grpc');
-    if (config.integrations.messaging) errors.push('document entities do not publish change events yet; drop integrations.messaging or the @Document entities');
     // A document entity may hold ManyToOne references (`Doc{field} to Target`): stored as `<field>Id`.
     const refs = new Map<string, { field: Field; reference: nest.DocumentReferenceModel }[]>();
     for (const r of ir.relationships) {

@@ -77,6 +77,7 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'documents/mongo-store.generated.ts', t.mongoStore(m));
     put(src + 'documents/collections.generated.ts', t.documentCollections(m));
     put(src + 'documents/documents.module.generated.ts', t.documentsModule(m));
+    if (m.messaging) put(src + 'documents/document-events.generated.ts', t.documentEvents(m));
     for (const d of m.documents.entities) {
       const base = `${src}modules/${m.domain}/documents/${d.kebab}/`;
       put(`${base}dto/${d.kebab}.dto.generated.ts`, t.documentDto(d, m));

@@ -43,12 +43,15 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(versioned, /if \(expected !== current\['revision'\]\) throw new ConflictException/, '@Version: a stale version is refused');
     assert.match(versioned, /findOneAndUpdate\(\{ _id: id, revision: expected,/, '@Version: check and change are one atomic step');
     assert.match(dto, /export class UpdatePatientDto \{[\s\S]*?@v\.IsInt\(\)\n {2}@v\.Min\(1\)\n {2}revision!: number;/, 'PATCH must send the version');
-    assert.match(versioned, /return \{ tenantId, deletedAt: null \};/, '@SoftDelete: every query leaves deleted documents out');
+    assert.match(versioned, /return \{ tenantId, deletedAt: null, _deleting: \{ \$exists: false \} \};/, '@SoftDelete: every query leaves deleted documents out');
     assert.match(versioned, /updateOne\(\{ _id: id, \.\.\.this\.scope\('delete'\) \} as Filter<Stored>, \{ \$set: \{ deletedAt: new Date\(\)/, '@SoftDelete: DELETE keeps the document');
     assert.match(collections, /"name":"unique_mrn","key":\{"tenantId":1,"mrn":1\},"unique":true,"partialFilterExpression":\{"deletedAt":null,"isDraft":false\}/, '@SoftDelete and @Draftable: unique among live, published documents');
     assert.match(collections, /backfill: \{ isDraft: false, draftOfId: null \}/, '@Draftable: older documents get isDraft at start-up');
     assert.match(versioned, /\.\.\.\(drafts \? \{\} : \{ isDraft: false \}\)/, '@Draftable: lists leave drafts out unless asked');
     assert.match(versioned, /async publish\(id: string\)/, '@Draftable: publish');
+    assert.match(versioned, /_events: \[this\.events\.pending\('created'\)\],/, 'messaging: a create carries its event in the document');
+    assert.match(versioned, /\$set: \{ _deleting: true \}, \$push: \{ _events: this\.events\.pending\('deleted'\) \}/, 'messaging: a delete keeps a tombstone until its event is in the outbox');
+    assert.match(read(dir, 'apps/api/src/documents/document-events.generated.ts'), /ON CONFLICT \(event_id\) DO NOTHING/, 'messaging: a flush made twice is one event');
     assert.match(versioned, /private async dropDrafts\(id: string\)/, '@Draftable: drafts go with their original');
     assert.match(versioned, /await this\.clinicRefs\.findOne\(dto\.clinicId\)/, 'a reference is checked through the target service (its read rules apply)');
     assert.match(versioned, /throw new BadRequestException\('clinicId: no Clinic with that id'\)/);
@@ -56,7 +59,7 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(read(dir, 'apps/api/src/modules/core/documents/visit/services/visit.service.generated.ts'), /private readonly patientRefs: PatientDocumentService/);
     const values = read(dir, 'deploy/helm/doc-store/values.yaml');
     assert.match(values, /documentPeers:\n\s+- podSelector:\n\s+matchLabels:\n\s+"stackfoundry\.io\/documents": api/, 'the API reaches only its MongoDB');
-    assert.match(values, /api-secrets: DATABASE_URL, JWT_SECRET, MONGO_URL/);
+    assert.match(values, /api-secrets: DATABASE_URL, JWT_SECRET, MESSAGING_URL, MONGO_URL/);
     const drill = read(dir, 'deploy/kind/cluster-loss-drill.generated.sh');
     assert.match(drill, /mongodump --quiet .* --db doc-store --archive --gzip' \| age -r "\$BACKUP_AGE_RECIPIENT"/, 'the drill backs MongoDB up encrypted');
     assert.match(drill, /lost the marker document/);
@@ -109,7 +112,7 @@ test('documents: collections, strict validators, the REST API, compose and recov
 test('documents: unsupported combinations are refused with a reason', () => {
   const cases = [
     [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  document: mongodb\n', '')), /[Dd]ocument entities need `persistence\.document: mongodb`/],
-    [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: shared', 'mode: schema')), /document entities support tenancy single and shared for now/],
+    [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: shared', 'mode: schema').replace(/\nintegrations:\n.*\n  messaging: nats\n/, '\n')), /document entities support tenancy single and shared for now/],
     [d => editFile(d, 'jdl/store.jdl', s => s + '\nrelationship ManyToOne { Clinic{patient} to Patient }\n'), /a relational entity cannot refer to a document entity/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('float temp', 'float temp default=36.6')), /Patient\.clinicalData\.vitals\.temp: default values are supported on top-level scalar and enum fields of document entities only/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship OneToMany { Patient{notes} to Visit{author} }\n'), /document entities support ManyToOne references only/],
