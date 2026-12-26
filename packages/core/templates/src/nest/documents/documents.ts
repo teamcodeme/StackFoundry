@@ -10,6 +10,7 @@ import type { DocumentEntityModel, DocumentFieldModel, ProjectModel } from '../m
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 import { documentSearchFields, searchableDocuments } from '../search/search.js';
 import { rootFields } from '../graphql/graphql.js';
+import { grpcContract } from '../grpc/grpc.js';
 
 const SRC_FROM_DOC = '../../../../../';
 const docs = (m: ProjectModel): readonly DocumentEntityModel[] => m.documents?.entities ?? [];
@@ -1173,6 +1174,10 @@ export function documentsTest(m: ProjectModel): string {
     : `${uniq.name}: ${uniq.min ?? 1} + ${n}`;
   const nested = d.fields.find(f => f.kind === 'object');
   const scalar = d.fields.find(f => f.required && (f.kind === 'string' || f.kind === 'text') && !f.unique && !f.pattern);
+  const rpcMethods = m.grpc && scalar && !scalar.access?.read && d.actions.includes('create') ? grpcContract(m).methods.filter(x => x.document && x.entity.name === d.name) : [];
+  const rpc = rpcMethods.length === 2
+    ? { get: rpcMethods.find(x => x.kind === 'get')!.name, list: rpcMethods.find(x => x.kind === 'list')!.name, field: scalar!.name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase() }
+    : undefined;
   const filterable = d.filters.find(f => f.ops.includes('equals') && f.kind === 'string' && !d.fields.find(x => x.name === f.name)!.unique && !d.fields.find(x => x.name === f.name)!.pattern);
   const needsToken = !d.publicActions.includes('read');
   // Search (ADR 0044 part 11): a free-text field of a searchable document entity to put a unique word in.
@@ -1190,6 +1195,9 @@ export function documentsTest(m: ProjectModel): string {
     "import { MongoStore } from '../../../apps/api/src/documents/mongo-store.generated.js';",
     m.messaging ? "import { DataSource } from 'typeorm';" : undefined,
     searchField ? "import { SearchIndexer } from '../../../apps/api/src/search/search-indexer.generated.js';" : undefined,
+    rpc ? "import { Metadata, credentials, status, type Client, type ServiceError } from '@grpc/grpc-js';" : undefined,
+    rpc ? "import { serviceClient } from '../../../apps/api/src/grpc/grpc.definition.generated.js';" : undefined,
+    rpc ? "import { GrpcServer } from '../../../apps/api/src/grpc/grpc.server.generated.js';" : undefined,
     searchField ? "import { SearchClient } from '../../../apps/api/src/search/search-client.generated.js';" : undefined,
     '',
     `const BASE = '/api/${d.resource}';`,
@@ -1459,6 +1467,45 @@ export function documentsTest(m: ProjectModel): string {
       '',
     ] : []),
     '});',
+    ...(rpc ? [
+      '',
+      "// gRPC reads on documents (ADR 0044 part 13): the same document, through the document service, on the gRPC listener.",
+      "describe('document grpc', { skip: SKIP }, () => {",
+      '  let t: TestApp;',
+      '  let admin: string;',
+      '  let client: Client;',
+      '  type Msg = Record<string, unknown>;',
+      '  const call = (method: string, req: Msg, token?: string): Promise<Msg> => new Promise((resolve, reject) => {',
+      '    const md = new Metadata();',
+      "    if (token) md.set('authorization', `Bearer ${token}`);",
+      m.tenancy.mode === 'shared' && d.scope === 'tenant' ? `    md.set(${q(m.tenancy.header.toLowerCase())}, t.tenantId);` : undefined,
+      '    (client as unknown as Record<string, (r: Msg, m: Metadata, cb: (e: ServiceError | null, v: Msg) => void) => void>)[method]!(req, md, (err, value) => (err ? reject(err) : resolve(value)));',
+      '  });',
+      '  const code = async (p: Promise<unknown>): Promise<number> => { try { await p; return status.OK; } catch (e) { return (e as ServiceError).code; } };',
+      '',
+      '  before(async () => {',
+      "    t = await startTestApp({ GRPC_ENABLED: 'true', GRPC_PORT: '0' });",
+      '    admin = await t.admin();',
+      '    const Ctor = serviceClient();',
+      '    client = new Ctor(`127.0.0.1:${t.app.get(GrpcServer).port}`, credentials.createInsecure());',
+      '  });',
+      '  after(async () => { client?.close(); await t?.close(); });',
+      '',
+      "  it('returns the same document as the REST API, and maps errors to gRPC codes', async () => {",
+      "    const created = await t.request('POST', BASE, { token: admin, body: body() });",
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      `    const got = await call(${q(rpc.get)}, { id }, admin);`,
+      '    assert.equal(got.id, id);',
+      `    assert.equal(got[${q(rpc.field)}], (created.body as Record<string, unknown>)[${q(scalar!.name)}]);`,
+      `    const page = await call(${q(rpc.list)}, { size: 5 }, admin);`,
+      '    assert.equal(page.size, 5);',
+      `    assert.equal(await code(call(${q(rpc.get)}, { id })), status.UNAUTHENTICATED);`,
+      `    assert.equal(await code(call(${q(rpc.get)}, { id: randomUUID() }, admin)), status.NOT_FOUND);`,
+      `    assert.equal(await code(call(${q(rpc.get)}, { id: 'nope' }, admin)), status.INVALID_ARGUMENT);`,
+      '  });',
+      '});',
+    ] : []),
     ...(searchField ? [
       '',
       "// Search on documents (ADR 0044 part 11) against TEST_SEARCH_URL: each change queues the document, the indexer reads it",

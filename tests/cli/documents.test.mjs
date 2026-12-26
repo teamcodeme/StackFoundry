@@ -117,6 +117,28 @@ test('documents: collections, strict validators, the REST API, compose and recov
   }
 });
 
+test('documents: gRPC reads go through the document service', () => {
+  const dir = project(d => editFile(d, 'config/stackfoundry.config.yaml', s => s
+    .replace('  graphql: true\n', '  graphql: true\n  grpc: true\n')
+    .replace('  kubernetes: true\n', '')
+    .replace('provider: kubernetes', 'provider: env')));
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    const proto = read(dir, 'packages/contracts/proto/api.generated.proto');
+    assert.match(proto, /rpc GetPatient\(GetPatientRequest\) returns \(Patient\);/);
+    assert.match(proto, /message Patient \{\n  string id = 1;\n  optional string name = \d+;/);
+    assert.match(proto, /optional bool is_draft = \d+;/, 'draft fields are part of the message');
+    assert.doesNotMatch(proto.slice(proto.indexOf('message Patient {'), proto.indexOf('message GetPatientRequest')), /clinical_data/, 'nested objects stay on REST');
+    const server = read(dir, 'apps/api/src/grpc/grpc.server.generated.ts');
+    assert.match(server, /GetPatient: this\.unary\('patient:read', 'tenant', async req => toPatientMessage\(await patientDocuments\.findOne\(uuid\(req\['id'\]\)\)\)\),/);
+    assert.match(server, /hiddenFields\('patient', currentRoles\('patient:read'\)\)/, 'hidden fields cannot be sorted on');
+    assert.match(read(dir, 'tests/generated/documents/documents.test.ts'), /describe\('document grpc'/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('documents: unsupported combinations are refused with a reason', () => {
   const cases = [
     [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  document: mongodb\n', '')), /[Dd]ocument entities need `persistence\.document: mongodb`/],
@@ -126,7 +148,6 @@ test('documents: unsupported combinations are refused with a reason', () => {
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship OneToMany { Patient{notes} to Visit{author} }\n'), /document entities support ManyToOne references only/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship ManyToOne { Patient{lastVisit} to Visit }\n'), /Patient and Visit refer to each other/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @TrackViews\nentity Visit {')), /Visit: @TrackViews is not supported on document entities yet/],
-    [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  graphql: true\n', '  graphql: true\n  grpc: true\n')), /document entities are not exposed through gRPC yet/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    boolean isDraft')), /Visit\.isDraft: the name is reserved/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    string  ownerSubject')), /Visit\.ownerSubject: the name is reserved/],
   ];
