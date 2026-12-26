@@ -219,7 +219,7 @@
   "disaster-recovery/runbooks/ransomware-response.md": "shared cf557d3bcf04d85a8321b2cbcb6995447b22160bb17f7b03e2e7eafd37eed523",
   "disaster-recovery/runbooks/region-loss.md": "shared 17c992c5fdcee4e9fea26462e8ad00a56fd10dd1aa9c22c9ebfc4da092bd866c",
   "disaster-recovery/runbooks/search-recovery.md": "shared 3e972c26d1c370c69c1d9eb24de9e50cc3e68febb9ab5220fd8a9fd27a59a4ec",
-  "disaster-recovery/search/reindex.generated.sh": "generated 0ca1664c45632926d08d9918d7a7a5e113d26a5483ef7d9eb8911f75cd5b0ecc",
+  "disaster-recovery/search/reindex.generated.sh": "generated b827039c34b651da4b089974fe14d59da898ee80350b6bf58986a5b1edfd4cdb",
   "disaster-recovery/standby/promote-standby.generated.sh": "generated 71807d4ff6d52eb75806f05296679b75bfc464527ad453057fbc832a1fd1f3aa",
   "disaster-recovery/standby/standby-status.generated.sh": "generated 2725f9494d9ce9dd0ddcb4e343e7b8471d3975be7fc9a8b3860ec84f85a82160",
   "docs/api/graphql.generated.md": "generated 2466d6b22cc61f149469cd3ec79079be87bdb44bd48022a7da114040f1895800",
