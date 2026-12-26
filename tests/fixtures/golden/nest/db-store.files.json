@@ -273,7 +273,7 @@
   "tests/generated/security/http-hardening.test.ts": "generated 7558e1a61808772be52775dc604c5b5bf26add3889e1b78e4eff6db3c30cd042",
   "tests/generated/security/metrics.test.ts": "generated 6bcd6a9a37f350fb4d756a69f9cb64dfc59945341088e61e40c61d251b5149e5",
   "tests/generated/security/policies.test.ts": "generated 8abadd56e17ba663add4a97e74016b0bdd46c0757047925385e4fd7246fb74f7",
-  "tests/generated/security/rate-limit.test.ts": "generated bae81505a402f36eefcdc754a5109a634614f4f99678238626785e0fda6f9315",
+  "tests/generated/security/rate-limit.test.ts": "generated 1f202b59a57539ae20410a488a5cf9dbd78899e8e3a466b5efac3de0b5bec83a",
   "tests/generated/support/fixtures.generated.ts": "generated 6e6bfcd8a15cf6c965139523cbaef70c821c9aabc8f5917fa1d414c0ec024fea",
   "tests/generated/support/test-app.ts": "generated 1cb20125a434b6e1e9c9fa8327b95a5413975a1d6d8c3cc2e5cca0cc3ca3c1a8",
   "tests/generated/tenancy/platform-api.test.ts": "generated ff5c3aa22d28cb46f03f3c18057e7c9b91563a823cf60f3328f72dd237f96e0a",

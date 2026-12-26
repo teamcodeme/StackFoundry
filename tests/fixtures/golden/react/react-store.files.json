@@ -409,7 +409,7 @@
   "tests/generated/security/identity.test.ts": "generated 1afa513a033031a610fe2b9ffb2b6f233c62957906f2be8f1ff5f79d415508d9",
   "tests/generated/security/metrics.test.ts": "generated 4282a0ac6c267021374e2b999da1b60464c33e7a16aece86be44fd8b546ce374",
   "tests/generated/security/policies.test.ts": "generated b8fe374913a3bc58321f74dac50b244eb0a9bf9c96f03958cb71016e5637b9a4",
-  "tests/generated/security/rate-limit.test.ts": "generated bae81505a402f36eefcdc754a5109a634614f4f99678238626785e0fda6f9315",
+  "tests/generated/security/rate-limit.test.ts": "generated 1f202b59a57539ae20410a488a5cf9dbd78899e8e3a466b5efac3de0b5bec83a",
   "tests/generated/support/fixtures.generated.ts": "generated ea0edee16d335585f53e2b099eead768b133696d3f684d8376e9ec459875260d",
   "tests/generated/support/test-app.ts": "generated e1ae2646899650d8408cbd9499b1fb39c4800e5b7511bd79c031aacc7f43976f",
   "tests/generated/tenancy/platform-api.test.ts": "generated 2c17248e1a76293ae17d5f29cfde1d5264f2f260fb2c17afaa540fc25033061b",
