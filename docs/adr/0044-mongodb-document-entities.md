@@ -90,7 +90,8 @@ version. A draft is changed with PUT and PATCH like any document. Lists leave dr
 set keep their stored value; the original's version is checked and bumped, so a change made to it in the meantime
 answers 409), removes the draft and is audited as `publish` on the original. Without a transaction these are two
 steps: if removing the draft fails it stays, and publishing it again writes the same content. Unique indexes cover
-published documents only (`isDraft: false`), so a draft can hold its original's values. Deleting a document removes
+published documents only (`isDraft: false`), so a draft can hold its original's values. A reference (`<field>Id`) may not point at
+a draft: the write answers 400, because publishing replaces the draft. Deleting a document removes
 its drafts. At start-up the store sets `isDraft: false` on documents written before the annotation, before it
 builds the indexes. A reference to a document entity can still name a draft; that is not refused yet.
 
