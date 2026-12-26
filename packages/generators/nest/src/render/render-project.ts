@@ -76,7 +76,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'config/configuration.generated.ts', t.configuration(m));
   put(src + 'common/errors/problem.filter.generated.ts', t.problemFilter());
   put(src + 'common/query/list-query.generated.ts', t.listQuery());
-  put(src + 'common/request-context/request-context.generated.ts', t.requestContext(t.remoteReferences(m).length > 0));
+  put(src + 'common/request-context/request-context.generated.ts', t.requestContext(t.remoteReferences(m).length > 0, m.tenancy.mode === 'hybrid'));
   put(src + 'security/security.module.generated.ts', t.securityModule(m));
   put(src + 'security/decorators.generated.ts', t.decorators(m));
   put(src + 'security/auth/token-verifier.generated.ts', t.tokenVerifier(m));
@@ -191,7 +191,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'database/migrate.generated.ts', t.migrateScript(m));
   put(src + 'database/unit-of-work.generated.ts', t.unitOfWork(m));
   if (m.tenancy.mode === 'schema') put(src + 'database/tenant-schemas.generated.ts', t.tenantSchemasHelper());
-  if (m.tenancy.mode === 'database') {
+  if (m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') {
     put(src + 'database/tenant-databases.generated.ts', t.tenantDatabasesRuntime(m));
     put(src + 'database/tenant-migrator.generated.ts', t.tenantMigrator(m));
     put(src + 'database/tenants.generated.ts', t.tenantsCli());

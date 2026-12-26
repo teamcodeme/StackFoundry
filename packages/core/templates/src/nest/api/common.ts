@@ -2,7 +2,7 @@ import { GENERATED_TS, file } from '../shared/code.js';
 
 /** apps/api/src/common/request-context/request-context.generated.ts */
 /** `credentials`: keep the caller's bearer token for calls to other services (cross-service references, ADR 0035). */
-export function requestContext(credentials = false): string {
+export function requestContext(credentials = false, hybrid = false): string {
   return file(`${GENERATED_TS}
 // Per-request context (request id, authenticated principal) carried through async calls without globals.
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -19,7 +19,9 @@ export interface TenantSelection {
   readonly id: string;
   readonly roles: readonly string[];
   /** Most records per tenant-owned resource (platform API quotas); missing = no limit. */
-  readonly quotas?: Readonly<Record<string, number>> | undefined;
+  readonly quotas?: Readonly<Record<string, number>> | undefined;${hybrid ? `
+  /** Hybrid tenancy (ADR 0058): where the tenant's rows live, from the registry. */
+  readonly placement?: 'shared' | 'dedicated' | undefined;` : ''}
 }
 
 export interface RequestContext {

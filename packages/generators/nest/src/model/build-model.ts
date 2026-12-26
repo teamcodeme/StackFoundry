@@ -52,7 +52,6 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (frontend && frontend.framework !== 'angular' && frontend.framework !== 'react' && frontend.framework !== 'nextjs') errors.push(`frontend.framework ${frontend.framework} is not supported; use angular, react or nextjs, or mode: api`);
   if (frontend && frontend.provider === 'crudforge') errors.push('frontend.provider crudforge is not available yet: CRUDForge 1.0.4 needs numeric ids (issue #51); use provider: native');
   if (config.auth.mode === 'local') errors.push('auth.mode local (server sessions) is planned for P4; use jwt, keycloak or oidc');
-  if (config.tenancy.mode === 'hybrid') errors.push('tenancy.mode hybrid (placement per tenant) is planned for P5; the NestJS generator supports single, shared (row-level security), schema (schema per tenant) and database (database per tenant)');
   if (config.tenancy.federation && config.tenancy.mode !== 'shared') errors.push(`tenancy.federation (@Federated reads, ADR 0053) supports tenancy.mode shared for now, not ${config.tenancy.mode}`);
   if ((ir.deployments ?? []).some(d => d.type === 'kubernetes') && !config.deployment.kubernetes) errors.push(KUBERNETES_IN_CONFIG);
   /** Multi-tenant (shared or schema): tenant registry, membership, global entities, platform role. */

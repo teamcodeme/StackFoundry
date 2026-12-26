@@ -23,7 +23,7 @@ export function apiPackageJson(m: ProjectModel, deps: PackageManifest): string {
       build: "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
       start: 'node dist/main.js',
       'migration:run': 'node dist/database/migrate.generated.js',
-      ...(m.tenancy.mode === 'database' ? {
+      ...((m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') ? {
         'tenants:status': 'node dist/database/tenants.generated.js status',
         'tenants:migrate': 'node dist/database/tenants.generated.js migrate',
         'tenants:provision': 'node dist/database/tenants.generated.js provision',
@@ -142,7 +142,7 @@ export default [...generated];
  *   --revert <n>   run down() of the last n applied migrations, newest first
  */
 export function migrateScript(m?: ProjectModel): string {
-  const perDatabase = m?.tenancy.mode === 'database';
+  const perDatabase = m?.tenancy.mode === 'database' || m?.tenancy.mode === 'hybrid';
   return file(`${GENERATED_TS}
 import 'reflect-metadata';
 import dataSource from './data-source.generated.js';${perDatabase ? `
