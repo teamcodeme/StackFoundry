@@ -368,8 +368,9 @@ command -v "$PSQL" >/dev/null 2>&1 || die "psql is required"
 all=(${[...entities, ...documents].map(e => e.name).join(' ')})
 if [ "$#" -gt 0 ]; then wanted=("$@"); else wanted=("\${all[@]}"); fi
 for entity in "\${wanted[@]}"; do
+  table=""${multi ? '; tenant=NULL' : ''}
   case "$entity" in
-${documents.map(d => `    ${d.name}) node "$(dirname "$0")/reindex-documents.generated.mjs" "$entity"; continue ;;`).join('\n')}${documents.length ? '\n' : ''}${entities.map(e => `    ${e.name}) table=${e.table}${multi ? `; tenant=${tenantScoped(m, e) ? 'tenant_id' : 'NULL'}` : ''} ;;`).join('\n')}
+${[...documents.map(d => `    ${d.name}) node "$(dirname "$0")/reindex-documents.generated.mjs" "$entity"; continue ;;`), ...entities.map(e => `    ${e.name}) table=${e.table}${multi ? `; tenant=${tenantScoped(m, e) ? 'tenant_id' : 'NULL'}` : ''} ;;`)].join('\n')}
     *) die "not a searchable entity: $entity (searchable: \${all[*]})" ;;
   esac
   # The owner role bypasses row-level security, so every tenant's records are queued.
