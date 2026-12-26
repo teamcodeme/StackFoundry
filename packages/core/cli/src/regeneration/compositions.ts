@@ -1,0 +1,166 @@
+/**
+ * Composed APIs (ADR 0046 build 3): reads `compositions/*.composition.yaml` at the project root and checks each one
+ * against the topology before anything is generated: the services and resources exist, every expression points at
+ * a path parameter or an earlier step, the fields exist on the entity, steps have no cycle, lists are bounded.
+ */
+import { parseComposition, type CompositionFile } from '@teamcodeme/stackfoundry-compiler';
+import { composer, type nest } from '@teamcodeme/stackfoundry-templates';
+import type { ProjectFs } from '../utils/write-files.js';
+
+export const COMPOSITIONS_DIR = 'compositions';
+const FILTER_OPS = new Set(['equals', 'notEquals', 'in', 'contains', 'gt', 'gte', 'lt', 'lte', 'specified']);
+const PAGE_FIELDS = new Set(['items', 'page', 'size', 'total']);
+const EXPR = /\{([^{}]+)\}/g;
+
+interface ServiceInfo { readonly name: string; readonly model: nest.ProjectModel }
+
+type ComposerNode = composer.CompositionResponseNode;
+
+/** Field names an entity's API returns (and filters on). */
+function entityFields(m: nest.ProjectModel, e: nest.EntityModel): string[] {
+  const refs = (m.topology?.references ?? []).filter(r => r.entity === e.name).map(r => r.property);
+  return [...new Set(['id', ...e.fields.map(f => f.name), ...e.relations.map(r => r.name), ...refs])];
+}
+
+export function loadCompositions(fs: ProjectFs, services: readonly ServiceInfo[], authMode: string, errors: string[]): composer.ComposerModel | undefined {
+  const files = fs.list(COMPOSITIONS_DIR).filter(f => f.endsWith('.composition.yaml'));
+  if (!files.length) return undefined;
+  if (authMode !== 'keycloak' && authMode !== 'oidc') { errors.push('compositions need auth.mode keycloak or oidc'); return undefined; }
+  const byResource = new Map<string, { service: string; model: nest.ProjectModel; entity: nest.EntityModel }>();
+  for (const s of services) for (const e of s.model.entities) byResource.set(`${s.name}/${e.resource}`, { service: s.name, model: s.model, entity: e });
+  const out: composer.CompositionModel[] = [];
+  const names = new Set<string>();
+  const paths = new Set<string>();
+  for (const f of files) {
+    const where = `${COMPOSITIONS_DIR}/${f}`;
+    const parsed = parseComposition(fs.read(where) ?? '', where);
+    errors.push(...parsed.errors);
+    if (!parsed.composition) continue;
+    const c = parsed.composition;
+    const err = (msg: string) => errors.push(`${where}: ${msg}`);
+    if (f !== `${c.name}.composition.yaml`) err(`the file must be named ${c.name}.composition.yaml`);
+    if (names.has(c.name)) err(`another composition is named ${c.name}`);
+    names.add(c.name);
+    const routePath = c.path.replace(/\{([A-Za-z0-9]+)\}/g, ':$1');
+    const shapeKey = routePath.replace(/:[A-Za-z0-9]+/g, ':');
+    if (paths.has(shapeKey)) err(`another composition already serves ${c.path}`);
+    paths.add(shapeKey);
+    if (c.exposure === 'open') err('open APIs (no token) come with ADR 0046 build 4; use exposure: authenticated for now');
+    for (const [n, s] of Object.entries(c.steps)) if (s.as === 'service') err(`steps.${n}.as: the composer's own account comes with ADR 0046 build 4 (open APIs); use as: caller for now`);
+    const params = [...c.path.matchAll(/\{([A-Za-z0-9]+)\}/g)].map(m => m[1]!);
+    const built = buildComposition(c, params, byResource, err);
+    if (built) out.push({ ...built, path: routePath });
+  }
+  if (!out.length) return undefined;
+  return {
+    project: services[0]?.model.topology?.project ?? '',
+    authMode,
+    services: [...new Set(out.flatMap(c => c.steps.map(s => s.service)))].sort(),
+    compositions: out.sort((a, b) => (a.name < b.name ? -1 : 1)),
+  };
+}
+
+function buildComposition(
+  c: CompositionFile, params: string[],
+  byResource: Map<string, { service: string; model: nest.ProjectModel; entity: nest.EntityModel }>,
+  err: (msg: string) => void,
+): Omit<composer.CompositionModel, 'path'> | undefined {
+  const stepNames = Object.keys(c.steps);
+  const info = new Map<string, { kind: 'get' | 'list'; fields: string[] }>();
+  for (const [name, s] of Object.entries(c.steps)) {
+    if (name === 'path' || name === 'item') { err(`steps.${name}: '${name}' is reserved`); continue; }
+    const m = /^GET \/api\/([a-z0-9-]+)(\/\{[^{}]+\})?$/.exec(s.call)!;
+    const target = byResource.get(`${s.service}/${m[1]}`);
+    if (!target) { err(`steps.${name}: the ${s.service} service has no resource /api/${m[1]}`); continue; }
+    info.set(name, { kind: m[2] ? 'get' : 'list', fields: entityFields(target.model, target.entity) });
+  }
+  // Expressions: path.<param>, <step>.<field...>, item.<field> inside forEach, count(<list>).
+  const deps = new Map<string, Set<string>>(stepNames.map(n => [n, new Set<string>()]));
+  const check = (text: string, at: string, self: string | undefined, item: string[] | undefined) => {
+    for (const m of text.matchAll(EXPR)) {
+      let inner = m[1]!.trim();
+      const fn = /^count\(([^()]+)\)$/.exec(inner);
+      if (fn) inner = fn[1]!.trim();
+      const parts = inner.split('.');
+      const head = parts[0]!;
+      if (head === 'path') { if (parts.length !== 2 || !params.includes(parts[1]!)) err(`${at}: {${m[1]}} is not a path parameter of ${c.path}`); continue; }
+      if (head === 'item') {
+        if (!item) { err(`${at}: {${m[1]}}: item is only defined inside forEach`); continue; }
+        if (parts[1] && !item.includes(parts[1])) err(`${at}: {${m[1]}}: no field '${parts[1]}' (fields: ${item.join(', ')})`);
+        continue;
+      }
+      const step = info.get(head);
+      if (!step) { err(`${at}: {${m[1]}} names no step (steps: ${stepNames.join(', ')})`); continue; }
+      if (self !== undefined) {
+        if (head === self) { err(`${at}: a step cannot use its own value`); continue; }
+        deps.get(self)!.add(head);
+      }
+      const field = parts[1];
+      if (field === undefined) continue;
+      const allowed = step.kind === 'get' ? step.fields : [...PAGE_FIELDS];
+      if (!allowed.includes(field)) err(`${at}: {${m[1]}}: ${head} has no field '${field}' (fields: ${allowed.join(', ')})`);
+    }
+  };
+  for (const [name, s] of Object.entries(c.steps)) {
+    const m = /\/(\{[^{}]+\})$/.exec(s.call);
+    if (m) check(m[1]!, `steps.${name}.call`, name, undefined);
+    const step = info.get(name);
+    for (const [k, v] of Object.entries(s.query ?? {})) {
+      if (step?.kind === 'get') { err(`steps.${name}.query: a GET by id takes no query`); break; }
+      const [field, op] = k.split('.');
+      if (['page', 'size', 'sort'].includes(k)) { if (k === 'size' && (typeof v !== 'number' || v < 1 || v > 100)) err(`steps.${name}.query.size: 1 to 100`); }
+      else if (!op || !FILTER_OPS.has(op)) err(`steps.${name}.query.${k}: expected <field>.<op> with op ${[...FILTER_OPS].join(', ')}`);
+      else if (step && !step.fields.includes(field!)) err(`steps.${name}.query.${k}: no field '${field}'`);
+      if (typeof v === 'string') check(v, `steps.${name}.query.${k}`, name, undefined);
+    }
+  }
+  const walk = (node: unknown, at: string, item: string[] | undefined): void => {
+    if (typeof node === 'string') { check(node, at, undefined, item); return; }
+    if (node === null || typeof node !== 'object') return;
+    const o = node as Record<string, unknown>;
+    if ('forEach' in o || 'fields' in o) {
+      if (typeof o['forEach'] !== 'string' || typeof o['fields'] !== 'object' || o['fields'] === null || Object.keys(o).length !== 2) { err(`${at}: forEach needs exactly forEach: "{<step>.items}" and fields`); return; }
+      const list = /^\{\s*([a-zA-Z0-9]+)\.items\s*\}$/.exec(o['forEach']);
+      const step = list ? info.get(list[1]!) : undefined;
+      if (!step || step.kind !== 'list') { err(`${at}.forEach: expected {<list step>.items}`); return; }
+      check(o['forEach'], `${at}.forEach`, undefined, undefined);
+      walk(o['fields'], `${at}.fields`, step.fields);
+      return;
+    }
+    for (const [k, v] of Object.entries(o)) walk(v, `${at}.${k}`, item);
+  };
+  walk(c.response, 'response', undefined);
+  // Order: no cycles (a step runs after the steps it uses).
+  const order: string[] = [];
+  const state = new Map<string, 'visiting' | 'done'>();
+  const visit = (n: string): boolean => {
+    if (state.get(n) === 'done') return true;
+    if (state.get(n) === 'visiting') { err(`steps: ${n} is part of a cycle`); return false; }
+    state.set(n, 'visiting');
+    for (const d of deps.get(n) ?? []) if (!visit(d)) return false;
+    state.set(n, 'done');
+    order.push(n);
+    return true;
+  };
+  for (const n of stepNames) if (!visit(n)) break;
+  if (info.size !== stepNames.length || order.length !== stepNames.length) return undefined;
+  return {
+    name: c.name,
+    method: 'GET',
+    params,
+    exposure: 'authenticated',
+    role: composer.apiRole(c.name),
+    rateLimitPerMinute: c.rateLimit?.perMinute ?? 60,
+    timeoutMs: c.timeoutMs,
+    steps: order.map(n => {
+      const s = c.steps[n]!;
+      const m = /^GET \/api\/([a-z0-9-]+)(?:\/(\{[^{}]+\}))?$/.exec(s.call)!;
+      return {
+        name: n, service: s.service, kind: m[2] ? 'get' as const : 'list' as const, resource: m[1]!,
+        ...(m[2] ? { id: m[2] } : {}), query: s.query ?? {}, optional: s.optional, as: s.as, after: [...deps.get(n)!].sort(),
+      };
+    }),
+    response: c.response as Record<string, ComposerNode>,
+    fields: Object.fromEntries(order.map(n => [n, info.get(n)!.fields])),
+  };
+}

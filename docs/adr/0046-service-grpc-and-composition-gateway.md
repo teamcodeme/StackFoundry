@@ -167,3 +167,51 @@ Service accounts, as decided in A.3, with these choices:
     The token carries the `catalog-api` audience and only `service:product:read`. catalog, trusting that Keycloak,
     answers 200 for products, 403 for categories and 403 for a create.
 - Typed clients with `as: caller | service` (A.1, A.3) move to build 3, where the composer is their first user.
+
+## Build 3 (2026-12-26)
+The composer service, for authenticated APIs over REST:
+- **Files.** Every `compositions/<name>.composition.yaml` at the topology root is one API. The folder is fixed for
+  now; a `gateway.compositions` config key can come with Studio. The file has:
+  - `name`, `path`, `exposure`, `rateLimit` (default 60/min) and `timeoutMs` (default 5 s);
+  - `steps`, each with `service`, `call` (`GET /api/<resource>/{expr}` or `GET /api/<resource>`), `query`,
+    `optional` and `as`;
+  - `response`, made of values, objects and `forEach` over `{<list step>.items}`.
+  Expressions are `{path.x}`, `{step.field}`, `{item.field}` and `{count(list)}`.
+- **Checked at generate time.** Errors name the file and the key, and nothing is written when there is one. The CLI
+  checks:
+  - the file shape (strict keys);
+  - that the service owns the resource;
+  - query keys are `<field>.<op>`, `page`, `size` (at most 100) or `sort`;
+  - every field exists on the entity, or is a page field for a list;
+  - path parameters exist, and `item` is used only inside `forEach`;
+  - no step uses itself, and there is no cycle;
+  - names and paths are unique, and the file name matches the API name.
+  `exposure: open` and `as: service` are refused until build 4. gRPC and GraphQL calls come later; REST covers
+  every service today.
+- **Generated.** `apps/composer/`: plain Node ESM with Fastify and jose (pins from the NestJS catalog), with no build
+  step.
+  - The runtime is the same for every project: `engine`, `server`, `config` and `main`. Only
+    `compositions.generated.json` differs, and it is the model the CLI checked.
+  - Steps run in dependency order, and independent ones run in parallel. Each call gets
+    `min(COMPOSER_STEP_TIMEOUT_MS, budget left)` and no redirects are followed.
+  - Ids are URL-encoded, lookups read own properties only, and lists are capped at 100.
+  - A required source that fails answers 503 with `Retry-After: 5`. 404 from it gives 404, and 401/403 gives 403. An
+    optional source becomes null and the response carries `Composition-Partial`.
+  - Tokens are checked against the `composer-api` audience, and the API's `api:<name>` role is required. The caller's
+    token is forwarded. Each API and client address has a fixed-window rate limit.
+  - Errors are problem+json. Each request writes one structured log line: API, status, latency, request id, and the
+    failing source, never bodies.
+  - The Dockerfile runs as an unprivileged user.
+- **Keycloak.** The realm gains `composer-api` (an audience client with no login flow) and an `api:<name>` role per
+  API.
+- **Tests.** The generated `tests/compositions.test.generated.mjs` runs every API against stub services and test
+  keys. It covers:
+  - the mapped fields only (stubs add a marker field that must not appear);
+  - the token being forwarded;
+  - 403 without the role, and 401 without a token or with another audience;
+  - each source down (optional gives 200 and partial, required gives 503);
+  - the rate limit, and an unknown path.
+  The CLI tests cover the plan and nine refusals. CI installs, audits, lints and tests the composer in the
+  microservices job.
+- **Not yet.** The nginx route `/api/compose/*`, compose, Helm and kind come with build 5, so the composer is not
+  deployed by this build.

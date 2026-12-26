@@ -161,9 +161,9 @@ test('topology: service accounts and the Keycloak realm import (ADR 0046)', () =
     assert.ok(existsSync(at(dir, 'services/orders/apps/api/src/federation/service-account.generated.ts')));
     const realm = JSON.parse(read(dir, 'infrastructure/keycloak/realm.generated.json'));
     assert.equal(realm.realm, 'micro-store');
-    assert.deepEqual(realm.roles.realm.map(r => r.name), ['ROLE_ADMIN', 'ROLE_USER', 'service:product:read']);
+    assert.deepEqual(realm.roles.realm.map(r => r.name), ['ROLE_ADMIN', 'ROLE_USER', 'api:product-sales', 'service:product:read']);
     const byId = Object.fromEntries(realm.clients.map(c => [c.clientId, c]));
-    assert.deepEqual(Object.keys(byId).sort(), ['catalog-api', 'orders-api', 'orders-service']);
+    assert.deepEqual(Object.keys(byId).sort(), ['catalog-api', 'composer-api', 'orders-api', 'orders-service']);
     for (const c of Object.values(byId)) {
       assert.equal(c.publicClient, false);
       assert.equal(c.standardFlowEnabled, false);
@@ -205,4 +205,52 @@ test('topology: a cross-service relationship with an inverse side is refused (AD
     assert.notEqual(r.exitCode, 0);
     assert.match(r.stderr + r.stdout, /NK3019[\s\S]*inverse field Product\.orderLines/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('topology: composed APIs become the composer, with a role each in the realm (ADR 0046 build 3)', () => {
+  const dir = project();
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    for (const f of ['package.json', 'Dockerfile.generated', 'src/engine.generated.mjs', 'src/server.generated.mjs', 'src/config.generated.mjs', 'src/main.generated.mjs', 'tests/compositions.test.generated.mjs']) {
+      assert.ok(existsSync(at(dir, 'apps/composer/' + f)), f);
+    }
+    const [c] = JSON.parse(read(dir, 'apps/composer/src/compositions.generated.json')).compositions;
+    assert.equal(c.path, '/products/:productId/sales');
+    assert.equal(c.role, 'api:product-sales');
+    // lines uses product.id, so it runs after product; it is optional.
+    assert.deepEqual(c.steps.map(s => [s.name, s.service, s.kind, s.resource, s.after, s.optional]), [
+      ['product', 'catalog', 'get', 'products', [], false],
+      ['lines', 'orders', 'list', 'order-lines', ['product'], true],
+    ]);
+    const realm = JSON.parse(read(dir, 'infrastructure/keycloak/realm.generated.json'));
+    assert.ok(realm.roles.realm.some(r => r.name === 'api:product-sales'));
+    assert.ok(realm.clients.some(x => x.clientId === 'composer-api' && x.standardFlowEnabled === false));
+    assert.match(read(dir, 'apps/composer/package.json'), /"fastify": "\d+\.\d+\.\d+"/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('topology: a composition is checked against the services before anything is written', () => {
+  const cases = [
+    [s => s.replace('service: catalog', 'service: billing'), /the billing service has no resource \/api\/products/],
+    [s => s.replace('{product.sku}', '{product.secret}'), /product has no field 'secret'/],
+    [s => s.replace('{item.quantity}', '{item.password}'), /no field 'password'/],
+    [s => s.replace('{path.productId}', '{path.other}'), /\{path\.other\} is not a path parameter/],
+    [s => s.replace('"{product.id}", size', '"{lines.page}", size'), /a step cannot use its own value/],
+    [s => s.replace('productId.equals', 'productId.like'), /expected <field>\.<op>/],
+    [s => s.replace('exposure: authenticated', 'exposure: open'), /open APIs \(no token\) come with ADR 0046 build 4/],
+    [s => s.replace('name: product-sales', 'name: other-name'), /must be named other-name\.composition\.yaml/],
+    [s => s.replace('optional: true', 'optional: true\n    extra: 1'), /steps\.lines: Unrecognized key/],
+  ];
+  for (const [edit, expected] of cases) {
+    const dir = project();
+    try {
+      const file = join(dir, 'compositions/product-sales.composition.yaml');
+      writeFileSync(file, edit(readFileSync(file, 'utf8')));
+      const out = cli(dir, 'generate');
+      assert.notEqual(out.exitCode, 0, String(expected));
+      assert.match(out.stderr, expected);
+      assert.equal(existsSync(at(dir, 'apps/composer')), false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
 });
