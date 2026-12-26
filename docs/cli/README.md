@@ -1,6 +1,8 @@
 # StackFoundry CLI
 
 ```text
+stackfoundry init     [dir] [--name name] [--frontend angular|react|nextjs] [--auth jwt|keycloak|oidc]
+                      [--tenancy single|shared|schema|database]
 stackfoundry validate [schema...] [--config file | --no-config] [--format human|json]
 stackfoundry inspect  [schema...] [--config file | --no-config] [--format json|human] [--canonical]
 stackfoundry convert  <schema...> --to jdl|gdl [--out file] [--allow-loss]
@@ -13,6 +15,14 @@ stackfoundry --help | --version
 
 Exit codes: **0** success (warnings allowed), **1** the schema or config has errors (or `generate` found conflicts),
 **2** usage error.
+
+## init
+
+Starts a project in a new or empty folder (a `.git` folder, `README.md` and `LICENSE` may already be there). It writes
+`config/stackfoundry.config.yaml` and `schema/model.jdl` with one sample entity, so `stackfoundry plan` and `apply`
+work right away. The config has the high-security defaults and a standard disaster recovery tier. The project name
+defaults to the folder name and must be kebab-case. Without `--frontend` the project is API only. `init` never
+overwrites: a folder that already has a config, or has other files, is refused with exit code 1.
 
 ## generate
 
