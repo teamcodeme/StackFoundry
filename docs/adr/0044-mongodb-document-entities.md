@@ -32,8 +32,8 @@ security and disaster-recovery guarantees when a second store holds data.
    drill: back up, drop the collection, restore, compare, and refuse a tampered archive. Readiness checks MongoDB.
 
 ## Not yet (refused with a reason)
-Relationships other than a ManyToOne from a document (see part 5), defaults,
-drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
+Relationships other than a ManyToOne from a document (see part 5), defaults on nested
+or list fields, drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
 screens, microservice topologies, and schema/database tenancy.
 
 Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON
@@ -73,6 +73,10 @@ cluster, rebuilds it and restores the archive before it checks the marker. The f
 readWrite-only user cannot run `collMod`, so a restarted API could not start against an existing collection; the init
 script now also grants a `schemaValidator` role (`collMod` on the API's database only). A volume created before this
 change needs that role granted once by an operator (`createRole` and `grantRolesToUser`, as in the init script).
+
+Part 7 (defaults): a `default=` on a top-level scalar or enum field of a document entity makes the property optional
+on create (OpenAPI shows the default), and create and PUT store the default when the body leaves it out. PATCH never
+applies defaults. Defaults on nested or list fields are refused.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

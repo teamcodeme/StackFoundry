@@ -8,6 +8,7 @@ entity Patient {
     string(120) name required
     string(40)  mrn required unique
     date        birthDate
+    boolean     active default=TRUE
     @Version long revision
     clinicalData {
         vitals {

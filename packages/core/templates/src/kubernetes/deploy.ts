@@ -456,6 +456,8 @@ jobs:
           echo "${KUBECONFORM_SHA256}  /tmp/kubeconform.tgz" | sha256sum -c -
           tar -xzf /tmp/kubeconform.tgz -C /tmp kubeconform
       - name: Lint and render
+        env:
+          GH_TOKEN: \${{ github.token }}
         run: |
           helm lint deploy/helm/${k.name} --set global.imageTag=ci
           helm template ${k.name} deploy/helm/${k.name} -n ${k.name} --kube-version 1.33.0 --set global.imageTag=ci > /tmp/rendered.yaml
@@ -469,8 +471,12 @@ jobs:
               *) suffix="-$av" ;;
             esac
             name="$(printf '%s' "$kind" | tr '[:upper:]' '[:lower:]')\${suffix}.json"
-            curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$schemas/$name" \\
-              "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/v1.33.0-standalone-strict/$name"
+            # raw.githubusercontent.com answers 503 to busy runners at times; the REST API (with the job token) serves the same file.
+            curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 -o "$schemas/$name" \\
+              "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/v1.33.0-standalone-strict/$name" ||
+              curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$schemas/$name" \\
+                -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \\
+                "https://api.github.com/repos/yannh/kubernetes-json-schema/contents/v1.33.0-standalone-strict/$name"
           done
           /tmp/kubeconform -strict -summary -schema-location "$schemas/{{ .ResourceKind }}{{ .KindSuffix }}.json" -skip ExternalSecret /tmp/rendered.yaml deploy/kubernetes/namespace.generated.yaml
       - name: The chart refuses unsafe settings
