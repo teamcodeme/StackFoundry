@@ -61,6 +61,8 @@ export interface PlanInput {
   /** Set when this project is one service of a gateway topology (P5, ADR 0028). */
   readonly topology?: nest.TopologyModel | undefined;
   readonly force: boolean;
+  /** stackfoundry reset: paths to put back as generated (see PlanOptions.reset). */
+  readonly reset?: readonly string[] | undefined;
   readonly renames: readonly string[];
   readonly approve: readonly string[];
 }
@@ -120,7 +122,7 @@ export function planRegeneration(input: PlanInput): RegenerationPlan {
     layoutVersion: PROJECT_LAYOUT_VERSION,
     generator: { name: 'stackfoundry', version: input.version },
     inputs: { irSha256: sha256(irJson), configSha256: sha256(input.configText) },
-  }, { force: input.force, readBaseline: previous.readBaseline });
+  }, { force: input.force, readBaseline: previous.readBaseline, ...(input.reset?.length ? { reset: input.reset } : {}) });
 
   const security = diffSecurity(previous.security, generated.snapshots.security);
   const securityAccepted = config.security.acceptReducedSecurity;

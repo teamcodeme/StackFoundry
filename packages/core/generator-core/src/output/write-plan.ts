@@ -80,6 +80,18 @@ export interface PlanOptions {
   readonly force?: boolean;
   /** Read a baseline by hash (undefined when missing: the merge then falls back to the merge-zone rules). */
   readonly readBaseline?: (hash: string) => string | undefined;
+  /**
+   * stackfoundry reset (P5): files, or folders ending in '/', put back exactly as the generator writes them now:
+   * generated and shared files lose your edits (zones too), your own files go back to their scaffold. Your versions
+   * are saved under .stackfoundry/backups/. Immutable files (migrations) and state files are never reset.
+   */
+  readonly reset?: readonly string[];
+}
+
+/** Whether a path is named by one of the reset paths (a file, or a folder ending in '/'). */
+export function resetMatches(reset: readonly string[], path: string): boolean {
+  // '' (internal only: a whole service of a topology) matches everything.
+  return reset.some(r => r === '' || r === path || (r.endsWith('/') && path.startsWith(r)));
 }
 
 export const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -119,6 +131,17 @@ export function planWrites(
     const w = (action: WriteAction, extra: Partial<Pick<PlannedWrite, 'content' | 'reason' | 'hunks' | 'overwritten'>> = {}): void => {
       writes.push({ path: f.path, ownership: f.ownership, action, executable, ...extra });
     };
+    if (options.reset?.length && !f.immutable && f.ownership !== 'state' && current !== undefined && resetMatches(options.reset, f.path)) {
+      const isJson = f.ownership === 'shared' && f.path.endsWith('package.json');
+      if (f.ownership === 'custom') entries[f.path] = { ownership: 'custom', sha256: sha256(f.content), scaffolded: true };
+      else if (f.ownership === 'shared') {
+        entries[f.path] = { ownership: 'shared', sha256: ownedHash('shared', f.content, f.path), ...(isJson ? {} : { baseline: sha256(f.content) }) };
+        if (!isJson) baselines.set(sha256(f.content), f.content);
+      } else entries[f.path] = { ownership: f.ownership, sha256: sha256(f.content) };
+      if (current === f.content) w('unchanged');
+      else w('update', { content: f.content, overwritten: current, reason: 'reset' });
+      continue;
+    }
     if (f.ownership === 'custom') {
       const scaffolded = current === undefined || before?.scaffolded === true;
       entries[f.path] = { ownership: 'custom', sha256: before?.sha256 ?? sha256(current ?? f.content), ...(scaffolded ? { scaffolded: true as const } : {}) };

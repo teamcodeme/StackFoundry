@@ -30,7 +30,7 @@ export interface Prepared {
 /** Either a plan, or the result to return (errors in the schema/config, an unsupported capability…). */
 export function prepare(
   positionals: readonly string[],
-  values: { config?: string | undefined; 'no-config'?: boolean | undefined; format?: string | undefined; out?: string | undefined; force?: boolean | undefined; rename?: readonly string[] | undefined; approve?: readonly string[] | undefined },
+  values: { config?: string | undefined; 'no-config'?: boolean | undefined; format?: string | undefined; out?: string | undefined; force?: boolean | undefined; rename?: readonly string[] | undefined; approve?: readonly string[] | undefined; reset?: readonly string[] | undefined },
   host: Host,
   version: string,
   command: string,
@@ -51,7 +51,7 @@ export function prepare(
   try {
     const input = {
       ir: l.ir, config: l.config, configText: readFileSync(l.configPath, 'utf8'), fs, version,
-      force: values.force === true, renames: values.rename ?? [], approve: values.approve ?? [],
+      force: values.force === true, renames: values.rename ?? [], approve: values.approve ?? [], ...(values.reset?.length ? { reset: values.reset } : {}),
     };
     const where = relative(host.cwd, outDir) || '.';
     if (topologyServices(l.ir)) {
