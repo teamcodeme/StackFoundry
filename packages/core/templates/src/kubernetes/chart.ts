@@ -37,7 +37,7 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     resources: { requests: { cpu: c.cpu, memory: c.memory }, limits: { memory: c.memory } },
     probes: { live: c.live, ready: c.ready },
     env: c.env,
-    secretName: c.role === 'api' ? `${c.name}-secrets` : '',
+    secretName: c.secretKeys.length ? `${c.name}-secrets` : '',
     migrateSecretName: c.database ? `${c.name}-migrate-secrets` : '',
     database: c.database ?? '',
     databasePeers: c.database ? [{ podSelector: { matchLabels: { 'stackfoundry.io/database': c.database } } }] : [],
@@ -68,7 +68,7 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
 /** deploy/helm/<project>/values.yaml — everything project-specific; override per environment with -f. */
 export function valuesYaml(k: KubernetesModel): string {
   const external = k.secretsProvider !== 'kubernetes' && k.secretsProvider !== 'env';
-  const secretDocs = k.components.filter(c => c.role === 'api').map(c => lines(
+  const secretDocs = k.components.filter(c => c.secretKeys.length).map(c => lines(
     `#   ${c.name}-secrets: ${c.secretKeys.join(', ')}`,
     c.database ? `#   ${c.name}-migrate-secrets: DATABASE_URL (schema owner role, used only by the migration Job${c.tenantProvisioner ? ' and the tenant provisioner' : ''})` : undefined,
   ));

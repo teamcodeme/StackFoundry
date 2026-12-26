@@ -301,11 +301,18 @@ jobs:
             for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:$port/api/health/live" >/dev/null && break; sleep 1; done
             port=$((port + 1))
           done
+          # The composer behind the gateway (ADR 0046 build 5): routing and token checks need no identity provider.
+          (cd "$APP_DIR/apps/composer" && NODE_ENV=production PORT=8085 HOST=127.0.0.1 TRUST_PROXY=true \
+            OIDC_ISSUER_URL=https://issuer.example.com/realms/micro-store COMPOSER_CLIENT_SECRET="$(openssl rand -hex 24)" \
+            CATALOG_URL=http://127.0.0.1:8081 ORDERS_URL=http://127.0.0.1:8082 COMPOSER_TLS_EXEMPT_PRIVATE_NETWORK=true \
+            nohup node src/main.generated.mjs > /tmp/api-composer.log 2>&1 &)
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8085/healthz >/dev/null && break; sleep 1; done
           cd "$APP_DIR"
           docker build -f apps/gateway/Dockerfile.generated -t micro-store-gateway:ci .
           docker run --rm --read-only --tmpfs /tmp micro-store-gateway:ci sh -c '/docker-entrypoint.sh nginx -t'
           docker run -d --name gateway --network host --read-only --tmpfs /tmp \
-            -e CATALOG_UPSTREAM=http://127.0.0.1:8081 -e ORDERS_UPSTREAM=http://127.0.0.1:8082 micro-store-gateway:ci
+            -e CATALOG_UPSTREAM=http://127.0.0.1:8081 -e ORDERS_UPSTREAM=http://127.0.0.1:8082 \
+            -e COMPOSER_UPSTREAM=http://127.0.0.1:8085 micro-store-gateway:ci
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
           GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh
       - name: Partial failure (one service down at a time) and recovery
@@ -325,6 +332,10 @@ jobs:
             GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh
             port=$((port + 1))
           done
+          # The composer down: only composed routes fail (503 problem+json, fast); the services keep answering.
+          pkill -f 'node src/main.generated.mjs'; sleep 1
+          ! curl -sf http://127.0.0.1:8085/healthz >/dev/null
+          GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/partial-failure.generated.sh composer
       - name: Service account against a real Keycloak (realm import, client credentials, ADR 0046)
         env:
           KC: http://localhost:8180/realms/micro-store
@@ -397,6 +408,16 @@ jobs:
           # A token for another audience is refused at the composer.
           test "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $token" "http://127.0.0.1:8095/api/compose/products/$pid/sales")" = 401
           echo "composer end to end: open card and partner sales answered from real services"
+          # The same through the gateway: nginx routes /open/ and /api/compose/ to the composer (build 5).
+          docker rm -f gateway
+          docker run -d --name gateway --network host --read-only --tmpfs /tmp \
+            -e CATALOG_UPSTREAM=http://127.0.0.1:8091 -e ORDERS_UPSTREAM=http://127.0.0.1:8092 \
+            -e COMPOSER_UPSTREAM=http://127.0.0.1:8095 micro-store-gateway:ci
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
+          test "$(curl -sf "http://127.0.0.1:8080/open/products/$pid/card" | jq -c 'keys')" = '["id","name","price"]'
+          test "$(curl -sf -H "authorization: Bearer $ptoken" "http://127.0.0.1:8080/api/compose/products/$pid/sales" | jq -r .product.sku)" = CI-1
+          test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8080/api/compose/products/$pid/sales")" = 401
+          echo "through the gateway: open card 200, partner sales 200, no token 401"
       - name: Logs
         if: failure()
         run: |
