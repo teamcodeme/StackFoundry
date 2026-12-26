@@ -73,6 +73,7 @@ export function configuration(m: ProjectModel): string {
       '    readonly serviceName: string; readonly sampleRatio: number; readonly trustParent: boolean;',
       '  };',
     ) : undefined,
+    m.observability.metering ? '  /** Usage metering (ADR 0055): counts flushed every flushMs, rows older than retentionDays purged. */\n  readonly metering: { readonly enabled: boolean; readonly flushMs: number; readonly retentionDays: number };' : undefined,
     m.observability.metrics ? '  /** Prometheus metrics (ADR 0032) on their own port; token undefined = no bearer token (private network only). */\n  readonly metrics: { readonly enabled: boolean; readonly port: number; readonly host: string; readonly token: string | undefined; readonly statsd: { readonly host: string; readonly port: number; readonly prefix: string; readonly intervalMs: number } | undefined };' : undefined,
     m.messaging ? lines(
       `  /** Messaging (${m.messaging.provider === 'mqtt' ? 'MQTT 5' : 'NATS JetStream'}, ADR 0031). url undefined = no broker: events wait in the outbox. */`,
@@ -387,6 +388,7 @@ export function configuration(m: ProjectModel): string {
     `    audit: { enabled: ${m.security.auditLog ? 'true' : 'false'} },`,
     m.cache ? `    cache: loadCacheConfig(env, production),` : undefined,
     m.messaging ? `    messaging: loadMessagingConfig(env, production),` : undefined,
+    m.observability.metering ? "    metering: { enabled: bool(env, 'METERING_ENABLED', true), flushMs: int(env, 'METERING_FLUSH_MS', 10000, 100, 300000), retentionDays: int(env, 'METERING_RETENTION_DAYS', 400, 1, 3650) }," : undefined,
     m.observability.metrics ? `    metrics: loadMetricsConfig(env, production),` : undefined,
     m.observability.tracing ? `    tracing: loadTracingConfig(env, production),` : undefined,
     m.storage ? `    storage: loadStorageConfig(env, production),` : undefined,

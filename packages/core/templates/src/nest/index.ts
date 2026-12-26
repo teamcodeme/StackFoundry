@@ -17,6 +17,7 @@ export * from './observability/tracing.js';
 export * from './search/search.js';
 export * from './storage/storage.js';
 export * from './serverless/serverless.js';
+export * from './observability/metering.js';
 export * from './documents/documents.js';
 export * from './federation/references.js';
 export * from './graphql/graphql.js';

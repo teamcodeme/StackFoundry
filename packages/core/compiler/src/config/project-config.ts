@@ -146,7 +146,9 @@ export const ProjectConfigSchema = z.strictObject({
     metrics: z.boolean().default(true),
     // OpenTelemetry traces over OTLP/HTTP (ADR 0033), off by default: spans leave the process only when enabled.
     tracing: z.boolean().default(false),
-  }).default({ metrics: true, tracing: false }),
+    // Usage metering (ADR 0055): request counts per hour, tenant, caller and route, readable by administrators.
+    metering: z.boolean().default(false),
+  }).default({ metrics: true, tracing: false, metering: false }),
   deployment: z.strictObject({
     docker: z.boolean().default(true),
     kubernetes: z.boolean().default(false),
@@ -193,6 +195,7 @@ export const ProjectConfigSchema = z.strictObject({
     if (c.integrations.messaging) why(['integrations', 'messaging'], 'the outbox relay and event consumers need a long-running process');
     if (c.integrations.search) why(['integrations', 'search'], 'the search indexer needs a long-running process');
     if (c.integrations.cache) why(['integrations', 'cache'], 'the response cache is not wired for Lambda yet');
+    if (c.observability.metering) why(['observability', 'metering'], 'usage counts are batched in memory and would be lost when an instance is frozen');
     if (c.api.grpc) why(['api', 'grpc'], 'API Gateway HTTP APIs carry HTTP/1.1 and HTTP/2 requests to Lambda, not gRPC listeners');
     if (c.persistence.document) why(['persistence', 'document'], 'document entities are not wired for Lambda yet');
     if (c.tenancy.mode === 'database') why(['tenancy', 'mode'], 'one connection pool per tenant database does not fit short-lived instances');

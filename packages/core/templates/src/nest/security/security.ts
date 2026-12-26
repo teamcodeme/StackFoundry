@@ -185,12 +185,15 @@ export function policies(m: ProjectModel): string {
   // Read-only GraphQL (ADR 0036): the endpoint is open to every role that may read some resource; each root field
   // checks its own <entity>:read.
   if (m.graphql) rows.push(`  'graphql:query': { public: false, roles: [${[...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort().map(q).join(', ')}] },`);
+  // Usage metering (ADR 0055): tenant administrators read their tenant's usage, the platform role every tenant's.
+  if (m.observability.metering) rows.push(`  'admin:usage': { public: false, roles: ['ROLE_ADMIN'] },`);
+  if (shared && m.observability.metering) rows.push(`  'platform:usage': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
   if (shared) rows.push(`  'platform:tenants': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
   // @Federated (ADR 0053): cross-tenant reads, platform role only.
   const federated = shared && m.entities.some(e => e.features.federated);
   if (federated) rows.push(`  'platform:federated': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
   const platformPermissions = shared
-    ? ['platform:tenants', ...(federated ? ['platform:federated'] : []), ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
+    ? ['platform:tenants', ...(federated ? ['platform:federated'] : []), ...(m.observability.metering ? ['platform:usage'] : []), ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
     : [];
   const rowPolicies = policyEntities.filter(e => e.policy.rows === 'owner')
     .map(e => `  ${q(e.kebab)}: { rows: 'owner', bypass: [${e.policy.rowsBypass.map(q).join(', ')}] },`);

@@ -468,6 +468,24 @@ $fn$` });
       routines.push({ key: `search:${e.name}`, phase: 'post', drop: `DROP TRIGGER IF EXISTS "${trigger}" ON "${pgName(e.table)}"`, create: `CREATE TRIGGER "${trigger}" AFTER INSERT OR UPDATE OR DELETE ON "${pgName(e.table)}" FOR EACH ROW EXECUTE FUNCTION "search_enqueue"('${e.name}')` });
     }
   }
+  if (m.observability.metering) {
+    // Usage metering (ADR 0055): one row per hour, ${multi ? 'tenant, ' : ''}caller and route; the API adds to it in batches.
+    tables.push({
+      key: '@usage_counter', name: 'usage_counter', kind: 'platform',
+      columns: [
+        col('period_start', 'period_start', 'timestamptz', true),
+        ...(multi ? [col('tenant_id', 'tenant_id', 'uuid', true)] : []),
+        col('subject', 'subject', 'varchar(255)', true),
+        col('route', 'route', 'varchar(255)', true),
+        col('requests', 'requests', 'bigint', true, '0'),
+        col('client_errors', 'client_errors', 'bigint', true, '0'),
+        col('server_errors', 'server_errors', 'bigint', true, '0'),
+        col('duration_ms', 'duration_ms', 'bigint', true, '0'),
+      ],
+      constraints: [{ kind: 'pk', name: 'pk_usage_counter', columns: ['period_start', ...(multi ? ['tenant_id'] : []), 'subject', 'route'], inline: true }],
+      indexes: multi ? [{ name: 'ix_usage_counter_tenant_period', columns: ['tenant_id', 'period_start'] }] : [],
+    });
+  }
   tables.push({
     key: '@audit_log', name: 'audit_log', kind: 'platform',
     columns: [
