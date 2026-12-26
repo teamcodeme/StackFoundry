@@ -162,6 +162,8 @@ export interface RemoteReferenceModel {
   readonly service: string;
   readonly resource: string;
   readonly required: boolean;
+  /** With api.grpc (ADR 0046): the check calls this read method of the other service's gRPC API instead of REST. */
+  readonly rpc?: { readonly package: string; readonly service: string; readonly method: string } | undefined;
 }
 
 export interface FrontendModel {

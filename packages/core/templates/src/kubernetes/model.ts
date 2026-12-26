@@ -47,7 +47,7 @@ export interface KubeComponent {
   /** Components allowed to call this one (NetworkPolicy ingress). */
   readonly callers: readonly string[];
   /** Components this one calls: the gateway's services, the web container's api. */
-  readonly upstreams: readonly { readonly env: string; readonly component: string; readonly port: number }[];
+  readonly upstreams: readonly { readonly env: string; readonly component: string; readonly port: number; readonly grpc?: boolean | undefined }[];
   /** Reachable from the ingress controller: the gateway, the web container, or the api of an API-only project. */
   readonly exposed: boolean;
   readonly memory: string;

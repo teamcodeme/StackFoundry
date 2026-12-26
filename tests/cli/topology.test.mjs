@@ -124,8 +124,10 @@ test('topology: a reference to another service is stored as an id and checked th
     // Only the referencing service gets the client; the referenced one is unchanged.
     assert.equal(existsSync(at(dir, 'services/catalog/apps/api/src/federation')), false);
     const client = read(dir, orders + 'apps/api/src/federation/remote-references.generated.ts');
-    assert.match(client, /'OrderLine\.productId': \{ service: 'catalog', resource: 'products', target: 'Product' \}/);
-    assert.match(client, /redirect: 'error', signal: AbortSignal\.timeout/);
+    // micro-store has api.grpc: the check calls catalog's GetProduct over gRPC (ADR 0046).
+    assert.match(client, /'OrderLine\.productId': \{ service: 'catalog', resource: 'products', target: 'Product', rpc: 'catalog\.v1\.CatalogReadService', method: 'GetProduct' \}/);
+    assert.match(client, /\{ deadline \}/);
+    assert.match(client, /class Breaker/);
     const service = read(dir, orders + 'apps/api/src/modules/core/entities/order-line/services/order-line.service.generated.ts');
     assert.match(service, /await this\.remote\.require\('OrderLine\.productId', dto\.productId\)/);
     // The check runs before the transaction, in create, replace and update.
@@ -141,7 +143,23 @@ test('topology: a reference to another service is stored as an id and checked th
     // Kubernetes: orders may call catalog's API, and only catalog lets orders in.
     const values = read(dir, 'deploy/helm/micro-store/values.yaml');
     assert.match(values, /env: REFERENCE_CATALOG_URL\s+component: catalog-api\s+port: 3000/);
+    assert.match(values, /env: REFERENCE_CATALOG_GRPC_ADDR\s+component: catalog-api\s+port: 50051\s+grpc: true/);
+    assert.match(values, /grpcClient: true/);
     assert.match(values, /callers:\s+- gateway\s+- orders-api/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('topology: without api.grpc the reference checks use REST (ADR 0035)', () => {
+  const dir = project();
+  try {
+    const cfg = join(dir, 'config/stackfoundry.config.yaml');
+    writeFileSync(cfg, readFileSync(cfg, 'utf8').replace(/api:\n(  .*\n)+/, ''));
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    const client = read(dir, 'services/orders/apps/api/src/federation/remote-references.generated.ts');
+    assert.match(client, /'OrderLine\.productId': \{ service: 'catalog', resource: 'products', target: 'Product' \}/);
+    assert.match(client, /redirect: 'error', signal: AbortSignal\.timeout/);
+    assert.doesNotMatch(client, /grpc-js/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

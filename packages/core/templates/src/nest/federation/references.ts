@@ -15,58 +15,175 @@ export const referencedServices = (m: ProjectModel): string[] => [...new Set(rem
 /** REFERENCE_<SERVICE>_URL: the base URL of a referenced service's API. */
 export const referenceUrlVariable = (service: string): string => `REFERENCE_${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_URL`;
 
+/** True when the reference checks go over gRPC (api.grpc in a topology, ADR 0046). */
+export const grpcReferences = (m: ProjectModel): boolean => remoteReferences(m).some(r => r.rpc);
+/** REFERENCE_<SERVICE>_GRPC_ADDR: host:port of a referenced service's gRPC listener. */
+export const referenceGrpcVariable = (service: string): string => `REFERENCE_${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_GRPC_ADDR`;
+
+/**
+ * Minimal protobufjs descriptor for the checks: per target service, its Get<Target> methods with an `id` request and
+ * an `id` reply. Field 1 is the id in every StackFoundry read message, and protobuf skips the reply fields this
+ * descriptor does not name, so the other service's fields are never decoded.
+ */
+function rpcDescriptor(m: ProjectModel): unknown {
+  const root: Record<string, { nested: Record<string, unknown> }> = {};
+  for (const r of remoteReferences(m)) {
+    if (!r.rpc) continue;
+    let node: Record<string, unknown> = root;
+    for (const part of r.rpc.package.split('.')) {
+      node[part] ??= { nested: {} };
+      node = (node[part] as { nested: Record<string, unknown> }).nested;
+    }
+    node['ReferenceCheckRequest'] = { fields: { id: { type: 'string', id: 1 } } };
+    node['ReferenceCheckReply'] = { fields: { id: { type: 'string', id: 1 } } };
+    const svc = (node[r.rpc.service] ??= { methods: {} }) as { methods: Record<string, unknown> };
+    svc.methods[r.rpc.method] = { requestType: 'ReferenceCheckRequest', responseType: 'ReferenceCheckReply' };
+  }
+  return { nested: root };
+}
+
 /** apps/api/src/federation/remote-references.generated.ts */
 export function referencesClient(m: ProjectModel): string {
   const tracing = m.observability.tracing;
+  const grpc = grpcReferences(m);
+  const refEntry = (r: RemoteReferenceModel) => `  ${q(`${r.entity}.${r.property}`)}: { service: ${q(r.service)}, resource: ${q(r.resource)}, target: ${q(r.target)}${r.rpc ? `, rpc: ${q(`${r.rpc.package}.${r.rpc.service}`)}, method: ${q(r.rpc.method)}` : ''} },`;
   return file(lines(
     GENERATED_TS,
     '// References to records of other services (ADR 0035). A write that sets one is checked before its transaction',
-    "// starts: GET <service>/api/<resource>/<id> with the caller's own token, so the other service applies its own",
-    '// permissions, row owners and soft deletes. No redirects are followed and every call has a timeout.',
-    "import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';",
+    grpc
+      ? "// starts: Get<Target> on the other service's gRPC API (ADR 0046) with the caller's own token, so the other service"
+      : "// starts: GET <service>/api/<resource>/<id> with the caller's own token, so the other service applies its own",
+    grpc
+      ? '// applies its own permissions, row owners and soft deletes. Every call has a deadline; UNAVAILABLE is retried twice'
+      : '// permissions, row owners and soft deletes. No redirects are followed and every call has a timeout.',
+    grpc ? '// with backoff, and a circuit breaker per service fails fast while that service keeps failing.' : undefined,
+    "import { BadRequestException, Injectable, ServiceUnavailableException" + (grpc ? ", type OnApplicationShutdown" : '') + " } from '@nestjs/common';",
+    grpc ? "import { Metadata, credentials, loadPackageDefinition, status, type Client, type ServiceClientConstructor, type ServiceError } from '@grpc/grpc-js';" : undefined,
+    grpc ? "import { fromJSON } from '@grpc/proto-loader';" : undefined,
     "import { loadConfig } from '../config/configuration.generated.js';",
     "import { currentContext } from '../common/request-context/request-context.generated.js';",
     tracing ? "import { currentTraceparent } from '../observability/tracing.generated.js';" : undefined,
     '',
     '/** Every reference this service holds: `<Entity>.<property>` to the service and resource that own the record. */',
     'export const REMOTE_REFERENCES = {',
-    ...remoteReferences(m).map(r => `  ${q(`${r.entity}.${r.property}`)}: { service: ${q(r.service)}, resource: ${q(r.resource)}, target: ${q(r.target)} },`),
+    ...remoteReferences(m).map(refEntry),
     '} as const;',
     '',
     'export type RemoteReference = keyof typeof REMOTE_REFERENCES;',
+    grpc ? lines(
+      '',
+      `const RPC_DESCRIPTOR = ${JSON.stringify(rpcDescriptor(m))};`,
+      '/** The check methods of every referenced service (also served by the test stub). */',
+      "export const referenceDefinition = fromJSON(RPC_DESCRIPTOR as Parameters<typeof fromJSON>[0], { keepCase: true, longs: Number, enums: String, defaults: false, oneofs: false });",
+      '',
+      'export function referenceClient(name: string): ServiceClientConstructor {',
+      '  let node: unknown = loadPackageDefinition(referenceDefinition);',
+      "  for (const part of name.split('.')) node = (node as Record<string, unknown>)[part];",
+      '  return node as ServiceClientConstructor;',
+      '}',
+      '',
+      '/** Circuit breaker per service: opens after 5 failures within 30 s, then lets one call through every 10 s. */',
+      'class Breaker {',
+      '  private failures: number[] = [];',
+      '  private openedAt = 0;',
+      '  allow(now = Date.now()): boolean {',
+      '    if (this.openedAt === 0) return true;',
+      '    if (now - this.openedAt < 10_000) return false;',
+      '    this.openedAt = now; // half-open: this call decides',
+      '    return true;',
+      '  }',
+      '  success(): void { this.failures = []; this.openedAt = 0; }',
+      '  failure(now = Date.now()): void {',
+      '    this.failures = [...this.failures.filter(t => now - t < 30_000), now];',
+      '    if (this.failures.length >= 5 || this.openedAt !== 0) this.openedAt = now;',
+      '  }',
+      '}',
+      '',
+      'const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));',
+    ) : undefined,
     '',
     '@Injectable()',
-    'export class RemoteReferences {',
+    `export class RemoteReferences${grpc ? ' implements OnApplicationShutdown' : ''} {`,
     '  private readonly config = loadConfig().references;',
+    grpc ? lines(
+      '  private readonly clients = new Map<string, Client>();',
+      '  private readonly breakers = new Map<string, Breaker>();',
+      '',
+      '  onApplicationShutdown(): void {',
+      '    for (const client of this.clients.values()) client.close();',
+      '    this.clients.clear();',
+      '  }',
+    ) : undefined,
     '',
     '  /** Throws 400 when the record does not exist or the caller may not read it, 503 when the service cannot answer. */',
     '  async require(reference: RemoteReference, id: string): Promise<void> {',
-    '    const { service, resource } = REMOTE_REFERENCES[reference];',
+    grpc ? "    const { service, rpc, method } = REMOTE_REFERENCES[reference] as { service: string; rpc: string; method: string };" : '    const { service, resource } = REMOTE_REFERENCES[reference];',
     "    const property = reference.slice(reference.indexOf('.') + 1);",
-    '    const base = this.config.services[service];',
+    `    const base = this.config.${grpc ? 'grpc' : 'services'}[service];`,
     '    const ctx = currentContext();',
     "    if (!base) throw new ServiceUnavailableException(`The ${service} service is not configured: ${property} could not be checked.`);",
     "    if (!ctx?.credentials) throw new BadRequestException(`${property} can only be set by an authenticated caller.`);",
-    '    const headers: Record<string, string> = { authorization: `Bearer ${ctx.credentials}`, accept: \'application/json\', \'x-request-id\': ctx.requestId };',
-    tracing ? lines(
-      '    const traceparent = currentTraceparent();',
-      '    if (traceparent) headers[\'traceparent\'] = traceparent;',
-    ) : undefined,
-    '    let status: number;',
-    '    try {',
-    "      const res = await fetch(`${base}/api/${resource}/${encodeURIComponent(id)}`, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(this.config.timeoutMs) });",
-    '      status = res.status;',
-    '      await res.body?.cancel(); // only the status matters: the record itself is never read',
-    '    } catch {',
-    '      throw new ServiceUnavailableException(`The ${service} service is unavailable: ${property} could not be checked.`);',
-    '    }',
-    '    if (status >= 200 && status < 300) return;',
-    '    if (status === 404 || status === 400) throw new BadRequestException(`${property} references an unknown record.`);',
-    '    if (status === 401) throw new BadRequestException(`${property} cannot be checked: the ${service} service does not accept the caller\'s token (it needs the ${service}-api audience).`);',
-    '    if (status === 403) throw new BadRequestException(`${property} references a record you may not read.`);',
-    '    throw new ServiceUnavailableException(`The ${service} service is unavailable: ${property} could not be checked.`);',
-    '  }',
-    '}',
+    grpc ? lines(
+      '    const md = new Metadata();',
+      '    md.set(\'authorization\', `Bearer ${ctx.credentials}`);',
+      "    md.set('x-request-id', ctx.requestId);",
+      tracing ? "    const traceparent = currentTraceparent();\n    if (traceparent) md.set('traceparent', traceparent);" : undefined,
+      '    const breaker = this.breakers.get(service) ?? new Breaker();',
+      '    this.breakers.set(service, breaker);',
+      "    if (!breaker.allow()) throw new ServiceUnavailableException(`The ${service} service is unavailable: ${property} could not be checked.`);",
+      '    const code = await this.call(service, base, rpc, method, id, md);',
+      '    // Answers about the record (found, unknown, refused) mean the service works; the rest count against it.',
+      '    if ([status.OK, status.NOT_FOUND, status.INVALID_ARGUMENT, status.UNAUTHENTICATED, status.PERMISSION_DENIED].includes(code)) breaker.success();',
+      '    else breaker.failure();',
+      '    if (code === status.OK) return;',
+      '    if (code === status.NOT_FOUND || code === status.INVALID_ARGUMENT) throw new BadRequestException(`${property} references an unknown record.`);',
+      "    if (code === status.UNAUTHENTICATED) throw new BadRequestException(`${property} cannot be checked: the ${service} service does not accept the caller's token (it needs the ${service}-api audience).`);",
+      '    if (code === status.PERMISSION_DENIED) throw new BadRequestException(`${property} references a record you may not read.`);',
+      '    throw new ServiceUnavailableException(`The ${service} service is unavailable: ${property} could not be checked.`);',
+      '  }',
+      '',
+      '  /** One check within the deadline: UNAVAILABLE is retried twice (100 ms, 200 ms, plus jitter) while time is left. */',
+      '  private async call(service: string, address: string, rpc: string, method: string, id: string, md: Metadata): Promise<status> {',
+      '    let client = this.clients.get(service);',
+      '    if (!client) {',
+      '      const Ctor = referenceClient(rpc);',
+      "      client = new Ctor(address, this.config.grpcTls ? credentials.createSsl() : credentials.createInsecure(), { 'grpc.keepalive_time_ms': 30_000, 'grpc.keepalive_timeout_ms': 5_000 });",
+      '      this.clients.set(service, client);',
+      '    }',
+      '    const deadline = Date.now() + this.config.timeoutMs;',
+      '    for (let attempt = 0; ; attempt++) {',
+      '      const code = await new Promise<status>(resolve => {',
+      '        (client as unknown as Record<string, (r: unknown, m: Metadata, o: { deadline: number }, cb: (e: ServiceError | null) => void) => void>)[method]!(',
+      '          { id }, md, { deadline }, err => resolve(err ? err.code : status.OK));',
+      '      });',
+      '      const wait = 100 * 2 ** attempt + Math.floor(Math.random() * 50);',
+      '      if (code !== status.UNAVAILABLE || attempt >= 2 || Date.now() + wait >= deadline) return code;',
+      '      await sleep(wait);',
+      '    }',
+      '  }',
+      '}',
+    ) : lines(
+      '    const headers: Record<string, string> = { authorization: `Bearer ${ctx.credentials}`, accept: \'application/json\', \'x-request-id\': ctx.requestId };',
+      tracing ? lines(
+        '    const traceparent = currentTraceparent();',
+        '    if (traceparent) headers[\'traceparent\'] = traceparent;',
+      ) : undefined,
+      '    let status: number;',
+      '    try {',
+      "      const res = await fetch(`${base}/api/${resource}/${encodeURIComponent(id)}`, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(this.config.timeoutMs) });",
+      '      status = res.status;',
+      '      await res.body?.cancel(); // only the status matters: the record itself is never read',
+      '    } catch {',
+      '      throw new ServiceUnavailableException(`The ${service} service is unavailable: ${property} could not be checked.`);',
+      '    }',
+      '    if (status >= 200 && status < 300) return;',
+      '    if (status === 404 || status === 400) throw new BadRequestException(`${property} references an unknown record.`);',
+      '    if (status === 401) throw new BadRequestException(`${property} cannot be checked: the ${service} service does not accept the caller\'s token (it needs the ${service}-api audience).`);',
+      '    if (status === 403) throw new BadRequestException(`${property} references a record you may not read.`);',
+      '    throw new ServiceUnavailableException(`The ${service} service is unavailable: ${property} could not be checked.`);',
+      '  }',
+      '}',
+    ),
   ));
 }
 
@@ -99,7 +216,20 @@ export function referencesConfigLoader(m: ProjectModel): string {
       `    services[${q(s)}] = \`\${url.protocol}//\${url.host}\${url.pathname.replace(/\\/$/, '')}\`;`,
       '  }',
     )),
-    "  return { services, timeoutMs: int(env, 'REFERENCES_TIMEOUT_MS', 3000, 100, 30000) };",
+    ...(grpcReferences(m) ? [
+      '  // gRPC (ADR 0046): host:port per service; plaintext only on a private network (same exemption as the URLs).',
+      "  const grpcTls = bool(env, 'REFERENCES_GRPC_TLS', false);",
+      `  if (production && !grpcTls && !bool(env, 'REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK', false)) throw new ConfigError('Reference checks over gRPC need REFERENCES_GRPC_TLS=true in production (or REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK=true when the services talk only on a private network)');`,
+      '  const grpc: Record<string, string> = {};',
+      ...referencedServices(m).map(s => lines(
+        `  {`,
+        `    const addr = read(env, ${q(referenceGrpcVariable(s))}, ${q(`${s}-api:50051`)});`,
+        `    if (!/^[A-Za-z0-9.-]+:\\d{1,5}$/.test(addr) && !/^\\[[0-9a-fA-F:]+\\]:\\d{1,5}$/.test(addr)) throw new ConfigError(${q(`${referenceGrpcVariable(s)} must be host:port`)});`,
+        `    grpc[${q(s)}] = addr;`,
+        '  }',
+      )),
+      "  return { services, timeoutMs: int(env, 'REFERENCES_TIMEOUT_MS', 3000, 100, 30000), grpc, grpcTls };",
+    ] : ["  return { services, timeoutMs: int(env, 'REFERENCES_TIMEOUT_MS', 3000, 100, 30000) };"]),
     '}',
     '',
   );
@@ -301,6 +431,19 @@ export function referencesTest(m: ProjectModel): string {
     '    assert.equal(res.status, 401);',
     '    assert.equal(t.remote.requests.length, 0);',
     '  });',
+    r.rpc ? lines(
+      '',
+      `  it('retries an unavailable ${r.service}, then stops calling it while it keeps failing (circuit breaker)', async () => {`,
+      '    t.remote.status = 502; // the stub answers UNAVAILABLE',
+      "    assert.equal((await t.request('POST', BASE, { token: admin, body: await body(randomUUID()) })).status, 503);",
+      "    assert.equal(t.remote.requests.length, 3, 'one call and two retries');",
+      "    for (let i = 0; i < 4; i++) assert.equal((await t.request('POST', BASE, { token: admin, body: await body(randomUUID()) })).status, 503);",
+      '    t.remote.status = undefined;',
+      '    const calls = t.remote.requests.length;',
+      "    assert.equal((await t.request('POST', BASE, { token: admin, body: await body(randomUUID()) })).status, 503, 'the breaker is open');",
+      "    assert.equal(t.remote.requests.length, calls, 'no call while it is open');",
+      '  });',
+    ) : undefined,
     '});',
   ));
 }
