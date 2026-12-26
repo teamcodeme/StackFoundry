@@ -534,8 +534,8 @@ export function compose(m: ProjectModel): string {
     '      DATABASE_SSL: "${DATABASE_SSL:-false}"',
     '      DATABASE_SSL_EXEMPT_PRIVATE_NETWORK: "${DATABASE_SSL_EXEMPT_PRIVATE_NETWORK:-true}"',
     '      DATABASE_MIGRATIONS_RUN: "false"',
-    m.frontend ? '      # Behind the web container: client addresses (rate limits, audit) come from X-Forwarded-For.\n      TRUST_PROXY: "true"' : undefined,
-    m.topology ? '      # Behind the gateway: client addresses (rate limits, audit) come from X-Forwarded-For.\n      TRUST_PROXY: "true"' : undefined,
+    m.frontend ? '      # Behind the web container (one proxy): the client address is the one it appends to X-Forwarded-For.\n      TRUST_PROXY: "true"' : undefined,
+    m.topology ? '      # Behind the gateway (one proxy): the client address is the one it appends to X-Forwarded-For.\n      TRUST_PROXY: "true"' : undefined,
     m.cache ? lines(
       '      # Response cache on the private compose network (ADR 0026); values are encrypted with CACHE_ENCRYPTION_KEY.',
       '      CACHE_URL: redis://:${CACHE_PASSWORD:?set CACHE_PASSWORD}@cache:6379',
