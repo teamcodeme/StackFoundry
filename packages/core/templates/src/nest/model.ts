@@ -124,6 +124,8 @@ export interface DocumentEntityModel {
   readonly audited: boolean;
   /** @SoftDelete: DELETE stamps deletedAt, reads leave such documents out, POST /{id}/restore brings one back. */
   readonly softDelete?: boolean | undefined;
+  /** @Draftable: POST /{id}/draft copies a document into a draft (isDraft, draftOfId); POST /{id}/publish writes it back. */
+  readonly draftable?: boolean | undefined;
   /** The @Version field, if any (top level). */
   readonly versionField?: string | undefined;
   readonly fields: readonly DocumentFieldModel[];
