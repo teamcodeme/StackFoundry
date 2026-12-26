@@ -1,6 +1,6 @@
 # ADR 0058: Hybrid tenancy (shared pool plus dedicated databases)
 
-- Status: Proposed
+- Status: Accepted (Diya chose to build it in Phase 5, 2026-12-26); build 1 done
 - Date: 2026-12-26
 - Phase: P5 (multi-tenancy contract: `hybrid`; go-duck parity)
 
@@ -58,7 +58,22 @@ it) in their own database. The tenancy contract (`docs/architecture/multi-tenanc
 2. Move tool with verification, audit and drill; restore for both placements.
 3. Helm/Kubernetes wiring (provisioner job, secrets) and docs.
 
-## Open points for Diya
+## Build 1 (done)
 
-- Is hybrid needed for 1.0, or can it follow 1.0 so P5 can close sooner?
-- Default placement for new tenants: `shared` (proposed) or chosen at creation by the platform role?
+- `tenant.placement` (`shared` | `dedicated` | `moving`, check constraint, default `shared`); new tenants start shared
+  and active, with no database of their own.
+- Tenant guard reads placement: `moving` and a dedicated database behind this build's migrations give 503
+  (fail closed). The unit of work runs shared tenants and global data on the pool, dedicated tenants on the ADR 0023
+  bounded pool cache; `app.tenant_id` is set in both, so row-level security applies inside dedicated databases too.
+- Migrations: `up()` is the full shared-mode schema for the pool; `tenantUp`/`tenantDown` carry the tenant tables,
+  their row-level security and `current_tenant_id()` for dedicated databases. The tenant migrator touches dedicated
+  tenants only.
+- Backups bundle the pool (`control.dump`) and every dedicated database; the restore drill checks both. The
+  per-tenant restore handles shared tenants and refuses others until build 2.
+- Refused with hybrid for now: messaging, serverless, search, GraphQL, gRPC, documents, object storage, federation.
+- `hybrid-store` fixture (golden, regeneration fixture, CI matrix) and a generated `tenant-placement` suite.
+
+## Decisions taken
+
+- Hybrid is built in Phase 5 (Diya, 2026-12-26).
+- New tenants start `shared`; only the move tool (build 2) dedicates a tenant.
