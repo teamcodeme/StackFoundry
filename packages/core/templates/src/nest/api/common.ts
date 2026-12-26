@@ -239,9 +239,9 @@ export function parseListQuery(raw: Readonly<Record<string, unknown>>, spec: Lis
   return { page, size, sort, where };
 }
 
-/** Apply a parsed query. Column names come only from the whitelist; values are always bound parameters. */
-export function applyListQuery<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, alias: string, query: ListQuery): SelectQueryBuilder<T> {
-  query.where.forEach((w, i) => {
+/** Filters from the whitelist, as bound parameters. */
+function applyWhere<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, alias: string, where: ListQuery['where']): void {
+  where.forEach((w, i) => {
     const col = \`\${alias}.\${w.column}\`;
     const p = \`p\${i}\`;
     switch (w.op) {
@@ -256,10 +256,82 @@ export function applyListQuery<T extends ObjectLiteral>(qb: SelectQueryBuilder<T
       case 'specified': qb.andWhere(w.value ? \`\${col} IS NOT NULL\` : \`\${col} IS NULL\`); break;
     }
   });
+}
+
+/** Apply a parsed query. Column names come only from the whitelist; values are always bound parameters. */
+export function applyListQuery<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, alias: string, query: ListQuery): SelectQueryBuilder<T> {
+  applyWhere(qb, alias, query.where);
   query.sort.forEach((s, i) => (i === 0 ? qb.orderBy(\`\${alias}.\${s.column}\`, s.direction) : qb.addOrderBy(\`\${alias}.\${s.column}\`, s.direction)));
   // A stable tiebreaker keeps pages deterministic.
   if (!query.sort.some(s => s.column === 'id')) qb.addOrderBy(\`\${alias}.id\`, 'ASC');
   return qb.skip(query.page * query.size).take(query.size);
+}
+
+export type AggregateFn = 'count' | 'sum' | 'avg' | 'min' | 'max';
+
+/** GET /api/<resource>/aggregate: one function over the rows a list with the same filters would return. */
+export interface AggregateQuery {
+  readonly fn: AggregateFn;
+  /** The measured field (sum, avg, min, max): a numeric field from the whitelist. */
+  readonly field: { readonly name: string; readonly column: string; readonly kind: ValueKind } | undefined;
+  readonly groupBy: { readonly name: string; readonly column: string } | undefined;
+  readonly where: ListQuery['where'];
+}
+
+/** At most this many groups come back (the largest first); \`truncated\` says when there were more. */
+export const MAX_AGGREGATE_GROUPS = 100;
+const AGGREGATE_FNS: readonly AggregateFn[] = ['count', 'sum', 'avg', 'min', 'max'];
+const MEASURABLE: readonly ValueKind[] = ['integer', 'number', 'decimal'];
+// Groups by values a person can read in a list; instants and free durations would give one group per row.
+const GROUPABLE: readonly ValueKind[] = ['string', 'integer', 'boolean', 'date', 'uuid', 'enum'];
+
+/**
+ * Parses fn, field and groupBy, then the filters exactly as a list does (same whitelist, same hidden fields). Fields
+ * the caller may not see cannot be measured or grouped by, so the answer never summarises a hidden value.
+ */
+export function parseAggregateQuery(raw: Readonly<Record<string, unknown>>, spec: ListSpec, hidden: readonly string[] = []): AggregateQuery {
+  const rest: Record<string, unknown> = {};
+  let fn: AggregateFn = 'count';
+  let fieldName: string | undefined;
+  let groupName: string | undefined;
+  for (const [name, value] of Object.entries(raw ?? {})) {
+    if (name === 'fn') {
+      const v = single(value, name);
+      if (!AGGREGATE_FNS.includes(v as AggregateFn)) bad(\`Parameter 'fn' must be one of \${AGGREGATE_FNS.join(', ')}.\`);
+      fn = v as AggregateFn;
+    } else if (name === 'field') fieldName = single(value, name);
+    else if (name === 'groupBy') groupName = single(value, name);
+    else if (name === 'page' || name === 'size' || name === 'sort') bad(\`Parameter '\${name}' does not apply to aggregates.\`);
+    else rest[name] = value;
+  }
+  const own = (key: string | undefined) => key !== undefined && Object.prototype.hasOwnProperty.call(spec.filters, key) && !hidden.includes(key) ? spec.filters[key] : undefined;
+  let field: AggregateQuery['field'];
+  if (fn === 'count') {
+    if (fieldName !== undefined) bad("Parameter 'field' does not apply to fn=count.");
+  } else {
+    const f = own(fieldName);
+    if (!f || !MEASURABLE.includes(f.kind)) bad(\`fn=\${fn} needs a numeric 'field'.\`);
+    field = { name: fieldName!, column: f.column, kind: f.kind };
+  }
+  let groupBy: AggregateQuery['groupBy'];
+  if (groupName !== undefined) {
+    const g = own(groupName);
+    if (!g || !GROUPABLE.includes(g.kind)) bad(\`Cannot group by '\${groupName}'.\`);
+    groupBy = { name: groupName, column: g.column };
+  }
+  return { fn, field, groupBy, where: parseListQuery(rest, spec, hidden).where };
+}
+
+/** Adds the aggregate select to a query that already has its scope (owner rows, drafts). Values are bound. */
+export function applyAggregate<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, alias: string, query: AggregateQuery): SelectQueryBuilder<T> {
+  applyWhere(qb, alias, query.where);
+  const measure = query.fn === 'count' ? \`COUNT(\${alias}.id)\` : \`\${query.fn.toUpperCase()}(\${alias}.\${query.field!.column})\`;
+  qb.select(measure, 'value');
+  if (query.groupBy) {
+    const key = \`\${alias}.\${query.groupBy.column}\`;
+    qb.addSelect(key, 'key').groupBy(key).orderBy('value', 'DESC', 'NULLS LAST').addOrderBy(key, 'ASC').limit(MAX_AGGREGATE_GROUPS + 1);
+  }
+  return qb;
 }
 
 export interface Page<T> {
