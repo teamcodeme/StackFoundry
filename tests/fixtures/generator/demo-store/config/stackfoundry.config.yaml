@@ -18,8 +18,11 @@ security:
     origins:
       - https://shop.example.com
   # Access policies (ADR 0021): editors maintain the catalogue but only administrators see and set stock;
-  # customers' orders are private to whoever placed them.
+  # customers' orders are private to whoever placed them, and only staff read customer records (so an order
+  # can be listed by its owner, but ?include=customer needs a staff role).
   policies:
+    Customer:
+      read: [ROLE_EDITOR, ROLE_ADMIN]
     Product:
       create: [ROLE_EDITOR, ROLE_ADMIN]
       update: [ROLE_EDITOR, ROLE_ADMIN]
