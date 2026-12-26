@@ -1,5 +1,6 @@
 import { entityClasses, type EnumModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, jsdoc, lines, q } from '../shared/code.js';
+import { fileRoutePattern } from '../storage/storage.js';
 
 const entityImport = (m: ProjectModel, name: string, kebab: string, what: string, from = './') =>
   `import { ${what} } from '${from}modules/${m.domain}/entities/${kebab}/${name === what ? `models/${kebab}.entity.generated.js` : `${kebab}.module.js`}';`;
@@ -28,6 +29,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.cache ? "import { CacheModule } from './cache/cache.module.generated.js';" : undefined,
     m.messaging ? "import { MessagingModule } from './messaging/messaging.module.generated.js';" : undefined,
     m.search ? "import { SearchModule } from './search/search.module.generated.js';" : undefined,
+    m.storage ? "import { StorageModule } from './storage/storage.module.generated.js';" : undefined,
     m.documents ? "import { DocumentsModule } from './documents/documents.module.generated.js';" : undefined,
     m.graphql ? "import { GraphqlModule } from './graphql/graphql.module.generated.js';" : undefined,
     m.grpc ? "import { GrpcModule } from './grpc/grpc.module.generated.js';" : undefined,
@@ -46,6 +48,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.cache ? '    CacheModule,' : undefined,
     m.messaging ? '    MessagingModule,' : undefined,
     m.search ? '    SearchModule,' : undefined,
+    m.storage ? '    StorageModule,' : undefined,
     m.documents ? '    DocumentsModule,' : undefined,
     m.topology?.references?.length ? '    FederationModule,' : undefined,
     m.graphql ? '    GraphqlModule,' : undefined,
@@ -108,7 +111,14 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
     logger: false,
     return503OnClosing: true,
   });
-  const fastify = adapter.getInstance();
+  const fastify = adapter.getInstance();${m.storage ? `
+  // Object storage (ADR 0050): file uploads are raw bodies, accepted only on PUT /api/<resource>/<id>/<field>.
+  // Every other route keeps JSON only, so an unexpected media type is still 415 there.
+  const FILE_ROUTE = /${fileRoutePattern(m)}/;
+  fastify.addContentTypeParser('*', { parseAs: 'buffer' }, (request, body, done) => {
+    if (request.method === 'PUT' && FILE_ROUTE.test(request.url.split('?')[0]!)) { done(null, body); return; }
+    done(Object.assign(new Error('Unsupported Media Type'), { statusCode: 415 }), undefined);
+  });` : ''}
   fastify.addHook('onRequest', (request, reply, done) => {
     const requestId = requestIdFrom(request.headers['x-request-id']);
     void reply.header('x-request-id', requestId);

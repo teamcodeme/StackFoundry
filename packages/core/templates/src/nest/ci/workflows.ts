@@ -141,7 +141,9 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
       # The search suite (tests/generated/search/search.test.ts) runs against this disposable Elasticsearch.
       TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200` : ''}${m.documents ? `
       # Document entities (ADR 0044) and their recovery drill run against this disposable MongoDB.
-      TEST_MONGO_URL: mongodb://ci:ci-only-password@localhost:27017/?authSource=admin` : ''}
+      TEST_MONGO_URL: mongodb://ci:ci-only-password@localhost:27017/?authSource=admin` : ''}${m.storage ? `
+      # The object storage suite (tests/generated/storage/object-storage.test.ts) runs against this disposable S3 server.
+      TEST_STORAGE_URL: http://ci:ci-only-password@localhost:8333` : ''}
     steps:
       - uses: ${CHECKOUT}
         with:
@@ -164,6 +166,10 @@ ${m.search ? `      - name: Elasticsearch (security on, single node)
         run: |
           docker run -d --name search -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e ELASTIC_PASSWORD=ci-only-password -e xpack.security.http.ssl.enabled=false -e ES_JAVA_OPTS="-Xms512m -Xmx512m" elasticsearch:9.6.0
           for i in $(seq 1 90); do curl -fsS -u elastic:ci-only-password 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' >/dev/null 2>&1 && break; sleep 2; done
+` : ''}${m.storage ? `      - name: S3-compatible object storage (SeaweedFS)
+        run: |
+          docker run -d --name storage -p 127.0.0.1:8333:8333 --entrypoint sh chrislusf/seaweedfs:3.97 -c 'printf "{\\"identities\\":[{\\"name\\":\\"ci\\",\\"credentials\\":[{\\"accessKey\\":\\"ci\\",\\"secretKey\\":\\"ci-only-password\\"}],\\"actions\\":[\\"Admin\\",\\"Read\\",\\"Write\\",\\"List\\",\\"Tagging\\"]}]}" > /tmp/s3.json && mkdir -p /tmp/data && exec weed server -dir=/tmp/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=64 -volume.max=100'
+          for i in \$(seq 1 90); do curl -fsS http://127.0.0.1:8333/healthz >/dev/null 2>&1 && break; sleep 2; done
 ` : ''}${m.documents ? `      - name: MongoDB (authentication on) and its database tools
         run: |
           docker run -d --name mongo -p 127.0.0.1:27017:27017 -e MONGO_INITDB_ROOT_USERNAME=ci -e MONGO_INITDB_ROOT_PASSWORD=ci-only-password mongo:8.2

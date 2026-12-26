@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -123,6 +123,12 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'federation/federation.module.generated.ts', t.referencesModule());
     put('disaster-recovery/federation/check-references.generated.sh', t.referencesCheckScript(m), true);
     put('disaster-recovery/runbooks/cross-service-references.md', t.referencesRunbook(m));
+  }
+  if (m.storage) {
+    put(src + 'storage/object-storage.generated.ts', t.objectStorage(m));
+    put(src + 'storage/storage.module.generated.ts', t.storageModule());
+    put('disaster-recovery/storage/check-objects.generated.mjs', t.checkObjectsTool(m), true);
+    put('disaster-recovery/runbooks/object-storage-recovery.md', t.storageRunbook(m));
   }
   if (m.search) {
     put(src + 'search/search-client.generated.ts', t.searchClient(m));
@@ -260,6 +266,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.observability.metrics) put('tests/generated/security/metrics.test.ts', t.metricsTest(m));
   if (m.observability.tracing) put('tests/generated/security/tracing.test.ts', t.tracingTest(m));
   if (m.search) put('tests/generated/search/search.test.ts', t.searchTest(m));
+  if (m.storage) put('tests/generated/storage/object-storage.test.ts', t.storageTest(m));
   if (m.graphql) put('tests/generated/graphql/graphql.test.ts', t.graphqlTest(m));
   if (m.grpc) put('tests/generated/grpc/grpc.test.ts', t.grpcTest(m));
   if (t.remoteReferences(m).length) put('tests/generated/federation/references.test.ts', t.referencesTest(m));

@@ -37,3 +37,5 @@ integrations:
   cache: valkey
   # Change events (ADR 0031): transactional outbox to MQTT 5 (Mosquitto), live stream at GET /api/events.
   messaging: mqtt
+  # Object storage (ADR 0050): Product.image lives in an S3-compatible bucket (MinIO locally), downloads are presigned.
+  storage: s3

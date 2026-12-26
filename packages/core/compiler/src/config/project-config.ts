@@ -133,6 +133,8 @@ export const ProjectConfigSchema = z.strictObject({
     search: z.enum(['elasticsearch']).optional(),
     cache: z.enum(['redis', 'valkey']).optional(),
     messaging: z.enum(['nats', 'mqtt', 'kafka']).optional(),
+    // Binary fields in an S3-compatible bucket (AWS S3, MinIO, GCS XML API), ADR 0050.
+    storage: z.enum(['s3']).optional(),
   }).default({}),
   api: z.strictObject({
     rest: z.literal(true).default(true),
@@ -164,6 +166,9 @@ export const ProjectConfigSchema = z.strictObject({
     ctx.addIssue({ code: 'custom', path: ['backend', 'version'], message: 'native providers are versioned with StackFoundry; remove version' });
   }
   if (c.mode === 'api' && c.frontend) ctx.addIssue({ code: 'custom', path: ['frontend'], message: 'API-only mode does not take a frontend; set mode: fullstack' });
+  if (c.integrations.storage && c.tenancy.mode !== 'single' && c.tenancy.mode !== 'shared') ctx.addIssue({ code: 'custom', path: ['integrations', 'storage'], message: 'object storage (ADR 0050) supports tenancy single and shared for now' });
+  if (c.integrations.storage && c.deployment.kubernetes) ctx.addIssue({ code: 'custom', path: ['integrations', 'storage'], message: 'object storage (ADR 0050) is wired for Docker Compose for now; the Helm chart does not pass the STORAGE_* settings yet' });
+  if (c.integrations.storage && c.mode === 'fullstack') ctx.addIssue({ code: 'custom', path: ['integrations', 'storage'], message: 'object storage (ADR 0050) supports mode: api for now; the web apps do not upload files yet' });
   if (c.mode === 'fullstack' && !c.frontend) ctx.addIssue({ code: 'custom', path: ['mode'], message: 'fullstack mode needs a frontend' });
   if (c.frontend?.provider === 'crudforge' && c.frontend.framework !== 'angular') {
     ctx.addIssue({ code: 'custom', path: ['frontend', 'provider'], message: 'CRUDForge is an Angular-only provider' });

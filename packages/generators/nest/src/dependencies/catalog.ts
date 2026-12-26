@@ -27,6 +27,9 @@ export const CATALOG: Readonly<Record<string, string>> = {
   // Elasticsearch client (integrations.search, ADR 0034).
   '@elastic/elasticsearch': '9.6.1',
   mongodb: '8.0.0',
+  // Object storage (integrations.storage: s3, ADR 0050): S3 client and presigned URLs, AWS S3 or any S3-compatible server.
+  '@aws-sdk/client-s3': '3.1197.0',
+  '@aws-sdk/s3-request-presigner': '3.1197.0',
   graphql: '17.1.0',
   '@grpc/grpc-js': '1.14.7',
   '@grpc/proto-loader': '0.8.1',

@@ -254,7 +254,11 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       readOnly,
       publicActions,
       actions,
-      fields: [...access.fields],
+      // Object storage (ADR 0050): binary fields leave `fields` (DTOs, filters, contracts, tests) and become files.
+      fields: config.integrations.storage ? access.fields.filter(f => f.kind !== 'blob' && f.kind !== 'imageBlob') : [...access.fields],
+      ...(config.integrations.storage ? { files: access.fields.filter(f => f.kind === 'blob' || f.kind === 'imageBlob').map(f => ({
+        name: f.name, kebab: kebab(f.name), column: f.column, image: f.kind === 'imageBlob', maxBytes: f.maxBytes ?? 10_485_760, doc: f.doc, access: f.access,
+      })) } : {}),
       policy: access.policy,
       relations: relations.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
       versionField,
@@ -288,7 +292,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   const finalEntities = entities.map(e => ({ ...e, exampleBlocker: blocker(e.name) }));
   checkPolicyReferences(finalEntities, config.security.policies, errors, documentEntities.map(d => d.name));
 
-  const largest = Math.max(0, ...finalEntities.flatMap(e => e.fields.map(f => (f.kind === 'blob' || f.kind === 'imageBlob' ? Math.ceil((f.maxBytes ?? 1_048_576) / 3) * 4 : f.kind === 'json' ? (f.maxBytes ?? 65_536) : 0))));
+  const largest = Math.max(0, ...finalEntities.flatMap(e => e.fields.map(f => (f.kind === 'blob' || f.kind === 'imageBlob' ? Math.ceil((f.maxBytes ?? 1_048_576) / 3) * 4 : f.kind === 'json' ? (f.maxBytes ?? 65_536) : 0))), ...finalEntities.flatMap(e => (e.files ?? []).map(f => f.maxBytes)));
   const sec = config.security;
   const dr = config.disasterRecovery;
   const targets = recoveryTargets(config);
@@ -344,6 +348,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     ...(frontend ? { frontend: { framework: frontend.framework as 'angular' | 'react' | 'nextjs', provider: 'native' as const, basePath: '/' as const } } : {}),
     identity: frontend !== undefined && config.auth.mode === 'jwt',
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
+    storage: config.integrations.storage && finalEntities.some(e => e.files?.length) ? { provider: config.integrations.storage } : undefined,
     ...(config.api.graphql ? { graphql: true } : {}),
     ...(config.api.grpc ? { grpc: true } : {}),
     search: config.integrations.search && (ir.entities.some(e => e.features.searchable === true) || documentEntities.some(d => d.searchable)) ? { provider: config.integrations.search } : undefined,

@@ -36,6 +36,11 @@ export interface ProjectModel {
    * tenant and invalidated by per-resource version counters bumped after each write commits. Undefined = no cache.
    */
   readonly cache?: { readonly provider: 'redis' | 'valkey' } | undefined;
+  /**
+   * Object storage (P5, ADR 0050): `integrations.storage: s3`. Binary fields (Blob, ImageBlob, AnyBlob) move from
+   * `fields` to `files`: the column keeps a reference, the bytes live in an S3-compatible bucket.
+   */
+  readonly storage?: { readonly provider: 's3' } | undefined;
   /** Full-text search (P5, ADR 0034) for @Searchable entities. */
   readonly search?: { readonly provider: 'elasticsearch' } | undefined;
   /** Read-only GraphQL API at POST /api/graphql (ADR 0036). */
@@ -279,6 +284,18 @@ export interface FieldModel {
   readonly access?: { readonly read?: readonly string[] | undefined; readonly write?: readonly string[] | undefined } | undefined;
 }
 
+/** A binary field whose bytes are in object storage (ADR 0050). The column holds `{ key, contentType, size, sha256 }`. */
+export interface FileFieldModel {
+  readonly name: string;
+  readonly kebab: string;
+  readonly column: string;
+  /** imageBlob: only PNG, JPEG, GIF and WebP are accepted (checked by magic bytes). */
+  readonly image: boolean;
+  readonly maxBytes: number;
+  readonly doc?: string | undefined;
+  readonly access?: FieldModel['access'];
+}
+
 export type FilterOp = 'equals' | 'notEquals' | 'in' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'specified';
 
 export type RelationSide =
@@ -320,6 +337,8 @@ export interface EntityModel {
   /** Actions the API exposes (readOnly entities expose read only). */
   readonly actions: readonly CrudAction[];
   readonly fields: readonly FieldModel[];
+  /** Binary fields kept in object storage (ADR 0050); empty without `integrations.storage`. */
+  readonly files?: readonly FileFieldModel[] | undefined;
   readonly relations: readonly RelationModel[];
   readonly versionField?: string | undefined;
   readonly pagination: 'pagination' | 'infinite-scroll';

@@ -123,7 +123,13 @@ export async function startTestApp(env: Record<string, string> = {}): Promise<Te
   // The broker is on only for the suites that ask for it (messaging/outbox.test.ts); the outbox records events anyway.
   delete process.env['MESSAGING_URL'];` : ''}${m.search ? `
   // The search engine is on only for the suites that ask for it (search/search.test.ts); the queue records changes anyway.
-  delete process.env['SEARCH_URL'];` : ''}${m.documents ? `
+  delete process.env['SEARCH_URL'];` : ''}${m.storage ? `
+  // Object storage (ADR 0050) is reached only by the suite that asks for it (storage/object-storage.test.ts); the others
+  // never upload, so they get a bucket name and an endpoint nothing listens on.
+  process.env['STORAGE_BUCKET'] = 'sftest-unused';
+  process.env['STORAGE_ENDPOINT'] = 'http://127.0.0.1:9';
+  process.env['STORAGE_ACCESS_KEY_ID'] = 'unused';
+  process.env['STORAGE_SECRET_ACCESS_KEY'] = 'unused';` : ''}${m.documents ? `
   // Document entities (ADR 0044) live in MongoDB: every test app gets its own database, dropped on close.
   process.env['MONGO_URL'] = process.env['TEST_MONGO_URL'] ?? process.env['MONGO_URL'] ?? '';
   if (!process.env['MONGO_URL']) throw new Error('TEST_MONGO_URL must point at a disposable MongoDB');
