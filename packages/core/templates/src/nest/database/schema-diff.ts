@@ -111,6 +111,9 @@ class View {
       `CREATE POLICY ${q(t.rlsPolicy!)} ON ${q(t.name)} USING ("tenant_id" = "current_tenant_id"()) WITH CHECK ("tenant_id" = "current_tenant_id"())`,
     ];
   }
+  federatedUp(t: DbTable): string {
+    return `CREATE POLICY ${q(t.federatedPolicy!)} ON ${q(t.name)} FOR SELECT USING (current_setting('app.federated', true) = 'on' AND "tenant_id" = ANY (string_to_array(NULLIF(current_setting('app.federated_tenants', true), ''), ',')::uuid[]))`;
+  }
   rlsDown(t: DbTable): string[] {
     return [`DROP POLICY IF EXISTS ${q(t.rlsPolicy!)} ON ${q(t.name)}`, `ALTER TABLE ${q(t.name)} NO FORCE ROW LEVEL SECURITY`, `ALTER TABLE ${q(t.name)} DISABLE ROW LEVEL SECURITY`];
   }
@@ -308,6 +311,7 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
       const old = oldIdx.get(indexKey(i));
       if (old && old.name !== i.name) tstep(now, 4.2, { id: `rename-index:${display(now.key)}.${i.name}`, safety: 'safe', summary: `rename index ${old.name} to ${i.name}`, up: [`ALTER INDEX ${q(old.name)} RENAME TO ${q(i.name)}`], down: [`ALTER INDEX ${q(i.name)} RENAME TO ${q(old.name)}`] });
     }
+    if (was.federatedPolicy && now.federatedPolicy && was.federatedPolicy !== now.federatedPolicy) tstep(now, 4.2, { id: `rename-federated-policy:${display(now.key)}`, safety: 'safe', summary: `rename policy ${was.federatedPolicy} to ${now.federatedPolicy}`, up: [`ALTER POLICY ${q(was.federatedPolicy)} ON ${q(now.name)} RENAME TO ${q(now.federatedPolicy)}`], down: [`ALTER POLICY ${q(now.federatedPolicy)} ON ${q(now.name)} RENAME TO ${q(was.federatedPolicy)}`] });
     if (was.rlsPolicy && now.rlsPolicy && was.rlsPolicy !== now.rlsPolicy) tstep(now, 4.2, { id: `rename-policy:${display(now.key)}`, safety: 'safe', summary: `rename policy ${was.rlsPolicy} to ${now.rlsPolicy}`, up: [`ALTER POLICY ${q(was.rlsPolicy)} ON ${q(now.name)} RENAME TO ${q(now.rlsPolicy)}`], down: [`ALTER POLICY ${q(now.rlsPolicy)} ON ${q(now.name)} RENAME TO ${q(was.rlsPolicy)}`] });
   }
 
@@ -361,6 +365,19 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
       tstep(now, 9, { id: `create-index:${display(now.key)}.${i.name}`, safety: i.unique && was ? 'may-fail' : 'safe', summary: `create ${i.unique ? 'unique ' : ''}index ${i.name}${i.unique && was ? ' (fails if existing rows hold duplicates)' : ''}`, up: [A.createIndex(now, i)], down: [`DROP INDEX ${q(i.name)}`] });
     }
     if (now.rlsPolicy && !was?.rlsPolicy) step(10, { id: `enable-rls:${display(now.key)}`, safety: 'safe', summary: `row-level security on ${now.name}`, up: A.rlsUp(now), down: A.rlsDown(now) });
+    // @Federated (ADR 0053): the cross-tenant read policy comes and goes with the annotation.
+    const fedWas = was?.federatedPolicy;
+    if (now.federatedPolicy && !fedWas) {
+      step(10.1, {
+        id: `federated-read:${display(now.key)}`, safety: 'safe', summary: `cross-tenant reads of ${now.name} for the platform role (@Federated)`,
+        up: [A.federatedUp(now)], down: [`DROP POLICY IF EXISTS ${q(now.federatedPolicy)} ON ${q(now.name)}`],
+      });
+    } else if (was && fedWas && !now.federatedPolicy) {
+      step(10.1, {
+        id: `drop-federated-read:${display(now.key)}`, safety: 'safe', summary: `no more cross-tenant reads of ${now.name} (@Federated removed)`,
+        up: [`DROP POLICY IF EXISTS ${q(fedWas)} ON ${q(now.name)}`], down: [B.federatedUp(was)],
+      });
+    }
   }
 
   // Phase 11: dropped columns of kept tables.
@@ -379,7 +396,7 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
     tstep(t, 12, {
       id: `drop-table:${display(t.key)}`, safety: 'destructive', summary: `drop table ${t.name} and all its rows`,
       up: [`DROP TABLE ${q(t.name)}`],
-      down: [B.createTable(t), ...t.indexes.map(i => B.createIndex(t, i)), ...(t.rlsPolicy ? B.rlsUp(t) : [])],
+      down: [B.createTable(t), ...t.indexes.map(i => B.createIndex(t, i)), ...(t.rlsPolicy ? B.rlsUp(t) : []), ...(t.federatedPolicy ? [B.federatedUp(t)] : [])],
       lossy: 'the table comes back empty',
     });
   }

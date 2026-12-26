@@ -186,6 +186,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   const present = fieldPolicy ? 'row => this.present(row)' : `to${e.name}Response`;
   const ownerArg = (action: string) => (owned ? `, currentRowOwner(POLICY_ENTITY, ${q(action)})` : '');
   const f = e.features;
+  const federated = m.tenancy.mode === 'shared' && f.federated;
   // Full-text search (ADR 0034): ids from the engine, records through findAll (tenancy, owners, drafts, fields).
   const searched = m.search !== undefined && f.searchable;
   const tenantSearch = searched && m.tenancy.mode !== 'single' && e.scope === 'tenant';
@@ -249,6 +250,25 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     files ? '    protected readonly storage: ObjectStorage,' : undefined,
     '  ) {}',
     '',
+    federated ? lines(
+      '  /**',
+      '   * @Federated (ADR 0053): the same list across the selected tenants, for the platform role. Read-only transaction',
+      '   * in which row-level security opens only the federated policies, for these tenants; never cached; audited.',
+      '   */',
+      `  async findFederated(query: ListQuery, tenants: unknown): Promise<Page<{ tenantId: string; record: ${e.name}ResponseDto }>> {`,
+      '    const tenantIds = await this.uow.federatedTenants(tenants);',
+      `    const show = ${fieldPolicy ? `(row: ${e.name}) => this.present(row)` : present};`,
+      '    const page = await this.uow.runFederated(tenantIds, async manager => {',
+      '      const [rows, total] = await this.repository.findPage(manager, query);',
+      `      const owners: { id: string; tenant_id: string }[] = rows.length ? await manager.query(${q(`SELECT id, tenant_id FROM "${e.table}" WHERE id = ANY($1)`)}, [rows.map(r => r.id)]) : [];`,
+      '      const tenantOf = new Map(owners.map(o => [o.id, o.tenant_id]));',
+      '      return { items: rows.map(row => ({ tenantId: tenantOf.get(row.id)!, record: show(row) })), page: query.page, size: query.size, total };',
+      '    });',
+      `    await this.audit.security('federated.read', 'success', { resource: ${q(e.resource)}, tenants: tenantIds.length, returned: page.items.length });`,
+      '    return page;',
+      '  }',
+      '',
+    ) : undefined,
     `  async findAll(query: ListQuery): Promise<Page<${e.name}ResponseDto>> {`,
     cached ? `    return this.cache.read(CACHE_SELF, CACHE_DEPS, this.viewer(), JSON.stringify(['list', query]), async () => {` : undefined,
     `    const [rows, total] = await this.uow.run(manager => this.repository.findPage(manager, query${ownerArg('read')})${scopeArg});`,
@@ -644,7 +664,8 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
     ? `  @api.ApiQuery({ name: 'include', required: false, schema: { type: 'string' }, description: 'Comma-separated relations to show as full records: ${includes.map(r => r.name).join(', ')}' })`
     : undefined;
   const files = Boolean(e.files?.length) && e.actions.includes('update');
-  const security = [e.publicActions.length ? 'Public' : '', e.publicActions.length < e.actions.length ? 'RequirePermission' : '', shared && e.scope === 'global' ? 'TenantScope' : ''].filter(Boolean).join(', ');
+  const federated = m.tenancy.mode === 'shared' && e.features.federated;
+  const security = [e.publicActions.length ? 'Public' : '', e.publicActions.length < e.actions.length || federated ? 'RequirePermission' : '', (shared && e.scope === 'global') || federated ? 'TenantScope' : ''].filter(Boolean).join(', ');
   return file(lines(
     GENERATED_TS,
     `import { ${[writes || e.actions.includes('update') ? 'Body' : '', 'Controller', e.actions.includes('delete') || files ? 'Delete' : '', includes.length ? 'ForbiddenException' : '', 'Get', e.actions.includes('delete') || e.features.trackViews || e.features.draftable || files ? 'HttpCode' : '', files ? 'Headers' : '', 'Param', 'ParseUUIDPipe', e.actions.includes('update') ? 'Patch' : '', writes || e.actions.includes('delete') ? 'Post' : '', writes || files ? 'Put' : '', 'Query', files ? 'Redirect' : '', files ? 'UnsupportedMediaTypeException' : ''].filter(Boolean).join(', ')} } from '@nestjs/common';`,
@@ -656,7 +677,7 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
     m.search && e.features.searchable ? `import { parseSearchQuery } from '${SRC}search/search-client.generated.js';` : undefined,
     fieldPolicy || includes.length ? `import { ${['currentRoles', fieldPolicy ? 'hiddenFields' : '', includes.length ? 'isAllowed' : ''].filter(Boolean).join(', ')} } from '${SRC}security/policies/policies.generated.js';` : undefined,
     `import { ${e.name}Service } from '../services/${e.kebab}.service.js';`,
-    `import { ${[`${e.name}PageDto`, `${e.name}ResponseDto`, e.features.audited ? `${e.name}HistoryEntryDto` : '', e.features.trackViews ? `${e.name}ReceiptDto, ${e.name}ReceiversDto` : ''].filter(Boolean).join(', ')} } from '../dto/${e.kebab}-response.dto.generated.js';`,
+    `import { ${[`${e.name}PageDto`, federated ? `${e.name}FederatedPageDto` : '', `${e.name}ResponseDto`, e.features.audited ? `${e.name}HistoryEntryDto` : '', e.features.trackViews ? `${e.name}ReceiptDto, ${e.name}ReceiversDto` : ''].filter(Boolean).join(', ')} } from '../dto/${e.kebab}-response.dto.generated.js';`,
     writes ? `import { Create${e.name}Dto } from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
     e.actions.includes('update') ? `import { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
     `import { ${e.name}ListQuery } from '../dto/${e.kebab}-query.dto.generated.js';`,
@@ -719,6 +740,23 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
       : `    return this.service.findAll(parseListQuery(query, ${UP(e)}_LIST_SPEC)) as Promise<${e.name}PageDto>;`,
     '  }',
     ),
+    federated ? lines(
+      '',
+      "  @Get('federated')",
+      "  @TenantScope('none')",
+      "  @RequirePermission('platform:federated')",
+      "  @api.ApiOperation({ summary: 'The list across tenants (@Federated): platform role only, read-only, audited' })",
+      `  @api.ApiHeader({ name: ${q(m.tenancy.header)}, required: false, description: 'Not used: tenants are chosen with ?tenants=' })`,
+      "  @api.ApiQuery({ name: 'tenants', required: false, schema: { type: 'string' }, description: 'Comma-separated tenant ids, at most 1000 (default: every active tenant, when there are at most 1000)' })",
+      `  @${e.name}ListQuery()`,
+      `  @api.ApiOkResponse({ type: ${e.name}FederatedPageDto })`,
+      `  findFederated(@Query() query: Record<string, unknown>): Promise<${e.name}FederatedPageDto> {`,
+      '    const { tenants, ...rest } = query;',
+      fieldPolicy
+        ? `    return this.service.findFederated(parseListQuery(rest, ${UP(e)}_LIST_SPEC, hiddenFields(POLICY_ENTITY, currentRoles(${P}.read))), tenants) as Promise<${e.name}FederatedPageDto>;`
+        : `    return this.service.findFederated(parseListQuery(rest, ${UP(e)}_LIST_SPEC), tenants) as Promise<${e.name}FederatedPageDto>;`,
+      '  }',
+    ) : undefined,
     '',
     ...(e.actions.includes('create') ? [
       "  @Post('bulk')",
