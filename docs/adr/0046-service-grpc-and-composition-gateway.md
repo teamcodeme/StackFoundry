@@ -213,7 +213,7 @@ The composer service, for authenticated APIs over REST:
   - the rate limit, and an unknown path.
   The CLI tests cover the plan and nine refusals. CI installs, audits, lints and tests the composer in the
   microservices job.
-- **Not yet.** The nginx route `/api/compose/*`, compose, Helm and kind come with build 5, so the composer is not
+- **Not yet (done in build 5).** The nginx route `/api/compose/*`, compose, Helm and kind come with build 5, so the composer is not
   deployed by this build.
 
 ## Build 4 (2026-12-26)
@@ -243,3 +243,51 @@ Open APIs, the composer's own account, and API clients:
     lines. The partner token is refused by catalog directly (401). The composer's own token reads products and is
     refused categories (403).
   - CI runs the same end to end in the microservices job.
+
+## Build 5 (2026-12-26)
+The composer is wired in wherever the gateway runs:
+- **nginx.** When compositions exist, the gateway gets two prefix locations (`^~`, so they win over the resource
+  regexes), both sent to `COMPOSER_UPSTREAM` (default `http://composer:3000`):
+  - `/api/compose/` with the normal API limit; the composer checks the token and the `api:<name>` role;
+  - `/open/` with its own limit zone, the highest open API's `rateLimit` per client address. The composer still
+    enforces each API's own limit.
+  `compose` is now a reserved resource name. The existing `502/504 -> 503 problem+json` handler covers the composer,
+  so a stopped composer makes only the composed routes answer 503 with `Retry-After: 5`.
+- **Client addresses.** The composer trusts exactly one proxy hop (`TRUST_PROXY=true` means one hop). Its per-client
+  limit uses the address nginx appended to `X-Forwarded-For`, never one the client wrote there. A generated test
+  sends a new made-up address on every call and still hits the limit.
+- **Compose.** `composer` joins the edge network with no host port. It runs with a read-only root, `cap_drop: ALL`,
+  `no-new-privileges` and a memory limit. Its issuer and client secret come from a root `.env`, made from the
+  generated `.env.example`, and compose refuses to start without them. A root `.gitignore` (three-way merged) keeps
+  `.env` out of git.
+- **Kubernetes.** A `composer` component (role `composer`, uid 1000, its own `composer-secrets`):
+  - the gateway is its only caller;
+  - it calls only the services its compositions read, and the identity provider;
+  - those services list `composer` as a caller in their NetworkPolicies.
+  The kind script builds its image, creates its secret and runs the smoke test, which now covers the composed routes.
+- **Scripts and docs.**
+  - The smoke test checks each authenticated composed route answers 401 without a token, and that an undeclared
+    composed path is 404.
+  - `partial-failure.generated.sh composer` checks every composed route fails fast with 503 while the services keep
+    answering.
+  - `docs/topology.generated.md` lists the composed routes and has a "When the composer is down" runbook. The
+    composer is stateless, so there is nothing to restore.
+  - The generated gateway workflow tests the composer and builds its image.
+- **STRIDE (gateway to composer to services).**
+
+  | Threat | Control |
+  |---|---|
+  | Spoofing | Tokens checked at the composer (audience composer-api) and again at each service; the composer's own account is client credentials with a 32+ character secret. |
+  | Tampering | Only GET routes; the response mapping is the field allowlist; path values are encoded and dot segments refused. |
+  | Repudiation | One structured log line per call: API, exposure, status, latency, request id, client address for open APIs. |
+  | Information disclosure | Fields outside the mapping never leave the composer (tested); secrets only in `.env` or `composer-secrets`. |
+  | Denial of service | Edge limits (api and open zones), per-API limits at the composer on the real client address, step deadlines, 1 KB body limit. |
+  | Elevation of privilege | The composer account holds only `service:<entity>:read` roles; NetworkPolicies let it reach only the services it composes. |
+- **Verified.**
+  - Locally, with real Keycloak 26.4, catalog, orders, the composer and the gateway image: the smoke test passed,
+    including the composed routes.
+  - Through the gateway, the open card returned only id, name and price, and the partner sales call returned the
+    product.
+  - With the composer stopped, both composed routes answered 503 in under a millisecond, and catalog and orders
+    stayed healthy. After a restart, the smoke test passed again.
+  - CI runs the same steps in the microservices job, and the kind job deploys the composer.

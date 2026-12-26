@@ -334,7 +334,10 @@ function kindSecrets(k: KubernetesModel): string {
       ) : undefined,
       `  secret ${c.name}-secrets ${pairs.join(' ')}`,
     );
-  }).join('\n');
+  }).concat(k.components.filter(c => c.role === 'composer').map(c => lines(
+    `  # ${c.name}: no identity provider in the test cluster, so only routing and token checks run against it.`,
+    `  secret ${c.name}-secrets OIDC_ISSUER_URL="\${OIDC_ISSUER_URL:-https://idp.example.invalid/realms/${k.name}}" COMPOSER_CLIENT_SECRET="$(rand 24)"`,
+  ))).join('\n');
 }
 
 /** deploy/kind/up.generated.sh — create a kind cluster, deploy the chart with test databases, check it, tear down. */

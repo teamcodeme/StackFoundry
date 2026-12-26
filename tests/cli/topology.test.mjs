@@ -145,7 +145,8 @@ test('topology: a reference to another service is stored as an id and checked th
     assert.match(values, /env: REFERENCE_CATALOG_URL\s+component: catalog-api\s+port: 3000/);
     assert.match(values, /env: REFERENCE_CATALOG_GRPC_ADDR\s+component: catalog-api\s+port: 50051\s+grpc: true/);
     assert.match(values, /grpcClient: true/);
-    assert.match(values, /callers:\s+- gateway\s+- orders-api/);
+    // The composer reads products too (its compositions), so it is a caller of catalog as well (ADR 0046 build 5).
+    assert.match(values, /callers:\s+- gateway\s+- composer\s+- orders-api/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -245,6 +246,44 @@ test('topology: composed APIs become the composer, with a role each in the realm
     assert.ok(!realm.roles.realm.some(r => r.name === 'api:product-card'), 'an open API has no role');
     assert.ok(realm.clients.some(x => x.clientId === 'composer-api' && x.standardFlowEnabled === false));
     assert.match(read(dir, 'apps/composer/package.json'), /"fastify": "\d+\.\d+\.\d+"/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('topology: the gateway routes composed APIs to the composer, in Compose and on Kubernetes (ADR 0046 build 5)', () => {
+  const dir = project();
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    const nginx = read(dir, 'apps/gateway/nginx/gateway.generated.conf.template');
+    assert.match(nginx, /location \^~ \/api\/compose\/ \{\n    limit_req zone=api burst=20 nodelay;[\s\S]*?set \$up_composer \$\{COMPOSER_UPSTREAM\};/);
+    // Open APIs have their own edge limit (product-card: 30 a minute).
+    assert.match(nginx, /limit_req_zone \$binary_remote_addr zone=open:10m rate=30r\/m;/);
+    assert.match(nginx, /location \^~ \/open\/ \{\n    limit_req zone=open burst=10 nodelay;/);
+    assert.match(read(dir, 'apps/gateway/Dockerfile.generated'), /COMPOSER_UPSTREAM=http:\/\/composer:3000/);
+    // Compose: on the edge network only (no host port), hardened, secrets from the root .env, which git ignores.
+    const compose = read(dir, 'infrastructure/docker/compose.generated.yaml');
+    const composer = compose.slice(compose.indexOf('  composer:'), compose.indexOf('\nnetworks:'));
+    assert.doesNotMatch(composer, /ports:/);
+    for (const line of ['read_only: true', '- ALL', 'no-new-privileges:true', 'TRUST_PROXY: "true"', 'CATALOG_URL: http://catalog-api:3000', 'ORDERS_URL: http://orders-api:3000']) assert.ok(composer.includes(line), line);
+    assert.match(composer, /COMPOSER_CLIENT_SECRET: \$\{COMPOSER_CLIENT_SECRET:\?/);
+    assert.match(read(dir, '.env.example'), /^COMPOSER_CLIENT_SECRET=$/m);
+    assert.match(read(dir, '.gitignore'), /^\.env$/m);
+    // The smoke and partial-failure scripts cover the composed routes.
+    assert.match(read(dir, 'tests/generated/gateway/smoke.generated.sh'), /product-sales is routed to the composer, which requires a token' 401 "\$URL\/api\/compose\/products\/00000000-0000-4000-8000-000000000000\/sales"/);
+    const partial = read(dir, 'tests/generated/gateway/partial-failure.generated.sh');
+    assert.match(partial, /    composer\)\n      check 'product-card answers 503 quickly while the composer is down' 503 "\$URL\/open\/products\//);
+    // Kubernetes: the gateway calls the composer, the composer calls the services it composes and the identity provider.
+    const values = read(dir, 'deploy/helm/micro-store/values.yaml');
+    const block = values.slice(values.indexOf('\n  composer:\n'), values.indexOf('\n  catalog-api:\n'));
+    assert.match(block, /role: composer/);
+    assert.match(block, /secretName: composer-secrets/);
+    assert.match(block, /identityProvider: true/);
+    assert.match(block, /callers:\n      - gateway\n/);
+    assert.match(block, /env: CATALOG_URL\n        component: catalog-api/);
+    assert.match(values, /env: COMPOSER_UPSTREAM\n        component: composer/);
+    assert.match(read(dir, 'deploy/kind/up.generated.sh'), /secret composer-secrets OIDC_ISSUER_URL=.* COMPOSER_CLIENT_SECRET="\$\(rand 24\)"/);
+    // The runbook for running without the composer.
+    assert.match(read(dir, 'docs/topology.generated.md'), /### When the composer is down/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

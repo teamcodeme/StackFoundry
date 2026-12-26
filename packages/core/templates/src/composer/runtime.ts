@@ -328,7 +328,8 @@ export function loadConfig(env) {
     port: int(env, 'PORT', 3000, 1, 65535),
     host: env.HOST || '0.0.0.0',
     logLevel: env.LOG_LEVEL || 'info',
-    trustProxy: env.TRUST_PROXY === 'true',
+    // One trusted hop (the gateway): the client address is the one nginx appended, never one the client sent.
+    trustProxy: env.TRUST_PROXY === 'true' ? 1 : false,
     issuer,
     jwksUrl: httpsUrl(` + jwks + String.raw`, 'OIDC_JWKS_URL', production, false),
     audience: env.OIDC_AUDIENCE || 'composer-api',
@@ -521,6 +522,30 @@ describe('composed APIs', () => {
       }
     });
   }
+
+  it('behind the gateway, limits by the address nginx appended, not one the client made up', async () => {
+    const c = COMPOSITIONS.find(x => x.rateLimitPerMinute <= 120);
+    if (!c) return;
+    const env = { NODE_ENV: 'test', TRUST_PROXY: 'true', OIDC_ISSUER_URL: issuer, OIDC_JWKS_URL: stubUrl + '/jwks', COMPOSER_TOKEN_URL: stubUrl + '/token', COMPOSER_CLIENT_SECRET: secret };
+    for (const s of SERVICES) env[s.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_URL'] = stubUrl;
+    const proxied = await buildServer({ config: loadConfig(env), compositions: COMPOSITIONS, logger: false });
+    try {
+      const at = await proxied.listen({ port: 0, host: '127.0.0.1' });
+      const t = c.exposure === 'open' ? undefined : await token([c.role]);
+      let last = 0;
+      for (let i = 0; i <= c.rateLimitPerMinute; i++) {
+        // A fresh made-up address each time, then the client address the gateway appended (always the same).
+        const headers = { 'x-forwarded-for': '198.51.100.' + (i % 250) + ', 203.0.113.7' };
+        if (t) headers.authorization = 'Bearer ' + t;
+        const res = await fetch(at + urlOf(c).slice(base.length), { headers });
+        await res.body?.cancel();
+        last = res.status;
+      }
+      assert.equal(last, 429);
+    } finally {
+      await proxied.close();
+    }
+  });
 
   it('never lets a path parameter climb out of the resource path', async () => {
     const c = COMPOSITIONS.find(x => x.params.length && x.steps.some(s => s.kind === 'get'));

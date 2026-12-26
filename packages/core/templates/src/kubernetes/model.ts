@@ -3,10 +3,10 @@
  * full-stack) or a gateway topology (gateway plus one api per service). The chart templates are generic; everything
  * specific to the project is in the generated values.yaml, so operators override values, never templates.
  */
-export type KubeRole = 'api' | 'web' | 'gateway';
+export type KubeRole = 'api' | 'web' | 'gateway' | 'composer';
 
 export interface KubeComponent {
-  /** Workload, Service and ServiceAccount name: api, web, gateway or <service>-api. */
+  /** Workload, Service and ServiceAccount name: api, web, gateway, composer or <service>-api. */
   readonly name: string;
   readonly role: KubeRole;
   /** Image repository without registry or tag, e.g. micro-store/catalog-api. */

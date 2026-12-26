@@ -5,6 +5,7 @@
  * authorization); the gateway adds rate limiting, body limits, request ids and security headers.
  */
 import { realmDoc, type RealmModel } from './keycloak.js';
+import { composerUpstreamVariable } from '../composer/model.js';
 import { GENERATED_HASH, file, lines } from '../nest/shared/code.js';
 
 export interface GatewayServiceModel {
@@ -27,7 +28,25 @@ export interface GatewayModel {
   readonly services: readonly GatewayServiceModel[];
   /** auth.mode keycloak: the realm import (ADR 0046). */
   readonly realm?: RealmModel | undefined;
+  /** Composed APIs (ADR 0046 build 5): nginx routes /api/compose/ and /open/ to the composer. */
+  readonly composer?: GatewayComposerModel | undefined;
 }
+
+export interface GatewayComposerModel {
+  /** Services the composer calls: its upstream URLs and the services' NetworkPolicy callers. */
+  readonly services: readonly string[];
+  /** Every composed route with its parameters filled in, e.g. /api/compose/products/<uuid>/sales. */
+  readonly routes: readonly { readonly name: string; readonly path: string; readonly open: boolean }[];
+  /** Edge limit per client for /open/ (the highest open API limit; the composer enforces each API's own). */
+  readonly openRateLimitPerMinute: number;
+}
+
+/** The composer's Compose service and Kubernetes component name, and its port. */
+export const COMPOSER_NAME = 'composer';
+export const COMPOSER_PORT = 3000;
+/** The id the smoke tests put in a composed path: a valid UUID that names no record. */
+export const SAMPLE_ID = '00000000-0000-4000-8000-000000000000';
+const composedRoutes = (g: GatewayModel, open: boolean) => (g.composer?.routes ?? []).filter(r => r.open === open);
 
 const envName = (service: string) => `${service.replace(/[^A-Za-z0-9]/g, '_').toUpperCase()}_UPSTREAM`;
 const varName = (service: string) => `$up_${service.replace(/[^A-Za-z0-9]/g, '_').toLowerCase()}`;
@@ -50,7 +69,8 @@ export function gatewayDockerfile(g: GatewayModel): string {
     'ENV NGINX_ENVSUBST_OUTPUT_DIR=/tmp/nginx \\',
     `    NGINX_ENVSUBST_FILTER='_UPSTREAM$|^GATEWAY_RESOLVER$' \\`,
     '    GATEWAY_RESOLVER=127.0.0.11 \\',
-    ...g.services.map((s, i) => `    ${envName(s.name)}=http://${s.name}-api:3000${i < g.services.length - 1 ? ' \\' : ''}`),
+    ...[...g.services.map(s => `${envName(s.name)}=http://${s.name}-api:3000`), ...(g.composer ? [`${envName(COMPOSER_NAME)}=http://${COMPOSER_NAME}:${COMPOSER_PORT}`] : [])]
+      .map((v, i, all) => `    ${v}${i < all.length - 1 ? ' \\' : ''}`),
     'USER root',
     'RUN rm -f /etc/nginx/conf.d/*.conf \\',
     " && printf 'include /tmp/nginx/*.conf;\\n' > /etc/nginx/conf.d/stackfoundry.conf \\",
@@ -107,11 +127,31 @@ export function gatewayNginxTemplate(g: GatewayModel): string {
     upstream(s.name),
     '  }',
   ));
+  // Composed APIs (ADR 0046): ^~ wins over the resource regex locations, and no resource may be named compose.
+  const composed = g.composer ? lines(
+    composedRoutes(g, false).length ? lines(
+      '  # Composed APIs: the composer verifies the token (audience composer-api) and the api:<name> role itself.',
+      '  location ^~ /api/compose/ {',
+      '    limit_req zone=api burst=20 nodelay;',
+      '    include /etc/nginx/stackfoundry/security-headers.conf;',
+      upstream(COMPOSER_NAME),
+      '  }',
+    ) : undefined,
+    composedRoutes(g, true).length ? lines(
+      '  # Open APIs: no token. The composer calls the services with its own account and returns only mapped fields.',
+      '  location ^~ /open/ {',
+      '    limit_req zone=open burst=10 nodelay;',
+      '    include /etc/nginx/stackfoundry/security-headers.conf;',
+      upstream(COMPOSER_NAME),
+      '  }',
+    ) : undefined,
+  ) : undefined;
   return file(lines(
     GENERATED_HASH,
     `# ${g.title} gateway. Rendered at container start by envsubst (only *_UPSTREAM and GATEWAY_RESOLVER are replaced).`,
     '# Routes come from the schema: each entity is served by the service that owns it (ADR 0027).',
     `limit_req_zone $binary_remote_addr zone=api:10m rate=${Math.max(1, Math.round(g.rateLimitPerMinute))}r/m;`,
+    composedRoutes(g, true).length ? `limit_req_zone $binary_remote_addr zone=open:10m rate=${Math.max(1, Math.round(g.composer!.openRateLimitPerMinute))}r/m;` : undefined,
     'limit_req_status 429;',
     '',
     'server {',
@@ -142,6 +182,8 @@ export function gatewayNginxTemplate(g: GatewayModel): string {
     '',
     ...routes,
     '',
+    composed,
+    composed ? '' : undefined,
     ...health,
     '',
     '  # Anything else (including /api/docs of the services and unknown resources) is not exposed.',
@@ -168,6 +210,52 @@ proxy_connect_timeout 5s;
 proxy_read_timeout 60s;
 proxy_buffering on;
 `);
+}
+
+/** The composer next to the gateway (ADR 0046): on the edge network only, settings from the root .env. */
+function composerComposeService(g: GatewayModel, c: GatewayComposerModel): string[] {
+  return [
+    `  ${COMPOSER_NAME}:`,
+    '    build:',
+    '      context: ../..',
+    '      dockerfile: apps/composer/Dockerfile.generated',
+    '    restart: unless-stopped',
+    '    # No host port: reachable through the gateway only (/api/compose/, /open/).',
+    '    networks: [edge]',
+    '    environment:',
+    '      NODE_ENV: production',
+    `      PORT: "${COMPOSER_PORT}"`,
+    '      # The gateway is the only proxy in front: the client address is the one nginx appends.',
+    '      TRUST_PROXY: "true"',
+    '      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?set OIDC_ISSUER_URL in .env (see .env.example)}',
+    ...(g.authMode === 'keycloak' || c.routes.some(r => r.open) ? ['      COMPOSER_CLIENT_SECRET: ${COMPOSER_CLIENT_SECRET:?set COMPOSER_CLIENT_SECRET in .env (see .env.example)}'] : []),
+    '      # Plain HTTP to the services is allowed on this private network only.',
+    '      COMPOSER_TLS_EXEMPT_PRIVATE_NETWORK: "true"',
+    ...c.services.map(s => `      ${composerUpstreamVariable(s)}: http://${s}-api:3000`),
+    '    read_only: true',
+    '    tmpfs:',
+    '      - /tmp',
+    '    cap_drop:',
+    '      - ALL',
+    '    security_opt:',
+    '      - no-new-privileges:true',
+    '    deploy:',
+    '      resources:',
+    '        limits:',
+    '          memory: 192m',
+  ];
+}
+
+/** .env.example at the project root: the composer's settings (ADR 0046). Copy to .env; never commit .env. */
+export function composerEnvExample(g: GatewayModel): string {
+  return file(lines(
+    GENERATED_HASH,
+    `# ${g.title}: settings of the composer (apps/composer/), read by infrastructure/docker/compose.generated.yaml.`,
+    '# cp .env.example .env, then fill in. Each service has its own services/<service>/.env.',
+    `OIDC_ISSUER_URL=https://idp.example.com/realms/${g.name}`,
+    '# The client secret of composer-service in the realm (at least 32 characters): openssl rand -hex 24',
+    'COMPOSER_CLIENT_SECRET=',
+  ));
 }
 
 /** infrastructure/docker/compose.generated.yaml — the gateway and the shared edge network. */
@@ -198,6 +286,7 @@ export function gatewayCompose(g: GatewayModel): string {
     '      resources:',
     '        limits:',
     '          memory: 128m',
+    ...(g.composer ? composerComposeService(g, g.composer) : []),
     '',
     'networks:',
     '  edge:',
@@ -225,7 +314,8 @@ case "$cmd" in
     for s in "\${SERVICES[@]}"; do
       [ -f "$ROOT/services/$s/.env" ] || { echo "services/$s/.env is missing: copy services/$s/.env.example and fill in the secrets" >&2; exit 1; }
     done
-    compose_root up -d --build
+${g.composer ? `    [ -f "$ROOT/.env" ] || { echo ".env is missing: copy .env.example and fill in the composer's settings" >&2; exit 1; }
+` : ''}    compose_root up -d --build
     for s in "\${SERVICES[@]}"; do compose_service "$s" up -d --build; done
     ;;
   down)
@@ -259,7 +349,7 @@ check 'gateway health' 200 "$URL/healthz"
 ${g.services.map(s => `check '${s.name} is reachable through the gateway' 200 "$URL/api/services/${s.name}/health/live"`).join('\n')}
 ${g.services.flatMap(s => s.resources.map(r => `check '${r} is routed to ${s.name}, which requires a token' 401 "$URL/api/${r}"`)).join('\n')}
 check 'unknown paths stop at the gateway' 404 "$URL/api/not-a-resource"
-check 'service API docs are not exposed' 404 "$URL/api/docs"
+${composedRoutes(g, false).map(r => `check '${r.name} is routed to the composer, which requires a token' 401 "$URL${r.path}"`).join('\n')}${composedRoutes(g, false).length ? '\n' : ''}${g.composer ? `check 'composed paths that are not declared stop at the composer' 404 "$URL/api/compose/not-a-composition"\n` : ''}check 'service API docs are not exposed' 404 "$URL/api/docs"
 check 'oversized bodies are refused' 413 -X POST -H 'Content-Type: application/json' --data-binary @<(head -c $((${g.bodyLimitBytes} + 1024)) /dev/zero | tr '\\0' 'a') "$URL/api/${first.resources[0] ?? 'x'}"
 headers="$(curl -s -D - -o /dev/null "$URL/healthz")"
 for h in X-Content-Type-Options X-Frame-Options Content-Security-Policy X-Request-Id; do
@@ -278,7 +368,15 @@ export function gatewayPartialFailureTest(g: GatewayModel): string {
       ...o.resources.map(r => `      check '${r} is still routed to ${o.name}' 401 "$URL/api/${r}"`),
     ]);
     return [`    ${s.name})`, `      check '${s.name} health reports it down' 503 "$URL/api/services/${s.name}/health/live"`, ...own, ...others, '      ;;'].join('\n');
-  }).join('\n');
+  });
+  // The composer down (ADR 0046): composed routes fail fast with 503, every service keeps answering.
+  const composerCase = g.composer ? [
+    `    ${COMPOSER_NAME})`,
+    ...g.composer.routes.map(r => `      check '${r.name} answers 503 quickly while the composer is down' 503 "$URL${r.path}"`),
+    ...g.services.map(o => `      check '${o.name} stays healthy through the gateway' 200 "$URL/api/services/${o.name}/health/live"`),
+    '      ;;',
+  ] : [];
+  const allCases = [...cases, ...composerCase].join('\n');
   return file(`#!/usr/bin/env bash
 ${GENERATED_HASH}
 # Partial failure through the gateway (ADR 0043). Stop one service, then run:
@@ -287,7 +385,7 @@ ${GENERATED_HASH}
 # answering. Start the service again and run smoke.generated.sh to check recovery.
 set -euo pipefail
 URL="\${GATEWAY_URL:-http://127.0.0.1:8080}"
-DOWN="\${1:?usage: partial-failure.generated.sh <${g.services.map(s => s.name).join('|')}>}"
+DOWN="\${1:?usage: partial-failure.generated.sh <${[...g.services.map(s => s.name), ...(g.composer ? [COMPOSER_NAME] : [])].join('|')}>}"
 fail=0
 check() { # name expected-status url
   local name="$1" want="$2" url="$3"
@@ -298,10 +396,11 @@ check() { # name expected-status url
   if [ "$got" = "$want" ] && awk -v t="$took" 'BEGIN { exit !(t < 7) }'; then echo "ok - $name ($took s)"; else echo "not ok - $name (got $got in $took s, want $want)"; fail=1; fi
 }
 case "$DOWN" in
-${cases}
+${allCases}
     *) echo "unknown service $DOWN" >&2; exit 64 ;;
 esac
-body="$(curl -s -D /tmp/partial-failure.headers "$URL/api/services/$DOWN/health/live" || true)"
+probe="$URL/api/services/$DOWN/health/live"
+${g.composer?.routes[0] ? `[ "$DOWN" = ${COMPOSER_NAME} ] && probe="$URL${g.composer.routes[0].path}"\n` : ''}body="$(curl -s -D /tmp/partial-failure.headers "$probe" || true)"
 if grep -q '"status":503' <<<"$body" && grep -qi '^Retry-After: 5' /tmp/partial-failure.headers && grep -qi '^Content-Type: application/problem+json' /tmp/partial-failure.headers; then
   echo "ok - the 503 is problem+json with Retry-After"
 else
@@ -309,6 +408,31 @@ else
 fi
 exit $fail
 `);
+}
+
+function composerDoc(c: GatewayComposerModel): string[] {
+  return [
+    '',
+    '## Composed APIs (ADR 0046)',
+    '',
+    '`apps/composer/` builds new APIs from the services\' read APIs (`compositions/*.composition.yaml`). nginx sends',
+    '`/api/compose/` (token with audience composer-api and the role api:<name>) and `/open/` (no token, own rate limit',
+    `of ${c.openRateLimitPerMinute}/min per client at the edge) to it. It calls: ${c.services.map(s => `\`${s}\``).join(', ')}.`,
+    '',
+    '| API | Route | Exposure |',
+    '|---|---|---|',
+    ...c.routes.map(r => `| ${r.name} | \`${r.path.replace(SAMPLE_ID, '{id}')}\` | ${r.open ? 'open' : 'authenticated'} |`),
+    '',
+    '### When the composer is down',
+    '',
+    '- Only composed routes are affected: nginx answers them with 503 problem+json and `Retry-After: 5`; every service',
+    '  route keeps working, because the services never depend on the composer.',
+    '- The composer is stateless: restart it (`docker compose ... up -d composer`, or let Kubernetes reschedule it). There',
+    '  is nothing to restore. Its rate limits are per replica and start again from zero.',
+    '- Check: `bash tests/generated/gateway/partial-failure.generated.sh composer` while it is stopped, then the smoke test.',
+    '- A source service down: required steps make the API answer 503; optional steps return null with a',
+    '  `Composition-Partial` header (see apps/composer/README.generated.md).',
+  ];
 }
 
 /** docs/topology.generated.md */
@@ -333,10 +457,12 @@ export function topologyDoc(g: GatewayModel): string {
     '## Run it',
     '',
     '1. For each service: `cp services/<service>/.env.example services/<service>/.env` and fill in its secrets.',
+    ...(g.composer ? ['   For the composer: `cp .env.example .env` at the project root and fill in its issuer and client secret.'] : []),
     '2. `bash infrastructure/docker/topology.generated.sh up` (the gateway and edge network first, then every service).',
     '3. `GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh`.',
     '4. Partial failure: stop one service, run `bash tests/generated/gateway/partial-failure.generated.sh <service>` (its',
     '   routes answer 503 with Retry-After, the others keep working), start it again and rerun the smoke test.',
+    ...(g.composer ? composerDoc(g.composer) : []),
     ...(g.realm ? ['', ...realmDoc(g.realm)] : []),
   ));
 }
@@ -377,5 +503,26 @@ jobs:
           docker run --rm ${g.name}-gateway:ci sh -c '/docker-entrypoint.sh nginx -t'
       - name: Shell scripts
         run: shellcheck -S warning infrastructure/docker/topology.generated.sh tests/generated/gateway/smoke.generated.sh tests/generated/gateway/partial-failure.generated.sh
-`);
+${g.composer ? `  composer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/composer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install, audit and test the composed APIs
+        run: |
+          npm install --ignore-scripts --no-fund
+          npm audit --omit=dev --audit-level=high
+          npm test
+      - name: Build the composer image
+        working-directory: .
+        run: docker build -f apps/composer/Dockerfile.generated -t ${g.name}-composer:ci .
+` : ''}`);
 }
