@@ -96,7 +96,7 @@ import helmet from '@fastify/helmet';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { loadConfig } from '../config/configuration.generated.js';
 import { ProblemFilter } from '../common/errors/problem.filter.generated.js';
-import { requestIdFrom, runWithContext } from '../common/request-context/request-context.generated.js';${m.observability.metrics ? "\nimport { observeRequest, startMetricsServer } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
+import { requestIdFrom, runWithContext } from '../common/request-context/request-context.generated.js';${m.observability.metrics ? "\nimport { observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
 
 export async function createApp(module: Type<unknown>): Promise<NestFastifyApplication> {
   const config = loadConfig();
@@ -175,6 +175,10 @@ export async function bootstrap(module: Type<unknown>): Promise<NestFastifyAppli
   if (config.metrics.enabled) {
     await startMetricsServer(config.metrics);
     new Logger('Bootstrap').log(\`Metrics on \${config.metrics.host}:\${config.metrics.port}/metrics\`);
+  }
+  if (config.metrics.statsd) {
+    startStatsdExporter(config.metrics.statsd);
+    new Logger('Bootstrap').log(\`DogStatsD metrics to \${config.metrics.statsd.host}:\${config.metrics.statsd.port} every \${config.metrics.statsd.intervalMs} ms\`);
   }` : ''}
   return app;
 }
