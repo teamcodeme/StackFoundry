@@ -475,6 +475,7 @@ export function serviceWorkflow(text: string, service: string): string {
   let out = text.replace(/^name: (.+)$/m, `name: ${service} $1`);
   out = out.replace(/group: ([a-z-]+)-\$\{\{/g, `group: ${service}-$1-\${{`);
   const defaults = `defaults:\n  run:\n    working-directory: services/${service}\n`;
+  out = out.replace(/projectBaseDir: \.$/m, `projectBaseDir: services/${service}`);
   out = out.includes('\njobs:\n') ? out.replace('\njobs:\n', `\n${defaults}jobs:\n`) : out + defaults;
   return out;
 }

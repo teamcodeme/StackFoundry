@@ -284,6 +284,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   // CI
   put('.github/workflows/ci.generated.yml', t.ciWorkflow(m));
   put('.github/workflows/security.generated.yml', t.securityWorkflow());
+  put('sonar-project.properties', t.sonarProperties(m.name));
   put('.github/workflows/dr-drill.generated.yml', t.drDrillWorkflow(m));
   // Kubernetes (ADR 0029). A service of a gateway topology is deployed by the chart at the project root.
   if (m.kubernetes && !m.topology) for (const f of kubernetes.kubernetesFiles(kubernetes.kubernetesForProject(m))) put(f.path, f.content, f.executable === true);

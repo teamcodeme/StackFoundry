@@ -1,6 +1,7 @@
 import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines, yaml } from '../shared/code.js';
 import { dtoType } from '../entity/types.js';
+import { includableRelations } from '../entity/includes.js';
 import { featureFilters } from '../entity/model-files.js';
 
 const ownerSingle = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-one' || r.side === 'one-to-one-owner');
@@ -76,6 +77,8 @@ function schemas(m: ProjectModel): Record<string, unknown> {
     id: { type: 'string' }, occurredAt: { type: 'string', format: 'date-time' }, requestId: { type: 'string', nullable: true }, actor: { type: 'string', nullable: true }, action: { type: 'string' },
     resource: { type: 'string', nullable: true }, resourceId: { type: 'string', nullable: true }, outcome: { type: 'string', enum: ['success', 'failure'] }, details: { type: 'object', nullable: true },
   } };
+  const aggValue = { nullable: true, oneOf: [{ type: 'number' }, { type: 'string' }] };
+  out['AggregateResult'] = { type: 'object', required: ['fn', 'field', 'groupBy'], properties: { fn: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] }, field: { type: 'string', nullable: true }, groupBy: { type: 'string', nullable: true }, value: aggValue, truncated: { type: 'boolean' }, groups: { type: 'array', items: { type: 'object', required: ['key', 'value'], properties: { key: {}, value: aggValue } } } } };
   out['AuditPage'] = { type: 'object', required: ['items', 'page', 'size', 'total'], properties: { items: { type: 'array', items: { $ref: '#/components/schemas/AuditEntry' } }, page: { type: 'integer' }, size: { type: 'integer' }, total: { type: 'integer' } } };
   out['Problem'] = { type: 'object', required: ['type', 'title', 'status'], properties: { type: { type: 'string' }, title: { type: 'string' }, status: { type: 'integer' }, detail: { type: 'string' }, errors: { type: 'array', items: { type: 'string' } }, requestId: { type: 'string' } } };
   return out;
@@ -110,8 +113,28 @@ export function openapi(m: ProjectModel): string {
     }
     if (e.actions.includes('update')) item['patch'] = { tags: [e.name], operationId: `update${e.name}`, ...sec('update'), parameters: [idParam], requestBody: { required: true, content: json(`Update${e.name}`) }, responses: { '200': { description: 'OK', content: json(e.name) }, '404': problem('Not found'), '409': problem('Conflict'), ...errs('update') } };
     if (e.actions.includes('delete')) item['delete'] = { tags: [e.name], operationId: `delete${e.name}`, ...sec('delete'), parameters: [idParam], responses: { '204': { description: 'Deleted' }, '404': problem('Not found'), '409': problem('Still referenced'), ...errs('delete') } };
+    // ?include= (ADR 0049), aggregates (ADR 0047) and bulk writes (ADR 0048).
+    const includes = includableRelations(e, m);
+    if (includes.length) {
+      const include = { name: 'include', in: 'query', schema: { type: 'string' }, description: `Comma-separated relations to show as full records: ${includes.map(r => r.name).join(', ')}` };
+      (col['get'] as { parameters: unknown[] }).parameters.push(include);
+      (item['get'] as { parameters: unknown[] }).parameters = [idParam, include];
+      for (const op of [col['get'], item['get']] as { responses: Record<string, unknown> }[]) op.responses['403'] = problem('Not allowed (also: no read permission for an included relation)');
+    }
     paths[`/api/${e.resource}`] = col;
     paths[`/api/${e.resource}/{id}`] = item;
+    paths[`/api/${e.resource}/aggregate`] = { get: { tags: [e.name], operationId: `aggregate${e.name}`, ...sec('read'), parameters: [
+      { name: 'fn', in: 'query', schema: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'], default: 'count' } },
+      { name: 'field', in: 'query', schema: { type: 'string' }, description: 'Numeric field to measure (not for count)' },
+      { name: 'groupBy', in: 'query', schema: { type: 'string' }, description: 'Field to group by (at most 100 groups, largest first)' },
+      ...listParams.slice(3),
+    ], responses: { '200': { description: 'The aggregate over the rows a list with the same filters returns', content: json('AggregateResult') }, ...errs('read') } } };
+    if (e.actions.includes('create')) paths[`/api/${e.resource}/bulk`] = { post: { tags: [e.name], operationId: `createMany${e.name}`, ...sec('create'),
+      requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['items'], properties: { items: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: `#/components/schemas/Create${e.name}` } } } } } } },
+      responses: { '201': { description: 'Created, in request order (all or none)', content: { 'application/json': { schema: { type: 'array', items: { $ref: `#/components/schemas/${e.name}` } } } } }, '409': problem('Conflict'), ...errs('create') } } };
+    if (e.actions.includes('delete')) paths[`/api/${e.resource}/bulk-delete`] = { post: { tags: [e.name], operationId: `deleteMany${e.name}`, ...sec('delete'),
+      requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['ids'], properties: { ids: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', format: 'uuid' } } } } } } },
+      responses: { '204': { description: 'Deleted (all or none)' }, '404': problem('One of the records was not found; nothing was deleted'), '409': problem('Still referenced'), ...errs('delete') } } };
     // Full-text search (ADR 0034).
     if (m.search && e.features.searchable) paths[`/api/${e.resource}/search`] = { get: { tags: [e.name], operationId: `search${e.name}`, ...sec('read'), parameters: [
       { name: 'q', in: 'query', required: true, schema: { type: 'string', minLength: 1, maxLength: 200 } },
