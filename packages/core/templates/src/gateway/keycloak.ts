@@ -22,12 +22,50 @@ export interface RealmModel {
   readonly realm: string;
   readonly services: readonly RealmServiceModel[];
   /** Composed APIs (build 3): the composer-api audience client and an api:<name> role per API. */
-  readonly composer?: { readonly roles: readonly string[] } | undefined;
+  readonly composer?: {
+    readonly roles: readonly string[];
+    /** The composer's own account (build 4): the read roles its service steps need, per service. */
+    readonly account?: readonly { readonly service: string; readonly role: string }[] | undefined;
+    /** Machine clients granted composed APIs (client credentials). */
+    readonly clients?: readonly { readonly clientId: string; readonly roles: readonly string[] }[] | undefined;
+  } | undefined;
 }
 
 /** <SERVICE>_SERVICE_CLIENT_SECRET: the secret of a service's own client, in Keycloak's and the service's environment. */
 export const serviceSecretVariable = (service: string): string => `${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_SERVICE_CLIENT_SECRET`;
 export const serviceClientId = (service: string): string => `${service}-service`;
+
+/** <CLIENT>_CLIENT_SECRET: the secret of an API client, in Keycloak's environment at import. */
+export const clientSecretVariable = (clientId: string): string => `${clientId.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_CLIENT_SECRET`;
+
+const audience = (client: string) => ({
+  name: `audience ${client}`,
+  protocol: 'openid-connect',
+  protocolMapper: 'oidc-audience-mapper',
+  consentRequired: false,
+  config: { 'included.client.audience': client, 'access.token.claim': 'true', 'id.token.claim': 'false', 'introspection.token.claim': 'true' },
+});
+
+/** Machine accounts besides the services: the composer's own and the API clients (client credentials). */
+function machineAccounts(r: RealmModel): { clientId: string; name: string; description: string; secretVariable: string; audiences: string[]; roles: string[] }[] {
+  const out: { clientId: string; name: string; description: string; secretVariable: string; audiences: string[]; roles: string[] }[] = [];
+  const account = r.composer?.account ?? [];
+  if (account.length) out.push({
+    clientId: 'composer-service', name: 'composer service account',
+    description: 'The composer\'s own account for open APIs and as: service steps (ADR 0046).',
+    secretVariable: serviceSecretVariable('composer'),
+    audiences: [...new Set(account.map(a => `${a.service}-api`))].sort(),
+    roles: [...new Set(account.map(a => a.role))].sort(),
+  });
+  for (const c of r.composer?.clients ?? []) out.push({
+    clientId: c.clientId, name: `${c.clientId} (API client)`,
+    description: `A machine client of the composed APIs: ${c.roles.join(', ')} (ADR 0046).`,
+    secretVariable: clientSecretVariable(c.clientId),
+    audiences: ['composer-api'],
+    roles: [...c.roles],
+  });
+  return out;
+}
 
 /** Services that call others with their own account. */
 export const callingServices = (r: RealmModel): RealmServiceModel[] => r.services.filter(s => s.calls.length > 0);
@@ -86,23 +124,34 @@ export function realmImport(r: RealmModel): string {
         clientAuthenticatorType: 'client-secret',
         secret: `\${${serviceSecretVariable(s.name)}}`,
         fullScopeAllowed: false,
-        protocolMappers: s.calls.map(c => ({
-          name: `audience ${c.service}-api`,
-          protocol: 'openid-connect',
-          protocolMapper: 'oidc-audience-mapper',
-          consentRequired: false,
-          config: { 'included.client.audience': `${c.service}-api`, 'access.token.claim': 'true', 'id.token.claim': 'false', 'introspection.token.claim': 'true' },
-        })),
+        protocolMappers: s.calls.map(c => audience(`${c.service}-api`)),
+      })),
+      ...machineAccounts(r).map(a => ({
+        clientId: a.clientId,
+        name: a.name,
+        description: a.description,
+        ...noLogin,
+        serviceAccountsEnabled: true,
+        clientAuthenticatorType: 'client-secret',
+        secret: `\${${a.secretVariable}}`,
+        fullScopeAllowed: false,
+        protocolMappers: a.audiences.map(audience),
       })),
     ],
     // fullScopeAllowed is off: a service token carries only the roles mapped here.
-    scopeMappings: callingServices(r).map(s => ({ client: serviceClientId(s.name), roles: [...new Set(s.calls.flatMap(c => c.roles))].sort() })),
-    users: callingServices(r).map(s => ({
-      username: `service-account-${serviceClientId(s.name)}`,
-      enabled: true,
-      serviceAccountClientId: serviceClientId(s.name),
-      realmRoles: [...new Set(s.calls.flatMap(c => c.roles))].sort(),
-    })),
+    scopeMappings: [
+      ...callingServices(r).map(s => ({ client: serviceClientId(s.name), roles: [...new Set(s.calls.flatMap(c => c.roles))].sort() })),
+      ...machineAccounts(r).map(a => ({ client: a.clientId, roles: a.roles })),
+    ],
+    users: [
+      ...callingServices(r).map(s => ({
+        username: `service-account-${serviceClientId(s.name)}`,
+        enabled: true,
+        serviceAccountClientId: serviceClientId(s.name),
+        realmRoles: [...new Set(s.calls.flatMap(c => c.roles))].sort(),
+      })),
+      ...machineAccounts(r).map(a => ({ username: `service-account-${a.clientId}`, enabled: true, serviceAccountClientId: a.clientId, realmRoles: a.roles })),
+    ],
   };
   return file(JSON.stringify(realm, null, 2));
 }
@@ -110,6 +159,7 @@ export function realmImport(r: RealmModel): string {
 /** The realm section of docs/topology.generated.md. */
 export function realmDoc(r: RealmModel): string[] {
   const callers = callingServices(r);
+  const machines = machineAccounts(r);
   return [
     '## Keycloak realm',
     '',
@@ -123,6 +173,12 @@ export function realmDoc(r: RealmModel): string[] {
       `Client secrets are not in the file. Keycloak reads them from its environment at import (${callers.map(s => `\`${serviceSecretVariable(s.name)}\``).join(', ')}), and each service reads its own as \`SERVICE_CLIENT_SECRET\`. Use 32 or more random characters (\`openssl rand -base64 32\`). To rotate one: regenerate the secret on the client in Keycloak, update the service's secret, restart the service.`,
       '',
       'A service uses its own account only inside `runAsService(...)` (event handlers, sagas, jobs). Requests from users always forward the caller\'s token, so a user can never read more through a service than they could directly.',
+    ] : []),
+    ...(machines.length ? [
+      '',
+      '| Machine client | Audience | Roles | Secret (Keycloak environment) |',
+      '|---|---|---|---|',
+      ...machines.map(a => `| \`${a.clientId}\` | ${a.audiences.join(', ')} | ${a.roles.map(x => `\`${x}\``).join(', ')} | \`${a.secretVariable}\` |`),
     ] : []),
   ];
 }

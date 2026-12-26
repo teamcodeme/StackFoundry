@@ -22,6 +22,28 @@ function entityFields(m: nest.ProjectModel, e: nest.EntityModel): string[] {
   return [...new Set(['id', ...e.fields.map(f => f.name), ...e.relations.map(r => r.name), ...refs])];
 }
 
+/** Service name of the composer's own account (client <name>-service). */
+export const COMPOSER = 'composer';
+
+/**
+ * (service, resource) pairs the composer reads with its own account: steps with as: service and every step of an
+ * open API. Read before the services are built, so the owners can accept service:<entity>:read for them. Files with
+ * errors are skipped here; loadCompositions reports them.
+ */
+export function composerReads(fs: ProjectFs): { service: string; resource: string }[] {
+  const out: { service: string; resource: string }[] = [];
+  for (const f of fs.list(COMPOSITIONS_DIR).filter(x => x.endsWith('.composition.yaml'))) {
+    const { composition: c } = parseComposition(fs.read(`${COMPOSITIONS_DIR}/${f}`) ?? '', f);
+    if (!c) continue;
+    for (const s of Object.values(c.steps)) {
+      if (c.exposure !== 'open' && s.as !== 'service') continue;
+      const m = /^GET \/api\/([a-z0-9-]+)/.exec(s.call);
+      if (m) out.push({ service: s.service, resource: m[1]! });
+    }
+  }
+  return out;
+}
+
 export function loadCompositions(fs: ProjectFs, services: readonly ServiceInfo[], authMode: string, errors: string[]): composer.ComposerModel | undefined {
   const files = fs.list(COMPOSITIONS_DIR).filter(f => f.endsWith('.composition.yaml'));
   if (!files.length) return undefined;
@@ -42,11 +64,20 @@ export function loadCompositions(fs: ProjectFs, services: readonly ServiceInfo[]
     if (names.has(c.name)) err(`another composition is named ${c.name}`);
     names.add(c.name);
     const routePath = c.path.replace(/\{([A-Za-z0-9]+)\}/g, ':$1');
-    const shapeKey = routePath.replace(/:[A-Za-z0-9]+/g, ':');
+    const shapeKey = (c.exposure === 'open' ? '/open' : '/api/compose') + routePath.replace(/:[A-Za-z0-9]+/g, ':');
     if (paths.has(shapeKey)) err(`another composition already serves ${c.path}`);
     paths.add(shapeKey);
-    if (c.exposure === 'open') err('open APIs (no token) come with ADR 0046 build 4; use exposure: authenticated for now');
-    for (const [n, s] of Object.entries(c.steps)) if (s.as === 'service') err(`steps.${n}.as: the composer's own account comes with ADR 0046 build 4 (open APIs); use as: caller for now`);
+    if (c.exposure === 'open') {
+      // Open APIs (no token): always rate limited, always the composer's own account, never a caller's token.
+      if (!c.rateLimit) err('an open API needs rateLimit (requests per minute per client address)');
+      for (const [n, s] of Object.entries(c.steps)) if (s.as === 'caller') err(`steps.${n}.as: an open API has no caller; its steps use the composer's own account (as: service)`);
+      if (c.clients?.length) err('clients: an open API needs no client; give clients to an authenticated API');
+    }
+    // A machine client's token carries only the composer audience and the API role: services would refuse it, so an
+    // API with clients reads with the composer's own account. The API role stays the gate.
+    if (c.exposure !== 'open' && c.clients?.length) {
+      for (const [n, s] of Object.entries(c.steps)) if (s.as !== 'service') err(`steps.${n}.as: an API with clients reads with the composer's own account; set as: service (a client token is valid only at the composer)`);
+    }
     const params = [...c.path.matchAll(/\{([A-Za-z0-9]+)\}/g)].map(m => m[1]!);
     const built = buildComposition(c, params, byResource, err);
     if (built) out.push({ ...built, path: routePath });
@@ -148,8 +179,9 @@ function buildComposition(
     name: c.name,
     method: 'GET',
     params,
-    exposure: 'authenticated',
+    exposure: c.exposure,
     role: composer.apiRole(c.name),
+    clients: [...new Set((c.clients ?? []).map(x => x.clientId))].sort(),
     rateLimitPerMinute: c.rateLimit?.perMinute ?? 60,
     timeoutMs: c.timeoutMs,
     steps: order.map(n => {
@@ -157,7 +189,7 @@ function buildComposition(
       const m = /^GET \/api\/([a-z0-9-]+)(?:\/(\{[^{}]+\}))?$/.exec(s.call)!;
       return {
         name: n, service: s.service, kind: m[2] ? 'get' as const : 'list' as const, resource: m[1]!,
-        ...(m[2] ? { id: m[2] } : {}), query: s.query ?? {}, optional: s.optional, as: s.as, after: [...deps.get(n)!].sort(),
+        ...(m[2] ? { id: m[2] } : {}), query: s.query ?? {}, optional: s.optional, as: c.exposure === 'open' ? 'service' as const : (s.as ?? 'caller'), after: [...deps.get(n)!].sort(),
       };
     }),
     response: c.response as Record<string, ComposerNode>,

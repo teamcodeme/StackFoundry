@@ -17,7 +17,8 @@ const StepSchema = z.strictObject({
   call: z.string().regex(/^GET \/api\/[a-z0-9-]+(\/\{[^{}]+\})?$/, 'expected GET /api/<resource> or GET /api/<resource>/{expression}'),
   query: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9]*(\.[a-zA-Z]+)?$/), value).optional(),
   optional: z.boolean().default(false),
-  as: z.enum(['caller', 'service']).default('caller'),
+  /** caller (default for authenticated APIs) or service; open APIs always use service. */
+  as: z.enum(['caller', 'service']).optional(),
 });
 
 type Node = z.infer<typeof value> | { [key: string]: Node };
@@ -32,6 +33,11 @@ export const CompositionFileSchema = z.strictObject({
   timeoutMs: z.number().int().min(100).max(30_000).default(5000),
   steps: z.record(stepName, StepSchema).refine(s => Object.keys(s).length >= 1 && Object.keys(s).length <= 20, 'expected 1 to 20 steps'),
   response: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), NodeSchema),
+  /** Keycloak clients (machines) granted this API's role: client credentials only (ADR 0046 build 4). */
+  clients: z.array(z.strictObject({
+    clientId: z.string().regex(/^[a-z][a-z0-9-]{1,62}$/, 'expected a lower-case client id such as partner-portal'),
+    grant: z.literal('client_credentials').default('client_credentials'),
+  })).max(20).optional(),
 });
 
 export type CompositionFile = z.infer<typeof CompositionFileSchema>;

@@ -161,9 +161,9 @@ test('topology: service accounts and the Keycloak realm import (ADR 0046)', () =
     assert.ok(existsSync(at(dir, 'services/orders/apps/api/src/federation/service-account.generated.ts')));
     const realm = JSON.parse(read(dir, 'infrastructure/keycloak/realm.generated.json'));
     assert.equal(realm.realm, 'micro-store');
-    assert.deepEqual(realm.roles.realm.map(r => r.name), ['ROLE_ADMIN', 'ROLE_USER', 'api:product-sales', 'service:product:read']);
+    assert.deepEqual(realm.roles.realm.map(r => r.name), ['ROLE_ADMIN', 'ROLE_USER', 'api:product-sales', 'service:order-line:read', 'service:product:read']);
     const byId = Object.fromEntries(realm.clients.map(c => [c.clientId, c]));
-    assert.deepEqual(Object.keys(byId).sort(), ['catalog-api', 'composer-api', 'orders-api', 'orders-service']);
+    assert.deepEqual(Object.keys(byId).sort(), ['catalog-api', 'composer-api', 'composer-service', 'orders-api', 'orders-service', 'partner-portal']);
     for (const c of Object.values(byId)) {
       assert.equal(c.publicClient, false);
       assert.equal(c.standardFlowEnabled, false);
@@ -176,8 +176,20 @@ test('topology: service accounts and the Keycloak realm import (ADR 0046)', () =
     // The secret is a placeholder Keycloak fills from its environment, never a value in the repository.
     assert.equal(svc.secret, '${ORDERS_SERVICE_CLIENT_SECRET}');
     assert.deepEqual(svc.protocolMappers.map(m => m.config['included.client.audience']), ['catalog-api']);
-    assert.deepEqual(realm.scopeMappings, [{ client: 'orders-service', roles: ['service:product:read'] }]);
-    assert.deepEqual(realm.users.map(u => [u.serviceAccountClientId, u.realmRoles]), [['orders-service', ['service:product:read']]]);
+    assert.deepEqual(realm.scopeMappings, [
+      { client: 'orders-service', roles: ['service:product:read'] },
+      { client: 'composer-service', roles: ['service:order-line:read', 'service:product:read'] },
+      { client: 'partner-portal', roles: ['api:product-sales'] },
+    ]);
+    assert.deepEqual(realm.users.map(u => [u.serviceAccountClientId, u.realmRoles]), [
+      ['orders-service', ['service:product:read']], ['composer-service', ['service:order-line:read', 'service:product:read']], ['partner-portal', ['api:product-sales']],
+    ]);
+    // API clients carry the composer audience; the composer's own account carries the services it reads.
+    assert.deepEqual(byId['partner-portal'].protocolMappers.map(m => m.config['included.client.audience']), ['composer-api']);
+    assert.equal(byId['partner-portal'].secret, '${PARTNER_PORTAL_CLIENT_SECRET}');
+    assert.deepEqual(byId['composer-service'].protocolMappers.map(m => m.config['included.client.audience']), ['catalog-api', 'orders-api']);
+    // orders accepts the composer's account for order-line reads only.
+    assert.match(read(dir, 'services/orders/apps/api/src/security/policies/policies.generated.ts'), /'order-line:read': \{ public: false, roles: \['ROLE_ADMIN', 'ROLE_USER', 'service:order-line:read'\] \}/);
     assert.match(read(dir, 'docs/topology.generated.md'), /\| `orders-service` \| catalog \| `service:product:read` \|/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -215,7 +227,12 @@ test('topology: composed APIs become the composer, with a role each in the realm
     for (const f of ['package.json', 'Dockerfile.generated', 'src/engine.generated.mjs', 'src/server.generated.mjs', 'src/config.generated.mjs', 'src/main.generated.mjs', 'tests/compositions.test.generated.mjs']) {
       assert.ok(existsSync(at(dir, 'apps/composer/' + f)), f);
     }
-    const [c] = JSON.parse(read(dir, 'apps/composer/src/compositions.generated.json')).compositions;
+    const [card, c] = JSON.parse(read(dir, 'apps/composer/src/compositions.generated.json')).compositions;
+    // The open API: no role, its steps use the composer's own account.
+    assert.equal(card.name, 'product-card');
+    assert.equal(card.exposure, 'open');
+    assert.deepEqual(card.steps.map(s => s.as), ['service']);
+    assert.deepEqual(c.clients, ['partner-portal']);
     assert.equal(c.path, '/products/:productId/sales');
     assert.equal(c.role, 'api:product-sales');
     // lines uses product.id, so it runs after product; it is optional.
@@ -225,6 +242,7 @@ test('topology: composed APIs become the composer, with a role each in the realm
     ]);
     const realm = JSON.parse(read(dir, 'infrastructure/keycloak/realm.generated.json'));
     assert.ok(realm.roles.realm.some(r => r.name === 'api:product-sales'));
+    assert.ok(!realm.roles.realm.some(r => r.name === 'api:product-card'), 'an open API has no role');
     assert.ok(realm.clients.some(x => x.clientId === 'composer-api' && x.standardFlowEnabled === false));
     assert.match(read(dir, 'apps/composer/package.json'), /"fastify": "\d+\.\d+\.\d+"/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -238,7 +256,10 @@ test('topology: a composition is checked against the services before anything is
     [s => s.replace('{path.productId}', '{path.other}'), /\{path\.other\} is not a path parameter/],
     [s => s.replace('"{product.id}", size', '"{lines.page}", size'), /a step cannot use its own value/],
     [s => s.replace('productId.equals', 'productId.like'), /expected <field>\.<op>/],
-    [s => s.replace('exposure: authenticated', 'exposure: open'), /open APIs \(no token\) come with ADR 0046 build 4/],
+    [s => s.replace('exposure: authenticated', 'exposure: open').replace('rateLimit: { perMinute: 60 }\n', ''), /an open API needs rateLimit/],
+    [s => s.replace('exposure: authenticated', 'exposure: open').replace('optional: true\n    as: service', 'optional: true\n    as: caller'), /an open API has no caller/],
+    [s => s.replace('optional: true\n    as: service', 'optional: true'), /an API with clients reads with the composer's own account/],
+    [s => s.replace('exposure: authenticated', 'exposure: open'), /an open API needs no client/],
     [s => s.replace('name: product-sales', 'name: other-name'), /must be named other-name\.composition\.yaml/],
     [s => s.replace('optional: true', 'optional: true\n    extra: 1'), /steps\.lines: Unrecognized key/],
   ];

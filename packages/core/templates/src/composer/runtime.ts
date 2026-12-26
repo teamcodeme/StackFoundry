@@ -96,6 +96,7 @@ async function call(step, ctx, scope) {
   const remaining = ctx.deadline - Date.now();
   if (remaining <= 0) throw new SourceError(step.name, 503, 'timeout');
   const token = step.as === 'service' ? await ctx.serviceToken() : ctx.callerToken;
+  if (!token) throw new SourceError(step.name, 503, 'no-credentials');
   const headers = { accept: 'application/json', 'x-request-id': ctx.requestId };
   if (token) headers.authorization = 'Bearer ' + token;
   let res;
@@ -227,26 +228,31 @@ export async function buildServer(options = {}) {
   for (const c of compositions) {
     app.route({
       method: c.method,
-      url: '/api/compose' + c.path,
+      url: (c.exposure === 'open' ? '/open' : '/api/compose') + c.path,
       handler: async (req, reply) => {
         const started = Date.now();
         const requestId = req.id;
-        const finish = (status, extra) => req.log.info(Object.assign({ api: c.name, status, ms: Date.now() - started, requestId }, extra), 'composition');
+        // Every call is logged; open APIs also record the client address (the audit trail). Never bodies.
+        const finish = (status, extra) => req.log.info(Object.assign({ api: c.name, exposure: c.exposure, status, ms: Date.now() - started, requestId }, c.exposure === 'open' ? { client: req.ip } : {}, extra), 'composition');
         if (!allow(c.name + '|' + req.ip, c.rateLimitPerMinute)) {
           finish(429);
           reply.header('retry-after', '60');
           return problem(reply, 429, 'Too Many Requests', 'Rate limit of ' + c.name + ' exceeded.', requestId);
         }
-        const match = /^Bearer ([A-Za-z0-9._~+\/-]+=*)$/.exec(req.headers.authorization ?? '');
-        if (!match) { finish(401); return problem(reply, 401, 'Unauthorized', 'A bearer token is required.', requestId); }
-        let claims;
-        try {
-          claims = (await jwtVerify(match[1], jwks, { issuer: config.issuer, audience: config.audience, algorithms: ASYMMETRIC, clockTolerance: 30 })).payload;
-        } catch {
-          finish(401);
-          return problem(reply, 401, 'Unauthorized', 'Invalid or expired token.', requestId);
+        let callerToken;
+        if (c.exposure !== 'open') {
+          const match = /^Bearer ([A-Za-z0-9._~+\/-]+=*)$/.exec(req.headers.authorization ?? '');
+          if (!match) { finish(401); return problem(reply, 401, 'Unauthorized', 'A bearer token is required.', requestId); }
+          let claims;
+          try {
+            claims = (await jwtVerify(match[1], jwks, { issuer: config.issuer, audience: config.audience, algorithms: ASYMMETRIC, clockTolerance: 30 })).payload;
+          } catch {
+            finish(401);
+            return problem(reply, 401, 'Unauthorized', 'Invalid or expired token.', requestId);
+          }
+          if (!rolesOf(claims, config).includes(c.role)) { finish(403); return problem(reply, 403, 'Forbidden', 'This API needs the role ' + c.role + '.', requestId); }
+          callerToken = match[1];
         }
-        if (!rolesOf(claims, config).includes(c.role)) { finish(403); return problem(reply, 403, 'Forbidden', 'This API needs the role ' + c.role + '.', requestId); }
         const params = {};
         for (const p of c.params) {
           const v = req.params[p];
@@ -255,7 +261,7 @@ export async function buildServer(options = {}) {
         }
         try {
           const result = await run(c, params, {
-            upstreams: config.upstreams, callerToken: match[1], serviceToken, requestId,
+            upstreams: config.upstreams, callerToken, serviceToken, requestId,
             deadline: started + c.timeoutMs, stepTimeoutMs: config.stepTimeoutMs,
           });
           if (result.partial.length) reply.header('composition-partial', result.partial.join(', '));
@@ -448,14 +454,14 @@ describe('composed APIs', () => {
 
   const SERVICES = [...new Set(COMPOSITIONS.flatMap(c => c.steps.map(s => s.service)))];
   const FIELDS = Object.fromEntries(COMPOSITIONS.flatMap(c => c.steps.map(s => [s.resource, c.fields[s.name] || []])));
-  const urlOf = c => base + '/api/compose' + c.path.replace(/:([A-Za-z0-9_]+)/g, (_, p) => 'p-' + p);
+  const urlOf = c => base + (c.exposure === 'open' ? '/open' : '/api/compose') + c.path.replace(/:([A-Za-z0-9_]+)/g, (_, p) => 'p-' + p);
   const get = async (c, auth) => fetch(urlOf(c), { headers: auth ? { authorization: 'Bearer ' + auth } : {} });
 
   for (const c of COMPOSITIONS) {
     describe(c.name, () => {
-      it('answers with exactly the mapped fields, forwarding the caller\'s token', async () => {
+      it(c.exposure === 'open' ? 'answers without a token, with the composer\'s own account and only the mapped fields' : 'answers with exactly the mapped fields, forwarding the caller\'s token', async () => {
         failing.clear(); seen.length = 0;
-        const t = await token([c.role]);
+        const t = c.exposure === 'open' ? undefined : await token([c.role]);
         const res = await get(c, t);
         assert.equal(res.status, 200);
         const text = await res.text();
@@ -469,19 +475,29 @@ describe('composed APIs', () => {
         }
       });
 
-      it('needs the role ' + c.role, async () => {
-        assert.equal((await get(c, await token(['ROLE_USER']))).status, 403);
-      });
+      if (c.exposure !== 'open') {
+        it('needs the role ' + c.role, async () => {
+          assert.equal((await get(c, await token(['ROLE_USER']))).status, 403);
+        });
 
-      it('refuses a missing token and a token for another audience', async () => {
-        assert.equal((await get(c)).status, 401);
-        assert.equal((await get(c, await token([c.role], 'catalog-api'))).status, 401);
-      });
+        it('refuses a missing token and a token for another audience', async () => {
+          assert.equal((await get(c)).status, 401);
+          assert.equal((await get(c, await token([c.role], 'catalog-api'))).status, 401);
+        });
+      } else {
+        it('ignores a token the caller sends: the composer\'s own account is used', async () => {
+          seen.length = 0;
+          const res = await get(c, await token(['ROLE_ADMIN']));
+          assert.equal(res.status, 200);
+          await res.body?.cancel();
+          assert.ok(seen.every(x => x.authorization === 'Bearer composer-service-token'));
+        });
+      }
 
       for (const s of c.steps) {
         it((s.optional ? 'keeps answering when ' : 'answers 503 when ') + s.name + ' is down', async () => {
           failing.clear(); failing.add(s.resource);
-          const res = await get(c, await token([c.role]));
+          const res = await get(c, c.exposure === 'open' ? undefined : await token([c.role]));
           failing.clear();
           const shared = c.steps.filter(x => x.resource === s.resource);
           if (s.optional && shared.every(x => x.optional)) {
@@ -497,7 +513,7 @@ describe('composed APIs', () => {
 
       if (c.rateLimitPerMinute <= 120) {
         it('limits each client to ' + c.rateLimitPerMinute + ' requests a minute', async () => {
-          const t = await token([c.role]);
+          const t = c.exposure === 'open' ? undefined : await token([c.role]);
           let last = 0;
           for (let i = 0; i <= c.rateLimitPerMinute; i++) last = (await get(c, t)).status;
           assert.equal(last, 429);
@@ -511,13 +527,14 @@ describe('composed APIs', () => {
     if (!c) return;
     seen.length = 0;
     const t = await token([c.role]);
-    const res = await fetch(base + '/api/compose' + c.path.replace(/:([A-Za-z0-9_]+)/, '%2E%2E'), { headers: { authorization: 'Bearer ' + t } });
+    const res = await fetch(base + (c.exposure === 'open' ? '/open' : '/api/compose') + c.path.replace(/:([A-Za-z0-9_]+)/, '%2E%2E'), { headers: { authorization: 'Bearer ' + t } });
     assert.ok([400, 404].includes(res.status), 'got ' + res.status);
     assert.ok(seen.every(x => /^\/api\/[a-z0-9-]+(\/[^/]+)?$/.test(x.path) && !x.path.endsWith('/..')), JSON.stringify(seen));
   });
 
   it('has no route outside the composed APIs', async () => {
     assert.equal((await fetch(base + '/api/compose/unknown')).status, 404);
+    assert.equal((await fetch(base + '/open/unknown')).status, 404);
   });
 });
 `;

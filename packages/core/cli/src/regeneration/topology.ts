@@ -9,7 +9,7 @@ import { canonicalize, type Application, type Entity, type FieldType, type Proje
 import { PROJECT_LAYOUT_VERSION, planWrites, sha256, type GeneratedFile } from '@teamcodeme/stackfoundry-generator-core';
 import { CATALOG, KUBERNETES_IN_CONFIG, buildModel } from '@teamcodeme/stackfoundry-generator-nest';
 import { composer as cmp, gateway as gw, kubernetes as k8s, nest } from '@teamcodeme/stackfoundry-templates';
-import { loadCompositions } from './compositions.js';
+import { COMPOSER, composerReads, loadCompositions } from './compositions.js';
 import { ProjectFs } from '../utils/write-files.js';
 import { CONFIG_IN_PROJECT, GenerationError, planRegeneration, type PlanInput, type RegenerationPlan } from './pipeline.js';
 import { SNAPSHOT, readPrevious } from './state.js';
@@ -155,6 +155,8 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
       readers.set(r.target, set);
     }
   }
+  // The composer's own account reads what its as: service steps and open APIs call (build 4).
+  const composerReading = composerReads(input.fs);
   const build = (ir: SchemaIR, svcConfig: ProjectConfig, name: string) => {
     const built = buildModel(ir, svcConfig, { generatorVersion: input.version });
     if (!built.model) throw new GenerationError(built.errors.map(e => `services/${name}: ${e}`));
@@ -172,8 +174,9 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     const serviceRoles: { entity: string; role: string; services: string[] }[] = [];
     const extended = { ...policies };
     for (const e of model.entities) {
-      const callers = readers.get(e.name);
-      if (!callers || !e.actions.includes('read') || e.publicActions.includes('read')) continue;
+      const callers = new Set(readers.get(e.name) ?? []);
+      if (composerReading.some(r => r.service === name && r.resource === e.resource)) callers.add(COMPOSER);
+      if (!callers.size || !e.actions.includes('read') || e.publicActions.includes('read')) continue;
       const role = serviceReadRole(e.kebab);
       serviceRoles.push({ entity: e.name, role, services: [...callers].sort() });
       const current = extended[e.name] ?? {};
@@ -239,7 +242,14 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
         roles: prepared.find(t => t.name === service)!.serviceRoles.filter(x => x.services.includes(p.name)).map(x => x.role),
       })).filter(c => c.roles.length > 0),
     })),
-    ...(composed ? { composer: { roles: composed.compositions.map(c => c.role) } } : {}),
+    ...(composed ? { composer: {
+      roles: composed.compositions.filter(c => c.exposure !== 'open').map(c => c.role),
+      // The composer's own account: only the read roles its service steps need, the audience of each service it calls.
+      account: prepared.flatMap(p => p.serviceRoles.filter(x => x.services.includes(COMPOSER)).map(x => ({ service: p.name, role: x.role }))),
+      clients: [...new Set(composed.compositions.flatMap(c => c.clients))].sort().map(clientId => ({
+        clientId, roles: composed.compositions.filter(c => c.clients.includes(clientId)).map(c => c.role).sort(),
+      })),
+    } } : {}),
   } : undefined;
   const model: gw.GatewayModel = {
     name: project,

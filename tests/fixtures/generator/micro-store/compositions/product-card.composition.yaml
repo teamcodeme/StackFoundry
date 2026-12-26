@@ -1,0 +1,13 @@
+# An open API (ADR 0046): no token, rate limited per client address, every call audited. The composer reads the
+# catalog with its own account, which holds only service:product:read. Only the mapped fields are public.
+name: product-card
+method: GET
+path: /products/{productId}/card
+exposure: open
+rateLimit: { perMinute: 30 }
+steps:
+  product: { service: catalog, call: "GET /api/products/{path.productId}" }
+response:
+  id: "{product.id}"
+  name: "{product.name}"
+  price: "{product.price}"

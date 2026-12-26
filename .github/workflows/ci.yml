@@ -331,7 +331,7 @@ jobs:
         run: |
           secret=$(openssl rand -hex 24)
           docker run -d --name keycloak -p 8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
-            -e ORDERS_SERVICE_CLIENT_SECRET="$secret" -v "$APP_DIR/infrastructure/keycloak:/opt/keycloak/data/import:ro" \
+            -e ORDERS_SERVICE_CLIENT_SECRET="$secret" -e COMPOSER_SERVICE_CLIENT_SECRET="$secret-c" -e PARTNER_PORTAL_CLIENT_SECRET="$secret-p" -v "$APP_DIR/infrastructure/keycloak:/opt/keycloak/data/import:ro" \
             quay.io/keycloak/keycloak:26.4 start-dev --import-realm
           for _ in $(seq 1 60); do curl -sf "$KC" >/dev/null && break; sleep 3; done
           curl -sf "$KC" >/dev/null
@@ -356,6 +356,47 @@ jobs:
           test "$(code http://127.0.0.1:8091/api/categories)" = 403
           test "$(code -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:8091/api/products)" = 403
           echo "orders-service: products 200, categories 403, create 403"
+          # The composer's own account (open APIs) reads products only; the API client gets only its API role.
+          ctoken=$(curl -sf -u "composer-service:$secret-c" -d grant_type=client_credentials "$tokenurl" | jq -r .access_token)
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $ctoken" http://127.0.0.1:8091/api/products)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $ctoken" http://127.0.0.1:8091/api/categories)" = 403
+          ptoken=$(curl -sf -u "partner-portal:$secret-p" -d grant_type=client_credentials "$tokenurl" | jq -r .access_token)
+          TOKEN="$ptoken" node -e '
+            const c = JSON.parse(Buffer.from(process.env.TOKEN.split(".")[1], "base64url"));
+            const aud = [].concat(c.aud ?? []); const roles = c.realm_access?.roles ?? [];
+            if (!aud.includes("composer-api") || aud.includes("catalog-api")) throw new Error("aud: " + JSON.stringify(c.aud));
+            if (JSON.stringify(roles) !== JSON.stringify(["api:product-sales"])) throw new Error("roles: " + roles);'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $ptoken" http://127.0.0.1:8091/api/products)" = 401
+          echo "composer-service: products 200, categories 403; partner-portal: composer-api + api:product-sales only, catalog 401"
+          # End to end: orders and the composer trust the same Keycloak; seed a product as an admin machine client.
+          (cd "$APP_DIR/services/orders/apps/api" && NODE_ENV=development PORT=8092 HOST=127.0.0.1 \
+            DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_orders" REFERENCE_CATALOG_URL=http://127.0.0.1:8091 \
+            OIDC_ISSUER_URL="$KC" OIDC_AUDIENCE=orders-api KEYCLOAK_CLIENT_ID=orders-api METRICS_PORT=9192 \
+            nohup node dist/main.js > /tmp/api-orders-kc.log 2>&1 &)
+          (cd "$APP_DIR/apps/composer" && PORT=8095 HOST=127.0.0.1 OIDC_ISSUER_URL="$KC" CATALOG_URL=http://127.0.0.1:8091 \
+            ORDERS_URL=http://127.0.0.1:8092 COMPOSER_CLIENT_SECRET="$secret-c" nohup node src/main.generated.mjs > /tmp/api-composer.log 2>&1 &)
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8092/api/health/live >/dev/null && curl -sf http://127.0.0.1:8095/healthz >/dev/null && break; sleep 1; done
+          admin=$(curl -sf -d client_id=admin-cli -d username=admin -d password=admin -d grant_type=password http://localhost:8180/realms/master/protocol/openid-connect/token | jq -r .access_token)
+          A="authorization: Bearer $admin"
+          seedsecret=$(openssl rand -hex 24)
+          curl -sf -X POST -H "$A" -H 'content-type: application/json' http://localhost:8180/admin/realms/micro-store/clients -d '{"clientId":"ci-seed","publicClient":false,"serviceAccountsEnabled":true,"standardFlowEnabled":false,"secret":"'"$seedsecret"'","protocolMappers":[{"name":"aud","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.client.audience":"catalog-api","access.token.claim":"true"}}]}'
+          cid=$(curl -sf -H "$A" "http://localhost:8180/admin/realms/micro-store/clients?clientId=ci-seed" | jq -r '.[0].id')
+          uid=$(curl -sf -H "$A" "http://localhost:8180/admin/realms/micro-store/clients/$cid/service-account-user" | jq -r .id)
+          curl -sf -X POST -H "$A" -H 'content-type: application/json' "http://localhost:8180/admin/realms/micro-store/users/$uid/role-mappings/realm" -d "[$(curl -sf -H "$A" http://localhost:8180/admin/realms/micro-store/roles/ROLE_ADMIN)]"
+          seed=$(curl -sf -u "ci-seed:$seedsecret" -d grant_type=client_credentials "$tokenurl" | jq -r .access_token)
+          pid=$(curl -sf -H "authorization: Bearer $seed" -H 'content-type: application/json' -X POST http://127.0.0.1:8091/api/products -d '{"sku":"CI-1","name":"Lamp","price":"19.90","stock":5}' | jq -r .id)
+          # The open API: no token; the composer reads with its own account and returns only the mapped fields.
+          card=$(curl -sf "http://127.0.0.1:8095/open/products/$pid/card")
+          test "$(echo "$card" | jq -c 'keys')" = '["id","name","price"]'
+          test "$(echo "$card" | jq -r .name)" = Lamp
+          # The authenticated API with the partner-portal client: product from catalog, lines from orders, no partial.
+          sales=$(curl -sf -D /tmp/sales.headers -H "authorization: Bearer $ptoken" "http://127.0.0.1:8095/api/compose/products/$pid/sales")
+          test "$(echo "$sales" | jq -r .product.sku)" = CI-1
+          test "$(echo "$sales" | jq -r .lineCount)" = 0
+          ! grep -qi composition-partial /tmp/sales.headers
+          # A token for another audience is refused at the composer.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $token" "http://127.0.0.1:8095/api/compose/products/$pid/sales")" = 401
+          echo "composer end to end: open card and partner sales answered from real services"
       - name: Logs
         if: failure()
         run: |
