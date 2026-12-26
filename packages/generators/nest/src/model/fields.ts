@@ -156,7 +156,9 @@ function examplesFor(kind: string, f: Field, en: EnumDef | undefined): string[] 
       if (c.pattern !== undefined) {
         let re: RegExp;
         try { re = new RegExp(c.pattern); } catch { return []; }
-        for (const s of patternCandidates()) if (fits(s) && re.test(s)) { out.add(lit(s)); if (out.size >= POOL) break; }
+        // A fixed list of common shapes first, then strings built from the pattern itself (e.g. /^[0-9]{13}$/).
+        const built = Array.from({ length: POOL * 2 }, (_, v) => samplePattern(c.pattern!, v)).filter((x): x is string => x !== undefined);
+        for (const s of [...patternCandidates(), ...built]) if (fits(s) && re.test(s)) { out.add(lit(s)); if (out.size >= POOL) break; }
       } else {
         const seed = `Sample ${f.name}`;
         for (let i = 0; out.size < POOL && i < POOL * 2; i++) {
@@ -213,4 +215,82 @@ function patternCandidates(): string[] {
     out.push(`ABC-${100 + i}`, `abc${i}`, `user${i}@example.com`, `A${i}`, `sample-${i}`, `${1000 + i}`, `X${i}`, `AB${i}CD`, `Abc${i}`, `+1555123${String(4000 + i)}`);
   }
   return out;
+}
+
+/**
+ * Builds strings that match a regular expression, for examples of fields with `pattern(...)`. Handles the usual
+ * constructs (anchors, literals, escapes \d \w \s, classes with ranges, groups, alternation, ? * + {n} {n,m});
+ * anything else gives up (undefined). `variant` picks different characters so unique fields get distinct values.
+ */
+export function samplePattern(pattern: string, variant: number): string | undefined {
+  let i = 0;
+  let pos = 0;
+  const DIGITS = '0123456789';
+  const WORD = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_';
+  const pick = (chars: string) => chars[(variant * 7 + pos++) % chars.length]!;
+  const fail = (): never => { throw new Error('unsupported'); };
+  const escapeSet = (c: string): string => c === 'd' ? DIGITS : c === 'w' ? WORD : c === 's' ? ' ' : /[a-zA-Z]/.test(c) ? fail() : c;
+  const klass = (): string => {
+    // after '['
+    if (pattern[i] === '^') fail();
+    let set = '';
+    while (i < pattern.length && pattern[i] !== ']') {
+      let c = pattern[i++]!;
+      if (c === '\\') { set += escapeSet(pattern[i++] ?? fail()); continue; }
+      if (pattern[i] === '-' && pattern[i + 1] !== undefined && pattern[i + 1] !== ']') {
+        const end = pattern[i + 1]!;
+        i += 2;
+        for (let k = c.charCodeAt(0); k <= end.charCodeAt(0); k++) set += String.fromCharCode(k);
+      } else set += c;
+    }
+    if (pattern[i++] !== ']' || !set) fail();
+    return set;
+  };
+  const alternation = (): string => {
+    // The first branch is used; the others are parsed and skipped.
+    const first = sequence();
+    while (pattern[i] === '|') { i++; sequence(); }
+    return first;
+  };
+  const sequence = (): string => {
+    let out = '';
+    while (i < pattern.length && pattern[i] !== '|' && pattern[i] !== ')') {
+      const c = pattern[i]!;
+      if (c === '^' || c === '$') { i++; continue; }
+      let atom: () => string;
+      if (c === '(') {
+        i++;
+        if (pattern[i] === '?') { if (pattern[i + 1] === ':') i += 2; else fail(); }
+        const start = i;
+        alternation();
+        if (pattern[i++] !== ')') fail();
+        atom = () => { const save = i; i = start; const s = alternation(); i = save; return s; };
+      } else if (c === '[') { i++; const set = klass(); atom = () => pick(set); }
+      else if (c === '\\') { const e = pattern[i + 1] ?? fail(); i += 2; const set = escapeSet(e); atom = () => set.length === 1 ? set : pick(set); }
+      else if (c === '.') { i++; atom = () => pick('abc'); }
+      else if ('*+?{'.includes(c)) atom = fail;
+      else { i++; atom = () => c; }
+      let min = 1; let max = 1;
+      const q = pattern[i];
+      if (q === '?') { min = 0; max = 1; i++; }
+      else if (q === '*') { min = 0; max = 3; i++; }
+      else if (q === '+') { min = 1; max = 3; i++; }
+      else if (q === '{') {
+        const m = /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(i)) ?? fail();
+        min = Number(m[1]); max = m[2] ? (m[3] ? Number(m[3]) : min + 3) : min; i += m[0].length;
+      }
+      if (pattern[i] === '?') i++; // lazy
+      const n = Math.min(max, Math.max(min, min + (variant % 2)));
+      if (n > 1000) fail();
+      for (let k = 0; k < n; k++) out += atom();
+    }
+    return out;
+  };
+  try {
+    const s = alternation();
+    if (i !== pattern.length) return undefined;
+    return s;
+  } catch {
+    return undefined;
+  }
 }

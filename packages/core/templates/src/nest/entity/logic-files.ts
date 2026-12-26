@@ -780,8 +780,9 @@ export function unitSpec(e: EntityModel, m: ProjectModel): string {
     "import { BadRequestException } from '@nestjs/common';",
     `import { parseListQuery } from '${SRC}common/query/list-query.generated.js';`,
     `import { ${UP(e)}_LIST_SPEC } from '../constants/${e.kebab}.constants.generated.js';`,
-    `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
-    `import { apply${e.name}Dto, to${e.name}Response } from '../mappers/${e.kebab}.mapper.generated.js';`,
+    // Without a valid example the mapping test is skipped, and so are its imports (lint refuses unused ones).
+    e.exampleBlocker ? undefined : `import { ${e.name} } from '../models/${e.kebab}.entity.generated.js';`,
+    e.exampleBlocker ? undefined : `import { apply${e.name}Dto, to${e.name}Response } from '../mappers/${e.kebab}.mapper.generated.js';`,
     '',
     `describe(${q(`${e.name} (generated unit)`)}, () => {`,
     e.exampleBlocker ? "  it.skip('maps an entity to its response (no valid example)', () => {});\n" : lines(
