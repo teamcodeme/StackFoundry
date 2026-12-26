@@ -1,0 +1,119 @@
+/**
+ * Keycloak realm import for gateway topologies (P5, ADR 0046 build 2). One realm per topology (the project name), with:
+ * - a client per service, `<service>-api`, that only names the audience its tokens must carry (no login flow);
+ * - a confidential client per service that calls others, `<service>-service`, with the client-credentials grant only,
+ *   an audience mapper per service it calls, and a service account that holds only the `service:<entity>:read` roles
+ *   its reference checks need;
+ * - every role the services' access policies name.
+ * Client secrets are never written: they are placeholders that Keycloak fills from its environment at import.
+ */
+import { file } from '../nest/shared/code.js';
+
+export interface RealmServiceModel {
+  /** Service name, e.g. catalog. */
+  readonly name: string;
+  /** Roles the service's policies name (ROLE_USER, ROLE_ADMIN, service:<entity>:read, custom roles). */
+  readonly roles: readonly string[];
+  /** Services this one reads with its own account, and the roles it holds there. */
+  readonly calls: readonly { readonly service: string; readonly roles: readonly string[] }[];
+}
+
+export interface RealmModel {
+  readonly realm: string;
+  readonly services: readonly RealmServiceModel[];
+}
+
+/** <SERVICE>_SERVICE_CLIENT_SECRET: the secret of a service's own client, in Keycloak's and the service's environment. */
+export const serviceSecretVariable = (service: string): string => `${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_SERVICE_CLIENT_SECRET`;
+export const serviceClientId = (service: string): string => `${service}-service`;
+
+/** Services that call others with their own account. */
+export const callingServices = (r: RealmModel): RealmServiceModel[] => r.services.filter(s => s.calls.length > 0);
+
+const noLogin = {
+  enabled: true,
+  protocol: 'openid-connect',
+  publicClient: false,
+  standardFlowEnabled: false,
+  implicitFlowEnabled: false,
+  directAccessGrantsEnabled: false,
+  frontchannelLogout: false,
+};
+
+/** infrastructure/keycloak/realm.generated.json */
+export function realmImport(r: RealmModel): string {
+  const roles = [...new Set(r.services.flatMap(s => s.roles))].sort();
+  const realm = {
+    realm: r.realm,
+    enabled: true,
+    sslRequired: 'external',
+    registrationAllowed: false,
+    loginWithEmailAllowed: true,
+    duplicateEmailsAllowed: false,
+    resetPasswordAllowed: true,
+    bruteForceProtected: true,
+    permanentLockout: false,
+    failureFactor: 5,
+    accessTokenLifespan: 300,
+    ssoSessionIdleTimeout: 1800,
+    ssoSessionMaxLifespan: 36000,
+    revokeRefreshToken: true,
+    passwordPolicy: 'length(12) and notUsername and notEmail and passwordHistory(5)',
+    roles: { realm: roles.map(name => ({ name, description: name.startsWith('service:') ? 'Service accounts only: read access for another service (ADR 0046).' : 'From the services\' access policies (ADR 0021).' })) },
+    clients: [
+      ...r.services.map(s => ({
+        clientId: `${s.name}-api`,
+        name: `${s.name} API (audience)`,
+        description: `Tokens for the ${s.name} service carry this audience. No one signs in with this client.`,
+        ...noLogin,
+        serviceAccountsEnabled: false,
+      })),
+      ...callingServices(r).map(s => ({
+        clientId: serviceClientId(s.name),
+        name: `${s.name} service account`,
+        description: `The ${s.name} service's own account (client credentials) for calls no user is waiting on.`,
+        ...noLogin,
+        serviceAccountsEnabled: true,
+        clientAuthenticatorType: 'client-secret',
+        secret: `\${${serviceSecretVariable(s.name)}}`,
+        fullScopeAllowed: false,
+        protocolMappers: s.calls.map(c => ({
+          name: `audience ${c.service}-api`,
+          protocol: 'openid-connect',
+          protocolMapper: 'oidc-audience-mapper',
+          consentRequired: false,
+          config: { 'included.client.audience': `${c.service}-api`, 'access.token.claim': 'true', 'id.token.claim': 'false', 'introspection.token.claim': 'true' },
+        })),
+      })),
+    ],
+    // fullScopeAllowed is off: a service token carries only the roles mapped here.
+    scopeMappings: callingServices(r).map(s => ({ client: serviceClientId(s.name), roles: [...new Set(s.calls.flatMap(c => c.roles))].sort() })),
+    users: callingServices(r).map(s => ({
+      username: `service-account-${serviceClientId(s.name)}`,
+      enabled: true,
+      serviceAccountClientId: serviceClientId(s.name),
+      realmRoles: [...new Set(s.calls.flatMap(c => c.roles))].sort(),
+    })),
+  };
+  return file(JSON.stringify(realm, null, 2));
+}
+
+/** The realm section of docs/topology.generated.md. */
+export function realmDoc(r: RealmModel): string[] {
+  const callers = callingServices(r);
+  return [
+    '## Keycloak realm',
+    '',
+    `\`infrastructure/keycloak/realm.generated.json\` is the \`${r.realm}\` realm: a \`<service>-api\` audience client per service, every role the access policies name${callers.length ? ', and a service account per service that calls others' : ''}. Import it once (\`kc.sh start --import-realm\` with the file in \`/opt/keycloak/data/import/\`); after that, manage the realm in Keycloak.`,
+    ...(callers.length ? [
+      '',
+      '| Service account | Calls | Roles |',
+      '|---|---|---|',
+      ...callers.map(s => `| \`${serviceClientId(s.name)}\` | ${s.calls.map(c => c.service).join(', ')} | ${[...new Set(s.calls.flatMap(c => c.roles))].sort().map(x => `\`${x}\``).join(', ')} |`),
+      '',
+      `Client secrets are not in the file. Keycloak reads them from its environment at import (${callers.map(s => `\`${serviceSecretVariable(s.name)}\``).join(', ')}), and each service reads its own as \`SERVICE_CLIENT_SECRET\`. Use 32 or more random characters (\`openssl rand -base64 32\`). To rotate one: regenerate the secret on the client in Keycloak, update the service's secret, restart the service.`,
+      '',
+      'A service uses its own account only inside `runAsService(...)` (event handlers, sagas, jobs). Requests from users always forward the caller\'s token, so a user can never read more through a service than they could directly.',
+    ] : []),
+  ];
+}

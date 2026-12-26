@@ -149,6 +149,39 @@ test('topology: a reference to another service is stored as an id and checked th
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('topology: service accounts and the Keycloak realm import (ADR 0046)', () => {
+  const dir = project();
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    // catalog accepts orders' service account for product reads, and for nothing else.
+    const policies = read(dir, 'services/catalog/apps/api/src/security/policies/policies.generated.ts');
+    assert.match(policies, /'product:read': \{ public: false, roles: \['ROLE_ADMIN', 'ROLE_USER', 'service:product:read'\] \}/);
+    assert.doesNotMatch(policies, /'(product:(create|update|delete)|category:read)': .*service:/);
+    assert.ok(existsSync(at(dir, 'services/orders/apps/api/src/federation/service-account.generated.ts')));
+    const realm = JSON.parse(read(dir, 'infrastructure/keycloak/realm.generated.json'));
+    assert.equal(realm.realm, 'micro-store');
+    assert.deepEqual(realm.roles.realm.map(r => r.name), ['ROLE_ADMIN', 'ROLE_USER', 'service:product:read']);
+    const byId = Object.fromEntries(realm.clients.map(c => [c.clientId, c]));
+    assert.deepEqual(Object.keys(byId).sort(), ['catalog-api', 'orders-api', 'orders-service']);
+    for (const c of Object.values(byId)) {
+      assert.equal(c.publicClient, false);
+      assert.equal(c.standardFlowEnabled, false);
+      assert.equal(c.directAccessGrantsEnabled, false);
+      assert.equal(c.implicitFlowEnabled, false);
+    }
+    const svc = byId['orders-service'];
+    assert.equal(svc.serviceAccountsEnabled, true);
+    assert.equal(svc.fullScopeAllowed, false);
+    // The secret is a placeholder Keycloak fills from its environment, never a value in the repository.
+    assert.equal(svc.secret, '${ORDERS_SERVICE_CLIENT_SECRET}');
+    assert.deepEqual(svc.protocolMappers.map(m => m.config['included.client.audience']), ['catalog-api']);
+    assert.deepEqual(realm.scopeMappings, [{ client: 'orders-service', roles: ['service:product:read'] }]);
+    assert.deepEqual(realm.users.map(u => [u.serviceAccountClientId, u.realmRoles]), [['orders-service', ['service:product:read']]]);
+    assert.match(read(dir, 'docs/topology.generated.md'), /\| `orders-service` \| catalog \| `service:product:read` \|/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('topology: without api.grpc the reference checks use REST (ADR 0035)', () => {
   const dir = project();
   try {

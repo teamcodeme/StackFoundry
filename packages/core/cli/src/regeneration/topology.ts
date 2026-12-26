@@ -26,6 +26,9 @@ export interface TopologyPlan {
   readonly services: readonly ServicePart[];
 }
 
+/** The role a service account needs to read an entity of another service (ADR 0046). */
+export const serviceReadRole = (kebab: string): string => `service:${kebab}:read`;
+
 /** The applications that become services: every microservice, and the gateway when it owns entities. */
 export function topologyServices(ir: SchemaIR): { gateway: Application; services: Application[] } | undefined {
   // `microservice A with store` without application blocks: one microservice per named service.
@@ -121,6 +124,21 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   const unused: Set<string>[] = [];
   const models: NonNullable<ReturnType<typeof buildModel>['model']>[] = [];
   // First every service's model (resource paths), then the plans: a service's references name other services' paths.
+  // Service accounts (ADR 0046 build 2): a service that references another one's entities gets a role per entity,
+  // service:<entity>:read, which the owning service accepts for reads (and across row owners). Nothing else.
+  const readers = new Map<string, Set<string>>();
+  for (const app of topo.services) {
+    for (const r of crossReferences(input.ir, app.name)) {
+      const set = readers.get(r.target) ?? new Set<string>();
+      set.add(app.name.toLowerCase());
+      readers.set(r.target, set);
+    }
+  }
+  const build = (ir: SchemaIR, svcConfig: ProjectConfig, name: string) => {
+    const built = buildModel(ir, svcConfig, { generatorVersion: input.version });
+    if (!built.model) throw new GenerationError(built.errors.map(e => `services/${name}: ${e}`));
+    return built.model;
+  };
   const prepared = topo.services.map((app, i) => {
     const name = app.name.toLowerCase();
     const port = app.port ?? 8081 + i;
@@ -128,10 +146,27 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     const own = new Set(ir.entities.map(e => e.name));
     // Access policies (ADR 0021) go to the service that owns each entity.
     const policies = Object.fromEntries(Object.entries(config.security.policies ?? {}).filter(([entity]) => own.has(entity)));
-    const svcConfig: ProjectConfig = { ...config, project: { ...config.project, name }, security: { ...config.security, policies } };
-    const built = buildModel(ir, svcConfig, { generatorVersion: input.version });
-    if (!built.model) throw new GenerationError(built.errors.map(e => `services/${name}: ${e}`));
-    return { app, name, port, ir, svcConfig, model: built.model };
+    let svcConfig: ProjectConfig = { ...config, project: { ...config.project, name }, security: { ...config.security, policies } };
+    let model = build(ir, svcConfig, name);
+    const serviceRoles: { entity: string; role: string; services: string[] }[] = [];
+    const extended = { ...policies };
+    for (const e of model.entities) {
+      const callers = readers.get(e.name);
+      if (!callers || !e.actions.includes('read') || e.publicActions.includes('read')) continue;
+      const role = serviceReadRole(e.kebab);
+      serviceRoles.push({ entity: e.name, role, services: [...callers].sort() });
+      const current = extended[e.name] ?? {};
+      extended[e.name] = {
+        ...current,
+        read: [...new Set([...(e.policy.roles['read'] ?? []), role])].sort(),
+        ...(e.policy.rows === 'owner' ? { rowsBypass: [...new Set([...e.policy.rowsBypass, role])].sort() } : {}),
+      };
+    }
+    if (serviceRoles.length) {
+      svcConfig = { ...svcConfig, security: { ...svcConfig.security, policies: extended } };
+      model = build(ir, svcConfig, name);
+    }
+    return { app, name, port, ir, svcConfig, model, serviceRoles };
   });
   const resourceOf = new Map(prepared.flatMap(p => p.model.entities.map(e => [e.name, e.resource] as const)));
   for (const { app, name, port, ir, svcConfig, model: built } of prepared) {
@@ -166,6 +201,22 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   if (kubernetes) for (const s of services) if (!/^[a-z]([a-z0-9-]{0,45}[a-z0-9])?$/.test(s.name)) errors.push(`services/${s.name}: on Kubernetes a service name must be lower-case letters, digits and '-' (it names the Service ${s.name}-api)`);
   if (errors.length) throw new GenerationError(errors);
 
+  // Keycloak (ADR 0046 build 2): the realm import with audience clients, service accounts and every policy role.
+  const policyRoles = (m: (typeof prepared)[number]['model']) => [...new Set(m.entities.flatMap(e => [
+    ...Object.values(e.policy.roles).flat(), ...e.policy.rowsBypass,
+    ...e.fields.flatMap(f => [...(f.access?.read ?? []), ...(f.access?.write ?? [])]),
+  ]))].sort();
+  const realm: gw.RealmModel | undefined = config.auth.mode === 'keycloak' ? {
+    realm: project,
+    services: prepared.map(p => ({
+      name: p.name,
+      roles: policyRoles(p.model),
+      calls: [...new Set(crossReferences(input.ir, p.app.name).map(r => r.targetService.toLowerCase()))].sort().map(service => ({
+        service,
+        roles: prepared.find(t => t.name === service)!.serviceRoles.filter(x => x.services.includes(p.name)).map(x => x.role),
+      })).filter(c => c.roles.length > 0),
+    })),
+  } : undefined;
   const model: gw.GatewayModel = {
     name: project,
     title: project.split(/[-_]/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(''),
@@ -174,6 +225,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     rateLimitPerMinute: config.security.level === 'high' ? 300 : 600,
     bodyLimitBytes: 1_048_576,
     services: routes,
+    ...(realm ? { realm } : {}),
   };
   const workflows = services.flatMap(s => s.plan.workflows.map(f => ({
     ...f, path: `.github/workflows/${s.name}-${f.path.slice('.github/workflows/'.length)}`, content: gw.serviceWorkflow(f.content, s.name),
@@ -188,6 +240,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     { path: 'infrastructure/docker/topology.generated.sh', ownership: 'generated', content: gw.topologyScript(model), executable: true },
     { path: 'tests/generated/gateway/smoke.generated.sh', ownership: 'generated', content: gw.gatewaySmokeTest(model), executable: true },
     { path: 'tests/generated/gateway/partial-failure.generated.sh', ownership: 'generated', content: gw.gatewayPartialFailureTest(model), executable: true },
+    ...(realm ? [{ path: 'infrastructure/keycloak/realm.generated.json', ownership: 'generated' as const, content: gw.realmImport(realm) }] : []),
     { path: 'docs/topology.generated.md', ownership: 'generated', content: gw.topologyDoc(model) },
     { path: '.github/workflows/gateway.generated.yml', ownership: 'generated', content: gw.gatewayWorkflow(model) },
     ...workflows,

@@ -98,6 +98,8 @@ ${remoteServices.length ? `export interface RemoteStub {
   status: number | undefined;
   /** Requests seen, oldest first. */
   readonly requests: { path: string; authorization: string | undefined }[];
+  /** Service-account tokens the stub issued (client credentials at /token, ADR 0046). */
+  tokens: number;
 }
 
 ` : ''}/** Roles that together reach everything the entity policies grant (the platform role excluded). */
@@ -181,9 +183,19 @@ ${shared ? `  // Owner connection: run migrations, create the RLS-bound login ro
   appUrl.password = password;
   process.env['DATABASE_URL'] = appUrl.toString();
   process.env['DATABASE_MIGRATIONS_RUN'] = 'false';
-` : ''}${remoteServices.length ? `  const remote: RemoteStub = { missing: new Set(), status: undefined, requests: [] };
+` : ''}${remoteServices.length ? `  const remote: RemoteStub = { missing: new Set(), status: undefined, requests: [], tokens: 0 };
+  const serviceSecret = randomBytes(24).toString('base64url');
   const remoteServer: Server = createServer((req, res) => {
     const path = (req.url ?? '').split('?')[0]!;
+    if (path === '/token') {
+      // The identity provider's token endpoint: client credentials with HTTP Basic, like Keycloak.
+      const expected = 'Basic ' + Buffer.from(\`\${process.env['SERVICE_CLIENT_ID']}:\${serviceSecret}\`).toString('base64');
+      const ok = req.method === 'POST' && req.headers['authorization'] === expected;
+      if (ok) remote.tokens++;
+      res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' })
+        .end(JSON.stringify(ok ? { access_token: \`service-token-\${remote.tokens}\`, token_type: 'Bearer', expires_in: 300 } : { error: 'invalid_client' }));
+      return;
+    }
     remote.requests.push({ path, authorization: req.headers['authorization'] });
     const id = decodeURIComponent(path.slice(path.lastIndexOf('/') + 1));
     const status = remote.status ?? (req.method !== 'GET' ? 405 : !req.headers['authorization'] ? 401 : remote.missing.has(id) ? 404 : 200);
@@ -192,6 +204,9 @@ ${shared ? `  // Owner connection: run migrations, create the RLS-bound login ro
   await new Promise<void>(resolve => remoteServer.listen(0, '127.0.0.1', () => resolve()));
   const remoteUrl = \`http://127.0.0.1:\${(remoteServer.address() as AddressInfo).port}\`;
 ${remoteServices.map(s => `  process.env[${q(referenceUrlVariable(s))}] = env[${q(referenceUrlVariable(s))}] ?? remoteUrl;`).join('\n')}
+  process.env['SERVICE_CLIENT_ID'] = ${q(`${m.topology?.service ?? m.name}-service`)};
+  process.env['SERVICE_TOKEN_URL'] = \`\${remoteUrl}/token\`;
+  process.env['SERVICE_CLIENT_SECRET'] = serviceSecret;
 ${grpcRefs ? `  // The same stand-in over gRPC (ADR 0046): the checks call Get<Target>; HTTP-like statuses map to gRPC codes.
   const { REMOTE_REFERENCES, referenceDefinition } = await import('${API}federation/remote-references.generated.js');
   const CODES: Record<number, grpcStatus> = { 401: grpcStatus.UNAUTHENTICATED, 403: grpcStatus.PERMISSION_DENIED, 404: grpcStatus.NOT_FOUND };
