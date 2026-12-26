@@ -194,7 +194,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') {
     put(src + 'database/tenant-databases.generated.ts', t.tenantDatabasesRuntime(m));
     put(src + 'database/tenant-migrator.generated.ts', t.tenantMigrator(m));
-    put(src + 'database/tenants.generated.ts', t.tenantsCli());
+    put(src + 'database/tenants.generated.ts', t.tenantsCli(m.tenancy.mode === 'hybrid'));
   }
   put(src + 'health/health.controller.generated.ts', t.healthController(m.documents !== undefined));
   put(src + 'health/health.module.generated.ts', t.healthModule());

@@ -29,6 +29,7 @@ export function apiPackageJson(m: ProjectModel, deps: PackageManifest): string {
         'tenants:provision': 'node dist/database/tenants.generated.js provision',
         'tenants:revert': 'node dist/database/tenants.generated.js revert',
         'tenants:watch': 'node dist/database/tenants.generated.js watch',
+        ...(m.tenancy.mode === 'hybrid' ? { 'tenants:move': 'node dist/database/tenants.generated.js move' } : {}),
       } : {}),
       ...(m.identity ? {
         'user:create': 'node dist/identity/manage-users.generated.js create',
