@@ -21,6 +21,8 @@ export interface RealmServiceModel {
 export interface RealmModel {
   readonly realm: string;
   readonly services: readonly RealmServiceModel[];
+  /** Composed APIs (build 3): the composer-api audience client and an api:<name> role per API. */
+  readonly composer?: { readonly roles: readonly string[] } | undefined;
 }
 
 /** <SERVICE>_SERVICE_CLIENT_SECRET: the secret of a service's own client, in Keycloak's and the service's environment. */
@@ -42,7 +44,7 @@ const noLogin = {
 
 /** infrastructure/keycloak/realm.generated.json */
 export function realmImport(r: RealmModel): string {
-  const roles = [...new Set(r.services.flatMap(s => s.roles))].sort();
+  const roles = [...new Set([...r.services.flatMap(s => s.roles), ...(r.composer?.roles ?? [])])].sort();
   const realm = {
     realm: r.realm,
     enabled: true,
@@ -59,7 +61,7 @@ export function realmImport(r: RealmModel): string {
     ssoSessionMaxLifespan: 36000,
     revokeRefreshToken: true,
     passwordPolicy: 'length(12) and notUsername and notEmail and passwordHistory(5)',
-    roles: { realm: roles.map(name => ({ name, description: name.startsWith('service:') ? 'Service accounts only: read access for another service (ADR 0046).' : 'From the services\' access policies (ADR 0021).' })) },
+    roles: { realm: roles.map(name => ({ name, description: name.startsWith('service:') ? 'Service accounts only: read access for another service (ADR 0046).' : name.startsWith('api:') ? 'Calls the composed API ' + name.slice(4) + ' (ADR 0046).' : 'From the services\' access policies (ADR 0021).' })) },
     clients: [
       ...r.services.map(s => ({
         clientId: `${s.name}-api`,
@@ -68,6 +70,13 @@ export function realmImport(r: RealmModel): string {
         ...noLogin,
         serviceAccountsEnabled: false,
       })),
+      ...(r.composer ? [{
+        clientId: 'composer-api',
+        name: 'Composed APIs (audience)',
+        description: 'Tokens for /api/compose carry this audience. No one signs in with this client.',
+        ...noLogin,
+        serviceAccountsEnabled: false,
+      }] : []),
       ...callingServices(r).map(s => ({
         clientId: serviceClientId(s.name),
         name: `${s.name} service account`,

@@ -279,6 +279,13 @@ jobs:
             npm test
             echo "::endgroup::"
           done
+      - name: Composer (composed APIs, ADR 0046)
+        run: |
+          cd "$APP_DIR/apps/composer"
+          npm install --ignore-scripts --no-audit --no-fund
+          npm audit --omit=dev --audit-level=high
+          npm run lint
+          npm test
       - name: Both services behind the generated gateway (smoke test)
         run: |
           port=8081

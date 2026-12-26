@@ -7,11 +7,32 @@
 import { join } from 'node:path';
 import { canonicalize, type Application, type Entity, type FieldType, type ProjectConfig, type SchemaIR } from '@teamcodeme/stackfoundry-compiler';
 import { PROJECT_LAYOUT_VERSION, planWrites, sha256, type GeneratedFile } from '@teamcodeme/stackfoundry-generator-core';
-import { KUBERNETES_IN_CONFIG, buildModel } from '@teamcodeme/stackfoundry-generator-nest';
-import { gateway as gw, kubernetes as k8s, nest } from '@teamcodeme/stackfoundry-templates';
+import { CATALOG, KUBERNETES_IN_CONFIG, buildModel } from '@teamcodeme/stackfoundry-generator-nest';
+import { composer as cmp, gateway as gw, kubernetes as k8s, nest } from '@teamcodeme/stackfoundry-templates';
+import { loadCompositions } from './compositions.js';
 import { ProjectFs } from '../utils/write-files.js';
 import { CONFIG_IN_PROJECT, GenerationError, planRegeneration, type PlanInput, type RegenerationPlan } from './pipeline.js';
 import { SNAPSHOT, readPrevious } from './state.js';
+
+// Same pins as the NestJS services (one dependency catalog).
+const COMPOSER_VERSIONS = { fastify: CATALOG['fastify']!, jose: CATALOG['jose']! };
+
+/** apps/composer/: the composition gateway (ADR 0046 build 3). */
+function composerFiles(c: cmp.ComposerModel): GeneratedFile[] {
+  const json = JSON.stringify({ compositions: c.compositions }, null, 2) + '\n';
+  const at = (path: string, content: string): GeneratedFile => ({ path: `apps/composer/${path}`, ownership: 'generated', content });
+  return [
+    at('package.json', cmp.composerPackage(c.project, COMPOSER_VERSIONS)),
+    at('Dockerfile.generated', cmp.composerDockerfile()),
+    at('src/compositions.generated.json', json),
+    at('src/engine.generated.mjs', cmp.composerEngine()),
+    at('src/server.generated.mjs', cmp.composerServer(c.authMode)),
+    at('src/config.generated.mjs', cmp.composerConfig(c.services, c.project, c.authMode)),
+    at('src/main.generated.mjs', cmp.composerMain()),
+    at('tests/compositions.test.generated.mjs', cmp.composerTest(JSON.stringify(c.compositions))),
+    at('README.generated.md', cmp.composerReadme(c.compositions.map(x => ({ name: x.name, path: x.path.replace(/:([A-Za-z0-9]+)/g, '{$1}'), role: x.role, steps: x.steps.length })))),
+  ];
+}
 
 export interface ServicePart {
   readonly name: string;
@@ -199,6 +220,8 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   if ((input.ir.deployments ?? []).some(d => d.type === 'kubernetes') && !kubernetes) errors.push(KUBERNETES_IN_CONFIG);
   // Kubernetes names (Services, labels, Secrets) are DNS labels: <service>-api must be one.
   if (kubernetes) for (const s of services) if (!/^[a-z]([a-z0-9-]{0,45}[a-z0-9])?$/.test(s.name)) errors.push(`services/${s.name}: on Kubernetes a service name must be lower-case letters, digits and '-' (it names the Service ${s.name}-api)`);
+  // Composed APIs (ADR 0046 build 3): checked against the services' models before anything is written.
+  const composed = loadCompositions(input.fs, models.map(m => ({ name: m.topology!.service, model: m })), config.auth.mode, errors);
   if (errors.length) throw new GenerationError(errors);
 
   // Keycloak (ADR 0046 build 2): the realm import with audience clients, service accounts and every policy role.
@@ -216,6 +239,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
         roles: prepared.find(t => t.name === service)!.serviceRoles.filter(x => x.services.includes(p.name)).map(x => x.role),
       })).filter(c => c.roles.length > 0),
     })),
+    ...(composed ? { composer: { roles: composed.compositions.map(c => c.role) } } : {}),
   } : undefined;
   const model: gw.GatewayModel = {
     name: project,
@@ -241,6 +265,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     { path: 'tests/generated/gateway/smoke.generated.sh', ownership: 'generated', content: gw.gatewaySmokeTest(model), executable: true },
     { path: 'tests/generated/gateway/partial-failure.generated.sh', ownership: 'generated', content: gw.gatewayPartialFailureTest(model), executable: true },
     ...(realm ? [{ path: 'infrastructure/keycloak/realm.generated.json', ownership: 'generated' as const, content: gw.realmImport(realm) }] : []),
+    ...(composed ? composerFiles(composed) : []),
     { path: 'docs/topology.generated.md', ownership: 'generated', content: gw.topologyDoc(model) },
     { path: '.github/workflows/gateway.generated.yml', ownership: 'generated', content: gw.gatewayWorkflow(model) },
     ...workflows,

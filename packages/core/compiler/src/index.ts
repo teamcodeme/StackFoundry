@@ -19,5 +19,7 @@ export { parseConfig, ProjectConfigSchema, SecurityConfigSchema, EntityPolicyCon
 export type { ProjectConfig, ConfigResult } from './config/project-config.js';
 export { PROVIDERS, checkCapabilities, requiredCapabilities, ruleFor } from './validator/capabilities.js';
 export type { CapabilityStatus, CapabilityRule, CapabilityFinding, CapabilityReport, ProviderEntry, ProviderVersion, Requirement } from './validator/capabilities.js';
+export { parseComposition, CompositionFileSchema, MAX_COMPOSITION_LENGTH } from './config/composition.js';
+export type { CompositionFile } from './config/composition.js';
 export { emitSchema } from './converter/emit.js';
 export type { EmitOptions, EmitResult } from './converter/emit.js';
