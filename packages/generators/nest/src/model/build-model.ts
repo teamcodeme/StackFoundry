@@ -40,7 +40,6 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     errors.push(`api.graphql supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the GraphQL endpoint yet`);
   }
   if (config.api.grpc && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) errors.push(`api.grpc supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the gRPC listener yet`);
-  if (config.api.grpc && config.deployment.kubernetes) errors.push('api.grpc is not wired into the Helm chart yet (Service port and NetworkPolicy); generate without deployment.kubernetes or drop api.grpc');
   if (config.api.graphql) {
     const taken = new Set(['Query', 'Mutation', 'Subscription', 'Reference', 'String', 'Int', 'Float', 'Boolean', 'ID']);
     for (const e of ir.entities) if (taken.has(e.name) || ir.entities.some(o => o.name + 'Page' === e.name)) errors.push(`${e.name}: the name is taken in the GraphQL schema (api.graphql); rename the entity`);

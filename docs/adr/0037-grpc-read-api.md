@@ -38,4 +38,10 @@ contract, so they must never change once published.
 
 ## Consequences
 gRPC clients get a stable typed read API with the REST rules. Writes, streaming of change events (ADR 0031), the
-gRPC health and reflection services, schema and database tenancy, Helm wiring and gateway routing are follow-ups.
+gRPC health and reflection services, schema and database tenancy and gateway routing are follow-ups.
+
+Update (Helm): with `deployment.kubernetes`, API components get a `grpc` container and Service port (50051,
+`appProtocol: grpc`) and `GRPC_ENABLED=true`. The NetworkPolicy admits that port only from
+`networkPolicy.grpcClients` peers, by default pods in the namespace labelled `stackfoundry.io/grpc-client: "true"`.
+Calls inside the namespace are plaintext (`GRPC_TLS_EXEMPT_PRIVATE_NETWORK`) but every call still needs a bearer
+token; set GRPC_TLS_CERT_FILE/GRPC_TLS_KEY_FILE for TLS, or use a service mesh with mTLS.

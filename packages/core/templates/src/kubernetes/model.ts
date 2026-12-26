@@ -34,6 +34,8 @@ export interface KubeComponent {
   readonly messaging?: 'nats' | 'mqtt' | undefined;
   /** Observability (ADR 0032): Prometheus metrics port (scraped from the monitoring namespace only). */
   readonly metricsPort?: number | undefined;
+  /** gRPC reads (ADR 0037): the listener's port, reachable only from networkPolicy.grpcClients peers. */
+  readonly grpcPort?: number | undefined;
   /** Tracing (ADR 0033): OTLP/HTTP export to a collector in the monitoring namespace (port 4318). */
   readonly tracing?: boolean | undefined;
   /** Document entities (ADR 0044): the API stores them in MongoDB (documentPeers, port 27017). */
