@@ -12,8 +12,8 @@ function apiEnv(m: ProjectModel): Record<string, string> {
   const env: Record<string, string> = {
     NODE_ENV: 'production',
     PORT: '3000',
-    // Always behind the ingress controller, a web container or the gateway: client addresses come from X-Forwarded-For.
-    TRUST_PROXY: 'true',
+    // Behind the ingress controller only (one proxy); kubernetesForProject/Topology raise it to 2 behind web or gateway.
+    TRUST_PROXY: '1',
     DATABASE_MIGRATIONS_RUN: 'false',
     DATABASE_SSL: 'true',
   };
@@ -91,6 +91,8 @@ export function kubernetesForProject(m: ProjectModel): KubernetesModel {
   const api = apiComponent(m, {
     name: 'api', image: `${m.name}/api`, dockerfile: 'apps/api/Dockerfile.generated', context: '.',
     callers: web ? ['web'] : [], exposed: !web,
+    // Ingress controller and web container: two proxies, so the client is the entry the ingress controller wrote.
+    ...(web ? { env: { ...apiEnv(m), TRUST_PROXY: '2' } } : {}),
   });
   return {
     name: m.name,
@@ -111,6 +113,8 @@ export function kubernetesForProject(m: ProjectModel): KubernetesModel {
 export function kubernetesForTopology(g: GatewayModel, services: readonly ProjectModel[]): KubernetesModel {
   const apis = services.map(m => apiComponent(m, {
     name: `${m.name}-api`, image: `${g.name}/${m.name}-api`,
+    // Ingress controller and gateway: two proxies in front of every service.
+    env: { ...apiEnv(m), TRUST_PROXY: '2' },
     dockerfile: `services/${m.name}/apps/api/Dockerfile.generated`, context: `services/${m.name}`,
     // Cross-service references (ADR 0035): a service may call the APIs it references, and only those.
     callers: ['gateway', ...services.filter(o => referencedServices(o).includes(m.name)).map(o => `${o.name}-api`)], exposed: false, database: m.name,

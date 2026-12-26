@@ -15,13 +15,13 @@
   "apps/api/src/audit/audit-log.entity.generated.ts": "generated 51edb2c3b5077d6ea595c06f9aabe33495f4f82994fe4844597c2041d1bd01d4",
   "apps/api/src/audit/audit.module.generated.ts": "generated 7f5d26ef8341176658649ab3f3db77c08bfc2d5ed9c644f8ed022d7f02b6d0e8",
   "apps/api/src/audit/audit.service.generated.ts": "generated 07e274d68975b93b79275abe4a0cd08b29c8799bc96d9680930c5f930e3f6640",
-  "apps/api/src/bootstrap/bootstrap.generated.ts": "generated f724bc3d1354c3f28d12d5f5bf89fdd81bfdffaeed14ca1cdd5442a85c676b8f",
+  "apps/api/src/bootstrap/bootstrap.generated.ts": "generated 3ef9be5a60eda849ea9fe15c428c807e1fddb05c890587839347711a50dc518d",
   "apps/api/src/cache/cache.module.generated.ts": "generated 7ddb6fa950611f70edef52a6f36a556f0ad5257217a5bcc87c8665a58c54c576",
   "apps/api/src/cache/cache.service.generated.ts": "generated 59383156ace53f97b54b254565471a61fbde5e2e5da0886d92133cdc5bb1aaa3",
   "apps/api/src/common/errors/problem.filter.generated.ts": "generated 1074c626821789c6ee92016588af41554b52857a3563e7237f0b963d35ecfb6d",
   "apps/api/src/common/query/list-query.generated.ts": "generated 3e6998119d53df4084dcdd9eeb8271202322595e57d9d97adec9fb2453066fae",
   "apps/api/src/common/request-context/request-context.generated.ts": "generated e48a823dda65a36381f45bd1b3fa38b38fe3da57ba2a07550e191629124226aa",
-  "apps/api/src/config/configuration.generated.ts": "generated d409b83f902b9e848879f7dd142b0d98ef322e2a5f097b1e31e1632a8bc69856",
+  "apps/api/src/config/configuration.generated.ts": "generated f47787ed5a89d8a039f81a923fb8a47c057c3f36fe7aebc312eb24e7bc833d20",
   "apps/api/src/database/data-source.generated.ts": "generated 65afb6184efa457e9f329eb44810beb43b0309887700afe7178fdd39ff332788",
   "apps/api/src/database/migrate.generated.ts": "generated 884cc1c2cd25e6fceea5cfd815679019f197de3385ac45047eaa686c634831a5",
   "apps/api/src/database/migrations/0001-initial-schema.generated.ts": "generated 97ce6b27c1d0fd88bc39fb97e66890af53f83bdb2013ea3bf98837cf8eee0694",
@@ -297,6 +297,7 @@
   "tests/generated/security/policies.test.ts": "generated 81bbd2dfd2590a68afbf2fcb787230bb2d245fc7ff77ee6491eaa624f4efda1b",
   "tests/generated/security/rate-limit.test.ts": "generated 1b868d85ae819e81888b6b29ef862790e80ae93756a4e68c3bd5f17af4ca44b2",
   "tests/generated/security/tracing.test.ts": "generated 6cb97d7d57bbbd24170396c68e2ae4497b720cc0cc1b9df07dc8e86d38da75d8",
+  "tests/generated/security/trusted-proxy.test.ts": "generated c77d145e921e1caa0a97ecb91690d288c3aaca08bea7fa8def72c791ad7bedee",
   "tests/generated/support/fixtures.generated.ts": "generated fd767e49ce6a74740c7a8932a4b1a310b49c8ec9702e696096bf9ee90c8b2d60",
   "tests/generated/support/test-app.ts": "generated 06e32da90e6f57a27d88d73dc3c912723c53e7df5e7a67c6414f795405b290d1"
 }
