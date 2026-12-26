@@ -135,6 +135,8 @@ export const ProjectConfigSchema = z.strictObject({
     messaging: z.enum(['nats', 'mqtt', 'kafka']).optional(),
     // Binary fields in an S3-compatible bucket (AWS S3, MinIO, GCS XML API), ADR 0050.
     storage: z.enum(['s3']).optional(),
+    // An apictl project for WSO2 API Manager built from the contract (ADR 0057).
+    apiManager: z.enum(['wso2']).optional(),
   }).default({}),
   api: z.strictObject({
     rest: z.literal(true).default(true),

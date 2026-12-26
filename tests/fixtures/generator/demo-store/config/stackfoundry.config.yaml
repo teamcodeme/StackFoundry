@@ -43,6 +43,8 @@ integrations:
   messaging: nats
   # Full-text search (ADR 0034) for @Searchable entities, kept in sync through a queue table.
   search: elasticsearch
+  # WSO2 API Manager (ADR 0057): apictl project from the contract under infrastructure/wso2/.
+  apiManager: wso2
 # OpenTelemetry traces over OTLP/HTTP (ADR 0033); metrics stay on by default.
 observability:
   tracing: true

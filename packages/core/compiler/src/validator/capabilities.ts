@@ -70,6 +70,8 @@ const nestRules: Record<string, CapabilityRule> = {
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED,
   // Binary fields in an S3-compatible bucket with presigned downloads (P5, ADR 0050).
   'integration.storage.s3': SUPPORTED,
+  // WSO2 API Manager apictl project from the contract (ADR 0057).
+  'integration.apiManager.wso2': SUPPORTED,
   // Transactional outbox to NATS JetStream with SSE change streams and AsyncAPI (P5, ADR 0031).
   'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED,
   // Read-only GraphQL over the entity services (P5, ADR 0036).
