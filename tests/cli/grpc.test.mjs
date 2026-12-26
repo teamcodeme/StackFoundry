@@ -1,7 +1,7 @@
 // Read-only gRPC (P5, ADR 0037): a second listener over the entity services, with field numbers that never change.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../packages/core/cli/dist/index.js';
@@ -45,13 +45,13 @@ test('grpc: the contract, the guarded listener, and field numbers that survive n
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('grpc: off by default, refused with schema tenancy and on Kubernetes', () => {
+test('grpc: off by default, refused with schema tenancy', () => {
   const off = project('react-store');
   try {
     assert.equal(cli(off, 'generate').exitCode, 0);
     assert.equal(existsSync(at(off, 'apps/api/src/grpc')), false);
   } finally { rmSync(off, { recursive: true, force: true }); }
-  for (const [name, why] of [['schema-store', /api\.grpc supports tenancy single and shared/], ['kube-store', /api\.grpc is not wired into the Helm chart/]]) {
+  for (const [name, why] of [['schema-store', /api\.grpc supports tenancy single and shared/]]) {
     const dir = project(name, d => writeFileSync(config(d), readFileSync(config(d), 'utf8') + 'api:\n  grpc: true\n'));
     try {
       const r = cli(dir, 'generate');
@@ -59,4 +59,21 @@ test('grpc: off by default, refused with schema tenancy and on Kubernetes', () =
       assert.match(r.stderr, why);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+test('grpc: the Helm chart carries the gRPC port, reachable only from labelled clients', () => {
+  const dir = project('kube-store', d => writeFileSync(config(d), readFileSync(config(d), 'utf8') + 'api:\n  grpc: true\n'));
+  try {
+    const r = cli(dir, 'generate');
+    assert.equal(r.exitCode, 0, r.stderr);
+    const chart = readdirSync(at(dir, 'deploy/helm'))[0];
+    const values = readFileSync(at(dir, `deploy/helm/${chart}/values.yaml`), 'utf8');
+    assert.match(values, /grpcPort: 50051/);
+    assert.match(values, /GRPC_ENABLED: "?true"?/);
+    assert.match(values, /"?stackfoundry\.io\/grpc-client"?: "?true"?/);
+    const templates = readdirSync(at(dir, `deploy/helm/${chart}/templates`)).map(f => readFileSync(at(dir, `deploy/helm/${chart}/templates/${f}`), 'utf8')).join('\n');
+    assert.match(templates, /- name: grpc\n\s+containerPort: \{\{ \$c\.grpcPort \}\}/);
+    assert.match(templates, /appProtocol: grpc/);
+    assert.match(templates, /toYaml \$root\.Values\.networkPolicy\.grpcClients/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

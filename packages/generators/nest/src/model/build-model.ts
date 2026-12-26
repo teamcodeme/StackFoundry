@@ -40,7 +40,6 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     errors.push(`api.graphql supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the GraphQL endpoint yet`);
   }
   if (config.api.grpc && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) errors.push(`api.grpc supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the gRPC listener yet`);
-  if (config.api.grpc && config.deployment.kubernetes) errors.push('api.grpc is not wired into the Helm chart yet (Service port and NetworkPolicy); generate without deployment.kubernetes or drop api.grpc');
   if (config.api.graphql) {
     const taken = new Set(['Query', 'Mutation', 'Subscription', 'Reference', 'String', 'Int', 'Float', 'Boolean', 'ID']);
     for (const e of ir.entities) if (taken.has(e.name) || ir.entities.some(o => o.name + 'Page' === e.name)) errors.push(`${e.name}: the name is taken in the GraphQL schema (api.graphql); rename the entity`);
@@ -82,8 +81,6 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     if (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database') errors.push(`document entities support tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into MongoDB yet`);
     if (options.topology) errors.push('document entities are not supported in microservice topologies yet');
     if (config.mode === 'fullstack') errors.push('document entities need mode: api for now (the web screens do not render nested documents yet)');
-    if (config.api.graphql || config.api.grpc) errors.push('document entities are not exposed through GraphQL or gRPC yet; drop api.graphql / api.grpc');
-    if (config.integrations.messaging) errors.push('document entities do not publish change events yet; drop integrations.messaging or the @Document entities');
     // A document entity may hold ManyToOne references (`Doc{field} to Target`): stored as `<field>Id`.
     const refs = new Map<string, { field: Field; reference: nest.DocumentReferenceModel }[]>();
     for (const r of ir.relationships) {
@@ -108,7 +105,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       for (const { field } of own) if (e.fields.some(f => f.name === field.name)) errors.push(`${e.name}.${field.name}: the field clashes with the reference of the same name; remove the uuid field`);
       const d = buildDocumentEntity({
         entity: { name: e.name, tableName: e.tableName, doc: e.doc, fields: [...e.fields, ...own.map(x => x.field)], publicActions: [...e.publicActions], features: e.features as Record<string, unknown> },
-        scope: scopeOf(e.name), shared, platformRole: PLATFORM_ROLE, enums: ir.enums, policyConfig: config.security.policies?.[e.name], domain: DOMAIN,
+        scope: scopeOf(e.name), shared, platformRole: PLATFORM_ROLE, enums: ir.enums, policyConfig: config.security.policies?.[e.name], domain: DOMAIN, search: config.integrations.search !== undefined,
       }, errors);
       if (d) documentEntities.push({ ...d, fields: d.fields.map(f => { const r = own.find(x => x.field.name === f.name); return r ? { ...f, reference: r.reference } : f; }) });
     }
@@ -349,7 +346,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     cache: config.integrations.cache ? { provider: config.integrations.cache } : undefined,
     ...(config.api.graphql ? { graphql: true } : {}),
     ...(config.api.grpc ? { grpc: true } : {}),
-    search: config.integrations.search && ir.entities.some(e => e.features.searchable === true) ? { provider: config.integrations.search } : undefined,
+    search: config.integrations.search && (ir.entities.some(e => e.features.searchable === true) || documentEntities.some(d => d.searchable)) ? { provider: config.integrations.search } : undefined,
     messaging: config.integrations.messaging === 'nats' || config.integrations.messaging === 'mqtt' ? { provider: config.integrations.messaging } : undefined,
     observability: { metrics: config.observability.metrics, tracing: config.observability.tracing },
     ...(options.topology ? { topology: options.topology } : {}),

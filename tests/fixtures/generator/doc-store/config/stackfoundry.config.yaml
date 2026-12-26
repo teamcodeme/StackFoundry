@@ -17,6 +17,11 @@ auth:
   mode: jwt
 tenancy:
   mode: shared
+api:
+  # Read-only GraphQL (ADR 0036); document entities answer through their own services (ADR 0044 part 12).
+  graphql: true
+  # Read-only gRPC (ADR 0037); documents answer through their services (ADR 0044 part 13), on Kubernetes too.
+  grpc: true
 persistence:
   relational: postgresql
   document: mongodb
@@ -30,6 +35,11 @@ security:
     origins:
       - https://clinic.example.com
   policies:
+    Patient:
+      # Field policy on a document (ADR 0044 part 8): only admins see or set the birth date.
+      fields:
+        birthDate:
+          read: [ROLE_ADMIN]
     Visit:
       create: [ROLE_USER, ROLE_ADMIN]
       update: [ROLE_USER, ROLE_ADMIN]
@@ -37,3 +47,8 @@ security:
 disasterRecovery:
   tier: standard
   restoreDrill: weekly
+integrations:
+  # Change events (ADR 0044 part 10): document changes reach the same outbox and NATS subjects as relational ones.
+  messaging: nats
+  # Full-text search (ADR 0044 part 11): @Searchable documents are indexed from MongoDB through the same queue.
+  search: elasticsearch

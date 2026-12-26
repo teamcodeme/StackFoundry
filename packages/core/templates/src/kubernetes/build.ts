@@ -18,6 +18,9 @@ function apiEnv(m: ProjectModel): Record<string, string> {
     DATABASE_SSL: 'true',
   };
   if (m.observability.metrics) Object.assign(env, { METRICS_PORT: '9464', METRICS_AUTH_EXEMPT_PRIVATE_NETWORK: 'true' });
+  // gRPC (ADR 0037): bearer tokens on every call; plaintext inside the namespace, where the NetworkPolicy admits only
+  // pods labelled as gRPC clients. Set GRPC_TLS_CERT_FILE/GRPC_TLS_KEY_FILE in the Secret (and mount them) for TLS.
+  if (m.grpc) Object.assign(env, { GRPC_ENABLED: 'true', GRPC_HOST: '0.0.0.0', GRPC_PORT: '50051', GRPC_TLS_EXEMPT_PRIVATE_NETWORK: 'true' });
   // References to other services (ADR 0035) go over in-cluster http; the NetworkPolicies allow only those pods.
   if (referencedServices(m).length) env['REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK'] = 'true';
   if (m.auth.mode === 'jwt') Object.assign(env, { JWT_ISSUER: m.name, JWT_AUDIENCE: `${m.name}-api` });
@@ -51,6 +54,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     cache: m.cache?.provider,
     messaging: m.messaging?.provider,
     ...(m.observability.metrics ? { metricsPort: 9464 } : {}),
+    ...(m.grpc ? { grpcPort: 50051 } : {}),
     ...(m.observability.tracing ? { tracing: true } : {}),
     identityProvider: m.auth.mode !== 'jwt',
     ...(m.search ? { search: true } : {}),

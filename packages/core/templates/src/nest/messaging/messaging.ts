@@ -16,7 +16,9 @@ export const subjectPrefix = (m: ProjectModel): string => `sf.${m.name.toLowerCa
 export const streamName = (prefix: string): string => `${prefix.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_EVENTS`;
 const ACTIONS = ['created', 'updated', 'deleted'] as const;
 /** Entities whose rows belong to a tenant (shared tenancy); the rest publish under `global`. */
-const tenantScoped = (m: ProjectModel, e: EntityModel): boolean => m.tenancy.mode !== 'single' && e.scope === 'tenant';
+const tenantScoped = (m: ProjectModel, e: Pick<EntityModel, 'scope'>): boolean => m.tenancy.mode !== 'single' && e.scope === 'tenant';
+/** Everything the outbox can carry: relational entities (triggers) and document entities (ADR 0044 part 10). */
+const published = (m: ProjectModel): readonly Pick<EntityModel, 'name' | 'kebab' | 'scope'>[] => [...m.entities, ...(m.documents?.entities ?? [])];
 
 /** apps/api/src/messaging/events.generated.ts — event shape, subjects and the resource catalogue. */
 export function messagingEvents(m: ProjectModel): string {
@@ -54,7 +56,7 @@ export function messagingEvents(m: ProjectModel): string {
     '',
     '/** Entity name (as the outbox trigger records it) -> resource token in subjects and event types. */',
     'export const EVENT_RESOURCES: Readonly<Record<string, { readonly token: string; readonly permission: string; readonly scope: \'tenant\' | \'global\' }>> = {',
-    ...m.entities.map(e => `  ${q(e.name)}: { token: ${q(e.kebab)}, permission: ${q(`${e.kebab}:read`)}, scope: ${q(tenantScoped(m, e) ? 'tenant' : 'global')} },`),
+    ...published(m).map(e => `  ${q(e.name)}: { token: ${q(e.kebab)}, permission: ${q(`${e.kebab}:read`)}, scope: ${q(tenantScoped(m, e) ? 'tenant' : 'global')} },`),
     '};',
     '',
     `export const EVENT_ACTIONS: readonly ChangeAction[] = [${ACTIONS.map(q).join(', ')}];`,
@@ -542,7 +544,7 @@ export function asyncapi(m: ProjectModel): string {
   const mqtt = m.messaging?.provider === 'mqtt';
   const sep = mqtt ? '/' : '.';
   const base = mqtt ? prefix.split('.').join('/') : prefix;
-  const channel = (e: EntityModel, a: string) => [base, ...(tenantScoped(m, e) ? ['t', '{tenantId}'] : multi ? ['global'] : []), e.kebab, a].join(sep);
+  const channel = (e: Pick<EntityModel, 'kebab' | 'scope'>, a: string) => [base, ...(tenantScoped(m, e) ? ['t', '{tenantId}'] : multi ? ['global'] : []), e.kebab, a].join(sep);
   const out: string[] = [
     GENERATED_HASH,
     `# Change events of ${m.title} (ADR 0031). The subject prefix is MESSAGING_SUBJECT_PREFIX (default ${prefix}${mqtt ? `, topic ${base}` : ''}).`,
@@ -561,7 +563,7 @@ export function asyncapi(m: ProjectModel): string {
     '    description: The project broker (MESSAGING_URL). Production uses TLS and credentials.',
     'channels:',
   ];
-  for (const e of m.entities) for (const a of ACTIONS) {
+  for (const e of published(m)) for (const a of ACTIONS) {
     out.push(
       `  ${e.kebab}.${a}:`,
       `    address: ${channel(e, a)}`,
@@ -572,7 +574,7 @@ export function asyncapi(m: ProjectModel): string {
     );
   }
   out.push('operations:');
-  for (const e of m.entities) for (const a of ACTIONS) {
+  for (const e of published(m)) for (const a of ACTIONS) {
     out.push(
       `  publish-${e.kebab}-${a}:`,
       '    action: send',
@@ -607,7 +609,7 @@ export function asyncapi(m: ProjectModel): string {
     '          additionalProperties: false',
     `          required: [resource, action, id${multi ? ', tenantId' : ''}]`,
     '          properties:',
-    `            resource: { type: string, enum: [${m.entities.map(e => e.kebab).join(', ')}] }`,
+    `            resource: { type: string, enum: [${published(m).map(e => e.kebab).join(', ')}] }`,
     `            action: { type: string, enum: [${ACTIONS.join(', ')}] }`,
     '            id: { type: string, format: uuid }',
     ...(multi ? ["            tenantId: { type: [string, 'null'], format: uuid }"] : []),

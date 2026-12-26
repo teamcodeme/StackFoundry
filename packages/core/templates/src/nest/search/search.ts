@@ -5,11 +5,11 @@
  * /<resource>/search asks the engine for ids only and loads the records through the normal read path, so tenancy,
  * row owners, drafts, soft deletes and field policies apply exactly as they do for lists.
  */
-import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
+import type { DocumentEntityModel, DocumentFieldModel, EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { DELETED_COLUMN, DRAFT_COLUMNS, OWNER_COLUMN } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 
-const tenantScoped = (m: ProjectModel, e: EntityModel): boolean => m.tenancy.mode !== 'single' && e.scope === 'tenant';
+const tenantScoped = (m: ProjectModel, e: Pick<EntityModel, 'scope'>): boolean => m.tenancy.mode !== 'single' && e.scope === 'tenant';
 
 /**
  * Fields that go into the index: text-like fields every reader of the entity may see. A field with a read policy is
@@ -20,6 +20,16 @@ export function searchFields(e: EntityModel): FieldModel[] {
 }
 
 export const searchableEntities = (m: ProjectModel): EntityModel[] => m.entities.filter(e => e.features.searchable && searchFields(e).length > 0);
+
+/** The same for document entities (ADR 0044 part 11): top-level text-like fields without a read policy. */
+export function documentSearchFields(d: DocumentEntityModel): DocumentFieldModel[] {
+  return d.fields.filter(f => (f.kind === 'string' || f.kind === 'text' || f.kind === 'enum') && !f.access?.read && !f.reference);
+}
+
+export const searchableDocuments = (m: ProjectModel): DocumentEntityModel[] => (m.documents?.entities ?? []).filter(d => d.searchable && documentSearchFields(d).length > 0);
+
+/** What a document must match to be found: not deleted, not a draft, not on its way out. */
+export const documentLive = (d: DocumentEntityModel): Record<string, unknown> => ({ ...(d.softDelete ? { deletedAt: null } : {}), ...(d.draftable ? { isDraft: false } : {}), _deleting: { $exists: false } });
 
 /** apps/api/src/search/search-client.generated.ts — the engine connection, index mappings and queries. */
 export function searchClient(m: ProjectModel): string {
@@ -42,6 +52,9 @@ export function searchClient(m: ProjectModel): string {
     '  readonly owner: boolean;',
     '  /** SQL condition for rows that may be found (not deleted, not drafts). */',
     '  readonly live: string;',
+    '  /** Document entities (ADR 0044): the MongoDB collection and the filter for documents that may be found. */',
+    '  readonly collection?: string;',
+    '  readonly match?: Readonly<Record<string, unknown>>;',
     '}',
     '',
     '/** Entity name (as the queue trigger records it) -> what is indexed. */',
@@ -50,6 +63,7 @@ export function searchClient(m: ProjectModel): string {
       const live = [...(e.features.softDelete ? [`"${DELETED_COLUMN}" IS NULL`] : []), ...(e.features.draftable ? [`NOT "${DRAFT_COLUMNS.isDraft}"`] : [])].join(' AND ') || 'TRUE';
       return `  ${q(e.name)}: { token: ${q(e.kebab)}, table: ${q(e.table)}, fields: { ${searchFields(e).map(f => `${f.name}: ${q(f.column)}`).join(', ')} }, tenant: ${tenantScoped(m, e)}, owner: ${e.policy.rows === 'owner'}, live: ${q(live)} },`;
     }),
+    ...searchableDocuments(m).map(d => `  ${q(d.name)}: { token: ${q(d.kebab)}, table: '', collection: ${q(d.collection)}, match: ${JSON.stringify(documentLive(d))}, fields: { ${documentSearchFields(d).map(f => `${f.name}: ${q(f.name)}`).join(', ')} }, tenant: ${tenantScoped(m, d)}, owner: ${d.policy.rows === 'owner'}, live: '' },`),
     '};',
     '',
     'export interface SearchScope {',
@@ -196,6 +210,7 @@ export function searchClient(m: ProjectModel): string {
 /** apps/api/src/search/search-indexer.generated.ts — applies queued changes to the index. */
 export function searchIndexer(m: ProjectModel): string {
   const multi = m.tenancy.mode !== 'single';
+  const docs = searchableDocuments(m).length > 0;
   return file(lines(
     GENERATED_TS,
     '// Search indexer (ADR 0034). Takes queued changes in order (SKIP LOCKED, so several API processes can share the',
@@ -206,6 +221,7 @@ export function searchIndexer(m: ProjectModel): string {
     "import { InjectDataSource } from '@nestjs/typeorm';",
     "import type { DataSource, EntityManager } from 'typeorm';",
     "import { loadConfig } from '../config/configuration.generated.js';",
+    docs ? "import { MongoStore } from '../documents/mongo-store.generated.js';" : undefined,
     "import { SEARCH_RESOURCES, SearchClient, type IndexOperation } from './search-client.generated.js';",
     '',
     `interface QueueRow { readonly id: string; readonly resource: string; readonly resource_id: string${multi ? '; readonly tenant_id: string | null' : ''} }`,
@@ -224,7 +240,7 @@ export function searchIndexer(m: ProjectModel): string {
     '  private failures = 0;',
     '  private stopped = false;',
     '',
-    '  constructor(@InjectDataSource() private readonly dataSource: DataSource, private readonly search: SearchClient) {}',
+    `  constructor(@InjectDataSource() private readonly dataSource: DataSource, private readonly search: SearchClient${docs ? ', private readonly store: MongoStore' : ''}) {}`,
     '',
     '  onApplicationBootstrap(): void {',
     '    if (this.config.indexerEnabled && this.search.configured) this.schedule(this.config.indexerIntervalMs);',
@@ -290,6 +306,17 @@ export function searchIndexer(m: ProjectModel): string {
     '  /** The document for a record, or null when it must not be found (gone, deleted, a draft). */',
     '  private async document(manager: EntityManager, row: QueueRow): Promise<Record<string, unknown> | null> {',
     '    const r = SEARCH_RESOURCES[row.resource]!;',
+    docs ? lines(
+      "    if (r.collection) {",
+      "      // A document entity: read the current document from MongoDB (the tenant is part of the stored document).",
+      "      const projection = Object.fromEntries([...Object.keys(r.fields), 'tenantId', 'ownerSubject'].map(k => [k, 1]));",
+      "      const found = await this.store.collection<{ _id: string } & Record<string, unknown>>(r.collection).findOne({ _id: row.resource_id, ...r.match }, { projection });",
+      "      if (!found) return null;",
+      "      const { _id: _ignored, tenantId, ownerSubject, ...fields } = found;",
+      "      void _ignored;",
+      "      return Object.fromEntries(Object.entries({ ...fields, tenant_id: tenantId, owner_subject: ownerSubject }).filter(([, v]) => v !== null && v !== undefined));",
+      "    }",
+    ) : undefined,
     '    const columns = [...Object.entries(r.fields).map(([f, c]) => `"${c}" AS "${f}"`), ...(r.tenant ? [\'"tenant_id"\'] : []), ...(r.owner ? [\'"owner_subject"\'] : [])];',
     multi
       ? lines(
@@ -323,6 +350,7 @@ export function searchModule(): string {
 /** disaster-recovery/search/reindex.generated.sh — queue every searchable record again. */
 export function reindexScript(m: ProjectModel): string {
   const entities = searchableEntities(m);
+  const documents = searchableDocuments(m);
   const multi = m.tenancy.mode !== 'single';
   return file(`#!/usr/bin/env bash
 # Generated by StackFoundry. Do not edit: this file is rewritten on every generation.
@@ -337,11 +365,12 @@ die() { log "ERROR: $*"; exit 1; }
 command -v "$PSQL" >/dev/null 2>&1 || die "psql is required"
 [ -n "\${DATABASE_URL:-}" ] || die "DATABASE_URL is required"
 [ "\${CONFIRM_REINDEX:-}" = yes ] || die "set CONFIRM_REINDEX=yes to queue every searchable record for indexing"
-all=(${entities.map(e => e.name).join(' ')})
+all=(${[...entities, ...documents].map(e => e.name).join(' ')})
 if [ "$#" -gt 0 ]; then wanted=("$@"); else wanted=("\${all[@]}"); fi
 for entity in "\${wanted[@]}"; do
+  table=""${multi ? '; tenant=NULL' : ''}
   case "$entity" in
-${entities.map(e => `    ${e.name}) table=${e.table}${multi ? `; tenant=${tenantScoped(m, e) ? 'tenant_id' : 'NULL'}` : ''} ;;`).join('\n')}
+${[...documents.map(d => `    ${d.name}) node "$(dirname "$0")/reindex-documents.generated.mjs" "$entity"; continue ;;`), ...entities.map(e => `    ${e.name}) table=${e.table}${multi ? `; tenant=${tenantScoped(m, e) ? 'tenant_id' : 'NULL'}` : ''} ;;`)].join('\n')}
     *) die "not a searchable entity: $entity (searchable: \${all[*]})" ;;
   esac
   # The owner role bypasses row-level security, so every tenant's records are queued.
@@ -357,6 +386,51 @@ SQL
 done
 log "the indexer works through the queue (watch: SELECT count(*) FROM search_queue)"
 `);
+}
+
+/**
+ * disaster-recovery/search/reindex-documents.generated.mjs — queues every searchable document of one entity (ADR 0044
+ * part 11). Env: MONGO_URL (a user that may read the database), MONGO_DATABASE, DATABASE_URL (owner role).
+ */
+export function reindexDocumentsTool(m: ProjectModel): string {
+  const multi = m.tenancy.mode !== 'single';
+  const resources = Object.fromEntries(searchableDocuments(m).map(d => [d.name, { collection: d.collection, match: documentLive(d) }]));
+  return file(lines(
+    '#!/usr/bin/env node',
+    '// GENERATED by StackFoundry (ADR 0044 part 11). Called by reindex.generated.sh for document entities.',
+    "import { createRequire } from 'node:module';",
+    '',
+    "const require = createRequire(new URL('../../apps/api/package.json', import.meta.url));",
+    "const { MongoClient } = require('mongodb');",
+    "const { Client } = require('pg');",
+    `const RESOURCES = ${JSON.stringify(resources)};`,
+    `const DATABASE = process.env.MONGO_DATABASE || ${q(m.name.replace(/[^A-Za-z0-9_-]/g, '_'))};`,
+    'const die = message => { console.error(`reindex-documents: ${message}`); process.exit(2); };',
+    '',
+    'const entity = process.argv[2];',
+    'const resource = RESOURCES[entity];',
+    "if (!resource) die(`not a searchable document entity: ${entity}`);",
+    "if (!process.env.MONGO_URL || !process.env.DATABASE_URL) die('MONGO_URL and DATABASE_URL are required');",
+    'const mongo = new MongoClient(process.env.MONGO_URL, { serverSelectionTimeoutMS: 10000 });',
+    'const pg = new Client({ connectionString: process.env.DATABASE_URL });',
+    'let n = 0;',
+    'try {',
+    '  await mongo.connect();',
+    '  await pg.connect();',
+    "  const cursor = mongo.db(DATABASE).collection(resource.collection).find(resource.match, { projection: { _id: 1, tenantId: 1 } });",
+    '  for await (const doc of cursor) {',
+    multi
+      ? "    await pg.query('INSERT INTO search_queue (resource, resource_id, tenant_id) VALUES ($1, $2, $3)', [entity, doc._id, doc.tenantId ?? null]);"
+      : "    await pg.query('INSERT INTO search_queue (resource, resource_id) VALUES ($1, $2)', [entity, doc._id]);",
+    '    n++;',
+    '  }',
+    "  await pg.query(\"INSERT INTO audit_log (action, resource, outcome, details) VALUES ('dr.search_reindex', $1, 'success', json_build_object('entity', $2::text, 'documents', $3::int))\", [entity, entity, n]);",
+    '  console.error(`queued ${entity}: ${n} document(s)`);',
+    '} finally {',
+    '  await mongo.close().catch(() => undefined);',
+    '  await pg.end().catch(() => undefined);',
+    '}',
+  ));
 }
 
 /** disaster-recovery/runbooks/search-recovery.md */

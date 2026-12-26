@@ -191,7 +191,7 @@ export function policies(m: ProjectModel): string {
     : [];
   const rowPolicies = policyEntities.filter(e => e.policy.rows === 'owner')
     .map(e => `  ${q(e.kebab)}: { rows: 'owner', bypass: [${e.policy.rowsBypass.map(q).join(', ')}] },`);
-  const fieldPolicies = m.entities.filter(e => e.fields.some(f => f.access)).map(e => lines(
+  const fieldPolicies = [...m.entities, ...((m.documents?.entities ?? []) as unknown as typeof m.entities)].filter(e => e.fields.some(f => f.access)).map(e => lines(
     `  ${q(e.kebab)}: {`,
     ...e.fields.filter(f => f.access).flatMap(f => {
       const body = [f.access!.read ? `read: [${f.access!.read.map(q).join(', ')}]` : '', f.access!.write ? `write: [${f.access!.write.map(q).join(', ')}]` : ''].filter(Boolean).join(', ');

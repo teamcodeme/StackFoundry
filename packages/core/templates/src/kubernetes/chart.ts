@@ -52,6 +52,7 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     documentPeers: c.documents ? [{ podSelector: { matchLabels: { 'stackfoundry.io/documents': c.name } } }] : [],
     documentPort: 27017,
     metricsPort: c.metricsPort ?? 0,
+    grpcPort: c.grpcPort ?? 0,
     // OTLP/HTTP collector port in the monitoring namespace (0 = no tracing egress).
     tracingPort: c.tracing ? 4318 : 0,
     identityProvider: c.identityProvider === true,
@@ -102,6 +103,8 @@ export function valuesYaml(k: KubernetesModel): string {
     yaml({
       networkPolicy: {
         ingressControllerNamespace: 'ingress-nginx',
+        // gRPC reads (ADR 0037): peers that may call GRPC_PORT. By default, pods of this namespace that carry the label.
+        grpcClients: [{ podSelector: { matchLabels: { 'stackfoundry.io/grpc-client': 'true' } } }],
         // Prometheus scrapes METRICS_PORT from this namespace only (ADR 0032).
         monitoringNamespace: 'monitoring',
         identityProvider: { peers: [{ ipBlock: { cidr: '0.0.0.0/0', except: PRIVATE } }], ports: [443] },
@@ -259,6 +262,10 @@ spec:
             - name: metrics
               containerPort: {{ $c.metricsPort }}
             {{- end }}
+            {{- if $c.grpcPort }}
+            - name: grpc
+              containerPort: {{ $c.grpcPort }}
+            {{- end }}
           env:
             {{- include "sf.env" $ctx | nindent 12 }}
           {{- with $c.secretName }}
@@ -305,6 +312,12 @@ spec:
     - name: http
       port: {{ $c.port }}
       targetPort: http
+    {{- if $c.grpcPort }}
+    - name: grpc
+      port: {{ $c.grpcPort }}
+      targetPort: grpc
+      appProtocol: grpc
+    {{- end }}
 {{- if or $c.autoscaling.enabled (gt ($replicas | int) 1) }}
 ---
 apiVersion: policy/v1
@@ -534,6 +547,12 @@ spec:
               kubernetes.io/metadata.name: {{ $root.Values.networkPolicy.monitoringNamespace }}
       ports:
         - { protocol: TCP, port: {{ $c.metricsPort }} }
+    {{- end }}
+    {{- if and $c.grpcPort $root.Values.networkPolicy.grpcClients }}
+    - from:
+        {{- toYaml $root.Values.networkPolicy.grpcClients | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ $c.grpcPort }} }
     {{- end }}
   egress:
     {{- range $c.upstreams }}

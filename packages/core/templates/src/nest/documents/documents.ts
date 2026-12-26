@@ -8,9 +8,16 @@
  */
 import type { DocumentEntityModel, DocumentFieldModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { documentSearchFields, searchableDocuments } from '../search/search.js';
+import { rootFields } from '../graphql/graphql.js';
+import { grpcContract } from '../grpc/grpc.js';
 
 const SRC_FROM_DOC = '../../../../../';
 const docs = (m: ProjectModel): readonly DocumentEntityModel[] => m.documents?.entities ?? [];
+/** Writes carry pending events in the document (ADR 0044 parts 10 and 11): for messaging, or to queue search updates. */
+export const tracked = (m: ProjectModel, d: DocumentEntityModel): boolean => !!m.messaging || (!!m.search && searchableDocuments(m).includes(d));
+/** Some document entity carries events: the DocumentEvents service is generated. */
+export const anyTracked = (m: ProjectModel): boolean => docs(m).some(d => tracked(m, d));
 const tenantScoped = (m: ProjectModel, d: DocumentEntityModel): boolean => m.tenancy.mode !== 'single' && d.scope === 'tenant';
 const UP = (d: DocumentEntityModel) => d.name.toUpperCase();
 const UUID_PATTERN = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
@@ -72,6 +79,10 @@ export function documentValidator(d: DocumentEntityModel, m: ProjectModel): Reco
   }
   // Not required: documents written before @SoftDelete was added have no deletedAt, and MongoDB treats missing as null.
   if (d.softDelete) extra['deletedAt'] = { bsonType: ['date', 'null'] };
+  // Not required either: the store fills isDraft/draftOfId on documents written before @Draftable at start-up.
+  // Change events (ADR 0044 part 10): pending events ride in the document until they reach the outbox.
+  if (tracked(m, d)) { extra['_events'] = { bsonType: 'array', items: { bsonType: 'object', required: ['eventId', 'action', 'occurredAt'], additionalProperties: false, properties: { eventId: { bsonType: 'string', pattern: UUID_PATTERN }, action: { enum: ['created', 'updated', 'deleted'] }, occurredAt: { bsonType: 'date' } } } }; extra['_deleting'] = { bsonType: 'bool' }; }
+  if (d.draftable) { extra['isDraft'] = { bsonType: 'bool' }; extra['draftOfId'] = { bsonType: ['string', 'null'], pattern: UUID_PATTERN }; }
   return { $jsonSchema: objectSchema(d.fields, extra, req) };
 }
 
@@ -82,8 +93,10 @@ export function documentIndexes(d: DocumentEntityModel, m: ProjectModel): { name
   if (tenant) out.push({ name: 'tenant', key: { tenantId: 1 } });
   if (d.policy.rows === 'owner') out.push({ name: 'owner', key: tenant ? { tenantId: 1, ownerSubject: 1 } : { ownerSubject: 1 } });
   for (const f of d.fields.filter(x => x.unique)) {
-    out.push({ name: `unique_${f.name}`, key: tenant ? { tenantId: 1, [f.name]: 1 } : { [f.name]: 1 }, unique: true, ...(f.required && !d.softDelete ? {} : { partialFilterExpression: { ...(f.required ? {} : { [f.name]: { $exists: true } }), ...(d.softDelete ? { deletedAt: null } : {}) } }) });
+    // Drafts copy their original's values, so only published documents (isDraft false) count for uniqueness.
+    out.push({ name: `unique_${f.name}`, key: tenant ? { tenantId: 1, [f.name]: 1 } : { [f.name]: 1 }, unique: true, ...(f.required && !d.softDelete && !d.draftable ? {} : { partialFilterExpression: { ...(f.required ? {} : { [f.name]: { $exists: true } }), ...(d.softDelete ? { deletedAt: null } : {}), ...(d.draftable ? { isDraft: false } : {}) } }) });
   }
+  if (d.draftable) out.push({ name: 'drafts', key: tenant ? { tenantId: 1, draftOfId: 1 } : { draftOfId: 1 } });
   return out;
 }
 
@@ -97,11 +110,15 @@ export function documentCollections(m: ProjectModel): string {
     '  readonly name: string;',
     '  readonly validator: Document;',
     '  readonly indexes: readonly (IndexDescription & { readonly name: string })[];',
+    '  /** Values set at start-up on documents that lack them (properties added by a later schema, e.g. @Draftable). */',
+    '  readonly backfill?: Readonly<Record<string, unknown>>;',
+    '  /** The entity name change events carry (as the outbox trigger records relational ones); set with messaging. */',
+    '  readonly events?: string;',
     '}',
     '',
     '/** One entry per @Document entity. The store applies them at start-up (create, or collMod when they changed). */',
     'export const DOCUMENT_COLLECTIONS: readonly CollectionSpec[] = [',
-    ...docs(m).map(d => `  { name: ${q(d.collection)}, validator: ${JSON.stringify(documentValidator(d, m))}, indexes: ${JSON.stringify(documentIndexes(d, m))} },`),
+    ...docs(m).map(d => `  { name: ${q(d.collection)}, validator: ${JSON.stringify(documentValidator(d, m))}, indexes: ${JSON.stringify(documentIndexes(d, m))}${d.draftable ? ", backfill: { isDraft: false, draftOfId: null }" : ''}${tracked(m, d) ? `, events: ${q(d.name)}` : ''} },`),
     '];',
   ));
 }
@@ -159,6 +176,10 @@ export class MongoStore implements OnModuleInit, OnApplicationShutdown {
       } else {
         await this.db.createCollection(spec.name, { validator: spec.validator, validationLevel: 'strict', validationAction: 'error' });
       }
+      // Before the indexes: a partial unique index on isDraft must see every published document.
+      for (const [key, value] of Object.entries(spec.backfill ?? {})) {
+        await this.db.collection(spec.name).updateMany({ [key]: { $exists: false } }, { $set: { [key]: value } });
+      }
       if (spec.indexes.length) await this.db.collection(spec.name).createIndexes([...spec.indexes]);
     }
   }
@@ -202,6 +223,12 @@ export function toDates(value: Record<string, unknown>, shape: InstantShape): Re
     else if (s === 'list' && Array.isArray(v)) value[key] = v.map(x => (typeof x === 'string' ? new Date(x) : x));
     else if (typeof s === 'object' && typeof v === 'object') toDates(v as Record<string, unknown>, s);
   }
+  return value;
+}
+
+/** Fills schema defaults into a create or PUT body where the property is missing (undefined). */
+export function withDefaults(value: Record<string, unknown>, defaults: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  for (const [key, fallback] of Object.entries(defaults)) if (value[key] === undefined) value[key] = fallback;
   return value;
 }
 
@@ -286,10 +313,10 @@ function validators(f: DocumentFieldModel, each = false): string[] {
   return out;
 }
 
-function property(f: DocumentFieldModel, optional: boolean): string[] {
+function property(f: DocumentFieldModel, optional: boolean, withDefault = false): string[] {
   const required = f.required && !optional;
   return [
-    `  @api.${required ? 'ApiProperty' : 'ApiPropertyOptional'}({ ${openapi(f)} })`,
+    `  @api.${required ? 'ApiProperty' : 'ApiPropertyOptional'}({ ${openapi(f)}${withDefault && f.tsDefault !== undefined ? `, default: ${f.tsDefault}` : ''} })`,
     // PATCH may leave a required field out but never clear it; optional fields accept null (removes the value).
     required ? '  @v.IsDefined()' : f.required ? '  @v.ValidateIf((_o: unknown, value: unknown) => value !== undefined)' : '  @v.IsOptional()',
     ...validators(f).map(x => `  ${x}`),
@@ -319,7 +346,7 @@ export function documentDto(d: DocumentEntityModel, m: ProjectModel): string {
     ]),
     `/** Body of POST and PUT: the whole document. */`,
     `export class Create${d.name}Dto {`,
-    ...d.fields.filter(f => !f.version).flatMap(f => property(f, false)),
+    ...d.fields.filter(f => !f.version).flatMap(f => property(f, f.tsDefault !== undefined, true)),
     '}',
     '',
     '/** Body of PATCH: the top-level fields to change. A nested object is replaced as a whole. */',
@@ -338,6 +365,10 @@ export function documentDto(d: DocumentEntityModel, m: ProjectModel): string {
     "  @api.ApiProperty({ type: 'string', format: 'uuid' })",
     '  id!: string;',
     ...d.fields.flatMap(responseProperty),
+    ...(d.draftable ? [
+      "  @api.ApiProperty({ type: 'boolean', description: 'A draft (@Draftable): not listed unless asked for; publish it to apply it' })", '  isDraft!: boolean;',
+      "  @api.ApiPropertyOptional({ type: 'string', format: 'uuid', nullable: true, description: 'The document this draft changes' })", '  draftOfId?: string | null;',
+    ] : []),
     ...(d.audited ? [
       "  @api.ApiPropertyOptional({ type: 'string', nullable: true })", '  createdBy?: string | null;',
       "  @api.ApiProperty({ type: 'string', format: 'date-time' })", '  createdDate!: string;',
@@ -359,6 +390,11 @@ export function documentDto(d: DocumentEntityModel, m: ProjectModel): string {
     '',
     '/** Fields that hold instants, at every depth (stored as BSON dates). */',
     `export const ${UP(d)}_INSTANTS = ${instantShape(d.fields)} as const;`,
+    ...(d.fields.some(f => f.tsDefault !== undefined) ? [
+      '',
+      '/** Schema defaults, applied when a create or a PUT leaves the property out. */',
+      `export const ${UP(d)}_DEFAULTS: Readonly<Record<string, unknown>> = { ${d.fields.filter(f => f.tsDefault !== undefined).map(f => `${f.name}: ${f.tsDefault}`).join(', ')} };`,
+    ] : []),
     '',
     `export const ${UP(d)}_PERMISSIONS = {`,
     ...d.actions.map(a => `  ${a}: ${q(`${d.kebab}:${a}`)},`),
@@ -403,6 +439,9 @@ export function referencedModules(m: ProjectModel): { name: string; kebab: strin
   return [...seen].sort(([a], [b]) => a.localeCompare(b)).map(([name, kebab]) => ({ name, kebab }));
 }
 
+/** The stored values of a create or PUT body: DTO class fields are defined (as undefined), so defaults fill those in. */
+const values = (d: DocumentEntityModel): string => d.fields.some(f => f.tsDefault !== undefined) ? `withDefaults({ ...dto }, ${UP(d)}_DEFAULTS)` : '{ ...dto }';
+
 const refService = (r: NonNullable<DocumentFieldModel['reference']>): string => r.document ? `${r.entity}DocumentService` : `${r.entity}Service`;
 
 export function documentService(d: DocumentEntityModel, m: ProjectModel): string {
@@ -412,21 +451,30 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
   const refs = writes ? d.fields.filter(f => f.reference) : [];
   const targets = [...new Map(refs.map(f => [f.reference!.entity, f.reference!])).values()];
   const checks = (from: string) => refs.length ? `    await this.checkReferences(${from});` : undefined;
+  const fieldPolicy = d.fields.some(f => f.access);
+  // Change events (ADR 0044 part 10): each write carries its event in the document; flush hands it to the outbox.
+  const ev = tracked(m, d) && writes;
+  const searched = !!m.search && searchableDocuments(m).includes(d);
+  const push = (action: string) => ev ? `, $push: { _events: this.events.pending('${action}') as never }` : '';
+  const flush = (id: string) => ev ? `    await this.events.flush(${UP(d)}_COLLECTION, ${q(d.name)}, ${id});` : undefined;
+  const guardWrite = (action: 'create' | 'update') => fieldPolicy && writes ? `    dto = await this.writable(dto, '${action}');` : undefined;
   return file(lines(
     GENERATED_TS,
-    `import { ${refs.length ? 'BadRequestException, ' : ''}${d.versionField && writes ? 'ConflictException, ' : ''}Injectable, NotFoundException } from '@nestjs/common';`,
+    `import { ${refs.length || (d.draftable && writes) ? 'BadRequestException, ' : ''}${d.versionField && writes ? 'ConflictException, ' : ''}Injectable, NotFoundException${searched ? ', ServiceUnavailableException' : ''} } from '@nestjs/common';`,
+    searched ? `import { SearchClient } from '${SRC_FROM_DOC}search/search-client.generated.js';` : undefined,
     ...targets.map(r => r.document
       ? `import { ${refService(r)} } from '../../${r.kebab}/services/${r.kebab}.service.generated.js';`
       : `import { ${refService(r)} } from '${SRC_FROM_DOC}modules/${m.domain}/entities/${r.kebab}/services/${r.kebab}.service.js';`),
     "import { randomUUID } from 'node:crypto';",
     "import type { Filter, Sort } from 'mongodb';",
-    `import { MongoStore, toDates, toJson } from '${SRC_FROM_DOC}documents/mongo-store.generated.js';`,
+    ev ? `import { DocumentEvents } from '${SRC_FROM_DOC}documents/document-events.generated.js';` : undefined,
+    `import { MongoStore, toDates, toJson${writes && d.fields.some(f => f.tsDefault !== undefined) ? ', withDefaults' : ''} } from '${SRC_FROM_DOC}documents/mongo-store.generated.js';`,
     `import type { ListQuery, Page } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
     `import { AuditService } from '${SRC_FROM_DOC}audit/audit.service.generated.js';`,
     tenant || owner || d.audited ? `import { currentContext } from '${SRC_FROM_DOC}common/request-context/request-context.generated.js';` : undefined,
-    owner ? `import { currentRowOwner } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
+    owner || fieldPolicy ? `import { ${[fieldPolicy ? 'currentRoles' : '', owner ? 'currentRowOwner' : '', fieldPolicy ? 'hiddenFields' : '', fieldPolicy && writes ? 'readOnlyFields' : '', fieldPolicy ? 'redact' : '', fieldPolicy && writes ? 'writable' : ''].filter(Boolean).join(', ')} } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
     writes ? `import type { Create${d.name}Dto, Update${d.name}Dto } from '../dto/${d.kebab}.dto.generated.js';` : undefined,
-    `import { ${UP(d)}_COLLECTION, ${UP(d)}_INSTANTS, ${owner ? `${UP(d)}_POLICY, ` : ''}${UP(d)}_RESOURCE, type ${d.name}ResponseDto } from '../dto/${d.kebab}.dto.generated.js';`,
+    `import { ${UP(d)}_COLLECTION, ${writes && d.fields.some(f => f.tsDefault !== undefined) ? `${UP(d)}_DEFAULTS, ` : ''}${UP(d)}_INSTANTS, ${owner ? `${UP(d)}_POLICY, ` : ''}${UP(d)}_RESOURCE, type ${d.name}ResponseDto } from '../dto/${d.kebab}.dto.generated.js';`,
     '',
     'type Stored = { _id: string } & Record<string, unknown>;',
     '',
@@ -453,13 +501,15 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     '}',
     '',
     `const VISIBLE = (doc: Stored): ${d.name}ResponseDto => {`,
-    `  const { ${[tenant ? 'tenantId' : '', owner ? 'ownerSubject' : '', d.softDelete ? 'deletedAt' : ''].filter(Boolean).map(k => `${k}: _${k}`).join(', ')}${tenant || owner || d.softDelete ? ', ' : ''}...rest } = doc;`,
-    `  return toJson(rest) as ${d.name}ResponseDto;`,
+    `  const { ${[tenant ? 'tenantId' : '', owner ? 'ownerSubject' : '', d.softDelete ? 'deletedAt' : '', tracked(m, d) ? '_events' : '', tracked(m, d) ? '_deleting' : ''].filter(Boolean).map(k => `${k}: _${k.replace(/^_/, '')}`).join(', ')}${tenant || owner || d.softDelete || tracked(m, d) ? ', ' : ''}...rest } = doc;`,
+    fieldPolicy
+      ? `  // Field policies: fields the caller may not read are left out of every response.\n  return redact(toJson(rest) as ${d.name}ResponseDto, hiddenFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:read`)})));`
+      : `  return toJson(rest) as ${d.name}ResponseDto;`,
     '};',
     '',
     '@Injectable()',
     `export class ${d.name}DocumentService {`,
-    `  constructor(private readonly store: MongoStore, private readonly audit: AuditService${targets.map(r => `, private readonly ${r.entity[0]!.toLowerCase() + r.entity.slice(1)}Refs: ${refService(r)}`).join('')}) {}`,
+    `  constructor(private readonly store: MongoStore, private readonly audit: AuditService${ev ? ', private readonly events: DocumentEvents' : ''}${searched ? ', private readonly searchEngine: SearchClient' : ''}${targets.map(r => `, private readonly ${r.entity[0]!.toLowerCase() + r.entity.slice(1)}Refs: ${refService(r)}`).join('')}) {}`,
     '',
     '  private get collection() {',
     `    return this.store.collection<Stored>(${UP(d)}_COLLECTION);`,
@@ -473,11 +523,13 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       "    if (!tenantId) throw new NotFoundException('Not found.');",
     ) : undefined,
     owner ? `    const ownerSubject = currentRowOwner(${UP(d)}_POLICY, action);` : '    void action;',
-    `    return { ${[tenant ? 'tenantId' : '', owner ? '...(ownerSubject !== undefined ? { ownerSubject } : {})' : '', d.softDelete ? 'deletedAt: null' : ''].filter(Boolean).join(', ')} };`,
+    `    return { ${[tenant ? 'tenantId' : '', owner ? '...(ownerSubject !== undefined ? { ownerSubject } : {})' : '', d.softDelete ? 'deletedAt: null' : '', tracked(m, d) ? '_deleting: { $exists: false }' : ''].filter(Boolean).join(', ')} };`,
     '  }',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${d.name}ResponseDto>> {`,
-    "    const filter = { ...toFilter(query.where), ...this.scope('read') } as Filter<Stored>;",
+    d.draftable
+      ? "    // Drafts (@Draftable) are listed only when asked for: isDraft.equals=true or draftOfId.equals=<id>.\n    const drafts = query.where.some(w => w.column === 'isDraft' || w.column === 'draftOfId');\n    const filter = { ...toFilter(query.where), ...this.scope('read'), ...(drafts ? {} : { isDraft: false }) } as Filter<Stored>;"
+      : "    const filter = { ...toFilter(query.where), ...this.scope('read') } as Filter<Stored>;",
     "    const sort: Sort = Object.fromEntries([...query.sort.map(s => [s.column, s.direction === 'ASC' ? 1 : -1] as const), ['_id', 1] as const]);",
     '    try {',
     '      const [items, total] = await Promise.all([',
@@ -494,22 +546,41 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     "    if (!doc) throw new NotFoundException('Not found.');",
     '    return VISIBLE(doc);',
     '  }',
+    ...(searched ? [
+      '',
+      "  /** Full-text search (ADR 0044 part 11): the engine ranks ids in the caller's scope; the documents come through findAll, so every read rule applies. */",
+      `  async search(text: string, page: number, size: number): Promise<Page<${d.name}ResponseDto>> {`,
+      "    if (!this.searchEngine.configured) throw new ServiceUnavailableException('Search is not available.');",
+      `    const scope = { ${[tenant ? 'tenant: currentContext()?.tenant?.id' : '', owner ? `owner: currentRowOwner(${UP(d)}_POLICY, 'read')` : ''].filter(Boolean).join(', ')} };`,
+      `    const hits = await this.searchEngine.find(${q(d.kebab)}, text, scope, page, size).catch(() => {`,
+      "      throw new ServiceUnavailableException('Search is not available.');",
+      '    });',
+      '    if (hits.ids.length === 0) return { items: [], page, size, total: hits.total };',
+      "    const found = await this.findAll({ page: 0, size: hits.ids.length, sort: [], where: [{ column: '_id', op: 'in', value: hits.ids }] } as unknown as ListQuery);",
+      '    const byId = new Map(found.items.map(item => [item.id, item]));',
+      '    return { items: hits.ids.flatMap(id => byId.get(id) ?? []), page, size, total: hits.total };',
+      '  }',
+    ] : []),
     ...(writes ? [
       '',
       `  async create(dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      guardWrite('create'),
       checks('dto'),
       '    const id = randomUUID();',
       d.audited ? "    const now = new Date();\n    const actor = currentContext()?.principal?.subject ?? null;" : undefined,
       '    const doc: Stored = {',
       '      _id: id,',
-      `      ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS),`,
+      `      ...toDates(structuredClone(${values(d)}) as Record<string, unknown>, ${UP(d)}_INSTANTS),`,
       tenant ? "      tenantId: currentContext()!.tenant!.id," : undefined,
       owner ? "      ownerSubject: currentContext()?.principal?.subject ?? '',"  : undefined,
       d.versionField ? `      ${d.versionField}: 1,` : undefined,
       d.softDelete ? '      deletedAt: null,' : undefined,
+      d.draftable ? '      isDraft: false, draftOfId: null,' : undefined,
       d.audited ? '      createdBy: actor, createdDate: now, lastModifiedBy: actor, lastModifiedDate: now,' : undefined,
+      ev ? "      _events: [this.events.pending('created')]," : undefined,
       '    };',
       "    try { await this.collection.insertOne(doc); } catch (err) { return this.store.translate(err); }",
+      flush('id'),
       `    await this.audit.change('create', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(doc);',
       '  }',
@@ -517,15 +588,20 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       `  /** PUT: replaces the document's fields (id${tenant ? ', tenant' : ''}${owner ? ', owner' : ''}${d.audited ? ' and creation stamps' : ''} are kept). */`,
       `  async replace(id: string, dto: Create${d.name}Dto): Promise<${d.name}ResponseDto> {`,
       "    const current = await this.load(id, 'update');",
+      guardWrite('update'),
       checks('dto'),
-      `    const next: Stored = { _id: id, ...toDates(structuredClone({ ...dto }) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''}${d.softDelete ? ', deletedAt: null' : ''} };`,
+      `    const next: Stored = { _id: id, ...toDates(structuredClone(${values(d)}) as Record<string, unknown>, ${UP(d)}_INSTANTS)${tenant ? ', tenantId: current[\'tenantId\']' : ''}${owner ? ', ownerSubject: current[\'ownerSubject\']' : ''}${d.audited ? ", createdBy: current['createdBy'], createdDate: current['createdDate'], lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''}${d.versionField ? `, ${d.versionField}: (current[${q(d.versionField)}] as number) + 1` : ''}${d.softDelete ? ', deletedAt: null' : ''}${d.draftable ? ", isDraft: current['isDraft'] === true, draftOfId: current['draftOfId'] ?? null" : ''} };`,
+      fieldPolicy ? `    // Fields the caller may not set keep their stored value: they are neither cleared nor reset to a default.\n    for (const k of readOnlyFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:update`)}))) { if (current[k] === undefined) delete next[k]; else next[k] = current[k]; }` : undefined,
+      ev ? "    next['_events'] = [...((current['_events'] as unknown[] | undefined) ?? []), this.events.pending('updated')];" : undefined,
       "    try { await this.collection.replaceOne({ _id: id, ...this.scope('update') } as Filter<Stored>, next); } catch (err) { return this.store.translate(err); }",
+      flush('id'),
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(next);',
       '  }',
       '',
       '  /** PATCH: sets the top-level fields given; null removes an optional field. */',
       `  async update(id: string, dto: Update${d.name}Dto): Promise<${d.name}ResponseDto> {`,
+      guardWrite('update'),
       d.versionField ? `    const current = await this.load(id, 'update');\n    const { ${d.versionField}: expected, ...changes } = dto;\n    if (expected !== current[${q(d.versionField)}]) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : "    await this.load(id, 'update');",
       checks('dto'),
       '    const set: Record<string, unknown> = {};',
@@ -538,10 +614,11 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
       '    let doc: Stored | null;',
       '    try {',
       d.versionField
-        ? `      set[${q(d.versionField)}] = expected + 1;\n      // The version in the filter makes the check and the change one atomic step: a concurrent change loses.\n      doc = await this.collection.findOneAndUpdate({ _id: id, ${d.versionField}: expected, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { returnDocument: 'after' });`
-        : "      doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { returnDocument: 'after' });",
+        ? `      set[${q(d.versionField)}] = expected + 1;\n      // The version in the filter makes the check and the change one atomic step: a concurrent change loses.\n      doc = await this.collection.findOneAndUpdate({ _id: id, ${d.versionField}: expected, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {})${push('updated')} }, { returnDocument: 'after' });`
+        : `      doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('update') } as Filter<Stored>, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {})${push('updated')} }, { returnDocument: 'after' });`,
       '    } catch (err) { return this.store.translate(err); }',
       d.versionField ? "    if (!doc) throw new ConflictException('The record was changed by someone else; reload it and retry.');" : "    if (!doc) throw new NotFoundException('Not found.');",
+      flush('id'),
       `    await this.audit.change('update', ${UP(d)}_RESOURCE, id);`,
       '    return VISIBLE(doc);',
       '  }',
@@ -550,39 +627,137 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
         '  /** Soft delete: the document stays (backups, tenant export and restore keep it) but every read leaves it out. */',
         '  async remove(id: string): Promise<void> {',
         '    let deleted: number;',
-        `    try { deleted = (await this.collection.updateOne({ _id: id, ...this.scope('delete') } as Filter<Stored>, { $set: { deletedAt: new Date()${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} } })).modifiedCount; } catch (err) { return this.store.translate(err); }`,
+        `    try { deleted = (await this.collection.updateOne({ _id: id, ...this.scope('delete') } as Filter<Stored>, { $set: { deletedAt: new Date()${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} }${push('updated')} })).modifiedCount; } catch (err) { return this.store.translate(err); }`,
+        flush('id'),
         "    if (!deleted) throw new NotFoundException('Not found.');",
+        d.draftable ? '    await this.dropDrafts(id);' : undefined,
         `    await this.audit.change('delete', ${UP(d)}_RESOURCE, id);`,
         '  }',
         '',
         '  /** Brings a deleted document back (delete permission). A unique value taken in the meantime answers 409. */',
         `  async restore(id: string): Promise<${d.name}ResponseDto> {`,
         '    let doc: Stored | null;',
-        `    try { doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('delete'), deletedAt: { $ne: null } } as Filter<Stored>, { $set: { deletedAt: null${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} } }, { returnDocument: 'after' }); } catch (err) { return this.store.translate(err); }`,
+        `    try { doc = await this.collection.findOneAndUpdate({ _id: id, ...this.scope('delete'), deletedAt: { $ne: null } } as Filter<Stored>, { $set: { deletedAt: null${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} }${push('updated')} }, { returnDocument: 'after' }); } catch (err) { return this.store.translate(err); }`,
         "    if (!doc) throw new NotFoundException('Not found.');",
+        flush('id'),
         `    await this.audit.change('restore', ${UP(d)}_RESOURCE, id);`,
         '    return VISIBLE(doc);',
         '  }',
       ] : [
         '  async remove(id: string): Promise<void> {',
         '    let deleted: number;',
-        "    try { deleted = (await this.collection.deleteOne({ _id: id, ...this.scope('delete') } as Filter<Stored>)).deletedCount; } catch (err) { return this.store.translate(err); }",
+        ev
+          ? "    // Kept for a moment, invisible to every read, to carry its 'deleted' event; the flush removes it.\n    try { deleted = (await this.collection.updateOne({ _id: id, ...this.scope('delete') } as Filter<Stored>, { $set: { _deleting: true }, $push: { _events: this.events.pending('deleted') } } as never)).modifiedCount; } catch (err) { return this.store.translate(err); }"
+          : "    try { deleted = (await this.collection.deleteOne({ _id: id, ...this.scope('delete') } as Filter<Stored>)).deletedCount; } catch (err) { return this.store.translate(err); }",
         "    if (!deleted) throw new NotFoundException('Not found.');",
+        flush('id'),
+        d.draftable ? '    await this.dropDrafts(id);' : undefined,
         `    await this.audit.change('delete', ${UP(d)}_RESOURCE, id);`,
         '  }',
       ]),
       '',
+      ...(d.draftable ? [
+        `  /** What a draft copies from its original and publishes back: the fields, not the id, version${owner ? ', owner' : ''} or stamps. */`,
+        `  private static readonly CONTENT = [${d.fields.filter(f => !f.version).map(f => q(f.name)).join(', ')}] as const;`,
+        '',
+        `  /** Copies a document into a new draft owned by the caller (update permission). The original is unchanged until the draft is published. */`,
+        `  async draft(id: string): Promise<${d.name}ResponseDto> {`,
+        "    const original = await this.load(id, 'update');",
+        `    if (original['isDraft'] === true) throw new BadRequestException(${q(`This ${d.name} is a draft already; change it or publish it.`)});`,
+        d.audited ? "    const now = new Date();\n    const actor = currentContext()?.principal?.subject ?? null;" : undefined,
+        '    const doc: Stored = {',
+        '      _id: randomUUID(),',
+        `      ...Object.fromEntries(${d.name}DocumentService.CONTENT.filter(k => original[k] !== undefined).map(k => [k, structuredClone(original[k])])),`,
+        tenant ? "      tenantId: original['tenantId']," : undefined,
+        owner ? "      ownerSubject: currentContext()?.principal?.subject ?? '',"  : undefined,
+        d.versionField ? `      ${d.versionField}: 1,` : undefined,
+        d.softDelete ? '      deletedAt: null,' : undefined,
+        '      isDraft: true, draftOfId: id,',
+        ev ? "      _events: [this.events.pending('created')]," : undefined,
+        d.audited ? '      createdBy: actor, createdDate: now, lastModifiedBy: actor, lastModifiedDate: now,' : undefined,
+        '    };',
+        "    try { await this.collection.insertOne(doc); } catch (err) { return this.store.translate(err); }",
+        flush('doc._id'),
+        `    await this.audit.change('draft', ${UP(d)}_RESOURCE, doc._id);`,
+        '    return VISIBLE(doc);',
+        '  }',
+        '',
+        '  /**',
+        "   * Publishes a draft: its fields replace the original's and the draft is removed. Fields the caller may not set",
+        '   * keep their stored value. Without a transaction the two steps are separate: if removing the draft fails, it stays',
+        '   * and publishing it again writes the same content.',
+        '   */',
+        `  async publish(id: string): Promise<${d.name}ResponseDto> {`,
+        "    const draft = await this.load(id, 'update');",
+        `    if (draft['isDraft'] !== true) throw new BadRequestException(${q(`This ${d.name} is not a draft.`)});`,
+        "    const originalId = draft['draftOfId'] as string | null;",
+        '    if (!originalId) {',
+        `      try { await this.collection.updateOne({ _id: id, ...this.scope('update') } as Filter<Stored>, { $set: { isDraft: false${d.audited ? ", lastModifiedBy: currentContext()?.principal?.subject ?? null, lastModifiedDate: new Date()" : ''} }${push('updated')} }); } catch (err) { return this.store.translate(err); }`,
+        ev ? `  ${flush('id')}` : undefined,
+        `      await this.audit.change('publish', ${UP(d)}_RESOURCE, id);`,
+        '      return this.findOne(id);',
+        '    }',
+        "    const original = await this.load(originalId, 'update');",
+        fieldPolicy ? `    const keep = new Set<string>(readOnlyFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:update`)})));` : '    const keep = new Set<string>();',
+        '    const next: Stored = { ...original };',
+        `    for (const k of ${d.name}DocumentService.CONTENT) {`,
+        '      if (keep.has(k)) continue;',
+        '      if (draft[k] === undefined) delete next[k]; else next[k] = draft[k];',
+        '    }',
+        d.versionField ? `    next[${q(d.versionField)}] = (original[${q(d.versionField)}] as number) + 1;` : undefined,
+        d.audited ? "    next['lastModifiedBy'] = currentContext()?.principal?.subject ?? null;\n    next['lastModifiedDate'] = new Date();" : undefined,
+        ev ? "    next['_events'] = [...((original['_events'] as unknown[] | undefined) ?? []), this.events.pending('updated')];" : undefined,
+        '    let matched: number;',
+        d.versionField
+          ? `    // The original's version in the filter: a change made to it since the draft was loaded wins, and this answers 409.\n    try { matched = (await this.collection.replaceOne({ _id: originalId, ${d.versionField}: original[${q(d.versionField)}], ...this.scope('update') } as Filter<Stored>, next)).matchedCount; } catch (err) { return this.store.translate(err); }\n    if (!matched) throw new ConflictException('The record was changed by someone else; reload it and retry.');`
+          : "    try { matched = (await this.collection.replaceOne({ _id: originalId, ...this.scope('update') } as Filter<Stored>, next)).matchedCount; } catch (err) { return this.store.translate(err); }\n    if (!matched) throw new NotFoundException('Not found.');",
+        ev
+          ? "    try { await this.collection.updateOne({ _id: id, isDraft: true } as Filter<Stored>, { $set: { _deleting: true }, $push: { _events: this.events.pending('deleted') } } as never); } catch (err) { return this.store.translate(err); }"
+          : "    try { await this.collection.deleteOne({ _id: id, isDraft: true } as Filter<Stored>); } catch (err) { return this.store.translate(err); }",
+        flush('originalId'),
+        flush('id'),
+        `    await this.audit.change('publish', ${UP(d)}_RESOURCE, originalId);`,
+        '    return VISIBLE(next);',
+        '  }',
+        '',
+        "  /** Drafts of a deleted document go with it (whoever owns them): there is nothing left to publish them to. */",
+        '  private async dropDrafts(id: string): Promise<void> {',
+        ev ? lines(
+          `    const filter = { draftOfId: id, isDraft: true, _deleting: { $exists: false }${tenant ? ", tenantId: currentContext()!.tenant!.id" : ''} } as Filter<Stored>;`,
+          '    try {',
+          '      // One by one: each draft carries its own deleted event.',
+          '      for (const draft of await this.collection.find(filter, { projection: { _id: 1 } }).toArray()) {',
+          "        await this.collection.updateOne({ _id: draft._id } as Filter<Stored>, { $set: { _deleting: true }, $push: { _events: this.events.pending('deleted') } } as never);",
+          `        await this.events.flush(${UP(d)}_COLLECTION, ${q(d.name)}, draft._id);`,
+          '      }',
+          '    } catch (err) { return this.store.translate(err); }',
+        ) : `    try { await this.collection.deleteMany({ draftOfId: id, isDraft: true${tenant ? ", tenantId: currentContext()!.tenant!.id" : ''} } as Filter<Stored>); } catch (err) { return this.store.translate(err); }`,
+        '  }',
+        '',
+      ] : []),
       ...(refs.length ? [
         '  /** Each reference given must name a record the caller can read (same tenant, row and read policies); otherwise 400. */',
         `  private async checkReferences(dto: { ${refs.map(f => `readonly ${f.name}?: string | null`).join('; ')} }): Promise<void> {`,
         ...refs.flatMap(f => [
           `    if (typeof dto.${f.name} === 'string') {`,
-          `      try { await this.${f.reference!.entity[0]!.toLowerCase() + f.reference!.entity.slice(1)}Refs.findOne(dto.${f.name}); } catch (err) {`,
+          `      let target: unknown;`,
+          `      try { target = await this.${f.reference!.entity[0]!.toLowerCase() + f.reference!.entity.slice(1)}Refs.findOne(dto.${f.name}); } catch (err) {`,
           `        if (err instanceof NotFoundException) throw new BadRequestException(${q(`${f.name}: no ${f.reference!.entity} with that id`)});`,
           '        throw err;',
           '      }',
+          '      // A draft (@Draftable) is a working copy that publish replaces: references point at published records only.',
+          `      if ((target as { isDraft?: unknown }).isDraft === true) throw new BadRequestException(${q(`${f.name}: that ${f.reference!.entity} is a draft; refer to the published record`)});`,
           '    }',
         ]),
+        '  }',
+        '',
+      ] : []),
+      ...(fieldPolicy ? [
+        '  /** Drops the fields the caller may not set (field policies) and audits the attempt; the stored values are kept. */',
+        "  private async writable<T extends object>(dto: T, action: 'create' | 'update'): Promise<T> {",
+        `    const result = writable(dto, readOnlyFields(${q(d.kebab)}, currentRoles(\`${d.kebab}:\${action}\`)));`,
+        `    if (result.ignored.length) await this.audit.security('policy.fields.ignored', 'failure', { resource: ${UP(d)}_RESOURCE, fields: result.ignored });`,
+        '    return result.dto;',
         '  }',
         '',
       ] : []),
@@ -622,6 +797,8 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
     "import * as api from '@nestjs/swagger';",
     `import { ${security} } from '${SRC_FROM_DOC}security/decorators.generated.js';`,
     `import { parseListQuery, type ListSpec } from '${SRC_FROM_DOC}common/query/list-query.generated.js';`,
+    m.search && searchableDocuments(m).includes(d) ? `import { parseSearchQuery } from '${SRC_FROM_DOC}search/search-client.generated.js';` : undefined,
+    d.fields.some(f => f.access) ? `import { currentRoles, hiddenFields } from '${SRC_FROM_DOC}security/policies/policies.generated.js';` : undefined,
     `import { ${d.name}DocumentService } from '../services/${d.kebab}.service.generated.js';`,
     `import { ${[writes ? `Create${d.name}Dto, Update${d.name}Dto, ` : '']}${d.name}PageDto, ${d.name}ResponseDto, ${UP(d)}_LIST_SPEC${d.publicActions.length < d.actions.length ? `, ${P}` : ''} } from '../dto/${d.kebab}.dto.generated.js';`,
     '',
@@ -640,9 +817,26 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
     `  @api.ApiOkResponse({ type: ${d.name}PageDto })`,
     ...resp,
     `  findAll(@Query() query: Record<string, unknown>): Promise<${d.name}PageDto> {`,
-    `    return this.service.findAll(parseListQuery(query, ${UP(d)}_LIST_SPEC as unknown as ListSpec)) as Promise<${d.name}PageDto>;`,
+    d.fields.some(f => f.access)
+      ? `    // Fields hidden from the caller cannot be filtered or sorted on (that would reveal their values).\n    return this.service.findAll(parseListQuery(query, ${UP(d)}_LIST_SPEC as unknown as ListSpec, hiddenFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:read`)})))) as Promise<${d.name}PageDto>;`
+      : `    return this.service.findAll(parseListQuery(query, ${UP(d)}_LIST_SPEC as unknown as ListSpec)) as Promise<${d.name}PageDto>;`,
     '  }',
     '',
+    ...(m.search && searchableDocuments(m).includes(d) ? [
+      "  @Get('search')",
+      guard('read'),
+      "  @api.ApiQuery({ name: 'q', required: true, schema: { type: 'string', maxLength: 200 }, description: 'Words to find (simple query syntax: quoted phrases, -word, prefix*)' })",
+      "  @api.ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 0 } })",
+      `  @api.ApiQuery({ name: 'size', required: false, schema: { type: 'integer', minimum: 1, maximum: ${Math.min(50, m.security.maxPageSize)} } })`,
+      `  @api.ApiOkResponse({ type: ${d.name}PageDto })`,
+      "  @api.ApiServiceUnavailableResponse({ description: 'Search engine not available' })",
+      ...resp,
+      `  search(@Query() query: Record<string, unknown>): Promise<${d.name}PageDto> {`,
+      `    const { text, page, size } = parseSearchQuery(query, ${m.security.maxPageSize});`,
+      `    return this.service.search(text, page, size) as Promise<${d.name}PageDto>;`,
+      '  }',
+      '',
+    ] : []),
     "  @Get(':id')",
     guard('read'),
     `  @api.ApiOkResponse({ type: ${d.name}ResponseDto })`,
@@ -691,6 +885,28 @@ export function documentController(d: DocumentEntityModel, m: ProjectModel): str
       `  remove(${idPipe}): Promise<void> {`,
       '    return this.service.remove(id);',
       '  }',
+      ...(d.draftable ? [
+        '',
+        "  @Post(':id/draft')",
+        guard('update'),
+        `  @api.ApiCreatedResponse({ type: ${d.name}ResponseDto, description: 'The new draft' })`,
+        "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+        ...resp,
+        `  draft(${idPipe}): Promise<${d.name}ResponseDto> {`,
+        '    return this.service.draft(id);',
+        '  }',
+        '',
+        "  @Post(':id/publish')",
+        guard('update'),
+        '  @HttpCode(200)',
+        `  @api.ApiOkResponse({ type: ${d.name}ResponseDto, description: 'The published document' })`,
+        "  @api.ApiNotFoundResponse({ description: 'Not found' })",
+        "  @api.ApiConflictResponse({ description: 'Duplicate unique value, or the original changed' })",
+        ...resp,
+        `  publish(${idPipe}): Promise<${d.name}ResponseDto> {`,
+        '    return this.service.publish(id);',
+        '  }',
+      ] : []),
       ...(d.softDelete ? [
         '',
         "  @Post(':id/restore')",
@@ -716,6 +932,7 @@ export function documentsModule(m: ProjectModel): string {
     GENERATED_TS,
     "import { Global, Module } from '@nestjs/common';",
     "import { MongoStore } from './mongo-store.generated.js';",
+    anyTracked(m) ? "import { DocumentEvents } from './document-events.generated.js';" : undefined,
     ...docs(m).flatMap(d => [
       `import { ${d.name}DocumentController } from '${base(d)}/controllers/${d.kebab}.controller.generated.js';`,
       `import { ${d.name}DocumentService } from '${base(d)}/services/${d.kebab}.service.generated.js';`,
@@ -726,10 +943,102 @@ export function documentsModule(m: ProjectModel): string {
     '@Module({',
     referencedModules(m).length ? `  // References from documents are checked through these modules' services (read rules apply).\n  imports: [${referencedModules(m).map(r => `${r.name}Module`).join(', ')}],` : undefined,
     `  controllers: [${docs(m).map(d => `${d.name}DocumentController`).join(', ')}],`,
-    `  providers: [MongoStore, ${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
-    `  exports: [MongoStore, ${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
+    `  providers: [MongoStore, ${anyTracked(m) ? 'DocumentEvents, ' : ''}${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
+    `  exports: [MongoStore, ${anyTracked(m) ? 'DocumentEvents, ' : ''}${docs(m).map(d => `${d.name}DocumentService`).join(', ')}],`,
     '})',
     'export class DocumentsModule {}',
+  ));
+}
+
+/**
+ * apps/api/src/documents/document-events.generated.ts — change events for document entities (ADR 0044 part 10).
+ * MongoDB without a replica set has no multi-document transactions, so each write stores its event inside the changed
+ * document (one atomic write). The event is then copied into the PostgreSQL outbox (event_id is unique, so a copy made
+ * twice is one event) and removed from the document; a sweep finishes whatever a crash or outage left behind. From the
+ * outbox on, document events travel exactly like relational ones.
+ */
+export function documentEvents(m: ProjectModel): string {
+  const multi = m.tenancy.mode !== 'single';
+  const searched = m.search ? searchableDocuments(m).map(d => d.name) : [];
+  return file(lines(
+    GENERATED_TS,
+    "import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';",
+    "import { randomUUID } from 'node:crypto';",
+    "import { DataSource } from 'typeorm';",
+    "import { DOCUMENT_COLLECTIONS } from './collections.generated.js';",
+    "import { MongoStore } from './mongo-store.generated.js';",
+    '',
+    "export type DocumentChange = 'created' | 'updated' | 'deleted';",
+    'export interface PendingEvent { eventId: string; action: DocumentChange; occurredAt: Date }',
+    "type Carrier = { _id: string; _events?: PendingEvent[]; _deleting?: boolean; tenantId?: string };",
+    '',
+    searched.length ? `/** Document entities whose changes are queued for the search index. */\nconst SEARCHED = new Set<string>(${JSON.stringify(searched)});\n` : undefined,
+    '/** How often the sweep looks for events a request could not hand over (milliseconds). */',
+    'const SWEEP_MS = 5_000;',
+    '',
+    '@Injectable()',
+    'export class DocumentEvents implements OnApplicationBootstrap, OnApplicationShutdown {',
+    "  private readonly logger = new Logger('DocumentEvents');",
+    '  private timer: NodeJS.Timeout | undefined;',
+    '  private sweeping = false;',
+    '',
+    '  constructor(private readonly store: MongoStore, private readonly data: DataSource) {}',
+    '',
+    '  /** A new event, to be written by the same update as the change it describes. */',
+    '  pending(action: DocumentChange): PendingEvent {',
+    '    return { eventId: randomUUID(), action, occurredAt: new Date() };',
+    '  }',
+    '',
+    '  /** Hands a document\'s pending events to the outbox. Never throws: what fails here, the sweep does later. */',
+    '  async flush(collection: string, resource: string, id: string): Promise<void> {',
+    '    try {',
+    '      const coll = this.store.collection<Carrier>(collection);',
+    '      const doc = await coll.findOne({ _id: id }, { projection: { _events: 1, _deleting: 1, tenantId: 1 } });',
+    '      const events = doc?._events ?? [];',
+    '      if (!doc || (!events.length && !doc._deleting)) return;',
+    '      for (const e of events) {',
+    !m.messaging ? undefined : multi
+      ? "        await this.data.query('INSERT INTO outbox_event (event_id, occurred_at, tenant_id, resource, action, resource_id) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (event_id) DO NOTHING', [e.eventId, e.occurredAt, doc.tenantId ?? null, resource, e.action, id]);"
+      : "        await this.data.query('INSERT INTO outbox_event (event_id, occurred_at, resource, action, resource_id) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (event_id) DO NOTHING', [e.eventId, e.occurredAt, resource, e.action, id]);",
+    '      }',
+    searched.length ? lines(
+      '      // Search (part 11): one queue row per flush; the indexer reads the current document, so duplicates are harmless.',
+      `      if (events.length && SEARCHED.has(resource)) await this.data.query(${q(`INSERT INTO search_queue (resource, resource_id${multi ? ', tenant_id' : ''}) VALUES ($1, $2${multi ? ', $3' : ''})`)}, [resource, id${multi ? ', doc.tenantId ?? null' : ''}]);`,
+    ) : undefined,
+    '      // A deleted document was kept only to carry its last event; once that is in the outbox it goes.',
+    '      if (doc._deleting) await coll.deleteOne({ _id: id, _deleting: true });',
+    '      else await coll.updateOne({ _id: id }, { $pull: { _events: { eventId: { $in: events.map(e => e.eventId) } } } });',
+    '    } catch (err) {',
+    '      this.logger.warn(`events of ${collection}/${id} left for the sweep: ${(err as Error).message}`);',
+    '    }',
+    '  }',
+    '',
+    '  onApplicationBootstrap(): void {',
+    '    this.timer = setInterval(() => void this.sweep(), SWEEP_MS);',
+    '    this.timer.unref();',
+    '  }',
+    '',
+    '  onApplicationShutdown(): void {',
+    '    if (this.timer) clearInterval(this.timer);',
+    '  }',
+    '',
+    '  /** Finds documents that still hold events (or are waiting to be removed) and hands them over. */',
+    '  async sweep(): Promise<void> {',
+    '    if (this.sweeping) return;',
+    '    this.sweeping = true;',
+    '    try {',
+    '      for (const spec of DOCUMENT_COLLECTIONS) {',
+    '        if (!spec.events) continue;',
+    '        const stuck = await this.store.collection<Carrier>(spec.name).find({ $or: [{ \'_events.0\': { $exists: true } }, { _deleting: true }] }, { projection: { _id: 1 } }).limit(500).toArray();',
+    '        for (const doc of stuck) await this.flush(spec.name, spec.events, doc._id);',
+    '      }',
+    '    } catch (err) {',
+    "      this.logger.warn(`sweep failed: ${(err as Error).message}`);",
+    '    } finally {',
+    '      this.sweeping = false;',
+    '    }',
+    '  }',
+    '}',
   ));
 }
 
@@ -848,6 +1157,9 @@ function testedDocument(m: ProjectModel): DocumentEntityModel | undefined {
   return docs(m).find(x => x.actions.includes('create') && !x.fields.some(f => f.reference && f.required));
 }
 
+/** Whether a field of the document can be filtered on (a list filter exists for it). */
+const FILTERS_OF = (d: DocumentEntityModel, name: string): boolean => d.filters.some(x => x.name === name && x.ops.includes('equals'));
+
 /** A request body from the field examples. References are left out (the tests add a real id where they need one). */
 function bodyLiteral(fields: readonly DocumentFieldModel[], second: boolean): string {
   return `{ ${fields.filter(f => !f.version && !f.reference).map(f => `${f.name}: ${second ? f.example2 : f.example}`).join(', ')} }`;
@@ -865,8 +1177,14 @@ export function documentsTest(m: ProjectModel): string {
     : `${uniq.name}: ${uniq.min ?? 1} + ${n}`;
   const nested = d.fields.find(f => f.kind === 'object');
   const scalar = d.fields.find(f => f.required && (f.kind === 'string' || f.kind === 'text') && !f.unique && !f.pattern);
+  const rpcMethods = m.grpc && scalar && !scalar.access?.read && d.actions.includes('create') ? grpcContract(m).methods.filter(x => x.document && x.entity.name === d.name) : [];
+  const rpc = rpcMethods.length === 2
+    ? { get: rpcMethods.find(x => x.kind === 'get')!.name, list: rpcMethods.find(x => x.kind === 'list')!.name, field: scalar!.name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase() }
+    : undefined;
   const filterable = d.filters.find(f => f.ops.includes('equals') && f.kind === 'string' && !d.fields.find(x => x.name === f.name)!.unique && !d.fields.find(x => x.name === f.name)!.pattern);
   const needsToken = !d.publicActions.includes('read');
+  // Search (ADR 0044 part 11): a free-text field of a searchable document entity to put a unique word in.
+  const searchField = m.search && searchableDocuments(m).includes(d) && d.actions.includes('delete') ? documentSearchFields(d).find(f => f.kind !== 'enum' && !f.unique && !f.pattern) : undefined;
   const createRole = d.publicActions.includes('create') ? undefined : d.policy.roles['create'];
   return file(lines(
     GENERATED_TS,
@@ -878,6 +1196,12 @@ export function documentsTest(m: ProjectModel): string {
     "import { after, before, describe, it } from 'node:test';",
     "import { startTestApp, type TestApp } from '../support/test-app.js';",
     "import { MongoStore } from '../../../apps/api/src/documents/mongo-store.generated.js';",
+    m.messaging ? "import { DataSource } from 'typeorm';" : undefined,
+    searchField ? "import { SearchIndexer } from '../../../apps/api/src/search/search-indexer.generated.js';" : undefined,
+    rpc ? "import { Metadata, credentials, status, type Client, type ServiceError } from '@grpc/grpc-js';" : undefined,
+    rpc ? "import { serviceClient } from '../../../apps/api/src/grpc/grpc.definition.generated.js';" : undefined,
+    rpc ? "import { GrpcServer } from '../../../apps/api/src/grpc/grpc.server.generated.js';" : undefined,
+    searchField ? "import { SearchClient } from '../../../apps/api/src/search/search-client.generated.js';" : undefined,
     '',
     `const BASE = '/api/${d.resource}';`,
     "// CI must run this suite: there a missing TEST_MONGO_URL fails instead of skipping.",
@@ -985,6 +1309,37 @@ export function documentsTest(m: ProjectModel): string {
       '  });',
       '',
     ] : []),
+    ...d.fields.filter(f => f.access?.read && !f.access.read.includes('ROLE_USER') && (d.policy.roles['read'] ?? []).includes('ROLE_USER') && FILTERS_OF(d, f.name)).map(f => lines(
+      `  it('hides ${f.name} from callers outside its field policy, in reads and filters', async () => {`,
+      '    const created = await create();',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      `    assert.ok(${q(f.name)} in (created.body as object), 'an admin sees the field');`,
+      '    const user = await t.user();',
+      "    const seen = await t.request('GET', `${BASE}/${id}`, { token: user });",
+      '    assert.equal(seen.status, 200, JSON.stringify(seen.body));',
+      `    assert.equal((seen.body as Record<string, unknown>)[${q(f.name)}], undefined, 'the field is left out');`,
+      "    const list = await t.request('GET', `${BASE}?size=100`, { token: user });",
+      `    assert.ok((list.body as { items: Record<string, unknown>[] }).items.every(i => !(${q(f.name)} in i)), 'lists leave it out too');`,
+      `    const probe = await t.request('GET', \`\${BASE}?${f.name}.equals=\${encodeURIComponent(String(${f.example}))}\`, { token: user });`,
+      "    assert.equal(probe.status, 400, 'a hidden field cannot be filtered on');",
+      '  });',
+      '',
+    )),
+    ...d.fields.filter(f => f.tsDefault !== undefined).map(f => lines(
+      `  it('fills the default of ${f.name} when a create or PUT leaves it out', async () => {`,
+      `    const { ${f.name}: _left, ...rest } = body();`,
+      '    void _left;',
+      '    const created = await create(rest);',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      `    assert.deepEqual((created.body as Record<string, unknown>)[${q(f.name)}], ${f.tsDefault});`,
+      '    const id = (created.body as { id: string }).id;',
+      `    const replaced = await t.request('PUT', \`\${BASE}/\${id}\`, { token: admin, body: { ...rest${uniq ? `, ${uniqExpr('++n')}` : ''} } });`,
+      '    assert.equal(replaced.status, 200, JSON.stringify(replaced.body));',
+      `    assert.deepEqual((replaced.body as Record<string, unknown>)[${q(f.name)}], ${f.tsDefault});`,
+      '  });',
+      '',
+    )),
     ...d.fields.filter(f => f.reference).map(f => lines(
       `  it('refuses a ${f.name} that names no ${f.reference!.entity} the caller can read', async () => {`,
       `    const res = await create({ ...body(), ${f.name}: randomUUID() });`,
@@ -1001,9 +1356,83 @@ export function documentsTest(m: ProjectModel): string {
       '    assert.equal(linked.status, 201, JSON.stringify(linked.body));',
       `    const dangling = await t.request('POST', '/api/${x.resource}', { token: admin, body: { ...others, ${f.name}: randomUUID() } });`,
       '    assert.equal(dangling.status, 400, JSON.stringify(dangling.body));',
+      ...(d.draftable && d.actions.includes('update') ? [
+        "    const drafted = await t.request('POST', `${BASE}/${(target.body as { id: string }).id}/draft`, { token: admin });",
+        '    assert.equal(drafted.status, 201, JSON.stringify(drafted.body));',
+        `    const toDraft = await t.request('POST', '/api/${x.resource}', { token: admin, body: { ...others, ${f.name}: (drafted.body as { id: string }).id } });`,
+        "    assert.equal(toDraft.status, 400, 'a reference cannot point at a draft');",
+      ] : []),
       '  });',
       '',
     ))),
+    ...(m.graphql && scalar && !scalar.access?.read ? [
+      "  it('answers GraphQL queries with the same document as the REST API', async () => {",
+      '    const created = await create();',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      `    const res = await t.request('POST', '/api/graphql', { token: admin, body: { query: 'query One($id: ID!) { ${rootFields(d).one}(id: $id) { id ${scalar.name} } ${rootFields(d).many}(size: 5) { size items { id } } }', variables: { id } } });`,
+      '    assert.equal(res.status, 200, JSON.stringify(res.body));',
+      '    const body = res.body as { data?: Record<string, { id?: string; size?: number; items?: { id: string }[] } & Record<string, unknown>>; errors?: unknown };',
+      '    assert.equal(body.errors, undefined, JSON.stringify(res.body));',
+      `    assert.equal(body.data![${q(rootFields(d).one)}]!.id, id);`,
+      `    assert.equal(body.data![${q(rootFields(d).one)}]![${q(scalar.name)}], (created.body as Record<string, unknown>)[${q(scalar.name)}]);`,
+      `    assert.equal(body.data![${q(rootFields(d).many)}]!.size, 5);`,
+      '  });',
+      '',
+    ] : []),
+    ...(m.messaging && d.actions.includes('update') && d.actions.includes('delete') ? [
+      "  it('records each change in the outbox, once, and leaves nothing pending in the document', async () => {",
+      '    const created = await create();',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      `    assert.equal((await t.request('PATCH', \`\${BASE}/\${id}\`, { token: admin, body: {${d.versionField ? ` ${d.versionField}: 1 ` : ''}} })).status, 200);`,
+      "    assert.equal((await t.request('DELETE', `${BASE}/${id}`, { token: admin })).status, 204);",
+      `    const rows = await t.app.get(DataSource).query('SELECT action FROM outbox_event WHERE resource = $1 AND resource_id = $2 ORDER BY id', [${q(d.name)}, id]) as { action: string }[];`,
+      `    assert.deepEqual(rows.map(r => r.action), ['created', 'updated', ${q(d.softDelete ? 'updated' : 'deleted')}]);`,
+      `    const stored = await t.app.get(MongoStore).collection(${q(d.collection)}).findOne({ _id: id } as never);`,
+      d.softDelete
+        ? "    assert.deepEqual(stored?.['_events'], [], 'events leave the document once they are in the outbox');"
+        : "    assert.equal(stored, null, 'a deleted document goes once its event is in the outbox');",
+      '  });',
+      '',
+    ] : []),
+    ...(d.draftable && d.actions.includes('update') ? [
+      "  it('drafts: a copy is changed apart from the original and published back', async () => {",
+      '    const created = await create();',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      "    const drafted = await t.request('POST', `${BASE}/${id}/draft`, { token: admin });",
+      '    assert.equal(drafted.status, 201, JSON.stringify(drafted.body));',
+      '    const draft = drafted.body as Record<string, unknown>;',
+      "    assert.equal(draft['isDraft'], true);",
+      "    assert.equal(draft['draftOfId'], id);",
+      ...(uniq ? [`    assert.equal(draft[${q(uniq.name)}], (created.body as Record<string, unknown>)[${q(uniq.name)}], 'a draft may hold its original\\'s unique values');`] : []),
+      "    const list = await t.request('GET', `${BASE}?size=100`, { token: admin });",
+      "    assert.ok(!(list.body as { items: { id: string }[] }).items.some(i => i.id === draft['id']), 'lists leave drafts out');",
+      "    const mine = await t.request('GET', `${BASE}?draftOfId.equals=${id}`, { token: admin });",
+      "    assert.deepEqual((mine.body as { items: { id: string }[] }).items.map(i => i.id), [draft['id']], 'drafts are listed when asked for');",
+      "    assert.equal((await t.request('POST', `${BASE}/${draft['id']}/draft`, { token: admin })).status, 400, 'a draft cannot be drafted');",
+      "    assert.equal((await t.request('POST', `${BASE}/${id}/publish`, { token: admin })).status, 400, 'only a draft can be published');",
+      ...(scalar ? [
+        `    const changed = await t.request('PATCH', \`\${BASE}/\${draft['id']}\`, { token: admin, body: { ${scalar.name}: 'Changed in a draft'${d.versionField ? `, ${d.versionField}: 1` : ''} } });`,
+        '    assert.equal(changed.status, 200, JSON.stringify(changed.body));',
+        "    const before = await t.request('GET', `${BASE}/${id}`, { token: admin });",
+        `    assert.notEqual((before.body as Record<string, unknown>)[${q(scalar.name)}], 'Changed in a draft', 'the original is unchanged until publish');`,
+      ] : []),
+      "    const published = await t.request('POST', `${BASE}/${draft['id']}/publish`, { token: admin });",
+      '    assert.equal(published.status, 200, JSON.stringify(published.body));',
+      "    assert.equal((published.body as Record<string, unknown>)['id'], id, 'publishing writes to the original');",
+      "    assert.equal((published.body as Record<string, unknown>)['isDraft'], false);",
+      ...(scalar ? [`    assert.equal((published.body as Record<string, unknown>)[${q(scalar.name)}], 'Changed in a draft');`] : []),
+      ...(d.versionField ? [`    assert.equal((published.body as Record<string, unknown>)[${q(d.versionField)}], 2, 'publishing bumps the original\\'s version');`] : []),
+      "    assert.equal((await t.request('GET', `${BASE}/${draft['id']}`, { token: admin })).status, 404, 'the draft is gone once published');",
+      "    const again = await t.request('POST', `${BASE}/${id}/draft`, { token: admin });",
+      '    assert.equal(again.status, 201);',
+      "    assert.equal((await t.request('DELETE', `${BASE}/${id}`, { token: admin })).status, 204);",
+      "    assert.equal((await t.request('GET', `${BASE}/${(again.body as { id: string }).id}`, { token: admin })).status, 404, 'drafts of a deleted document go with it');",
+      '  });',
+      '',
+    ] : []),
     ...(d.softDelete ? [
       "  it('soft-deletes: reads leave the document out, restore brings it back', async () => {",
       '    const b = body();',
@@ -1047,6 +1476,87 @@ export function documentsTest(m: ProjectModel): string {
       '',
     ] : []),
     '});',
+    ...(rpc ? [
+      '',
+      "// gRPC reads on documents (ADR 0044 part 13): the same document, through the document service, on the gRPC listener.",
+      "describe('document grpc', { skip: SKIP }, () => {",
+      '  let t: TestApp;',
+      '  let admin: string;',
+      '  let client: Client;',
+      '  type Msg = Record<string, unknown>;',
+      '  const call = (method: string, req: Msg, token?: string): Promise<Msg> => new Promise((resolve, reject) => {',
+      '    const md = new Metadata();',
+      "    if (token) md.set('authorization', `Bearer ${token}`);",
+      m.tenancy.mode === 'shared' && d.scope === 'tenant' ? `    md.set(${q(m.tenancy.header.toLowerCase())}, t.tenantId);` : undefined,
+      '    (client as unknown as Record<string, (r: Msg, m: Metadata, cb: (e: ServiceError | null, v: Msg) => void) => void>)[method]!(req, md, (err, value) => (err ? reject(err) : resolve(value)));',
+      '  });',
+      '  const code = async (p: Promise<unknown>): Promise<number> => { try { await p; return status.OK; } catch (e) { return (e as ServiceError).code; } };',
+      '',
+      '  before(async () => {',
+      "    t = await startTestApp({ GRPC_ENABLED: 'true', GRPC_PORT: '0' });",
+      '    admin = await t.admin();',
+      '    const Ctor = serviceClient();',
+      '    client = new Ctor(`127.0.0.1:${t.app.get(GrpcServer).port}`, credentials.createInsecure());',
+      '  });',
+      '  after(async () => { client?.close(); await t?.close(); });',
+      '',
+      "  it('returns the same document as the REST API, and maps errors to gRPC codes', async () => {",
+      "    const created = await t.request('POST', BASE, { token: admin, body: body() });",
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      `    const got = await call(${q(rpc.get)}, { id }, admin);`,
+      '    assert.equal(got.id, id);',
+      `    assert.equal(got[${q(rpc.field)}], (created.body as Record<string, unknown>)[${q(scalar!.name)}]);`,
+      `    const page = await call(${q(rpc.list)}, { size: 5 }, admin);`,
+      '    assert.equal(page.size, 5);',
+      `    assert.equal(await code(call(${q(rpc.get)}, { id })), status.UNAUTHENTICATED);`,
+      `    assert.equal(await code(call(${q(rpc.get)}, { id: randomUUID() }, admin)), status.NOT_FOUND);`,
+      `    assert.equal(await code(call(${q(rpc.get)}, { id: 'nope' }, admin)), status.INVALID_ARGUMENT);`,
+      '  });',
+      '});',
+    ] : []),
+    ...(searchField ? [
+      '',
+      "// Search on documents (ADR 0044 part 11) against TEST_SEARCH_URL: each change queues the document, the indexer reads it",
+      "// from MongoDB, search finds it through the normal read path, and deleted documents leave the index.",
+      "const SEARCH_URL = process.env['TEST_SEARCH_URL'];",
+      "describe('document search', { skip: SKIP || (SEARCH_URL || process.env['CI'] === 'true' ? false : 'set TEST_SEARCH_URL to a disposable Elasticsearch') }, () => {",
+      '  let t: TestApp;',
+      '  let admin: string;',
+      '  let indexer: SearchIndexer;',
+      "  const prefix = 'sfdoc-' + randomUUID().slice(0, 8);",
+      '  const word = `zq${randomUUID().slice(0, 8)}`;',
+      '  const drain = async () => { while ((await indexer.runOnce()).indexed > 0) { /* drain */ } };',
+      '',
+      '  before(async () => {',
+      "    assert.ok(SEARCH_URL, 'TEST_SEARCH_URL is required in CI');",
+      "    t = await startTestApp({ SEARCH_URL: SEARCH_URL!, SEARCH_INDEX_PREFIX: prefix, SEARCH_INDEXER_ENABLED: 'false', SEARCH_REFRESH: 'true' });",
+      '    admin = await t.admin();',
+      '    indexer = t.app.get(SearchIndexer);',
+      '  });',
+      '',
+      '  after(async () => {',
+      `    await t?.app.get(SearchClient).drop(${q(d.kebab)}).catch(() => undefined);`,
+      '    await t?.close();',
+      '  });',
+      '',
+      "  it('finds a document by its text and drops it once deleted', async () => {",
+      `    const created = await t.request('POST', BASE, { token: admin, body: { ...body(), ${searchField.name}: \`alpha \${word}\` } });`,
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      "    const queued = await t.dataSource.query('SELECT count(*)::int AS n FROM search_queue WHERE resource_id = $1', [id]) as { n: number }[];",
+      "    assert.ok(queued[0]!.n >= 1, 'the write queued the document');",
+      '    await drain();',
+      "    const found = await t.request('GET', `${BASE}/search?q=${word}`, { token: admin });",
+      '    assert.equal(found.status, 200, JSON.stringify(found.body));',
+      "    assert.deepEqual((found.body as { items: { id: string }[] }).items.map(i => i.id), [id]);",
+      "    assert.equal((await t.request('DELETE', `${BASE}/${id}`, { token: admin })).status, 204);",
+      '    await drain();',
+      "    const gone = await t.request('GET', `${BASE}/search?q=${word}`, { token: admin });",
+      "    assert.equal((gone.body as { total: number }).total, 0, 'deleted documents leave the index');",
+      '  });',
+      '});',
+    ] : []),
   ));
 }
 

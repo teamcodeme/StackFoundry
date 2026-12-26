@@ -78,6 +78,10 @@ export interface DocumentFieldModel {
   readonly unique: boolean;
   /** @Version: optimistic lock, set by the service (1 on create, +1 on each change), required by PATCH. */
   readonly version?: boolean | undefined;
+  /** Field policy (top-level fields): roles that may read / write it; others never see it, and their values are ignored. */
+  readonly access?: { readonly read?: readonly string[] | undefined; readonly write?: readonly string[] | undefined } | undefined;
+  /** Schema default (a TypeScript literal), top-level scalars and enums only: applied when create or PUT omits the field. */
+  readonly tsDefault?: string | undefined;
   /** A ManyToOne reference (`<field>Id`): the service checks the caller can read the record before every write. */
   readonly reference?: DocumentReferenceModel | undefined;
   readonly minLength?: number | undefined;
@@ -120,6 +124,10 @@ export interface DocumentEntityModel {
   readonly audited: boolean;
   /** @SoftDelete: DELETE stamps deletedAt, reads leave such documents out, POST /{id}/restore brings one back. */
   readonly softDelete?: boolean | undefined;
+  /** @Draftable: POST /{id}/draft copies a document into a draft (isDraft, draftOfId); POST /{id}/publish writes it back. */
+  readonly draftable?: boolean | undefined;
+  /** @Searchable with integrations.search: top-level text fields every reader may see are indexed (ADR 0044 part 11). */
+  readonly searchable?: boolean | undefined;
   /** The @Version field, if any (top level). */
   readonly versionField?: string | undefined;
   readonly fields: readonly DocumentFieldModel[];

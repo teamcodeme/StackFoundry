@@ -5,7 +5,7 @@
  * must hold `<entity>:read` for each root field. Documents are bounded (length, depth, field count, root fields) and
  * introspection is off in production.
  */
-import type { EntityModel, FieldModel, ProjectModel, RelationModel } from '../model.js';
+import type { DocumentEntityModel, DocumentFieldModel, EntityModel, FieldModel, ProjectModel, RelationModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 
 const camel = (kebab: string) => kebab.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
@@ -20,8 +20,14 @@ const references = (e: EntityModel): RelationModel[] => e.relations.filter(r => 
 
 export const graphqlEntities = (m: ProjectModel): EntityModel[] => m.entities.filter(e => e.actions.includes('read'));
 
+/** Document entities (ADR 0044 part 12): top-level scalar and enum fields; nested objects and lists stay on REST. */
+export const graphqlDocuments = (m: ProjectModel): DocumentEntityModel[] => (m.documents?.entities ?? []).filter(d => d.actions.includes('read'));
+export const graphqlDocumentFields = (d: DocumentEntityModel): DocumentFieldModel[] => d.fields.filter(f => f.kind !== 'object' && f.kind !== 'list');
+const docScalarOf = (f: DocumentFieldModel): string =>
+  f.kind === 'integer' ? 'Int' : f.kind === 'float' || f.kind === 'double' ? 'Float' : f.kind === 'boolean' ? 'Boolean' : f.kind === 'uuid' ? 'ID' : 'String';
+
 /** Root field names: `article` and `articles` (`articleList` when the plural is the singular). */
-export function rootFields(e: EntityModel): { one: string; many: string } {
+export function rootFields(e: Pick<EntityModel, 'camel' | 'resource'>): { one: string; many: string } {
   const one = e.camel;
   const plural = camel(e.resource);
   return { one, many: plural === one ? one + 'List' : plural };
@@ -44,6 +50,22 @@ export function graphqlSdl(m: ProjectModel): string {
     '  total: Int!',
     '}',
   ));
+  const documents = graphqlDocuments(m).map(d => lines(
+    d.doc ? `"""${d.doc.replace(/"""/g, "'''")}"""` : undefined,
+    `type ${d.name} {`,
+    '  id: ID!',
+    ...graphqlDocumentFields(d).map(f => `  ${f.name}: ${docScalarOf(f)}`),
+    ...(d.draftable ? ['  isDraft: Boolean', '  draftOfId: ID'] : []),
+    ...(d.audited ? ['  createdBy: String', '  createdDate: String', '  lastModifiedBy: String', '  lastModifiedDate: String'] : []),
+    '}',
+    '',
+    `type ${d.name}Page {`,
+    `  items: [${d.name}!]!`,
+    '  page: Int!',
+    '  size: Int!',
+    '  total: Int!',
+    '}',
+  ));
   return lines(
     '"""A referenced record: its id and, when the schema names a display field, that value as text."""',
     'type Reference {',
@@ -52,6 +74,7 @@ export function graphqlSdl(m: ProjectModel): string {
     '}',
     '',
     ...types.flatMap(t => [t, '']),
+    ...documents.flatMap(t => [t, '']),
     'type Query {',
     ...graphqlEntities(m).flatMap(e => {
       const r = rootFields(e);
@@ -59,6 +82,10 @@ export function graphqlSdl(m: ProjectModel): string {
         `  ${r.one}(id: ID!): ${e.name}`,
         `  ${r.many}(page: Int, size: Int, sort: String): ${e.name}Page!`,
       ];
+    }),
+    ...graphqlDocuments(m).flatMap(d => {
+      const r = rootFields(d);
+      return [`  ${r.one}(id: ID!): ${d.name}`, `  ${r.many}(page: Int, size: Int, sort: String): ${d.name}Page!`];
     }),
     '}',
   );
@@ -71,6 +98,9 @@ const serviceImport = (m: ProjectModel, e: EntityModel) =>
 /** apps/api/src/graphql/graphql.schema.generated.ts — SDL, resolvers and limits. */
 export function graphqlSchemaFile(m: ProjectModel): string {
   const entities = graphqlEntities(m);
+  const documents = graphqlDocuments(m);
+  const DSPEC = (d: DocumentEntityModel) => `${d.name.toUpperCase()}_LIST_SPEC`;
+  const hides = documents.some(d => d.fields.some(f => f.access));
   return file(lines(
     GENERATED_TS,
     '// Read-only GraphQL schema (ADR 0036). Every root field checks `<entity>:read` and calls the entity service, the',
@@ -79,15 +109,17 @@ export function graphqlSchemaFile(m: ProjectModel): string {
     "import type { ModuleRef } from '@nestjs/core';",
     "import { ForbiddenException } from '@nestjs/common';",
     "import { parseListQuery } from '../common/query/list-query.generated.js';",
-    "import { currentRoles, isAllowed } from '../security/policies/policies.generated.js';",
+    `import { currentRoles, ${hides ? 'hiddenFields, ' : ''}isAllowed } from '../security/policies/policies.generated.js';`,
     ...entities.map(e => serviceImport(m, e)),
+    ...documents.map(d => `import { ${d.name}DocumentService } from '../modules/${m.domain}/documents/${d.kebab}/services/${d.kebab}.service.generated.js';\nimport { ${DSPEC(d)} } from '../modules/${m.domain}/documents/${d.kebab}/dto/${d.kebab}.dto.generated.js';`),
+    documents.length ? "import type { ListSpec } from '../common/query/list-query.generated.js';" : undefined,
     '',
     'export const SDL = `',
     graphqlSdl(m).replace(/`/g, '\\`'),
     '`;',
     '',
     '/** Read permissions that are public in the policies: any authenticated caller of /api/graphql may use them. */',
-    `const PUBLIC_READS: ReadonlySet<string> = new Set([${entities.filter(e => e.publicActions.includes('read')).map(e => q(`${e.kebab}:read`)).join(', ')}]);`,
+    `const PUBLIC_READS: ReadonlySet<string> = new Set([${[...entities, ...documents].filter(e => e.publicActions.includes('read')).map(e => q(`${e.kebab}:read`)).join(', ')}]);`,
     '',
     'function requireRead(permission: string): void {',
     "  if (PUBLIC_READS.has(permission) || isAllowed(currentRoles(permission), permission)) return;",
@@ -95,12 +127,14 @@ export function graphqlSchemaFile(m: ProjectModel): string {
     '}',
     '',
     'type Row = Record<string, unknown>;',
-    'const ref = (value: unknown, display: string | undefined): { id: string; label: string | null } | null => {',
-    "  if (!value || typeof value !== 'object') return null;",
-    '  const v = value as Row;',
-    '  const label = display !== undefined && v[display] !== undefined && v[display] !== null ? String(v[display]) : null;',
-    '  return { id: String(v[\'id\']), label };',
-    '};',
+    entities.some(e => references(e).length) ? lines(
+      'const ref = (value: unknown, display: string | undefined): { id: string; label: string | null } | null => {',
+      "  if (!value || typeof value !== 'object') return null;",
+      '  const v = value as Row;',
+      '  const label = display !== undefined && v[display] !== undefined && v[display] !== null ? String(v[display]) : null;',
+      '  return { id: String(v[\'id\']), label };',
+      '};',
+    ) : undefined,
     '',
     ...entities.map(e => lines(
       `function shape${e.name}(row: unknown): Row {`,
@@ -118,6 +152,7 @@ export function graphqlSchemaFile(m: ProjectModel): string {
     'export function createSchema(modules: ModuleRef): { schema: GraphQLSchema; root: Record<string, unknown> } {',
     '  const schema = buildSchema(SDL);',
     ...entities.map(e => `  const ${e.camel}Service = modules.get(${e.name}Service, { strict: false });`),
+    ...documents.map(d => `  const ${d.camel}Documents = modules.get(${d.name}DocumentService, { strict: false });`),
     '  const root: Record<string, unknown> = {',
     ...entities.flatMap(e => {
       const r = rootFields(e);
@@ -131,6 +166,21 @@ export function graphqlSchemaFile(m: ProjectModel): string {
         "      if (args.sort) raw['sort'] = args.sort;",
         `      const result = await ${e.camel}Service.findAll(parseListQuery(raw, ${SPEC(e)}));`,
         `      return { ...result, items: result.items.map(shape${e.name}) };`,
+        '    },',
+      ];
+    }),
+    // Documents (ADR 0044 part 12): the document service's findOne/findAll, with its tenant, row and field rules.
+    ...documents.flatMap(d => {
+      const r = rootFields(d);
+      return [
+        `    ${r.one}: async ({ id }: { id: string }) => { requireRead(${q(`${d.kebab}:read`)}); return ${d.camel}Documents.findOne(id); },`,
+        `    ${r.many}: async (args: { page?: number | null; size?: number | null; sort?: string | null }) => {`,
+        `      requireRead(${q(`${d.kebab}:read`)});`,
+        "      const raw: Record<string, unknown> = {};",
+        "      if (args.page !== undefined && args.page !== null) raw['page'] = String(args.page);",
+        "      if (args.size !== undefined && args.size !== null) raw['size'] = String(args.size);",
+        "      if (args.sort) raw['sort'] = args.sort;",
+        `      return ${d.camel}Documents.findAll(parseListQuery(raw, ${DSPEC(d)} as unknown as ListSpec${d.fields.some(f => f.access) ? `, hiddenFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:read`)}))` : ''}));`,
         '    },',
       ];
     }),

@@ -5,12 +5,23 @@
  * row owners, drafts, soft deletes and field policies apply as on REST. Field numbers are derived from field names,
  * so adding or reordering fields never renumbers existing ones.
  */
-import type { EntityModel, FieldModel, ProjectModel, RelationModel } from '../model.js';
+import type { DocumentEntityModel, DocumentFieldModel, EntityModel, FieldModel, ProjectModel, RelationModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 
 export const grpcEntities = (m: ProjectModel): EntityModel[] => m.entities.filter(e => e.actions.includes('read'));
 /** Scalars only: binary, JSON and list fields stay on REST. */
 export const grpcFields = (e: EntityModel): FieldModel[] => e.fields.filter(f => !['json', 'blob', 'imageBlob', 'list'].includes(f.kind));
+/** Document entities (ADR 0044 part 13): top-level scalar and enum fields; nested objects and lists stay on REST. */
+export const grpcDocuments = (m: ProjectModel): DocumentEntityModel[] => (m.documents?.entities ?? []).filter(d => d.actions.includes('read'));
+export const grpcDocumentFields = (d: DocumentEntityModel): DocumentFieldModel[] => d.fields.filter(f => f.kind !== 'object' && f.kind !== 'list');
+/** Draft and audit fields the document service adds to every response, as (name, proto type). */
+const documentExtras = (d: DocumentEntityModel): [string, string][] => [
+  ...(d.draftable ? [['isDraft', 'bool'], ['draftOfId', 'string']] as [string, string][] : []),
+  ...(d.audited ? [['createdBy', 'string'], ['createdDate', 'string'], ['lastModifiedBy', 'string'], ['lastModifiedDate', 'string']] as [string, string][] : []),
+];
+const docProtoType = (f: DocumentFieldModel): string =>
+  f.kind === 'integer' ? 'int32' : f.kind === 'long' ? 'int64' : f.kind === 'float' || f.kind === 'double' ? 'double' : f.kind === 'boolean' ? 'bool' : 'string';
+type Target = Pick<EntityModel, 'name' | 'kebab' | 'camel' | 'scope' | 'resource' | 'publicActions'>;
 const refs = (e: EntityModel): RelationModel[] => e.relations.filter(r => r.writable);
 const protoType = (f: FieldModel): string =>
   f.kind === 'integer' ? 'int32' : f.kind === 'float' || f.kind === 'double' ? 'double' : f.kind === 'boolean' ? 'bool' : 'string';
@@ -37,18 +48,13 @@ interface ProtoField { readonly name: string; readonly type: string; readonly id
 interface ProtoMessage { readonly name: string; readonly fields: readonly ProtoField[] }
 
 /** Messages and methods, shared by the .proto text and the JSON descriptor the server loads. */
-export function grpcContract(m: ProjectModel): { messages: ProtoMessage[]; methods: { name: string; request: string; response: string; entity: EntityModel; kind: 'get' | 'list' }[]; errors: string[] } {
+export function grpcContract(m: ProjectModel): { messages: ProtoMessage[]; methods: { name: string; request: string; response: string; entity: Target; kind: 'get' | 'list'; document: boolean }[]; errors: string[] } {
   const errors: string[] = [];
   const messages: ProtoMessage[] = [
     { name: 'Reference', fields: [{ name: 'id', type: 'string', id: 1 }, { name: 'label', type: 'string', id: 2, optional: true }] },
   ];
   const methods: ReturnType<typeof grpcContract>['methods'] = [];
-  for (const e of grpcEntities(m)) {
-    const fields: ProtoField[] = [{ name: 'id', type: 'string', id: 1 }];
-    for (const f of grpcFields(e)) fields.push({ name: snake(f.name), type: protoType(f), id: fieldNumber(f.name), optional: true });
-    for (const r of refs(e)) fields.push(r.side === 'many-to-many-owner'
-      ? { name: snake(r.name), type: 'Reference', id: fieldNumber(r.name), repeated: true }
-      : { name: snake(r.name), type: 'Reference', id: fieldNumber(r.name), optional: true });
+  const add = (e: Target, fields: ProtoField[], document: boolean): void => {
     const seen = new Map<number, string>();
     for (const f of fields) {
       const other = seen.get(f.id);
@@ -63,8 +69,22 @@ export function grpcContract(m: ProjectModel): { messages: ProtoMessage[]; metho
       { name: `List${many}Request`, fields: [{ name: 'page', type: 'int32', id: 1 }, { name: 'size', type: 'int32', id: 2 }, { name: 'sort', type: 'string', id: 3 }] },
       { name: `${e.name}Page`, fields: [{ name: 'items', type: e.name, id: 1, repeated: true }, { name: 'page', type: 'int32', id: 2 }, { name: 'size', type: 'int32', id: 3 }, { name: 'total', type: 'int64', id: 4 }] },
     );
-    methods.push({ name: `Get${e.name}`, request: `Get${e.name}Request`, response: e.name, entity: e, kind: 'get' });
-    methods.push({ name: `List${many}`, request: `List${many}Request`, response: `${e.name}Page`, entity: e, kind: 'list' });
+    methods.push({ name: `Get${e.name}`, request: `Get${e.name}Request`, response: e.name, entity: e, kind: 'get', document });
+    methods.push({ name: `List${many}`, request: `List${many}Request`, response: `${e.name}Page`, entity: e, kind: 'list', document });
+  };
+  for (const e of grpcEntities(m)) {
+    const fields: ProtoField[] = [{ name: 'id', type: 'string', id: 1 }];
+    for (const f of grpcFields(e)) fields.push({ name: snake(f.name), type: protoType(f), id: fieldNumber(f.name), optional: true });
+    for (const r of refs(e)) fields.push(r.side === 'many-to-many-owner'
+      ? { name: snake(r.name), type: 'Reference', id: fieldNumber(r.name), repeated: true }
+      : { name: snake(r.name), type: 'Reference', id: fieldNumber(r.name), optional: true });
+    add(e, fields, false);
+  }
+  for (const d of grpcDocuments(m)) {
+    const fields: ProtoField[] = [{ name: 'id', type: 'string', id: 1 }];
+    for (const f of grpcDocumentFields(d)) fields.push({ name: snake(f.name), type: docProtoType(f), id: fieldNumber(f.name), optional: true });
+    for (const [name, type] of documentExtras(d)) fields.push({ name: snake(name), type, id: fieldNumber(name), optional: true });
+    add(d, fields, true);
   }
   return { messages, methods, errors };
 }
@@ -135,7 +155,23 @@ export function grpcServerFile(m: ProjectModel): string {
   const shared = m.tenancy.mode === 'shared';
   const header = m.tenancy.header.toLowerCase();
   const entities = grpcEntities(m);
-  const SPEC = (e: EntityModel) => `${e.name.toUpperCase()}_LIST_SPEC`;
+  const documents = grpcDocuments(m);
+  const hides = documents.some(d => d.fields.some(f => f.access));
+  const SPEC = (e: Pick<EntityModel, 'name'>) => `${e.name.toUpperCase()}_LIST_SPEC`;
+  // Documents (ADR 0044 part 13): responses come from the document service already redacted, with ISO dates.
+  const docMapper = (d: DocumentEntityModel) => lines(
+    `function to${d.name}Message(row: unknown): Msg {`,
+    '  const r = row as Msg;',
+    "  const out: Msg = { id: String(r['id']) };",
+    ...[...grpcDocumentFields(d).map(f => [f.name, docProtoType(f)] as [string, string]), ...documentExtras(d)].map(([name, type]) => {
+      const v = `r[${q(name)}]`;
+      const conv = type === 'string' ? `(${v} instanceof Date ? ${v}.toISOString() : String(${v}))` : v;
+      return `  if (${v} !== undefined && ${v} !== null) out[${q(snake(name))}] = ${conv};`;
+    }),
+    '  return out;',
+    '}',
+    '',
+  );
   const mapper = (e: EntityModel) => lines(
     `function to${e.name}Message(row: unknown): Msg {`,
     '  const r = row as Msg;',
@@ -164,27 +200,32 @@ export function grpcServerFile(m: ProjectModel): string {
     "import { loadConfig } from '../config/configuration.generated.js';",
     "import { currentContext, requestIdFrom, runWithContext } from '../common/request-context/request-context.generated.js';",
     "import { parseListQuery } from '../common/query/list-query.generated.js';",
-    "import { currentRoles, isAllowed } from '../security/policies/policies.generated.js';",
+    `import { currentRoles, ${hides ? 'hiddenFields, ' : ''}isAllowed } from '../security/policies/policies.generated.js';`,
+    documents.length ? "import type { ListSpec } from '../common/query/list-query.generated.js';" : undefined,
     "import { TokenVerifier } from '../security/auth/token-verifier.generated.js';",
     "import { AuditService } from '../audit/audit.service.generated.js';",
     "import { SERVICE_NAME, definition } from './grpc.definition.generated.js';",
     ...entities.map(e => `import { ${e.name}Service } from '../modules/${m.domain}/entities/${e.kebab}/services/${e.kebab}.service.js';\nimport { ${SPEC(e)} } from '../modules/${m.domain}/entities/${e.kebab}/constants/${e.kebab}.constants.generated.js';`),
+    ...documents.map(d => `import { ${d.name}DocumentService } from '../modules/${m.domain}/documents/${d.kebab}/services/${d.kebab}.service.generated.js';\nimport { ${SPEC(d)} } from '../modules/${m.domain}/documents/${d.kebab}/dto/${d.kebab}.dto.generated.js';`),
     '',
     'type Msg = Record<string, unknown>;',
-    `const PUBLIC_READS: ReadonlySet<string> = new Set([${entities.filter(e => e.publicActions.includes('read')).map(e => q(`${e.kebab}:read`)).join(', ')}]);`,
+    `const PUBLIC_READS: ReadonlySet<string> = new Set([${[...entities, ...documents].filter(e => e.publicActions.includes('read')).map(e => q(`${e.kebab}:read`)).join(', ')}]);`,
     "const STATUS: Record<number, status> = { 400: status.INVALID_ARGUMENT, 401: status.UNAUTHENTICATED, 403: status.PERMISSION_DENIED, 404: status.NOT_FOUND, 409: status.ALREADY_EXISTS, 429: status.RESOURCE_EXHAUSTED, 503: status.UNAVAILABLE };",
     '',
     'class GrpcError extends Error {',
     '  constructor(readonly code: status, message: string) { super(message); }',
     '}',
     '',
-    'const ref = (value: unknown, display: string | undefined): Msg | null => {',
-    "  if (!value || typeof value !== 'object') return null;",
-    '  const v = value as Msg;',
-    "  return { id: String(v['id']), ...(display !== undefined && v[display] !== undefined && v[display] !== null ? { label: String(v[display]) } : {}) };",
-    '};',
-    '',
+    ...(entities.some(e => refs(e).length) ? [
+      'const ref = (value: unknown, display: string | undefined): Msg | null => {',
+      "  if (!value || typeof value !== 'object') return null;",
+      '  const v = value as Msg;',
+      "  return { id: String(v['id']), ...(display !== undefined && v[display] !== undefined && v[display] !== null ? { label: String(v[display]) } : {}) };",
+      '};',
+      '',
+    ] : []),
     ...entities.map(mapper),
+    ...documents.map(docMapper),
     "const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
     'const uuid = (value: unknown): string => {',
     "  if (typeof value !== 'string' || !UUID.test(value)) throw new GrpcError(status.INVALID_ARGUMENT, 'id must be a UUID.');",
@@ -233,10 +274,19 @@ export function grpcServerFile(m: ProjectModel): string {
     '',
     '  private handlers(): UntypedServiceImplementation {',
     ...entities.map(e => `    const ${e.camel} = this.modules.get(${e.name}Service, { strict: false });`),
+    ...documents.map(d => `    const ${d.camel}Documents = this.modules.get(${d.name}DocumentService, { strict: false });`),
     '    return {',
-    ...c.methods.map(x => x.kind === 'get'
+    ...c.methods.filter(x => !x.document).map(x => x.kind === 'get'
       ? `      ${x.name}: this.unary(${q(`${x.entity.kebab}:read`)}, ${q(x.entity.scope)}, async req => to${x.entity.name}Message(await ${x.entity.camel}.findOne(uuid(req['id'])))),`
       : `      ${x.name}: this.unary(${q(`${x.entity.kebab}:read`)}, ${q(x.entity.scope)}, async req => { const p = await ${x.entity.camel}.findAll(parseListQuery(listArgs(req), ${SPEC(x.entity)})); return { items: p.items.map(to${x.entity.name}Message), page: p.page, size: p.size, total: p.total }; }),`),
+    ...c.methods.filter(x => x.document).map(x => {
+      const d = documents.find(y => y.name === x.entity.name)!;
+      const svc = `${d.camel}Documents`;
+      const hidden = d.fields.some(f => f.access) ? `, hiddenFields(${q(d.kebab)}, currentRoles(${q(`${d.kebab}:read`)}))` : '';
+      return x.kind === 'get'
+        ? `      ${x.name}: this.unary(${q(`${d.kebab}:read`)}, ${q(d.scope)}, async req => to${d.name}Message(await ${svc}.findOne(uuid(req['id'])))),`
+        : `      ${x.name}: this.unary(${q(`${d.kebab}:read`)}, ${q(d.scope)}, async req => { const p = await ${svc}.findAll(parseListQuery(listArgs(req), ${SPEC(d)} as unknown as ListSpec${hidden})); return { items: p.items.map(to${d.name}Message), page: p.page, size: p.size, total: p.total }; }),`;
+    }),
     '    };',
     '  }',
     '',

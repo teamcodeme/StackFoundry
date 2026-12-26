@@ -32,8 +32,8 @@ security and disaster-recovery guarantees when a second store holds data.
    drill: back up, drop the collection, restore, compare, and refuse a tampered archive. Readiness checks MongoDB.
 
 ## Not yet (refused with a reason)
-Relationships other than a ManyToOne from a document (see part 5), defaults,
-drafts, read receipts, search, field policies, embedded entities, messaging, GraphQL/gRPC, full-stack
+Relationships other than a ManyToOne from a document (see part 5), defaults on nested
+or list fields, read receipts, embedded entities, gRPC, full-stack
 screens, microservice topologies, and schema/database tenancy.
 
 Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON
@@ -73,6 +73,56 @@ cluster, rebuilds it and restores the archive before it checks the marker. The f
 readWrite-only user cannot run `collMod`, so a restarted API could not start against an existing collection; the init
 script now also grants a `schemaValidator` role (`collMod` on the API's database only). A volume created before this
 change needs that role granted once by an operator (`createRole` and `grantRolesToUser`, as in the init script).
+
+Part 7 (defaults): a `default=` on a top-level scalar or enum field of a document entity makes the property optional
+on create (OpenAPI shows the default), and create and PUT store the default when the body leaves it out. PATCH never
+applies defaults. Defaults on nested or list fields are refused.
+
+Part 8 (field policies): `security.policies.<Document>.fields` works as for relational entities, on top-level fields
+(a nested object is hidden or protected as a whole) with the same config checks. Fields the caller may not read are
+left out of every response and cannot be filtered or sorted on (400). Values the caller may not set are dropped and
+audited (`policy.fields.ignored`), and a PUT keeps their stored value.
+
+Part 9 (drafts): `@Draftable` on a document entity stores `isDraft` and `draftOfId`. `POST /{id}/draft` (update
+permission, audited as `draft`) copies the fields and references into a new draft owned by the caller, with its own
+version. A draft is changed with PUT and PATCH like any document. Lists leave drafts out unless the query filters on
+`isDraft` or `draftOfId`. `POST /{id}/publish` writes the draft's fields onto the original (fields the caller may not
+set keep their stored value; the original's version is checked and bumped, so a change made to it in the meantime
+answers 409), removes the draft and is audited as `publish` on the original. Without a transaction these are two
+steps: if removing the draft fails it stays, and publishing it again writes the same content. Unique indexes cover
+published documents only (`isDraft: false`), so a draft can hold its original's values. A reference (`<field>Id`) may not point at
+a draft: the write answers 400, because publishing replaces the draft. Deleting a document removes
+its drafts. At start-up the store sets `isDraft: false` on documents written before the annotation, before it
+builds the indexes. A reference to a document entity can still name a draft; that is not refused yet.
+
+Part 10 (change events): with `integrations.messaging`, document changes reach the same PostgreSQL outbox, NATS or
+MQTT subjects, live stream and AsyncAPI as relational ones (resource = entity name, actions created/updated/deleted;
+a soft delete or restore is an update). MongoDB without a replica set has no multi-document transactions, so each
+write stores its event in the changed document (`_events`, one atomic write). The request then copies it into
+`outbox_event` (`ON CONFLICT (event_id) DO NOTHING`, so a copy made twice is one event) and pulls it from the
+document. A sweep every 5 seconds finishes whatever an outage or crash left behind, so an event exists exactly when
+its change was written. A hard delete first marks the document `_deleting` (invisible to every read) with its event,
+and the flush removes it once the event is in the outbox. Until then its unique values stay taken, normally for
+milliseconds. Events stay thin: ids only, never field values.
+
+Part 11 (search): `@Searchable` on a document entity with `integrations.search` indexes its top-level string, text
+and enum fields that have no read policy (references excluded), plus the tenant and owner for scoping. Writes carry a
+pending event as in part 10 (also without messaging), and the flush adds a `search_queue` row; the existing indexer
+reads the current document from MongoDB (not deleted, not a draft, not on its way out) and indexes or removes it.
+`GET /{resource}/search` asks the engine for ids in the caller's scope and loads the documents through `findAll`,
+so tenant, row, draft and field rules apply. `reindex.generated.sh` queues document entities through
+`reindex-documents.generated.mjs` (needs `MONGO_URL`).
+
+Part 12 (GraphQL): with `api.graphql`, each readable document entity gets a type with its top-level scalar and enum
+fields (nested objects and lists stay on REST; references appear as their `<field>Id`) and two root fields, one
+record and one page, that call the document service's `findOne` and `findAll`. The `<entity>:read` check, tenant,
+row, draft and field rules are the REST API's; sorting on a hidden field is refused.
+
+Part 13 (gRPC): with `api.grpc`, each readable document entity gets a message (top-level scalar and enum fields, plus
+draft and audit fields; nested objects and lists stay on REST) and `Get<Entity>` / `List<Entities>` methods on the
+same read service. They run through the gRPC listener's rate limit, token, tenant and `<entity>:read` checks and then
+the document service, so its tenant, row, draft and field rules apply. Field numbers come from field names, as for
+relational entities.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

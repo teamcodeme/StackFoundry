@@ -43,19 +43,39 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(versioned, /if \(expected !== current\['revision'\]\) throw new ConflictException/, '@Version: a stale version is refused');
     assert.match(versioned, /findOneAndUpdate\(\{ _id: id, revision: expected,/, '@Version: check and change are one atomic step');
     assert.match(dto, /export class UpdatePatientDto \{[\s\S]*?@v\.IsInt\(\)\n {2}@v\.Min\(1\)\n {2}revision!: number;/, 'PATCH must send the version');
-    assert.match(versioned, /return \{ tenantId, deletedAt: null \};/, '@SoftDelete: every query leaves deleted documents out');
+    assert.match(versioned, /return \{ tenantId, deletedAt: null, _deleting: \{ \$exists: false \} \};/, '@SoftDelete: every query leaves deleted documents out');
     assert.match(versioned, /updateOne\(\{ _id: id, \.\.\.this\.scope\('delete'\) \} as Filter<Stored>, \{ \$set: \{ deletedAt: new Date\(\)/, '@SoftDelete: DELETE keeps the document');
-    assert.match(collections, /"name":"unique_mrn","key":\{"tenantId":1,"mrn":1\},"unique":true,"partialFilterExpression":\{"deletedAt":null\}/, '@SoftDelete: unique among live documents');
+    assert.match(collections, /"name":"unique_mrn","key":\{"tenantId":1,"mrn":1\},"unique":true,"partialFilterExpression":\{"deletedAt":null,"isDraft":false\}/, '@SoftDelete and @Draftable: unique among live, published documents');
+    assert.match(collections, /backfill: \{ isDraft: false, draftOfId: null \}/, '@Draftable: older documents get isDraft at start-up');
+    assert.match(versioned, /\.\.\.\(drafts \? \{\} : \{ isDraft: false \}\)/, '@Draftable: lists leave drafts out unless asked');
+    assert.match(versioned, /async publish\(id: string\)/, '@Draftable: publish');
+    assert.match(versioned, /_events: \[this\.events\.pending\('created'\)\],/, 'messaging: a create carries its event in the document');
+    assert.match(versioned, /\$set: \{ _deleting: true \}, \$push: \{ _events: this\.events\.pending\('deleted'\) \}/, 'messaging: a delete keeps a tombstone until its event is in the outbox');
+    assert.match(read(dir, 'apps/api/src/documents/document-events.generated.ts'), /ON CONFLICT \(event_id\) DO NOTHING/, 'messaging: a flush made twice is one event');
+    assert.match(read(dir, 'apps/api/src/documents/document-events.generated.ts'), /INSERT INTO search_queue/, '@Searchable: changes are queued for the index');
+    assert.match(versioned, /async search\(text: string, page: number, size: number\)/, '@Searchable: search through the read path');
+    assert.match(read(dir, 'apps/api/src/search/search-client.generated.ts'), /"Patient": \{ token: "patient", table: '', collection: "patient"|'Patient': \{ token: 'patient', table: '', collection: 'patient'/, '@Searchable: the document resource');
+    assert.ok(existsSync(at(dir, 'disaster-recovery/search/reindex-documents.generated.mjs')), '@Searchable: reindex from MongoDB');
+    const gql = read(dir, 'apps/api/src/graphql/graphql.schema.generated.ts');
+    assert.match(gql, /type Patient \{\n  id: ID!\n  name: String/, 'graphql: documents get a type with their top-level fields');
+    assert.match(gql, /patient: async \(\{ id \}: \{ id: string \}\) => \{ requireRead\('patient:read'\); return patientDocuments\.findOne\(id\); \}/, 'graphql: documents read through their service');
+    assert.doesNotMatch(gql.slice(gql.indexOf('type Patient {'), gql.indexOf('type PatientPage')), /clinicalData/, 'graphql: nested objects stay on REST');
+    assert.match(versioned, /private async dropDrafts\(id: string\)/, '@Draftable: drafts go with their original');
     assert.match(versioned, /await this\.clinicRefs\.findOne\(dto\.clinicId\)/, 'a reference is checked through the target service (its read rules apply)');
     assert.match(versioned, /throw new BadRequestException\('clinicId: no Clinic with that id'\)/);
     assert.match(read(dir, 'apps/api/src/documents/documents.module.generated.ts'), /imports: \[ClinicModule\]/);
     assert.match(read(dir, 'apps/api/src/modules/core/documents/visit/services/visit.service.generated.ts'), /private readonly patientRefs: PatientDocumentService/);
     const values = read(dir, 'deploy/helm/doc-store/values.yaml');
     assert.match(values, /documentPeers:\n\s+- podSelector:\n\s+matchLabels:\n\s+"stackfoundry\.io\/documents": api/, 'the API reaches only its MongoDB');
-    assert.match(values, /api-secrets: DATABASE_URL, JWT_SECRET, MONGO_URL/);
+    assert.match(values, /api-secrets: DATABASE_URL, JWT_SECRET, MESSAGING_URL, SEARCH_URL, SEARCH_API_KEY, MONGO_URL/);
     const drill = read(dir, 'deploy/kind/cluster-loss-drill.generated.sh');
     assert.match(drill, /mongodump --quiet .* --db doc-store --archive --gzip' \| age -r "\$BACKUP_AGE_RECIPIENT"/, 'the drill backs MongoDB up encrypted');
     assert.match(drill, /lost the marker document/);
+    assert.match(versioned, /withDefaults\(\{ \.\.\.dto \}, PATIENT_DEFAULTS\)/, 'create and PUT fill schema defaults');
+    assert.match(dto, /export const PATIENT_DEFAULTS: Readonly<Record<string, unknown>> = \{ active: true \};/);
+    assert.match(versioned, /return redact\(toJson\(rest\) as PatientResponseDto, hiddenFields\('patient', currentRoles\('patient:read'\)\)\);/, 'field policies: hidden fields never leave the service');
+    assert.match(versioned, /dto = await this\.writable\(dto, 'create'\);/, 'field policies: values the caller may not set are dropped and audited');
+    assert.match(read(dir, 'apps/api/src/security/policies/policies.generated.ts'), /'patient': \{\n {4}birthDate: \{ read: \['ROLE_ADMIN'\], write: \['ROLE_ADMIN'\] \},/);
     const controller = read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts');
     assert.match(read(dir, 'apps/api/src/modules/core/documents/patient/controllers/patient.controller.generated.ts'), /@Post\(':id\/restore'\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.delete\)/, 'restore needs the delete permission');
     assert.match(controller, /@Post\(\)\n {2}@RequirePermission\(PATIENT_PERMISSIONS\.create\)/);
@@ -97,14 +117,35 @@ test('documents: collections, strict validators, the REST API, compose and recov
   }
 });
 
+test('documents: gRPC reads go through the document service', () => {
+  const dir = project();
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    const proto = read(dir, 'packages/contracts/proto/api.generated.proto');
+    assert.match(proto, /rpc GetPatient\(GetPatientRequest\) returns \(Patient\);/);
+    assert.match(proto, /message Patient \{\n  string id = 1;\n  optional string name = \d+;/);
+    assert.match(proto, /optional bool is_draft = \d+;/, 'draft fields are part of the message');
+    assert.doesNotMatch(proto.slice(proto.indexOf('message Patient {'), proto.indexOf('message GetPatientRequest')), /clinical_data/, 'nested objects stay on REST');
+    const server = read(dir, 'apps/api/src/grpc/grpc.server.generated.ts');
+    assert.match(server, /GetPatient: this\.unary\('patient:read', 'tenant', async req => toPatientMessage\(await patientDocuments\.findOne\(uuid\(req\['id'\]\)\)\)\),/);
+    assert.match(server, /hiddenFields\('patient', currentRoles\('patient:read'\)\)/, 'hidden fields cannot be sorted on');
+    assert.match(read(dir, 'tests/generated/documents/documents.test.ts'), /describe\('document grpc'/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('documents: unsupported combinations are refused with a reason', () => {
   const cases = [
     [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  document: mongodb\n', '')), /[Dd]ocument entities need `persistence\.document: mongodb`/],
-    [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: shared', 'mode: schema')), /document entities support tenancy single and shared for now/],
+    [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: shared', 'mode: schema').replace('  messaging: nats\n', '')), /document entities support tenancy single and shared for now/],
     [d => editFile(d, 'jdl/store.jdl', s => s + '\nrelationship ManyToOne { Clinic{patient} to Patient }\n'), /a relational entity cannot refer to a document entity/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('float temp', 'float temp default=36.6')), /Patient\.clinicalData\.vitals\.temp: default values are supported on top-level scalar and enum fields of document entities only/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship OneToMany { Patient{notes} to Visit{author} }\n'), /document entities support ManyToOne references only/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship ManyToOne { Patient{lastVisit} to Visit }\n'), /Patient and Visit refer to each other/],
-    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @Draftable\nentity Visit {')), /Visit: @Draftable is not supported on document entities yet/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @TrackViews\nentity Visit {')), /Visit: @TrackViews is not supported on document entities yet/],
+    [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    boolean isDraft')), /Visit\.isDraft: the name is reserved/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    string  ownerSubject')), /Visit\.ownerSubject: the name is reserved/],
   ];
   for (const [edit, message] of cases) {
