@@ -219,7 +219,7 @@ $fn$` });
   const joins: DbTable[] = [];
   for (const e of m.entities) {
     const owned = tenantOwned(e);
-    const columns: DbColumn[] = [col('id', 'id', 'uuid', true, 'gen_random_uuid()'), ...(owned ? [tenantCol()] : []), ...e.fields.flatMap(fieldColumns)];
+    const columns: DbColumn[] = [col('id', 'id', 'uuid', true, 'gen_random_uuid()'), ...(owned ? [tenantCol()] : []), ...e.fields.flatMap(fieldColumns), ...(e.files ?? []).map(f => col(f.name, f.column, 'jsonb', false))];
     const scoped = (key: string) => (owned ? ['tenant_id', key] : [key]);
     const constraints: DbConstraint[] = [{ kind: 'pk', name: pgName(`pk_${e.table}`), columns: ['id'], inline: true }];
     // In shared tenancy uniqueness is per tenant, and (tenant_id, id) is the target of tenant-scoped foreign keys.

@@ -3,6 +3,7 @@ import { OWNER_PROPERTY, entityClasses, type EntityModel, type ProjectModel } fr
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
 import { SRC, isBinary, isDateTime, ownerMany, ownerSingle } from './types.js';
 import { expandMethod, includableRelations, includeTargets, includesImports } from './includes.js';
+import { RAW_BODY_HELPER, fileEndpoints, fileServiceMethods } from '../storage/storage.js';
 
 const UP = (e: EntityModel) => e.name.toUpperCase();
 const ownedEntity = (m: ProjectModel, name: string) => m.entities.find(x => x.name === name)?.policy.rows === 'owner';
@@ -25,6 +26,8 @@ export function mapperFile(e: EntityModel): string {
     toEntity.push(`  if (${d} !== undefined) target.${f.name} = ${conv}${f.kind === 'json' ? ' as never' : ''};`);
     if (f.kind === 'imageBlob') toEntity.push(`  if (dto.${f.name}ContentType !== undefined) target.${f.name}ContentType = dto.${f.name}ContentType;`);
   }
+  // Stored files (ADR 0050): the response shows what was checked, never the bucket key.
+  for (const f of e.files ?? []) toResponse.push(`    ${f.name}: entity.${f.name} ? { contentType: entity.${f.name}.contentType, size: entity.${f.name}.size, sha256: entity.${f.name}.sha256 } : null,`);
   for (const r of e.relations) {
     const display = r.displayField && r.displayField !== 'id' ? r.displayField : undefined;
     const ref = (x: string) => `{ id: ${x}.id${display ? `, ${display}: ${x}.${display}` : ''} }`;
@@ -171,9 +174,14 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   const scopeArg = e.scope === 'global' ? ", 'global'" : '';
   const cached = m.cache !== undefined;
   const inc = includeTargets(e, m);
+  // Object storage (ADR 0050): file fields with their own upload, download and delete endpoints.
+  const files = Boolean(e.files?.length) && e.actions.includes('update');
+  const filePolicy = Boolean(e.files?.some(x => x.access));
+  // Deleting a record deletes its objects; @SoftDelete keeps them, so a restore brings the files back.
+  const dropsFiles = files && e.actions.includes('delete') && !e.features.softDelete;
   const policyImports = [
     owned || refChecks.some(c => c.includes('currentRowOwner')) || inc.some(t => t.policy.rows === 'owner') ? 'currentRowOwner' : '',
-    fieldPolicy || cached || inc.length ? 'currentRoles' : '', fieldPolicy || inc.length ? 'hiddenFields' : '', fieldPolicy && writes ? 'readOnlyFields' : '', fieldPolicy || inc.length ? 'redact' : '', fieldPolicy && writes ? 'writable' : '',
+    fieldPolicy || cached || inc.length || (files && filePolicy) ? 'currentRoles' : '', fieldPolicy || inc.length ? 'hiddenFields' : '', fieldPolicy && writes ? 'readOnlyFields' : '', fieldPolicy || inc.length ? 'redact' : '', fieldPolicy && writes ? 'writable' : '',
   ].filter(Boolean);
   const present = fieldPolicy ? 'row => this.present(row)' : `to${e.name}Response`;
   const ownerArg = (action: string) => (owned ? `, currentRowOwner(POLICY_ENTITY, ${q(action)})` : '');
@@ -185,7 +193,8 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   const remote = referenceChecks(m, e);
   const source = file(lines(
     GENERATED_TS,
-    `import { ${[(refChecks.length && writes) || f.draftable ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', 'Injectable', 'NotFoundException', searched ? 'ServiceUnavailableException' : ''].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    `import { ${[(refChecks.length && writes) || f.draftable || files ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', files && filePolicy ? 'ForbiddenException' : '', 'Injectable', 'NotFoundException', files ? 'PayloadTooLargeException' : '', searched ? 'ServiceUnavailableException' : '', files ? 'UnsupportedMediaTypeException' : ''].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    files ? `import { MEDIA_TYPE, ObjectStorage, sniffImage, type StoredFile } from '${SRC}storage/object-storage.generated.js';` : undefined,
     inc.length ? "import { In } from 'typeorm';" : undefined,
     `import type { EntityManager${singles.length && writes ? ', EntityTarget, ObjectLiteral' : ''} } from 'typeorm';`,
     `import { UnitOfWork } from '${SRC}database/unit-of-work.generated.js';`,
@@ -207,7 +216,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     writes ? `import ${hasDefaults ? `{ ${UP(e)}_DEFAULTS, type Create${e.name}Dto }` : `type { Create${e.name}Dto }`} from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
     writes ? `import type { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
     `import type { ${[`${e.name}ResponseDto`, f.audited ? `${e.name}HistoryEntryDto` : '', f.trackViews ? `${e.name}ReceiptDto` : ''].filter(Boolean).join(', ')} } from '../dto/${e.kebab}-response.dto.generated.js';`,
-    writes || fieldPolicy || owned || f.audited || f.trackViews || cached ? `import { ${[writes || f.audited || f.trackViews || cached ? 'RESOURCE' : '', fieldPolicy || owned || cached ? 'POLICY_ENTITY' : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';` : undefined,
+    writes || fieldPolicy || owned || f.audited || f.trackViews || cached || files ? `import { ${[writes || f.audited || f.trackViews || cached || files ? 'RESOURCE' : '', fieldPolicy || owned || cached || (files && filePolicy) ? 'POLICY_ENTITY' : '', files ? `${UP(e)}_FILES, type ${e.name}FileField` : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';` : undefined,
     '',
     cached ? lines(
       '/** Response cache (ADR 0026): this resource, and the resources its responses show (references). */',
@@ -237,6 +246,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     cached ? '    protected readonly cache: CacheService,' : undefined,
     searched ? '    protected readonly searchEngine: SearchClient,' : undefined,
     remote.method ? '    protected readonly remote: RemoteReferences,' : undefined,
+    files ? '    protected readonly storage: ObjectStorage,' : undefined,
     '  ) {}',
     '',
     `  async findAll(query: ListQuery): Promise<Page<${e.name}ResponseDto>> {`,
@@ -384,7 +394,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     e.actions.includes('delete') ? lines(
       '',
       '  async remove(id: string): Promise<void> {',
-      '    await this.uow.run(async manager => {',
+      dropsFiles ? '    const files = await this.uow.run(async manager => {' : '    await this.uow.run(async manager => {',
       `      const entity = await this.load(id, manager${owned ? ", 'delete'" : ''});`,
       f.softDelete
         // @SoftDelete: the row stays (deleted_at is set) and every query leaves it out; restore() brings it back.
@@ -394,28 +404,34 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
         // The foreign keys (CASCADE, SET NULL or RESTRICT) handle them in the database.
         ? `      await manager.delete(${e.name}, { id: entity.id });`
         : `      await manager.remove(${e.name}, entity);`,
+      dropsFiles ? `      return [${e.files!.map(x => `entity.${x.name}`).join(', ')}];` : undefined,
       `    }${scopeArg});`,
+      dropsFiles ? '    // The objects go once the row is gone (ADR 0050); a failed delete only leaves an orphan for check-objects.\n    for (const file of files) if (file) await this.storage.remove(file.key);' : undefined,
       "    await this.audit.change('delete', RESOURCE, id);",
       '  }',
       '',
       '  /** Bulk delete, all or nothing: an id that is unknown (or not the caller\'s, with rows: owner) fails the whole request. */',
       '  async removeMany(ids: readonly string[]): Promise<void> {',
-      '    await this.uow.run(async manager => {',
+      dropsFiles ? '    const files = await this.uow.run(async manager => {\n      const found: (StoredFile | null)[] = [];' : '    await this.uow.run(async manager => {',
       '      for (const id of ids) {',
       `        const entity = await this.load(id, manager${owned ? ", 'delete'" : ''});`,
+      dropsFiles ? `        found.push(${e.files!.map(x => `entity.${x.name}`).join(', ')});` : undefined,
       f.softDelete
         ? `        await manager.softDelete(${e.name}, { id: entity.id });`
         : m.tenancy.mode === 'schema' && e.scope === 'global'
         ? `        await manager.delete(${e.name}, { id: entity.id });`
         : `        await manager.remove(${e.name}, entity);`,
       '      }',
+      dropsFiles ? '      return found;' : undefined,
       `    }${scopeArg});`,
+      dropsFiles ? '    for (const file of files) if (file) await this.storage.remove(file.key);' : undefined,
       '    for (const id of ids) {',
       "      await this.audit.change('delete', RESOURCE, id);",
       '    }',
       '  }',
     ) : undefined,
     featureMethods(e, m, { owned, fieldPolicy, quota, scopeArg, present }),
+    files ? fileServiceMethods(e, { owned, scopeArg, cached }) : undefined,
     '',
     owned ? "  /** Loads a record the caller may act on: with rows: owner, another subject's record is not found (404). */" : undefined,
     `  protected async load(id: string, manager: EntityManager${owned ? ", action: 'read' | 'update' | 'delete' = 'read'" : ''}): Promise<${e.name}> {`,
@@ -627,10 +643,11 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
   const includeQuery = includes.length
     ? `  @api.ApiQuery({ name: 'include', required: false, schema: { type: 'string' }, description: 'Comma-separated relations to show as full records: ${includes.map(r => r.name).join(', ')}' })`
     : undefined;
+  const files = Boolean(e.files?.length) && e.actions.includes('update');
   const security = [e.publicActions.length ? 'Public' : '', e.publicActions.length < e.actions.length ? 'RequirePermission' : '', shared && e.scope === 'global' ? 'TenantScope' : ''].filter(Boolean).join(', ');
   return file(lines(
     GENERATED_TS,
-    `import { ${[writes || e.actions.includes('update') ? 'Body' : '', 'Controller', e.actions.includes('delete') ? 'Delete' : '', includes.length ? 'ForbiddenException' : '', 'Get', e.actions.includes('delete') || e.features.trackViews || e.features.draftable ? 'HttpCode' : '', 'Param', 'ParseUUIDPipe', e.actions.includes('update') ? 'Patch' : '', writes || e.actions.includes('delete') ? 'Post' : '', writes ? 'Put' : '', 'Query'].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    `import { ${[writes || e.actions.includes('update') ? 'Body' : '', 'Controller', e.actions.includes('delete') || files ? 'Delete' : '', includes.length ? 'ForbiddenException' : '', 'Get', e.actions.includes('delete') || e.features.trackViews || e.features.draftable || files ? 'HttpCode' : '', files ? 'Headers' : '', 'Param', 'ParseUUIDPipe', e.actions.includes('update') ? 'Patch' : '', writes || e.actions.includes('delete') ? 'Post' : '', writes || files ? 'Put' : '', 'Query', files ? 'Redirect' : '', files ? 'UnsupportedMediaTypeException' : ''].filter(Boolean).join(', ')} } from '@nestjs/common';`,
     "import * as api from '@nestjs/swagger';",
     writes || e.actions.includes('delete') ? `import { ${[ 'ArrayMaxSize', 'ArrayMinSize', e.actions.includes('delete') ? 'ArrayUnique' : '', 'IsArray', e.actions.includes('delete') ? 'IsUUID' : '', writes ? 'ValidateNested' : ''].filter(Boolean).join(', ')} } from 'class-validator';` : undefined,
     writes ? "import { Type } from 'class-transformer';" : undefined,
@@ -828,7 +845,9 @@ export function controllerFile(e: EntityModel, m: ProjectModel): string {
       '  }',
     ) : undefined,
     ...featureEndpoints(e, guard, resp, idPipe),
+    ...fileEndpoints(e, guard, resp, idPipe),
     '}',
+    files ? RAW_BODY_HELPER : undefined,
   ));
 }
 

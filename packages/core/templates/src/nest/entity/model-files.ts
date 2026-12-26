@@ -1,6 +1,7 @@
 import { AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS, OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
 import { pgName } from '../database/schema.js';
 import { GENERATED_TS, file, jsdoc, lines, q } from '../shared/code.js';
+import { fileConstants } from '../storage/storage.js';
 import { includesConstant } from './includes.js';
 import { SRC, apiProperty, dtoType, enumImport, enumsUsed, isBinary, ownerMany, ownerSingle, validators } from './types.js';
 
@@ -78,6 +79,12 @@ export function entityFile(e: EntityModel, m: ProjectModel): string {
     '  id!: string;',
     '',
     e.fields.map(col).join('\n\n'),
+    ...(e.files ?? []).map(f => lines(
+      '',
+      `  /** ${f.image ? 'Image' : 'File'} in object storage (ADR 0050): the bucket key and what the API checked. Never the bytes. */`,
+      `  @orm.Column({ name: ${q(f.column)}, type: 'jsonb', nullable: true })`,
+      `  ${f.name}!: { key: string; contentType: string; size: number; sha256: string } | null;`,
+    )),
     e.policy.rows === 'owner' ? lines(
       '',
       '  /** Subject of the caller who created the record (rows: owner). Set once by the service, never from a request. */',
@@ -233,6 +240,14 @@ export function responseDto(e: EntityModel, m: ProjectModel): string {
     ));
     if (f.kind === 'imageBlob') props.push(`  @api.${hideable ? 'ApiPropertyOptional' : 'ApiProperty'}({ type: 'string', nullable: true })\n  ${f.name}ContentType${hideable ? '?' : '!'}: string | null;`);
   }
+  for (const f of e.files ?? []) {
+    const hideable = f.access?.read !== undefined;
+    props.push(lines(
+      `  /** ${f.image ? 'Image' : 'File'} in object storage: GET /${e.resource}/{id}/${f.kebab} redirects to it, PUT uploads, DELETE removes. */`,
+      `  @api.${hideable ? 'ApiPropertyOptional' : 'ApiProperty'}({ type: () => StoredFileDto, nullable: true })`,
+      `  ${f.name}${hideable ? '?' : '!'}: StoredFileDto | null;`,
+    ));
+  }
   if (e.features.audited) {
     props.push(
       "  @api.ApiProperty({ type: 'string', nullable: true, description: 'Subject of the caller who created the record' })\n  createdBy!: string | null;",
@@ -272,6 +287,20 @@ export function responseDto(e: EntityModel, m: ProjectModel): string {
     ...enumsUsed(e, m).map(x => `import { ${x.name} } from '../../../enums/${x.kebab}.enum.generated.js';`),
     '',
     ...refs,
+    e.files?.length ? lines(
+      '/** What the API knows about a stored file (ADR 0050). The bucket key is never shown. */',
+      'export class StoredFileDto {',
+      "  @api.ApiProperty({ type: 'string' })",
+      '  contentType!: string;',
+      '',
+      "  @api.ApiProperty({ type: 'integer', minimum: 0 })",
+      '  size!: number;',
+      '',
+      "  @api.ApiProperty({ type: 'string', description: 'SHA-256 of the bytes, hex' })",
+      '  sha256!: string;',
+      '}',
+      '',
+    ) : undefined,
     `export class ${e.name}ResponseDto {`,
     props.join('\n\n'),
     '}',
@@ -407,6 +436,7 @@ export function constantsFile(e: EntityModel, m: ProjectModel): string {
     '  maxPageSize: MAX_PAGE_SIZE,',
     '};',
     includesConstant(e, m),
+    fileConstants(e),
   ));
 }
 
