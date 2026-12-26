@@ -8,7 +8,7 @@ export type { EntityLayoutOptions, LayoutEntry, Ownership } from './layout/entit
 export { PROJECT_LAYOUT_VERSION, MERGE_ZONE_MARKERS, isFrontendPath, planProjectLayout } from './layout/project-layout.js';
 export { readZones, mergeZones, stripZones } from './output/merge-zones.js';
 export { mergePackageJson } from './output/package-json.js';
-export { MANIFEST_PATH, planWrites, sha256 } from './output/write-plan.js';
+export { MANIFEST_PATH, planWrites, resetMatches, sha256 } from './output/write-plan.js';
 export type { GeneratedFile, Manifest, ManifestEntry, PlannedWrite, WriteAction, WritePlan } from './output/write-plan.js';
 export { BASELINE_DIR, baselinePath } from './output/write-plan.js';
 export type { PlanOptions } from './output/write-plan.js';

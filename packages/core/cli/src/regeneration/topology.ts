@@ -215,7 +215,9 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     const configText = `# Service '${name}' of the ${project} gateway topology: regenerated from the project root config.\n${input.configText}`;
     const topology = { service: name, gateway: gatewayName, project, edgeNetwork, port, references };
     models.push({ ...built, topology });
-    const plan = planRegeneration({ ...input, ir, config: svcConfig, configText, fs, topology });
+    const own = `services/${name}/`;
+    const reset = (input.reset ?? []).filter(r => r.startsWith(own) || own.startsWith(r)).map(r => (r.startsWith(own) ? r.slice(own.length) || '' : ''));
+    const plan = planRegeneration({ ...input, ir, config: svcConfig, configText, fs, topology, reset: reset.includes('') ? [''] : reset });
     services.push({ name, where, fs, plan: { ...plan, unusedApprovals: [] } });
     unused.push(new Set(plan.unusedApprovals));
     routes.push({ name, port, resources });
@@ -302,7 +304,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     layoutVersion: PROJECT_LAYOUT_VERSION,
     generator: { name: 'stackfoundry', version: input.version },
     inputs: { irSha256: sha256(irJson), configSha256: sha256(input.configText) },
-  }, { force: input.force, readBaseline: previous.readBaseline });
+  }, { force: input.force, readBaseline: previous.readBaseline, ...(input.reset?.length ? { reset: input.reset.filter(r => !r.startsWith('services/')) } : {}) });
   const manifestText = json(writes.manifest);
   const fingerprint = sha256(JSON.stringify({
     manifest: previous.manifestText ?? null,

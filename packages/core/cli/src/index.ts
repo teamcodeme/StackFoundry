@@ -4,6 +4,7 @@ import { generate } from './commands/generate.js';
 import { init } from './commands/init.js';
 import { inspect } from './commands/inspect.js';
 import { plan } from './commands/plan.js';
+import { reset } from './commands/reset.js';
 import { validate } from './commands/validate.js';
 import { UnsafePathError } from './utils/write-files.js';
 import { UsageError, result, usage, type CommandResult, type Host } from './utils/result.js';
@@ -23,9 +24,12 @@ export const HELP = [
   '                        [--rename Old=New | Entity.old=new]... [--approve id|kind|destructive|breaking-api]... [--diff]',
   '  stackfoundry plan     [schema...] [same options as generate] [--save plan.json]',
   '  stackfoundry apply    [schema...] [same options as generate] [--plan plan.json]',
+  '  stackfoundry reset    <file|folder/>... [--config file] [--dry-run] [--approve ...] [--diff]',
   '  stackfoundry --help | --version',
   '',
   'init writes a starter config and schema into a new or empty folder (high security and a DR plan included).',
+  'reset puts the named files back exactly as generated (your files back to their scaffold); your versions are',
+  'saved under .stackfoundry/backups/ first. Migrations and .stackfoundry/ are never reset.',
   '',
   'Schemas are .jdl or .gdl files or directories. Without schema arguments, the files listed in',
   'stackfoundry.config.yaml (or .yml/.json) in the current directory or its config/ folder are used.',
@@ -58,6 +62,7 @@ export function run(args: readonly string[], version: string, host: Host = { cwd
       case 'generate': return generate(rest, host, version);
       case 'plan': return plan(rest, host, version);
       case 'apply': return apply(rest, host, version);
+      case 'reset': return reset(rest, host, version);
       default: return usage(`Unsupported command '${command}'.`);
     }
   } catch (e) {

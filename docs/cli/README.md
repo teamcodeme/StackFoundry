@@ -10,6 +10,7 @@ stackfoundry generate [schema...] [--config file] [--out dir] [--dry-run] [--for
                       [--rename Old=New | Entity.old=new]... [--approve id|kind|destructive|breaking-api]... [--diff]
 stackfoundry plan     [same options as generate] [--save plan.json]
 stackfoundry apply    [same options as generate] [--plan plan.json]
+stackfoundry reset    <file|folder/>... [--config file] [--dry-run] [--approve ...] [--diff]
 stackfoundry --help | --version
 ```
 
@@ -56,6 +57,19 @@ diff with each step's safety class, API contract changes and security/DR changes
   `disaster-recovery/migrations/safe-migrate.generated.sh` (verified backup first).
 Diagnostics go to stderr as `file:line:col severity CODE: message`; results go to stdout. Codes are listed in
 [ir.md](../language/ir.md#diagnostics).
+
+## reset (P5)
+
+`stackfoundry reset <file|folder/>...` puts the named files back exactly as the generator writes them now, like
+go-duck's `--reset`:
+
+- generated and shared files lose your edits, merge zones included;
+- your own (scaffolded) files go back to their scaffold;
+- your versions are saved under `.stackfoundry/backups/<n>/` first, and the changelog lists them.
+
+Everything else regenerates as usual, so an edit elsewhere still blocks it and pending migrations or approvals are
+not skipped. Migrations (immutable) and `.stackfoundry/` are never reset. A path that StackFoundry does not generate,
+or that is outside the project, is a usage error (exit 2). `--dry-run` shows the plan without writing.
 
 ## Schemas
 
