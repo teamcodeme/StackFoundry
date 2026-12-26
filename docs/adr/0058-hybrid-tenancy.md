@@ -1,6 +1,6 @@
 # ADR 0058: Hybrid tenancy (shared pool plus dedicated databases)
 
-- Status: Accepted (Diya chose to build it in Phase 5, 2026-12-26); build 1 done
+- Status: Accepted (Diya chose to build it in Phase 5, 2026-12-26); build 1 done, build 2 move tool done
 - Date: 2026-12-26
 - Phase: P5 (multi-tenancy contract: `hybrid`; go-duck parity)
 
@@ -72,6 +72,23 @@ it) in their own database. The tenancy contract (`docs/architecture/multi-tenanc
   per-tenant restore handles shared tenants and refuses others until build 2.
 - Refused with hybrid for now: messaging, serverless, search, GraphQL, gRPC, documents, object storage, federation.
 - `hybrid-store` fixture (golden, regeneration fixture, CI matrix) and a generated `tenant-placement` suite.
+
+## Build 2, part 1: move tool (done)
+
+`npm run tenants:move -w apps/api -- <tenant-id> dedicated|shared`, with the owner's `DATABASE_URL`:
+
+1. Takes the tenant-databases advisory lock and marks the tenant `moving` (the API answers 503 from then on).
+2. Moving to `dedicated` provisions the tenant database first (ADR 0023 provisioning, CONNECT only for the API role).
+3. In one transaction on the target: deletes any rows a failed earlier attempt left, then copies the tenant's rows
+   from a read-only source transaction, parents first, 500 rows per page; every table's count must equal the
+   source's and the number copied, or the transaction rolls back.
+4. Switches `placement`, deletes the source rows, and writes a `tenant.move` audit entry with the row counts.
+
+An interrupted move leaves the tenant `moving` with its source intact; running the same command again finishes it.
+A dedicated database emptied by a move back to `shared` is kept (dropping a database stays a reviewed step).
+Schemas whose tenant tables have cyclic foreign keys are refused by the move tool for now.
+
+Still to come in build 2: per-tenant restore for dedicated tenants and a recorded move drill.
 
 ## Decisions taken
 
