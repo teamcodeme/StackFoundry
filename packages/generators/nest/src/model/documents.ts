@@ -138,7 +138,7 @@ export interface DocumentInput {
 
 const UNSUPPORTED_FEATURES: readonly [string, string][] = [
   ['trackViews', '@TrackViews'],
-  ['archiveStatus', '@ArchiveStatus'], ['activeStatus', '@ActiveStatus'],
+  ['archiveStatus', '@ArchiveStatus'], ['activeStatus', '@ActiveStatus'], ['federated', '@Federated'],
 ];
 
 export function buildDocumentEntity(input: DocumentInput, errors: string[]): nest.DocumentEntityModel | undefined {

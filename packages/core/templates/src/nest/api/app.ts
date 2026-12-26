@@ -288,15 +288,22 @@ export function unitOfWork(m: ProjectModel): string {
   const traced = m.observability.tracing && m.messaging !== undefined;
   return file(lines(
     GENERATED_TS,
-    shared
-      ? "import { Injectable, InternalServerErrorException } from '@nestjs/common';"
-      : "import { Injectable } from '@nestjs/common';",
+    m.tenancy.mode === 'shared' && m.entities.some(e => e.features.federated)
+      ? "import { BadRequestException, Injectable, InternalServerErrorException } from '@nestjs/common';"
+      : shared
+        ? "import { Injectable, InternalServerErrorException } from '@nestjs/common';"
+        : "import { Injectable } from '@nestjs/common';",
     "import { InjectDataSource } from '@nestjs/typeorm';",
     "import type { DataSource, EntityManager } from 'typeorm';",
     shared ? "import { currentContext } from '../common/request-context/request-context.generated.js';" : undefined,
     m.tenancy.mode === 'database' ? "import { TenantDataSources } from './tenant-databases.generated.js';" : undefined,
     traced ? "import { recordTraceparent } from '../observability/tracing.generated.js';" : undefined,
     '',
+    m.tenancy.mode === 'shared' && m.entities.some(e => e.features.federated) ? lines(
+      'const MAX_FEDERATED_TENANTS = 1000;',
+      'const TENANT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;',
+      '',
+    ) : undefined,
     '/** `tenant`: tenant-owned data (needs a tenant in shared tenancy). `global`: shared reference data. */',
     "export type DataScope = 'tenant' | 'global';",
     '',
@@ -330,6 +337,34 @@ export function unitOfWork(m: ProjectModel): string {
       '      return work(manager);',
       '    });',
       '  }',
+      m.tenancy.mode === 'shared' && m.entities.some(e => e.features.federated) ? lines(
+        '',
+        '  /**',
+        '   * @Federated reads (ADR 0053): a read-only transaction without a selected tenant, in which row-level security',
+        "   * opens only the tables' federated policies, and only for `tenantIds`. Writes are impossible in it.",
+        '   */',
+        '  runFederated<T>(tenantIds: readonly string[], work: (manager: EntityManager) => Promise<T>): Promise<T> {',
+        '    return this.dataSource.transaction(async manager => {',
+        "      await manager.query('SET TRANSACTION READ ONLY');",
+        "      await manager.query(\"SELECT set_config('app.federated', 'on', true), set_config('app.federated_tenants', $1, true)\", [tenantIds.join(',')]);",
+        '      return work(manager);',
+        '    });',
+        '  }',
+        '',
+        '  /** The tenants of a federated read: the ids asked for (all active), or every active tenant; at most 1000. */',
+        '  async federatedTenants(raw: unknown): Promise<string[]> {',
+        "    if (raw !== undefined && typeof raw !== 'string') throw new BadRequestException('tenants must be one comma-separated list of tenant ids.');",
+        "    const asked = raw === undefined || raw === '' ? undefined : raw.split(',');",
+        "    if (asked && (asked.length > MAX_FEDERATED_TENANTS || new Set(asked).size !== asked.length || asked.some(id => !TENANT_UUID.test(id)))) throw new BadRequestException(`tenants must be at most ${MAX_FEDERATED_TENANTS} different tenant ids.`);",
+        '    const rows: { id: string }[] = await this.dataSource.query(',
+        "      \"SELECT id FROM tenant WHERE status = 'active' AND ($1::uuid[] IS NULL OR id = ANY($1::uuid[])) ORDER BY id LIMIT $2\",",
+        '      [asked ? asked.map(id => id.toLowerCase()) : null, MAX_FEDERATED_TENANTS + 1],',
+        '    );',
+        "    if (asked && rows.length !== asked.length) throw new BadRequestException('Every tenant must exist and be active.');",
+        "    if (rows.length > MAX_FEDERATED_TENANTS) throw new BadRequestException(`There are more than ${MAX_FEDERATED_TENANTS} active tenants: choose some with ?tenants=.`);",
+        '    return rows.map(r => r.id);',
+        '  }',
+      ) : undefined,
       m.tenancy.mode === 'schema' ? lines(
         '}',
         '',

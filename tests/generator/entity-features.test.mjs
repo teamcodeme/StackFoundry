@@ -28,7 +28,7 @@ test('entity features: the model carries the features and adds the archived / is
   const { model: m, errors } = model(ARTICLE);
   assert.deepEqual(errors, []);
   const a = m.entities.find(e => e.name === 'Article');
-  assert.deepEqual(a.features, { audited: true, softDelete: true, draftable: true, trackViews: true, archiveStatus: true, activeStatus: true, searchable: false });
+  assert.deepEqual(a.features, { audited: true, softDelete: true, draftable: true, trackViews: true, archiveStatus: true, activeStatus: true, searchable: false, federated: false });
   assert.equal(a.receiptTable, 'article_read_receipt');
   const archived = a.fields.find(f => f.name === 'archived');
   const active = a.fields.find(f => f.name === 'isActive');

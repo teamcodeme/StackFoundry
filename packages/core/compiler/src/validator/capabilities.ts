@@ -61,7 +61,8 @@ const nestRules: Record<string, CapabilityRule> = {
   // @Embed entities nested in documents as an object or a list of objects (P5, ADR 0052).
   'entity.embedded': SUPPORTED,
   'tenancy.hybrid': planned('P5'),
-  'tenancy.federation': planned('P5'), 'feature.federated': planned('P5'),
+  // @Federated: read-only cross-tenant reads for the platform role, shared tenancy (P5, ADR 0053).
+  'tenancy.federation': SUPPORTED, 'feature.federated': SUPPORTED,
   'integration.*': planned('P5'),
   // Full-text search through Elasticsearch, kept in sync by a queue table (P5, ADR 0034).
   'feature.searchable': SUPPORTED, 'integration.search.elasticsearch': SUPPORTED,

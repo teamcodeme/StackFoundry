@@ -32,6 +32,8 @@ disasterRecovery:
   restoreDrill: weekly
 tenancy:
   mode: shared
+  # Cross-tenant reads of @Federated entities for the platform role (ADR 0053).
+  federation: true
 integrations:
   # Response cache (ADR 0026): keys namespaced per tenant, values encrypted.
   cache: valkey
