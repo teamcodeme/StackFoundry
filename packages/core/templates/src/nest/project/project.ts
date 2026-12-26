@@ -138,6 +138,11 @@ export function envExample(m: ProjectModel): string {
       '# unless only the monitoring network reaches the port (METRICS_AUTH_EXEMPT_PRIVATE_NETWORK=true).',
       'METRICS_PORT=9464',
       'METRICS_TOKEN=',
+      '# Optional DogStatsD push to a Datadog agent or StatsD server (UDP). Empty = off.',
+      'STATSD_HOST=',
+      '# STATSD_PORT=8125',
+      '# STATSD_PREFIX=myapp.',
+      '# STATSD_INTERVAL_MS=10000',
       '',
     ) : undefined,
     m.grpc ? lines(
