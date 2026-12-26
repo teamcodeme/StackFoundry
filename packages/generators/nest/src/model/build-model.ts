@@ -387,6 +387,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     storage: config.integrations.storage && finalEntities.some(e => e.files?.length) ? { provider: config.integrations.storage } : undefined,
     ...(config.api.graphql ? { graphql: true } : {}),
     ...(config.api.grpc ? { grpc: true } : {}),
+    ...(config.deployment.serverless ? { serverless: config.deployment.serverless } : {}),
     search: config.integrations.search && (ir.entities.some(e => e.features.searchable === true) || documentEntities.some(d => d.searchable)) ? { provider: config.integrations.search } : undefined,
     messaging: config.integrations.messaging === 'nats' || config.integrations.messaging === 'mqtt' ? { provider: config.integrations.messaging } : undefined,
     observability: { metrics: config.observability.metrics, tracing: config.observability.tracing },

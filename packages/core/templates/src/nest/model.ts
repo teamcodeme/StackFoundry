@@ -24,6 +24,8 @@ export interface ProjectModel {
   readonly docker: boolean;
   /** deployment.kubernetes (or a JDL kubernetes deployment): Helm chart, kind setup and workflow (ADR 0029). */
   readonly kubernetes: boolean;
+  /** deployment.serverless (ADR 0054): AWS Lambda handler, AWS SAM template and packaging script. */
+  readonly serverless?: 'aws-lambda' | undefined;
   /** Full-stack mode (P4): the web frontend generated next to the API. Undefined in API-only mode. */
   readonly frontend?: FrontendModel | undefined;
   /**
