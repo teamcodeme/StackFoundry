@@ -259,3 +259,15 @@ test('dependencies come from imports and the version catalog only', () => {
   assert.throws(() => deriveDependencies([{ path: 'apps/api/src/a.ts', content: "import x from 'left-pad';" }]), /missing from the version catalog: left-pad/);
   for (const [name, version] of Object.entries(CATALOG)) assert.match(version, /^\d+\.\d+\.\d+$/, `${name} must be pinned exactly`);
 });
+
+test('a required field with a strict pattern still gets example values (contract tests run, imports stay used)', () => {
+  const r = buildModel(ok('m.jdl', 'entity Book { isbn String required unique pattern(/^[0-9]{13}$/), code String required pattern(/^[A-Z]{2}-\\d{4}$/) }'), config(), options);
+  assert.deepEqual(r.errors, []);
+  const book = r.model.entities.find(e => e.name === 'Book');
+  assert.equal(book.exampleBlocker, undefined);
+  for (const f of book.fields.filter(x => x.name === 'isbn' || x.name === 'code')) {
+    const re = new RegExp(f.name === 'isbn' ? '^[0-9]{13}$' : '^[A-Z]{2}-\\d{4}$');
+    assert.ok(f.examples.length >= 2, f.name);
+    for (const ex of f.examples) assert.match(JSON.parse(ex.replace(/^'|'$/g, '"')), re);
+  }
+});

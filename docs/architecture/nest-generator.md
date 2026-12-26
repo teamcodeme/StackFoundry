@@ -53,7 +53,7 @@ The project is generated next to `config/` (the folder above it), or into `--out
 ```
 
 Per entity: REST CRUD under `/api/<plural>` with pagination (`page`, `size` ≤ 100), whitelisted sorting and
-go-duck/JHipster-style filters (`field.equals`, `.in`, `.contains`, `.greaterThan`, …), validation from IR
+go-duck/JHipster-style filters (`field.equals`, `.in`, `.contains`, `.gt`, `.gte`, `.lt`, `.lte`, …), validation from IR
 constraints, optimistic locking for `@Version`, relations (many-to-one, one-to-many, one-to-one, many-to-many),
 enums as PostgreSQL types, blobs with content types, and OpenAPI docs (off in production).
 

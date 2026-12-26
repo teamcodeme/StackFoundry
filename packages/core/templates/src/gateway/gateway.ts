@@ -213,8 +213,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")/../.." && pwd)"
 SERVICES=(${names})
 cmd="\${1:-}"
-compose_root() { docker compose -f "$ROOT/infrastructure/docker/compose.generated.yaml" "$@"; }
-compose_service() { local s="$1"; shift; docker compose -f "$ROOT/services/$s/infrastructure/docker/compose.generated.yaml" "$@"; }
+# Compose reads .env only from the current directory, so each call names its own file when it exists.
+env_args() { [ -f "$1" ] && printf '%s\\n' --env-file "$1" || true; }
+compose_root() { local a; mapfile -t a < <(env_args "$ROOT/.env"); docker compose \${a[@]+"\${a[@]}"} -f "$ROOT/infrastructure/docker/compose.generated.yaml" "$@"; }
+compose_service() { local s="$1" a; shift; mapfile -t a < <(env_args "$ROOT/services/$s/.env"); docker compose \${a[@]+"\${a[@]}"} -f "$ROOT/services/$s/infrastructure/docker/compose.generated.yaml" "$@"; }
 case "$cmd" in
   up)
     for s in "\${SERVICES[@]}"; do
