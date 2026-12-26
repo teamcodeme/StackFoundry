@@ -79,6 +79,8 @@ const nestRules: Record<string, CapabilityRule> = {
   'deployment.kubernetes': SUPPORTED,
   // AWS Lambda behind an API Gateway HTTP API (ADR 0054).
   'deployment.serverless': SUPPORTED,
+  // Angular SDK package and Capacitor app origins for Ionic apps (ADR 0056).
+  'mobile.ionic': SUPPORTED,
   // Gateway topologies (P5, ADRs 0027 and 0028): an nginx gateway and one NestJS project per service.
   'topology.gateway': SUPPORTED, 'topology.microservice': SUPPORTED,
   // go-duck entity features (P4, ADR 0025): generated and tested behaviour on NestJS.
@@ -283,6 +285,7 @@ export function requiredCapabilities(ir: SchemaIR, config: ProjectConfig): Requi
   if (config.deployment.docker) need('deployment.docker', 'config deployment.docker');
   if (config.deployment.kubernetes) need('deployment.kubernetes', 'config deployment.kubernetes');
   if (config.deployment.serverless) need('deployment.serverless', 'config deployment.serverless');
+  if (config.mobile) need(`mobile.${config.mobile.framework}`, 'config mobile.framework');
   if (config.mode === 'fullstack') need('mode.fullstack', 'config mode');
   // Security baseline and disaster recovery apply to every generated application (ADR 0013).
   need(`security.level.${config.security.level}`, 'config security.level');

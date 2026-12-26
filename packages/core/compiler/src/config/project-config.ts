@@ -149,6 +149,11 @@ export const ProjectConfigSchema = z.strictObject({
     // Usage metering (ADR 0055): request counts per hour, tenant, caller and route, readable by administrators.
     metering: z.boolean().default(false),
   }).default({ metrics: true, tracing: false, metering: false }),
+  /**
+   * Mobile apps (ADR 0056). ionic: an Angular SDK package (packages/sdk-angular) for Ionic/Capacitor apps, and the
+   * Capacitor app origins (capacitor://localhost, https://localhost) in the CORS allow-list. Sign-in is OIDC with PKCE.
+   */
+  mobile: z.strictObject({ framework: z.enum(['ionic']) }).optional(),
   deployment: z.strictObject({
     docker: z.boolean().default(true),
     kubernetes: z.boolean().default(false),
@@ -187,6 +192,9 @@ export const ProjectConfigSchema = z.strictObject({
   }
   if (sec.level === 'standard' && !sec.acceptReducedSecurity) {
     ctx.addIssue({ code: 'custom', path: ['security', 'level'], message: 'security.level: standard needs security.acceptReducedSecurity: true (high is the default)' });
+  }
+  if (c.mobile && c.auth.mode !== 'keycloak' && c.auth.mode !== 'oidc') {
+    ctx.addIssue({ code: 'custom', path: ['mobile'], message: 'mobile apps (ADR 0056) sign in with OIDC and PKCE in the system browser; set auth.mode to keycloak or oidc (the built-in refresh cookie does not reach an app webview)' });
   }
   if (c.deployment.serverless) {
     const why = (path: string[], message: string) => ctx.addIssue({ code: 'custom', path, message: `serverless (ADR 0054): ${message}` });

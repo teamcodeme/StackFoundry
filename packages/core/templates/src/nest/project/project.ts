@@ -12,10 +12,10 @@ export function rootPackageJson(m: ProjectModel): string {
     private: true,
     license: 'UNLICENSED',
     type: 'module',
-    workspaces: m.frontend ? ['apps/api', 'apps/web', 'packages/contracts'] : ['apps/api', 'packages/contracts'],
+    workspaces: [...(m.frontend ? ['apps/api', 'apps/web', 'packages/contracts'] : ['apps/api', 'packages/contracts']), ...(m.mobile ? ['packages/sdk-angular'] : [])],
     engines: { node: '>=22.14.0' },
     scripts: {
-      build: m.frontend ? 'npm run build -w apps/api && npm run typecheck:contracts && npm run build -w apps/web' : 'npm run build -w apps/api && npm run typecheck:contracts',
+      build: 'npm run build -w apps/api && npm run typecheck:contracts' + (m.mobile ? ' && npm run typecheck -w packages/sdk-angular' : '') + (m.frontend ? ' && npm run build -w apps/web' : ''),
       'typecheck:contracts': 'npm exec -w apps/api -- tsc -p ../../packages/contracts/tsconfig.generated.json',
       lint: 'npm run lint -w apps/api',
       test: 'npm test -w apps/api',
@@ -396,6 +396,7 @@ export function architectureDoc(m: ProjectModel): string {
     '- `apps/api/src/modules/' + m.domain + '/entities/<entity>/`: models, dto, repositories, services, controllers, mappers, validators, constants, testing',
     '- `apps/api/src/{config,security,audit,database,health,common,bootstrap}/`: cross-cutting code',
     '- `packages/contracts/`: OpenAPI, TypeScript contracts and the typed API client (`sdk/`, `createSdk`) for clients',
+    m.mobile ? '- `packages/sdk-angular/`: the same SDK as Angular providers for Ionic apps (`provideStackFoundry({ baseUrl, accessToken, refresh })`, `injectSdk()`, `injectApi()` for Observables). Sign in with OIDC and PKCE in the system browser; the API allows the Capacitor origins `capacitor://localhost` and `https://localhost` (ADR 0056).' : undefined,
     '- `security/`, `disaster-recovery/`: security baseline, policies, runbooks, backup and restore tooling',
     '- `tests/generated/` (rewritten) and `tests/custom/` (yours)',
   ));

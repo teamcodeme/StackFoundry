@@ -11,7 +11,7 @@ export type AngularProvider = 'native' | 'crudforge';
 export type GenerationSelection = (
   | { readonly mode: 'api'; readonly frontend?: never; readonly frontendGenerator?: never }
   | { readonly mode: 'fullstack'; readonly frontend: 'angular'; readonly frontendGenerator?: AngularProvider }
-  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection; readonly auth?: AuthMode; readonly tenancy?: TenancySelection; readonly cache?: CacheSelection; readonly messaging?: MessagingSelection; readonly metrics?: boolean; readonly tracing?: boolean; readonly search?: boolean; readonly references?: boolean; readonly graphql?: boolean; readonly grpc?: boolean; readonly documents?: boolean; readonly storage?: boolean; readonly kubernetes?: boolean; readonly serverless?: boolean; readonly metering?: boolean };
+  | { readonly mode: 'fullstack'; readonly frontend: 'react' | 'nextjs'; readonly frontendGenerator?: 'native' }) & { readonly backend?: BackendSelection; readonly auth?: AuthMode; readonly tenancy?: TenancySelection; readonly cache?: CacheSelection; readonly messaging?: MessagingSelection; readonly metrics?: boolean; readonly tracing?: boolean; readonly search?: boolean; readonly references?: boolean; readonly graphql?: boolean; readonly grpc?: boolean; readonly documents?: boolean; readonly storage?: boolean; readonly kubernetes?: boolean; readonly serverless?: boolean; readonly metering?: boolean; readonly mobile?: boolean };
 
 /** Messaging (P5, ADR 0031): NATS JetStream with a transactional outbox. */
 export type MessagingSelection = 'nats' | 'mqtt';
@@ -34,8 +34,9 @@ export interface FrontendDelegation {
 
 /** Selection validation and provider boundary only; never executes or installs a CLI. */
 export function validateSelection(value: unknown): GenerationSelection {
-  const selection = readSelection(value, ['mode', 'frontend', 'frontendGenerator', 'backend', 'auth', 'tenancy', 'cache', 'messaging', 'metrics', 'tracing', 'search', 'references', 'graphql', 'grpc', 'documents', 'storage', 'kubernetes', 'serverless', 'metering'], 'generation selection');
+  const selection = readSelection(value, ['mode', 'frontend', 'frontendGenerator', 'backend', 'auth', 'tenancy', 'cache', 'messaging', 'metrics', 'tracing', 'search', 'references', 'graphql', 'grpc', 'documents', 'storage', 'kubernetes', 'serverless', 'metering', 'mobile'], 'generation selection');
   if (selection.metering !== undefined && typeof selection.metering !== 'boolean') throw new Error('Unsupported metering selection');
+  if (selection.mobile !== undefined && typeof selection.mobile !== 'boolean') throw new Error('Unsupported mobile selection');
   if (selection.serverless !== undefined && typeof selection.serverless !== 'boolean') throw new Error('Unsupported serverless selection');
   if (selection.storage !== undefined && typeof selection.storage !== 'boolean') throw new Error('Unsupported storage selection');
   if (selection.documents !== undefined && typeof selection.documents !== 'boolean') throw new Error('Unsupported documents selection');

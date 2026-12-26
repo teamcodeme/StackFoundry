@@ -12,6 +12,9 @@ type EntityModel = nest.EntityModel;
 type RelationModel = nest.RelationModel;
 type CrudAction = nest.CrudAction;
 
+/** The origins of a Capacitor app webview (iOS, Android): the only non-http origins the API accepts (ADR 0056). */
+const MOBILE_ORIGINS = ['capacitor://localhost', 'https://localhost'] as const;
+
 export const DOMAIN = 'core';
 const MAX_PAGE_SIZE = 100;
 const PLATFORM_ROLE = 'ROLE_PLATFORM_ADMIN';
@@ -362,7 +365,8 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       auditLog: sec.auditLog,
       rateLimiting: sec.rateLimiting,
       secretsProvider: sec.secrets.provider,
-      corsOrigins: [...sec.cors.origins],
+      // Ionic apps run in a Capacitor webview: capacitor://localhost on iOS, https://localhost on Android (ADR 0056).
+      corsOrigins: [...new Set([...sec.cors.origins, ...(config.mobile ? MOBILE_ORIGINS : [])])],
       rateLimitPerMinute: sec.level === 'high' ? 300 : 600,
       maxPageSize: MAX_PAGE_SIZE,
     },
@@ -394,6 +398,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     ...(config.api.graphql ? { graphql: true } : {}),
     ...(config.api.grpc ? { grpc: true } : {}),
     ...(config.deployment.serverless ? { serverless: config.deployment.serverless } : {}),
+    ...(config.mobile ? { mobile: config.mobile.framework } : {}),
     search: config.integrations.search && (ir.entities.some(e => e.features.searchable === true) || documentEntities.some(d => d.searchable)) ? { provider: config.integrations.search } : undefined,
     messaging: config.integrations.messaging === 'nats' || config.integrations.messaging === 'mqtt' ? { provider: config.integrations.messaging } : undefined,
     observability: { metrics: config.observability.metrics, tracing: config.observability.tracing, ...(config.observability.metering ? { metering: true } : {}) },

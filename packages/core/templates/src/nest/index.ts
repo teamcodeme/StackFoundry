@@ -34,6 +34,7 @@ export * from './entity/logic-files.js';
 export * from './entity/includes.js';
 export * from './contracts/contracts.js';
 export * from './contracts/sdk.js';
+export * from './contracts/sdk-angular.js';
 export * from './project/project.js';
 export * from './disaster-recovery/scripts.js';
 export * from './disaster-recovery/docs.js';
