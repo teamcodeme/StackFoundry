@@ -105,7 +105,7 @@ test('every project requires the security baseline and a disaster recovery plan'
   const database = checkCapabilities(blog, config('tenancy: { mode: database }\n'));
   assert.equal(database.findings.find(f => f.capability === 'tenancy.database').status, 'supported');
   const hybrid = checkCapabilities(blog, config('tenancy: { mode: hybrid }\n'));
-  assert.equal(hybrid.findings.find(f => f.capability === 'tenancy.hybrid').phase, 'P5');
+  assert.equal(hybrid.findings.find(f => f.capability === 'tenancy.hybrid').status, 'supported');
   const goDuck = checkCapabilities(showcase, config('backend: { language: golang, framework: gin-kratos, provider: go-duck }\nauth: { mode: keycloak }\ntenancy: { mode: database, federation: true }\npersistence: { document: mongodb }\nintegrations: { search: elasticsearch }\ndisasterRecovery: { tier: critical, standby: hot }\n'));
   assert.deepEqual(goDuck.diagnostics, []);
   assert.match(goDuck.findings.find(f => f.capability === 'dr.standby.hot').note, /StackFoundry backup\/restore layer/);

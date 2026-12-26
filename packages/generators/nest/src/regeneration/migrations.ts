@@ -46,7 +46,7 @@ export function planMigrations(schema: nest.DbSchema, input: MigrationInput): { 
   if (!diff.errors.length && diff.steps.length) {
     const record = { seq: existing.length + 1, slug: existing.length ? 'schema-update' : 'initial-schema' };
     const path = MIGRATIONS_DIR + nest.migrationFileName(record);
-    files.push({ path, ownership: 'generated', content: nest.migrationFile(record, diff.steps, schema.tenancy === 'database' ? 'database' : 'schema'), immutable: true });
+    files.push({ path, ownership: 'generated', content: nest.migrationFile(record, diff.steps, schema.tenancy === 'database' || schema.tenancy === 'hybrid' ? schema.tenancy : 'schema'), immutable: true });
     records.push(record);
     added = { ...record, path };
   }

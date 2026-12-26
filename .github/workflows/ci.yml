@@ -39,6 +39,8 @@ jobs:
     # schema-store (P4): one PostgreSQL schema per tenant; the schema change is migrated in every tenant schema.
     # db-store (P4): one PostgreSQL database per tenant; the tenant migrator migrates every tenant database, and the
     # backups hold the control database and every tenant database.
+    # hybrid-store (P5, ADR 0058): a shared pool with row-level security plus dedicated databases for chosen tenants;
+    # the backups hold the pool and every dedicated database.
     # fullstack-store (P4): the same API plus the native Angular app, built-in sign-in and shared tenancy; its web unit
     # tests run, and the browser E2E tests drive the real web container (nginx, strict CSP) in front of the API.
     # react-store (P4): the same with the native React (Vite) app on the typed API SDK; the same E2E suite runs.
@@ -51,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [demo-store, tenant-store, schema-store, db-store, fullstack-store, react-store, next-store, doc-store]
+        fixture: [demo-store, tenant-store, schema-store, db-store, hybrid-store, fullstack-store, react-store, next-store, doc-store]
     services:
       postgres:
         image: postgres:17-alpine

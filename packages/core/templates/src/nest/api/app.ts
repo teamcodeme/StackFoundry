@@ -37,7 +37,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.topology?.references?.length ? "import { FederationModule } from './federation/federation.module.generated.js';" : undefined,
     "import { HealthModule } from './health/health.module.generated.js';",
     m.tenancy.mode !== 'single' ? "import { TenancyModule } from './tenancy/tenancy.module.generated.js';" : undefined,
-    m.tenancy.mode === 'database' ? "import { TenantDatabasesModule } from './database/tenant-databases.generated.js';" : undefined,
+    m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid' ? "import { TenantDatabasesModule } from './database/tenant-databases.generated.js';" : undefined,
     m.frontend ? "import { AccountModule } from './account/account.module.generated.js';" : undefined,
     m.identity ? "import { IdentityModule } from './identity/identity.module.generated.js';" : undefined,
     ...m.entities.map(e => entityImport(m, e.name, e.kebab, `${e.name}Module`)),
@@ -58,7 +58,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     '    SecurityModule,',
     '    HealthModule,',
     m.tenancy.mode !== 'single' ? '    TenancyModule,' : undefined,
-    m.tenancy.mode === 'database' ? '    TenantDatabasesModule,' : undefined,
+    m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid' ? '    TenantDatabasesModule,' : undefined,
     m.frontend ? '    AccountModule,' : undefined,
     m.identity ? '    IdentityModule,' : undefined,
     ...m.entities.map(e => `    ${e.name}Module,`),
@@ -308,7 +308,7 @@ export function unitOfWork(m: ProjectModel): string {
     "import { InjectDataSource } from '@nestjs/typeorm';",
     "import type { DataSource, EntityManager } from 'typeorm';",
     shared ? "import { currentContext } from '../common/request-context/request-context.generated.js';" : undefined,
-    m.tenancy.mode === 'database' ? "import { TenantDataSources } from './tenant-databases.generated.js';" : undefined,
+    m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid' ? "import { TenantDataSources } from './tenant-databases.generated.js';" : undefined,
     traced ? "import { recordTraceparent } from '../observability/tracing.generated.js';" : undefined,
     '',
     m.tenancy.mode === 'shared' && m.entities.some(e => e.features.federated) ? lines(
@@ -321,7 +321,7 @@ export function unitOfWork(m: ProjectModel): string {
     '',
     '@Injectable()',
     'export class UnitOfWork {',
-    m.tenancy.mode === 'database'
+    m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid'
       ? '  constructor(@InjectDataSource() private readonly dataSource: DataSource, private readonly tenants: TenantDataSources) {}'
       : '  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}',
     '',
@@ -333,6 +333,21 @@ export function unitOfWork(m: ProjectModel): string {
       "    if (!tenantId) throw new InternalServerErrorException('No tenant context.');",
       "    // Database per tenant (ADR 0023): the tenant's own database; no other tenant's tables are reachable from it.",
       '    return (await this.tenants.get(tenantId)).transaction(work);',
+      '  }',
+    ) : m.tenancy.mode === 'hybrid' ? lines(
+      "  async run<T>(work: (manager: EntityManager) => Promise<T>, scope: DataScope = 'tenant'): Promise<T> {",
+      '    const tenant = currentContext()?.tenant;',
+      "    // The tenant guard selects a tenant for every tenant route; reaching here without one is a wiring bug.",
+      "    if (scope === 'tenant' && !tenant) throw new InternalServerErrorException('No tenant context.');",
+      "    // Hybrid tenancy (ADR 0058): the pool for shared tenants and global data, the tenant's own database when",
+      "    // dedicated. RLS applies in both, so app.tenant_id is set either way.",
+      "    const source = scope === 'tenant' && tenant?.placement === 'dedicated' ? await this.tenants.get(tenant.id) : this.dataSource;",
+      "    if (scope === 'tenant' && tenant?.placement !== 'dedicated' && tenant?.placement !== 'shared') throw new InternalServerErrorException('No tenant placement.');",
+      '    return source.transaction(async manager => {',
+      "      if (tenant) await manager.query(\"SELECT set_config('app.tenant_id', $1, true)\", [tenant.id]);",
+      traced ? '      await recordTraceparent(manager);' : undefined,
+      '      return work(manager);',
+      '    });',
       '  }',
     ) : shared ? lines(
       "  async run<T>(work: (manager: EntityManager) => Promise<T>, scope: DataScope = 'tenant'): Promise<T> {",

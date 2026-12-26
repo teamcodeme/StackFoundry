@@ -24,12 +24,15 @@ const tsString = (sql: string) => '`' + sql.replace(/\\/g, '\\\\').replace(/`/g,
 const comment = (text: string) => '// ' + text.replace(/\r?\n/g, ' ');
 
 /** database/migrations/NNNN-<slug>.generated.ts. `placement` says where `[tenant]` steps go (schema or database tenancy). */
-export function migrationFile(r: MigrationRecord, steps: readonly MigrationStep[], placement: 'schema' | 'database' = 'schema'): string {
+export function migrationFile(r: MigrationRecord, steps: readonly MigrationStep[], placement: 'schema' | 'database' | 'hybrid' = 'schema'): string {
   const { up, down } = migrationSql(steps);
   const cls = migrationClassName(r);
   const lossy = steps.filter(s => s.lossy);
   const tenant = steps.some(s => s.scope === 'tenant' || [...s.up, ...s.down].some(x => x.startsWith(TENANT_STATEMENT)));
-  const perDatabase = tenant && placement === 'database';
+  // Hybrid (ADR 0058): up()/down() change the pool (every statement, in order); tenantUp/tenantDown repeat the
+  // [tenant] steps for each dedicated tenant database.
+  const hybrid = tenant && placement === 'hybrid';
+  const perDatabase = tenant && (placement === 'database' || hybrid);
   const split = (list: readonly MigrationStep[], sql: (s: MigrationStep) => readonly string[]) => {
     const main: string[] = []; const tenantSql: string[] = [];
     for (const s of list) for (const x of sql(s)) (s.scope === 'tenant' || x.startsWith(TENANT_STATEMENT) ? tenantSql : main).push(x.startsWith(TENANT_STATEMENT) ? x.slice(TENANT_STATEMENT.length) : x);
@@ -46,7 +49,7 @@ export function migrationFile(r: MigrationRecord, steps: readonly MigrationStep[
     steps.some(s => s.safety === 'destructive') ? '// Destructive steps run only after an explicit --approve; the approval is recorded in .stackfoundry/changelog/.' : undefined,
     lossy.length ? ['// down() cannot bring back lost data for:', ...lossy.map(s => comment(`  ${s.id}: ${s.lossy}`)), '// restore the pre-migration backup instead (disaster-recovery/runbooks/migration-rollback.md).'] : undefined,
     tenant && !perDatabase ? '// Steps marked [tenant] run in every tenant schema (schema tenancy), in the same transaction.' : undefined,
-    perDatabase ? '// Steps marked [tenant] are in tenantUp/tenantDown: the tenant migrator applies them to every tenant database.' : undefined,
+    perDatabase ? `// Steps marked [tenant] are in tenantUp/tenantDown: the tenant migrator applies them to every ${hybrid ? 'dedicated ' : ''}tenant database.` : undefined,
     "import type { MigrationInterface, QueryRunner } from 'typeorm';",
     tenant && !perDatabase ? "import { inTenantSchemas } from '../tenant-schemas.generated.js';" : undefined,
     '',
@@ -64,15 +67,20 @@ export function migrationFile(r: MigrationRecord, steps: readonly MigrationStep[
       '  ];',
     ) : undefined,
     '',
-    perDatabase && !upSplit.main.length ? '  async up(_queryRunner: QueryRunner): Promise<void> {' : '  async up(queryRunner: QueryRunner): Promise<void> {',
-    ...(perDatabase ? upSplit.main.map(x => `    await queryRunner.query(${tsString(x)});`) : tenant ? statements(steps, s => s.up) : up.map(s => `    await queryRunner.query(${tsString(s)});`)),
+    perDatabase && !hybrid && !upSplit.main.length ? '  async up(_queryRunner: QueryRunner): Promise<void> {' : '  async up(queryRunner: QueryRunner): Promise<void> {',
+    ...(hybrid ? plain(steps, s => s.up).map(x => `    await queryRunner.query(${tsString(x)});`) : perDatabase ? upSplit.main.map(x => `    await queryRunner.query(${tsString(x)});`) : tenant ? statements(steps, s => s.up) : up.map(s => `    await queryRunner.query(${tsString(s)});`)),
     '  }',
     '',
-    perDatabase && !downSplit.main.length ? '  async down(_queryRunner: QueryRunner): Promise<void> {' : '  async down(queryRunner: QueryRunner): Promise<void> {',
-    ...(perDatabase ? downSplit.main.map(x => `    await queryRunner.query(${tsString(x)});`) : tenant ? statements([...steps].reverse(), s => s.down) : down.map(s => `    await queryRunner.query(${tsString(s)});`)),
+    perDatabase && !hybrid && !downSplit.main.length ? '  async down(_queryRunner: QueryRunner): Promise<void> {' : '  async down(queryRunner: QueryRunner): Promise<void> {',
+    ...(hybrid ? plain([...steps].reverse(), s => s.down).map(x => `    await queryRunner.query(${tsString(x)});`) : perDatabase ? downSplit.main.map(x => `    await queryRunner.query(${tsString(x)});`) : tenant ? statements([...steps].reverse(), s => s.down) : down.map(s => `    await queryRunner.query(${tsString(s)});`)),
     '  }',
     '}',
   ));
+}
+
+/** Every statement of the steps in order, with the tenant marker removed (hybrid: the pool holds tenant tables too). */
+function plain(steps: readonly MigrationStep[], sql: (s: MigrationStep) => readonly string[]): string[] {
+  return steps.flatMap(s => sql(s).map(x => (x.startsWith(TENANT_STATEMENT) ? x.slice(TENANT_STATEMENT.length) : x)));
 }
 
 /** Statements of steps in order; consecutive tenant steps run together, once per tenant schema. */

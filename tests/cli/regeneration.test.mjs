@@ -204,7 +204,7 @@ test('regeneration: @Delete becomes a reviewed removal plan, never an automatic 
   assert.match(read(dir, MIGRATIONS + '0002-schema-update.generated.ts'), /DROP TABLE "announcement"/);
 }));
 
-for (const fixture of ['demo-store', 'tenant-store', 'schema-store', 'db-store']) {
+for (const fixture of ['demo-store', 'tenant-store', 'schema-store', 'db-store', 'hybrid-store']) {
   test(`regeneration fixture ${fixture}: the CI plan applies with exactly its flags`, () => {
     const dir = mkdtempSync(join(tmpdir(), 'stackfoundry-regen-'));
     try {
@@ -236,6 +236,18 @@ for (const fixture of ['demo-store', 'tenant-store', 'schema-store', 'db-store']
         assert.match(tenantUp, /`CREATE TABLE "review"/);
         assert.match(migration, /async up\(_queryRunner: QueryRunner\)/);
         assert.doesNotMatch(migration, /inTenantSchemas|provision_tenant_schema/);
+      }
+      if (fixture === 'hybrid-store') {
+        // Hybrid tenancy (ADR 0058): the pool gets every change (up), dedicated tenant databases the tenant part
+        // (tenantUp), row-level security included.
+        const migration = read(dir, MIGRATIONS + '0002-schema-update.generated.ts');
+        const tenantUp = migration.slice(migration.indexOf('static readonly tenantUp'), migration.indexOf('static readonly tenantDown'));
+        const up = migration.slice(migration.indexOf('async up('), migration.indexOf('async down('));
+        for (const part of [tenantUp, up]) {
+          assert.match(part, /`ALTER TABLE "product_category" RENAME TO "category"`/);
+          assert.match(part, /CREATE TABLE "review"/);
+          assert.match(part, /CREATE POLICY "tenant_isolation_review"/);
+        }
       }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });

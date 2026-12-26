@@ -33,7 +33,11 @@ export class Tenant {
   /** Most records per tenant-owned resource (e.g. { "products": 1000 }); missing = no limit. */
   @Column({ type: 'jsonb', default: () => "'{}'::jsonb" })
   quotas!: Record<string, number>;
-
+${m?.tenancy.mode === 'hybrid' ? `
+  /** Hybrid tenancy (ADR 0058): shared = rows in the pool database, dedicated = its own database, moving = not served. */
+  @Column({ type: 'varchar', length: 16, default: 'shared' })
+  placement!: 'shared' | 'dedicated' | 'moving';
+` : ''}
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
 }
@@ -62,13 +66,13 @@ export function tenantGuard(m: ProjectModel): string {
 // Global guard after authentication, before authorization. Resolves the tenant named by the ${m.tenancy.header} header
 // against the registry and the caller's membership; the id is a selector, never proof of access. Unknown tenants,
 // suspended tenants and non-members get the same 403, so tenant ids cannot be probed.
-import { BadRequestException, type CanActivate, type ExecutionContext, ForbiddenException, Injectable${m.tenancy.mode === 'database' ? ', ServiceUnavailableException' : ''} } from '@nestjs/common';
+import { BadRequestException, type CanActivate, type ExecutionContext, ForbiddenException, Injectable${m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid' ? ', ServiceUnavailableException' : ''} } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { IS_PUBLIC, TENANT_SCOPE } from '../security/decorators.generated.js';
 import { currentContext } from '../common/request-context/request-context.generated.js';
-import { AuditService } from '../audit/audit.service.generated.js';${m.tenancy.mode === 'database' ? "\nimport { TENANT_SCHEMA_VERSION } from '../database/tenant-databases.generated.js';" : ''}
+import { AuditService } from '../audit/audit.service.generated.js';${m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid' ? "\nimport { TENANT_SCHEMA_VERSION } from '../database/tenant-databases.generated.js';" : ''}
 
 export const TENANT_HEADER = ${q(m.tenancy.header.toLowerCase())};
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -95,8 +99,8 @@ export class TenantGuard implements CanActivate {
     const ctx = currentContext();
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets) === true;
     const subject = ctx?.principal?.subject ?? null;
-    const rows: { status: string; quotas: Record<string, number>; roles: string[] | null${m.tenancy.mode === 'database' ? '; schema_version: number' : ''} }[] = await this.dataSource.query(
-      'SELECT t.status, t.quotas, ${m.tenancy.mode === 'database' ? 't.schema_version, ' : ''}m.roles FROM tenant t LEFT JOIN tenant_member m ON m.tenant_id = t.id AND m.subject = $2 WHERE t.id = $1',
+    const rows: { status: string; quotas: Record<string, number>; roles: string[] | null${m.tenancy.mode === 'database' ? '; schema_version: number' : m.tenancy.mode === 'hybrid' ? "; schema_version: number; placement: 'shared' | 'dedicated' | 'moving'" : ''} }[] = await this.dataSource.query(
+      'SELECT t.status, t.quotas, ${m.tenancy.mode === 'database' ? 't.schema_version, ' : m.tenancy.mode === 'hybrid' ? 't.schema_version, t.placement, ' : ''}m.roles FROM tenant t LEFT JOIN tenant_member m ON m.tenant_id = t.id AND m.subject = $2 WHERE t.id = $1',
       [tenantId, subject],
     );
     const row = rows[0];
@@ -107,8 +111,11 @@ export class TenantGuard implements CanActivate {
       throw new ForbiddenException('You are not a member of an active tenant with this id.');
     }${m.tenancy.mode === 'database' ? `
     // Database tenancy: a tenant database that is behind (or ahead of) this build's migrations is not used.
-    if (row.schema_version !== TENANT_SCHEMA_VERSION) throw new ServiceUnavailableException('This tenant is being upgraded. Try again shortly.');` : ''}
-    ctx.tenant = { id: tenantId, roles: isPublic && !subject ? [] : [...(row.roles ?? [])], quotas: { ...row.quotas } };
+    if (row.schema_version !== TENANT_SCHEMA_VERSION) throw new ServiceUnavailableException('This tenant is being upgraded. Try again shortly.');` : ''}${m.tenancy.mode === 'hybrid' ? `
+    // Hybrid tenancy (ADR 0058): a tenant being moved is not served; a dedicated database must be at this build's version.
+    if (row.placement === 'moving' || (row.placement === 'dedicated' && row.schema_version !== TENANT_SCHEMA_VERSION)) throw new ServiceUnavailableException('This tenant is being moved or upgraded. Try again shortly.');
+    if (row.placement !== 'shared' && row.placement !== 'dedicated') throw new ServiceUnavailableException('This tenant is not available.');` : ''}
+    ctx.tenant = { id: tenantId, roles: isPublic && !subject ? [] : [...(row.roles ?? [])], quotas: { ...row.quotas }${m.tenancy.mode === 'hybrid' ? ', placement: row.placement' : ''} };
     return true;
   }
 }

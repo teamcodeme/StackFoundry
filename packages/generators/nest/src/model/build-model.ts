@@ -36,13 +36,13 @@ export const KUBERNETES_IN_CONFIG = 'the JDL declares a kubernetes deployment: s
 
 export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOptions): ModelResult {
   const errors: string[] = [];
-  if (config.integrations.search && ir.entities.some(e => e.features.searchable === true) && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) {
+  if (config.integrations.search && ir.entities.some(e => e.features.searchable === true) && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid')) {
     errors.push(`@Searchable entities support tenancy single and shared for now; tenancy ${config.tenancy.mode} keeps tenant tables outside one search queue`);
   }
-  if (config.api.graphql && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) {
+  if (config.api.graphql && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid')) {
     errors.push(`api.graphql supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the GraphQL endpoint yet`);
   }
-  if (config.api.grpc && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database')) errors.push(`api.grpc supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the gRPC listener yet`);
+  if (config.api.grpc && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid')) errors.push(`api.grpc supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the gRPC listener yet`);
   if (config.api.graphql) {
     const taken = new Set(['Query', 'Mutation', 'Subscription', 'Reference', 'String', 'Int', 'Float', 'Boolean', 'ID']);
     for (const e of ir.entities) if (taken.has(e.name) || ir.entities.some(o => o.name + 'Page' === e.name)) errors.push(`${e.name}: the name is taken in the GraphQL schema (api.graphql); rename the entity`);
@@ -52,12 +52,12 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (frontend && frontend.framework !== 'angular' && frontend.framework !== 'react' && frontend.framework !== 'nextjs') errors.push(`frontend.framework ${frontend.framework} is not supported; use angular, react or nextjs, or mode: api`);
   if (frontend && frontend.provider === 'crudforge') errors.push('frontend.provider crudforge is not available yet: CRUDForge 1.0.4 needs numeric ids (issue #51); use provider: native');
   if (config.auth.mode === 'local') errors.push('auth.mode local (server sessions) is planned for P4; use jwt, keycloak or oidc');
-  if (config.tenancy.mode === 'hybrid') errors.push('tenancy.mode hybrid (placement per tenant) is planned for P5; the NestJS generator supports single, shared (row-level security), schema (schema per tenant) and database (database per tenant)');
   if (config.tenancy.federation && config.tenancy.mode !== 'shared') errors.push(`tenancy.federation (@Federated reads, ADR 0053) supports tenancy.mode shared for now, not ${config.tenancy.mode}`);
   if ((ir.deployments ?? []).some(d => d.type === 'kubernetes') && !config.deployment.kubernetes) errors.push(KUBERNETES_IN_CONFIG);
   /** Multi-tenant (shared or schema): tenant registry, membership, global entities, platform role. */
-  const shared = config.tenancy.mode === 'shared' || config.tenancy.mode === 'schema' || config.tenancy.mode === 'database';
-  const perDatabase = config.tenancy.mode === 'database';
+  const shared = config.tenancy.mode === 'shared' || config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid';
+  // Dedicated tenant databases (database, and hybrid's dedicated placement, ADR 0058): no foreign key reaches global data.
+  const perDatabase = config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid';
   const scopeOf = (name: string): 'tenant' | 'global' => {
     const t = ir.entities.find(e => e.name === name)?.tenancy ?? 'inherit';
     return shared && (t === 'global' || t === 'system') ? 'global' : 'tenant';
@@ -117,7 +117,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   const docNames = new Set(ir.entities.filter(e => e.storage === 'document').map(e => e.name));
   if (docNames.size) {
     if (config.persistence.document !== 'mongodb') errors.push('document entities need `persistence.document: mongodb` in the config');
-    if (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database') errors.push(`document entities support tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into MongoDB yet`);
+    if (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid') errors.push(`document entities support tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into MongoDB yet`);
     if (options.topology) errors.push('document entities are not supported in microservice topologies yet');
     if (config.mode === 'fullstack') errors.push('document entities need mode: api for now (the web screens do not render nested documents yet)');
     // A document entity may hold ManyToOne references (`Doc{field} to Target`): stored as `<field>Id`.
@@ -240,7 +240,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     }
     if (perDatabase && scopeOf(e.name) === 'tenant') {
       // Tenant data and global data are in different databases: no foreign key can join them.
-      for (const r of relations.filter(x => scopeOf(x.target) === 'global')) errors.push(`${e.name}.${r.name}: with tenancy.mode database, tenant-owned ${e.name} cannot be related to global ${r.target} (they live in different databases); make ${r.target} tenant-owned or drop the relationship`);
+      for (const r of relations.filter(x => scopeOf(x.target) === 'global')) errors.push(`${e.name}.${r.name}: with tenancy.mode ${config.tenancy.mode}, tenant-owned ${e.name} cannot be related to global ${r.target} (they live in different databases); make ${r.target} tenant-owned or drop the relationship`);
     }
     if (shared && e.fields.some(f => f.name === 'tenantId')) errors.push(`${e.name}.tenantId: 'tenantId' is reserved in multi-tenant projects (the tenant column is managed by the database)`);
     const taken = new Map<string, string>();
@@ -347,7 +347,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     // Enum types exist per database: one used by both sides would need two copies kept in step.
     for (const en of enums) {
       const scopes = new Set(entities.filter(e => e.fields.some(f => f.enumName === en.name)).map(e => e.scope));
-      if (scopes.size > 1) errors.push(`enum ${en.name}: with tenancy.mode database it cannot be used by both tenant-owned and global entities (they live in different databases); give each side its own enum`);
+      if (scopes.size > 1) errors.push(`enum ${en.name}: with tenancy.mode ${config.tenancy.mode} it cannot be used by both tenant-owned and global entities (they live in different databases); give each side its own enum`);
     }
   }
   if (errors.length) return { errors };
@@ -358,7 +358,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     generator: { name: 'stackfoundry', version: options.generatorVersion, layoutVersion: PROJECT_LAYOUT_VERSION, entityLayoutVersion: LAYOUT_VERSION },
     domain: DOMAIN,
     auth: { mode: config.auth.mode as nest.AuthMode },
-    tenancy: { mode: config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' ? config.tenancy.mode : shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: PLATFORM_ROLE },
+    tenancy: { mode: config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid' ? config.tenancy.mode : shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: PLATFORM_ROLE },
     security: {
       level: sec.level,
       encryptionAtRest: sec.encryptionAtRest,

@@ -15,7 +15,7 @@ function config(extra = '') {
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
   return r.config;
 }
-/** Loads a generator fixture: demo-store (single tenant, JWT), tenant-store (shared tenancy, Keycloak) schema-store (schema per tenant, JWT) or db-store (database per tenant, JWT). */
+/** Loads a generator fixture: demo-store (single tenant, JWT), tenant-store (shared tenancy, Keycloak) schema-store (schema per tenant, JWT) db-store (database per tenant, JWT) or hybrid-store (shared pool plus dedicated databases, JWT). */
 function fixture(name) {
   const base = new URL(`../fixtures/generator/${name}/`, import.meta.url);
   const parsed = parseConfig(read('config/stackfoundry.config.yaml', base), 'stackfoundry.config.yaml');
@@ -28,7 +28,7 @@ function fixture(name) {
 const demoStore = () => fixture('demo-store');
 const errorsOf = (schema, extra = '') => buildModel(ok('m.jdl', schema), config(extra), options).errors;
 
-for (const name of ['demo-store', 'tenant-store', 'schema-store', 'db-store']) {
+for (const name of ['demo-store', 'tenant-store', 'schema-store', 'db-store', 'hybrid-store']) {
   test(`${name} output matches the golden file list and hashes`, () => {
     const goldenFile = new URL(`../fixtures/golden/nest/${name}.files.json`, import.meta.url);
     const { ir, config: cfg } = fixture(name);
@@ -136,7 +136,7 @@ test('database tenancy (ADR 0023): tenant connection cache, tenant migrator, pro
   assert.ok(!schema.some(f => f.path === 'apps/api/src/database/tenant-databases.generated.ts' || /tenantUp|RESTORE_TENANT_PREFIX/.test(f.content)));
 });
 
-for (const [name, selection] of [['demo-store', { mode: 'api' }], ['tenant-store', { mode: 'api', tenancy: 'shared' }], ['schema-store', { mode: 'api', tenancy: 'schema' }], ['db-store', { mode: 'api', tenancy: 'database' }]]) test(`${name}: every generated file is in the planned stackfoundry-project-v1 layout`, () => {
+for (const [name, selection] of [['demo-store', { mode: 'api' }], ['tenant-store', { mode: 'api', tenancy: 'shared' }], ['schema-store', { mode: 'api', tenancy: 'schema' }], ['db-store', { mode: 'api', tenancy: 'database' }], ['hybrid-store', { mode: 'api', tenancy: 'hybrid' }]]) test(`${name}: every generated file is in the planned stackfoundry-project-v1 layout`, () => {
   const { ir, config: cfg } = fixture(name);
   const files = generateNest(ir, cfg, options).files;
   const planned = new Map(planProjectLayout(selection).map(e => [e.path, e.ownership]));
@@ -173,7 +173,8 @@ test('model errors are reported, not thrown', () => {
   assert.deepEqual(errorsOf('entity A { name String }', 'mode: fullstack\nfrontend: { framework: angular, provider: native }\n'), []);
   assert.match(errorsOf('entity A { name String }', 'auth: { mode: local }\n')[0], /local .* P4/);
   assert.deepEqual(errorsOf('entity A { name String }', 'tenancy: { mode: database }\n'), []);
-  assert.match(errorsOf('entity A { name String }', 'tenancy: { mode: hybrid }\n')[0], /tenancy.mode hybrid .*P5/);
+  assert.deepEqual(errorsOf('entity A { name String }', 'tenancy: { mode: hybrid }\n'), [], 'hybrid tenancy (ADR 0058)');
+  assert.match(errorsOf('@tenancy(global)\nentity G { name String }\nentity T { name String }\nrelationship ManyToOne { T{g} to G }', 'tenancy: { mode: hybrid }\n').join('\n'), /different databases/, 'dedicated tenant databases hold no global tables');
   // Database tenancy: no relationship or enum may span the control and tenant databases.
   assert.match(errorsOf('@tenancy(global)\nentity G { name String }\nentity T { name String }\nrelationship ManyToOne { T{g} to G }', 'tenancy: { mode: database }\n').join('\n'), /different databases/);
   assert.deepEqual(errorsOf('@tenancy(global)\nentity G { name String }\nentity T { name String }\nrelationship ManyToOne { T{g} to G }', 'tenancy: { mode: shared }\n'), []);

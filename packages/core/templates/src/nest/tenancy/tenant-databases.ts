@@ -167,7 +167,7 @@ export class TenantMigrator {
 
   async status(): Promise<TenantState[]> {
     const rows: { id: string; database_name: string; status: string; schema_version: number }[] = await this.control.query(
-      'SELECT id, database_name, status, schema_version FROM tenant ORDER BY created_at, id',
+      ${m.tenancy.mode === 'hybrid' ? `"SELECT id, database_name, status, schema_version FROM tenant WHERE placement = 'dedicated' ORDER BY created_at, id"` : "'SELECT id, database_name, status, schema_version FROM tenant ORDER BY created_at, id'"},
     );
     return rows.map(r => ({ id: r.id, database: r.database_name, status: r.status, version: r.schema_version }));
   }

@@ -60,7 +60,8 @@ const nestRules: Record<string, CapabilityRule> = {
   'storage.document': SUPPORTED, 'persistence.mongodb': SUPPORTED, 'type.object': SUPPORTED,
   // @Embed entities nested in documents as an object or a list of objects (P5, ADR 0052).
   'entity.embedded': SUPPORTED,
-  'tenancy.hybrid': planned('P5'),
+  // Hybrid tenancy: a shared pool plus dedicated databases for chosen tenants (P5, ADR 0058).
+  'tenancy.hybrid': SUPPORTED,
   // @Federated: read-only cross-tenant reads for the platform role, shared tenancy (P5, ADR 0053).
   'tenancy.federation': SUPPORTED, 'feature.federated': SUPPORTED,
   'integration.*': planned('P5'),

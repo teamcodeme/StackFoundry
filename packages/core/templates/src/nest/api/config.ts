@@ -33,7 +33,7 @@ export function configuration(m: ProjectModel): string {
     '    readonly poolSize: number;',
     '    readonly statementTimeoutMs: number;',
     '    readonly migrationsRun: boolean;',
-    m.tenancy.mode === 'database' ? lines(
+    (m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') ? lines(
       '    /** Database per tenant (ADR 0023): connection template for tenant databases and the open-connection cache. */',
       '    readonly tenants: { readonly url: string; readonly cacheSize: number; readonly poolSize: number };',
     ) : undefined,
@@ -143,7 +143,7 @@ export function configuration(m: ProjectModel): string {
     '    poolSize: int(env, \'DATABASE_POOL_SIZE\', 10, 1, 200),',
     '    statementTimeoutMs: int(env, \'DATABASE_STATEMENT_TIMEOUT_MS\', 15000, 100, 600000),',
     '    migrationsRun: bool(env, \'DATABASE_MIGRATIONS_RUN\', !production),',
-    m.tenancy.mode === 'database'
+    (m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid')
       // TENANT_DATABASE_URL names the server and the login role for tenant databases; its database name is ignored
       // (each tenant has t_<id>). Defaults to DATABASE_URL: same server, same role.
       ? "    tenants: { url: read(env, 'TENANT_DATABASE_URL', read(env, 'DATABASE_URL')), cacheSize: int(env, 'TENANT_DATABASE_CACHE', 50, 1, 10000), poolSize: int(env, 'TENANT_DATABASE_POOL_SIZE', 3, 1, 50) },"
