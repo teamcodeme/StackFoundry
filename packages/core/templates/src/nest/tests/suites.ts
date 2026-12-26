@@ -99,6 +99,39 @@ function contractTestBody(e: EntityModel): string {
     '  });',
     create ? lines(
       '',
+      "  it('creates many records in one transaction, all or none', async () => {",
+      `    const before = (await t.request('GET', '${base}?size=1', { token: admin })).body.total;`,
+      `    const one = await ${e.camel}Body(t.dataSource);`,
+      `    const two = await ${e.camel}Body(t.dataSource);`,
+      `    const res = await t.request('POST', '${base}/bulk', { token: admin, body: { items: [one, two] } });`,
+      '    assert.equal(res.status, 201, JSON.stringify(res.body));',
+      '    assert.equal(res.body.length, 2);',
+      "    for (const item of res.body) assert.match(item.id, /^[0-9a-f-]{36}$/);",
+      `    assert.equal((await t.request('GET', '${base}?size=1', { token: admin })).body.total, before + 2);`,
+      '    // A bad item fails the whole request: nothing is saved.',
+      `    const three = await ${e.camel}Body(t.dataSource);`,
+      `    const bad = await t.request('POST', '${base}/bulk', { token: admin, body: { items: [three, { notAField: 1 }] } });`,
+      '    assert.equal(bad.status, 400, JSON.stringify(bad.body));',
+      `    assert.equal((await t.request('GET', '${base}?size=1', { token: admin })).body.total, before + 2);`,
+      `    for (const body of [{}, { items: [] }, { items: 'x' }, { items: Array.from({ length: 101 }, () => one) }]) {`,
+      `      assert.equal((await t.request('POST', '${base}/bulk', { token: admin, body })).status, 400, JSON.stringify(body).slice(0, 40));`,
+      '    }',
+      e.actions.includes('delete') ? lines(
+        "    // Bulk delete: an unknown id fails the whole request and keeps every record.",
+        '    const ids = res.body.map((item: { id: string }) => item.id);',
+        `    assert.equal((await t.request('POST', '${base}/bulk-delete', { token: admin, body: { ids: [...ids, randomUUID()] } })).status, 404);`,
+        `    assert.equal((await t.request('GET', \`${base}/\${ids[0]}\`, { token: admin })).status, 200);`,
+        `    for (const body of [{}, { ids: [] }, { ids: ['not-a-uuid'] }, { ids: [ids[0], ids[0]] }]) {`,
+        `      assert.equal((await t.request('POST', '${base}/bulk-delete', { token: admin, body })).status, 400, JSON.stringify(body));`,
+        '    }',
+        `    const deleted = await t.request('POST', '${base}/bulk-delete', { token: admin, body: { ids } });`,
+        '    assert.equal(deleted.status, 204, JSON.stringify(deleted.body));',
+        `    for (const id of ids) assert.equal((await t.request('GET', \`${base}/\${id}\`, { token: admin })).status, 404);`,
+      ) : undefined,
+      '  });',
+    ) : undefined,
+    create ? lines(
+      '',
       "  it('creates, replaces, updates and deletes', async () => {",
       `    const body = await ${e.camel}Body(t.dataSource);`,
       `    const created = await t.request('POST', '${base}', { token: admin, body });`,
@@ -160,7 +193,8 @@ export function accessControlTest(m: ProjectModel): string {
     const eps: [string, string, string][] = [['GET', base, 'read'], ['GET', `${base}/aggregate`, 'read'], ['GET', `${base}/\${id}`, 'read']];
     if (e.actions.includes('create')) eps.push(['POST', base, 'create'], ['PUT', `${base}/\${id}`, 'update']);
     if (e.actions.includes('update')) eps.push(['PATCH', `${base}/\${id}`, 'update']);
-    if (e.actions.includes('delete')) eps.push(['DELETE', `${base}/\${id}`, 'delete']);
+    if (e.actions.includes('create')) eps.push(['POST', `${base}/bulk`, 'create']);
+    if (e.actions.includes('delete')) eps.push(['DELETE', `${base}/\${id}`, 'delete'], ['POST', `${base}/bulk-delete`, 'delete']);
     for (const [method, path, action] of eps) {
       const isPublic = e.publicActions.includes(action as never);
       const platform = m.tenancy.mode !== 'single' && e.scope === 'global' && action !== 'read';
