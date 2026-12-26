@@ -148,7 +148,7 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
     crossOriginOpenerPolicy: { policy: 'same-origin' },
   });
   app.enableCors(config.corsOrigins.length
-    ? { origin: [...config.corsOrigins], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ${JSON.stringify(['authorization', 'content-type', 'x-request-id', ...(m.tenancy.mode !== 'single' ? [m.tenancy.header.toLowerCase()] : [])]).replace(/"/g, "'").replace(/,/g, ', ')}, exposedHeaders: ['x-request-id'], credentials: false, maxAge: 600 }
+    ? { origin: [...config.corsOrigins], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ${JSON.stringify(['authorization', 'content-type', 'x-request-id', ...(m.tenancy.mode !== 'single' ? [m.tenancy.header.toLowerCase()] : []), ...(m.grpc ? ['x-grpc-web', 'x-user-agent'] : [])]).replace(/"/g, "'").replace(/,/g, ', ')}, exposedHeaders: ['x-request-id'], credentials: false, maxAge: 600 }
     : { origin: false });
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new ValidationPipe({
