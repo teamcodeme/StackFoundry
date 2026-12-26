@@ -33,7 +33,7 @@ security and disaster-recovery guarantees when a second store holds data.
 
 ## Not yet (refused with a reason)
 Relationships other than a ManyToOne from a document (see part 5), defaults on nested
-or list fields, read receipts, embedded entities, GraphQL/gRPC, full-stack
+or list fields, read receipts, embedded entities, gRPC, full-stack
 screens, microservice topologies, and schema/database tenancy.
 
 Part 2 (tenant recovery): in shared tenancy `export-tenant` includes the tenant's documents (canonical Extended JSON
@@ -111,6 +111,11 @@ reads the current document from MongoDB (not deleted, not a draft, not on its wa
 `GET /{resource}/search` asks the engine for ids in the caller's scope and loads the documents through `findAll`,
 so tenant, row, draft and field rules apply. `reindex.generated.sh` queues document entities through
 `reindex-documents.generated.mjs` (needs `MONGO_URL`).
+
+Part 12 (GraphQL): with `api.graphql`, each readable document entity gets a type with its top-level scalar and enum
+fields (nested objects and lists stay on REST; references appear as their `<field>Id`) and two root fields, one
+record and one page, that call the document service's `findOne` and `findAll`. The `<entity>:read` check, tenant,
+row, draft and field rules are the REST API's; sorting on a hidden field is refused. gRPC is still refused.
 
 ## Consequences
 Two stores mean two backups: the runbook restores both and explains reconciling ids across them (there are no

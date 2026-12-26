@@ -9,6 +9,7 @@
 import type { DocumentEntityModel, DocumentFieldModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 import { documentSearchFields, searchableDocuments } from '../search/search.js';
+import { rootFields } from '../graphql/graphql.js';
 
 const SRC_FROM_DOC = '../../../../../';
 const docs = (m: ProjectModel): readonly DocumentEntityModel[] => m.documents?.entities ?? [];
@@ -1347,6 +1348,21 @@ export function documentsTest(m: ProjectModel): string {
       '  });',
       '',
     ))),
+    ...(m.graphql && scalar && !scalar.access?.read ? [
+      "  it('answers GraphQL queries with the same document as the REST API', async () => {",
+      '    const created = await create();',
+      '    assert.equal(created.status, 201, JSON.stringify(created.body));',
+      '    const id = (created.body as { id: string }).id;',
+      `    const res = await t.request('POST', '/api/graphql', { token: admin, body: { query: 'query One($id: ID!) { ${rootFields(d).one}(id: $id) { id ${scalar.name} } ${rootFields(d).many}(size: 5) { size items { id } } }', variables: { id } } });`,
+      '    assert.equal(res.status, 200, JSON.stringify(res.body));',
+      '    const body = res.body as { data?: Record<string, { id?: string; size?: number; items?: { id: string }[] } & Record<string, unknown>>; errors?: unknown };',
+      '    assert.equal(body.errors, undefined, JSON.stringify(res.body));',
+      `    assert.equal(body.data![${q(rootFields(d).one)}]!.id, id);`,
+      `    assert.equal(body.data![${q(rootFields(d).one)}]![${q(scalar.name)}], (created.body as Record<string, unknown>)[${q(scalar.name)}]);`,
+      `    assert.equal(body.data![${q(rootFields(d).many)}]!.size, 5);`,
+      '  });',
+      '',
+    ] : []),
     ...(m.messaging && d.actions.includes('update') && d.actions.includes('delete') ? [
       "  it('records each change in the outbox, once, and leaves nothing pending in the document', async () => {",
       '    const created = await create();',

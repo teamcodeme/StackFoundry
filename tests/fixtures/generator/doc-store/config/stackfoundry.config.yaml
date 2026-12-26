@@ -17,6 +17,9 @@ auth:
   mode: jwt
 tenancy:
   mode: shared
+api:
+  # Read-only GraphQL (ADR 0036); document entities answer through their own services (ADR 0044 part 12).
+  graphql: true
 persistence:
   relational: postgresql
   document: mongodb

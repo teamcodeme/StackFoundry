@@ -56,6 +56,10 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.match(versioned, /async search\(text: string, page: number, size: number\)/, '@Searchable: search through the read path');
     assert.match(read(dir, 'apps/api/src/search/search-client.generated.ts'), /"Patient": \{ token: "patient", table: '', collection: "patient"|'Patient': \{ token: 'patient', table: '', collection: 'patient'/, '@Searchable: the document resource');
     assert.ok(existsSync(at(dir, 'disaster-recovery/search/reindex-documents.generated.mjs')), '@Searchable: reindex from MongoDB');
+    const gql = read(dir, 'apps/api/src/graphql/graphql.schema.generated.ts');
+    assert.match(gql, /type Patient \{\n  id: ID!\n  name: String/, 'graphql: documents get a type with their top-level fields');
+    assert.match(gql, /patient: async \(\{ id \}: \{ id: string \}\) => \{ requireRead\('patient:read'\); return patientDocuments\.findOne\(id\); \}/, 'graphql: documents read through their service');
+    assert.doesNotMatch(gql.slice(gql.indexOf('type Patient {'), gql.indexOf('type PatientPage')), /clinicalData/, 'graphql: nested objects stay on REST');
     assert.match(versioned, /private async dropDrafts\(id: string\)/, '@Draftable: drafts go with their original');
     assert.match(versioned, /await this\.clinicRefs\.findOne\(dto\.clinicId\)/, 'a reference is checked through the target service (its read rules apply)');
     assert.match(versioned, /throw new BadRequestException\('clinicId: no Clinic with that id'\)/);
@@ -122,6 +126,7 @@ test('documents: unsupported combinations are refused with a reason', () => {
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship OneToMany { Patient{notes} to Visit{author} }\n'), /document entities support ManyToOne references only/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s + '\nrelationship ManyToOne { Patient{lastVisit} to Visit }\n'), /Patient and Visit refer to each other/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('@Document\nentity Visit {', '@Document @TrackViews\nentity Visit {')), /Visit: @TrackViews is not supported on document entities yet/],
+    [d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  graphql: true\n', '  graphql: true\n  grpc: true\n')), /document entities are not exposed through gRPC yet/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    boolean isDraft')), /Visit\.isDraft: the name is reserved/],
     [d => editFile(d, 'gdl/clinic.gdl', s => s.replace('text    note', 'text    note\n    string  ownerSubject')), /Visit\.ownerSubject: the name is reserved/],
   ];
