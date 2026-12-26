@@ -124,7 +124,7 @@ export function serviceIr(ir: SchemaIR, service: string): SchemaIR {
 }
 
 const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n';
-const RESERVED_RESOURCES = new Set(['services', 'health', 'admin', 'docs', 'account', 'platform']);
+const RESERVED_RESOURCES = new Set(['services', 'health', 'admin', 'docs', 'account', 'platform', 'compose']);
 
 export function planTopology(input: PlanInput & { readonly outDir: string }): TopologyPlan {
   const topo = topologyServices(input.ir)!;
@@ -260,6 +260,11 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     bodyLimitBytes: 1_048_576,
     services: routes,
     ...(realm ? { realm } : {}),
+    ...(composed ? { composer: {
+      services: composed.services,
+      routes: composed.compositions.map(c => ({ name: c.name, path: cmp.routePrefix(c) + c.path.replace(/:[A-Za-z0-9]+/g, gw.SAMPLE_ID), open: c.exposure === 'open' })),
+      openRateLimitPerMinute: Math.max(1, ...composed.compositions.filter(c => c.exposure === 'open').map(c => c.rateLimitPerMinute)),
+    } } : {}),
   };
   const workflows = services.flatMap(s => s.plan.workflows.map(f => ({
     ...f, path: `.github/workflows/${s.name}-${f.path.slice('.github/workflows/'.length)}`, content: gw.serviceWorkflow(f.content, s.name),
@@ -276,6 +281,11 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     { path: 'tests/generated/gateway/partial-failure.generated.sh', ownership: 'generated', content: gw.gatewayPartialFailureTest(model), executable: true },
     ...(realm ? [{ path: 'infrastructure/keycloak/realm.generated.json', ownership: 'generated' as const, content: gw.realmImport(realm) }] : []),
     ...(composed ? composerFiles(composed) : []),
+    ...(composed ? [
+      { path: '.env.example', ownership: 'generated' as const, content: gw.composerEnvExample(model) },
+      // Shared (three-way merged): the root .env holds the composer's client secret and must never be committed.
+      { path: '.gitignore', ownership: 'shared' as const, content: '.env\nnode_modules/\n' },
+    ] : []),
     { path: 'docs/topology.generated.md', ownership: 'generated', content: gw.topologyDoc(model) },
     { path: '.github/workflows/gateway.generated.yml', ownership: 'generated', content: gw.gatewayWorkflow(model) },
     ...workflows,

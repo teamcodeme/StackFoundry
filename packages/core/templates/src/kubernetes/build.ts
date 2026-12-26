@@ -1,9 +1,10 @@
 /** Kubernetes view models from a single project model or from a gateway topology (ADR 0029). */
 import type { GatewayModel } from '../gateway/gateway.js';
-import { upstreamVariable } from '../gateway/gateway.js';
+import { COMPOSER_NAME, COMPOSER_PORT, upstreamVariable } from '../gateway/gateway.js';
 import type { ProjectModel } from '../nest/model.js';
 import { grpcReferences, referenceGrpcVariable, referenceUrlVariable, referencedServices } from '../nest/federation/references.js';
 import type { KubeComponent, KubernetesModel } from './model.js';
+import { composerUpstreamVariable } from '../composer/model.js';
 
 const API_PROBES = { live: '/api/health/live', ready: '/api/health/ready' } as const;
 
@@ -113,7 +114,7 @@ export function kubernetesForTopology(g: GatewayModel, services: readonly Projec
     name: `${m.name}-api`, image: `${g.name}/${m.name}-api`,
     dockerfile: `services/${m.name}/apps/api/Dockerfile.generated`, context: `services/${m.name}`,
     // Cross-service references (ADR 0035): a service may call the APIs it references, and only those.
-    callers: ['gateway', ...services.filter(o => referencedServices(o).includes(m.name)).map(o => `${o.name}-api`)], exposed: false, database: m.name,
+    callers: ['gateway', ...(g.composer?.services.includes(m.name) ? [COMPOSER_NAME] : []), ...services.filter(o => referencedServices(o).includes(m.name)).map(o => `${o.name}-api`)], exposed: false, database: m.name,
     upstreams: referencedServices(m).flatMap(s => [
       { env: referenceUrlVariable(s), component: `${s}-api`, port: 3000 },
       // Reference checks over gRPC (ADR 0046): egress to the target's gRPC port, which admits labelled clients only.
@@ -134,11 +135,41 @@ export function kubernetesForTopology(g: GatewayModel, services: readonly Projec
     env: { GATEWAY_RESOLVER: 'kube-dns.kube-system.svc.cluster.local' },
     secretKeys: [],
     callers: [],
-    upstreams: services.map(m => ({ env: upstreamVariable(m.name), component: `${m.name}-api`, port: 3000 })),
+    upstreams: [
+      ...services.map(m => ({ env: upstreamVariable(m.name), component: `${m.name}-api`, port: 3000 })),
+      ...(g.composer ? [{ env: upstreamVariable(COMPOSER_NAME), component: COMPOSER_NAME, port: COMPOSER_PORT }] : []),
+    ],
     exposed: true,
     memory: '128Mi',
     cpu: '50m',
   };
+  // The composer (ADR 0046): stateless, called by the gateway only, calls the services it composes and the identity provider.
+  const composer: KubeComponent | undefined = g.composer ? {
+    name: COMPOSER_NAME,
+    role: 'composer',
+    image: `${g.name}/composer`,
+    dockerfile: 'apps/composer/Dockerfile.generated',
+    context: '.',
+    port: COMPOSER_PORT,
+    live: '/healthz',
+    ready: '/healthz',
+    uid: 1000,
+    env: {
+      NODE_ENV: 'production',
+      PORT: String(COMPOSER_PORT),
+      // One trusted hop: the gateway. Plain HTTP to the services inside the namespace, where NetworkPolicies apply.
+      TRUST_PROXY: 'true',
+      COMPOSER_TLS_EXEMPT_PRIVATE_NETWORK: 'true',
+    },
+    secretKeys: ['OIDC_ISSUER_URL', 'COMPOSER_CLIENT_SECRET'],
+    callers: ['gateway'],
+    // <SERVICE>_URL for each service it composes (set by the chart from upstreams, with the cluster DNS name).
+    upstreams: g.composer.services.map(s => ({ env: composerUpstreamVariable(s), component: `${s}-api`, port: 3000 })),
+    identityProvider: true,
+    exposed: false,
+    memory: '192Mi',
+    cpu: '50m',
+  } : undefined;
   const first = services[0]!;
   return {
     name: g.name,
@@ -147,7 +178,7 @@ export function kubernetesForTopology(g: GatewayModel, services: readonly Projec
     secretsProvider: first.security.secretsProvider,
     topology: true,
     tier: first.dr.tier, rpo: first.dr.rpo, rto: first.dr.rto, rpoMinutes: first.dr.rpoMinutes, rtoMinutes: first.dr.rtoMinutes, backupCron: first.dr.backupCron, retentionDays: first.dr.retentionDays,
-    components: [gateway, ...apis],
+    components: [gateway, ...(composer ? [composer] : []), ...apis],
     entry: 'gateway',
     smoke: { script: 'tests/generated/gateway/smoke.generated.sh', env: 'GATEWAY_URL' },
     sampleResource: firstResource(first),
