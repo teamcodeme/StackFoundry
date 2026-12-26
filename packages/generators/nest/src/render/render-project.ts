@@ -250,6 +250,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('tests/generated/security/access-control.test.ts', t.accessControlTest(m));
   put('tests/generated/security/http-hardening.test.ts', t.hardeningTest(m));
   put('tests/generated/security/rate-limit.test.ts', t.rateLimitTest(m));
+  put('tests/generated/security/trusted-proxy.test.ts', t.trustedProxyTest(m));
   put('tests/generated/security/audit-log.test.ts', t.auditTest(m));
   put('tests/generated/security/policies.test.ts', t.policiesTest(m));
   if (m.cache) put('tests/generated/security/cache.test.ts', t.cacheTest(m));

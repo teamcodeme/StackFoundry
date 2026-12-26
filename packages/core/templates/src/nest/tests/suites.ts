@@ -284,11 +284,22 @@ export function rateLimitTest(m: ProjectModel): string {
     '    assert.deepEqual(statuses.slice(0, 5), [200, 200, 200, 200, 200]);',
     '    assert.equal(statuses[6], 429);',
     '  });',
+    '});',
+  ));
+}
+
+/** tests/generated/security/trusted-proxy.test.ts: its own file (process), because the app starts with TRUST_PROXY. */
+export function trustedProxyTest(m: ProjectModel): string {
+  if (!m.security.rateLimiting) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('trusted proxy', () => {", "  it.skip('rate limiting is off (security.rateLimiting: false)', () => {});", '});'));
+  return file(lines(
+    header('Behind a proxy, the client address is the one the proxy appended: a client cannot pick its own.'),
     '',
-    "  it('behind one proxy, counts the address it appended, not one the client made up', async () => {",
-    '    // One app per process (some projects share a data source): replace the first one; after() closes this one.',
-    '    await t.close();',
-    "    t = await startTestApp({ RATE_LIMIT_PER_MINUTE: '5', TRUST_PROXY: 'true' });",
+    "describe('trusted proxy', () => {",
+    '  let t: TestApp;',
+    "  before(async () => { t = await startTestApp({ RATE_LIMIT_PER_MINUTE: '5', TRUST_PROXY: 'true' }); });",
+    '  after(async () => t.close());',
+    '',
+    "  it('counts the address the proxy appended, not one the client made up', async () => {",
     '    const statuses: number[] = [];',
     '    for (let i = 0; i < 7; i++) {',
     "      const headers = { 'x-forwarded-for': `198.51.100.${i}, 203.0.113.7` };",
