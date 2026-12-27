@@ -1,5 +1,6 @@
 import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { sharedRateLimitTest, sharesRateLimits } from '../cache/rate-limit.js';
 import { includableRelations } from '../entity/includes.js';
 
 const header = (what: string) => lines(
@@ -384,6 +385,7 @@ export function rateLimitTest(m: ProjectModel): string {
   if (!m.security.rateLimiting) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('rate limiting', () => {", "  it.skip('rate limiting is off (security.rateLimiting: false)', () => {});", '});'));
   return file(lines(
     header('Rate limiting answers 429 once a client exceeds its budget.'),
+    sharesRateLimits(m) && "import { randomBytes } from 'node:crypto';\nimport { CacheService } from '../../../apps/api/src/cache/cache.service.generated.js';\nimport { SharedRateLimit } from '../../../apps/api/src/cache/shared-rate-limit.generated.js';",
     '',
     "describe('rate limiting', () => {",
     '  let t: TestApp;',
@@ -397,6 +399,7 @@ export function rateLimitTest(m: ProjectModel): string {
     '    assert.equal(statuses[6], 429);',
     '  });',
     '});',
+    sharesRateLimits(m) && sharedRateLimitTest(m),
   ));
 }
 

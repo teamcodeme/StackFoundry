@@ -235,7 +235,8 @@ plans, versions, a usage report and declared requests ([ADR 0061](adr/0061-gatew
 admin screen at `/gateway/` ([ADR 0062](adr/0062-gateway-admin-screen.md)).
 
 **Exit criteria.**
-- Each backend profile passes the same API contract test suite generated from the IR.
+- Each backend profile passes the same black-box suite, generated from the IR, for every required feature in
+  [backend-conformance.md](architecture/backend-conformance.md) ([ADR 0063](adr/0063-backend-conformance.md)).
 - External providers run pinned versions with recorded provenance; their output is verified, not trusted.
 - Microservice sample (gateway + 2 services) deploys to a kind/K8s cluster in CI with smoke tests and NetworkPolicies.
 - Federation and cross-store features have explicit consistency and partial-failure tests.

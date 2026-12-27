@@ -1,7 +1,7 @@
 // Observability (P5, ADR 0032): Prometheus metrics on their own port, alert rules tied to the runbooks, Helm wiring.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../packages/core/cli/dist/index.js';
@@ -62,7 +62,7 @@ test('observability: metrics: false generates none of it', () => {
   try {
     const out = cli(dir, 'generate');
     assert.equal(out.exitCode, 0, out.stderr);
-    assert.ok(!existsSync(at(dir, 'apps/api/src/observability')));
+    assert.deepEqual(readdirSync(at(dir, 'apps/api/src/observability')).sort(), ['logging.generated.ts', 'system-status.controller.generated.ts', 'system-status.generated.ts', 'system-status.module.generated.ts'], 'only the logs and the status API, which every project has');
     assert.doesNotMatch(read(dir, 'apps/api/src/bootstrap/bootstrap.generated.ts'), /metrics/);
     assert.doesNotMatch(read(dir, 'apps/api/package.json'), /prom-client/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -114,4 +114,16 @@ test('observability: tracing is off by default and adds nothing', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('rate limits are shared over replicas only with a cache and rate limiting (ADR 0065)', () => {
+  const on = project('demo-store');
+  const off = project('demo-store', text => text.replace('security:\n', 'security:\n  level: standard\n  acceptReducedSecurity: true\n  rateLimiting: false\n'));
+  try {
+    assert.equal(cli(on, 'generate').exitCode, 0);
+    assert.match(read(on, 'apps/api/src/security/security.module.generated.ts'), /storage: new SharedRateLimit\(cache\)/);
+    const out = cli(off, 'generate', '--approve', 'security');
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.ok(!existsSync(at(off, 'apps/api/src/cache/shared-rate-limit.generated.ts')));
+  } finally { for (const dir of [on, off]) rmSync(dir, { recursive: true, force: true }); }
 });

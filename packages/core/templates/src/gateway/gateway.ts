@@ -254,6 +254,8 @@ function composerComposeService(g: GatewayModel, c: GatewayComposerModel): strin
     `      PORT: "${COMPOSER_PORT}"`,
     '      # The gateway is the only proxy in front: the client address is the one nginx appends.',
     '      TRUST_PROXY: "true"',
+    '      APP_ENVIRONMENT: "${APP_ENVIRONMENT:-production}"',
+    '      LOG_LEVEL: "${LOG_LEVEL:-info}"',
     '      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?set OIDC_ISSUER_URL in .env (see .env.example)}',
     ...(g.authMode === 'keycloak' || c.routes.some(r => r.open) ? ['      COMPOSER_CLIENT_SECRET: ${COMPOSER_CLIENT_SECRET:?set COMPOSER_CLIENT_SECRET in .env (see .env.example)}'] : []),
     '      # Plain HTTP to the services is allowed on this private network only.',

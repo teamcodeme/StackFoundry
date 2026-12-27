@@ -1,5 +1,6 @@
 import { entityClasses, type EnumModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, jsdoc, lines, q } from '../shared/code.js';
+import { hasSystemStatus } from '../observability/status.js';
 import { fileRoutePattern } from '../storage/storage.js';
 
 const entityImport = (m: ProjectModel, name: string, kebab: string, what: string, from = './') =>
@@ -31,6 +32,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.search ? "import { SearchModule } from './search/search.module.generated.js';" : undefined,
     m.storage ? "import { StorageModule } from './storage/storage.module.generated.js';" : undefined,
     m.observability.metering ? "import { UsageModule } from './observability/usage.module.generated.js';" : undefined,
+    hasSystemStatus(m) && "import { SystemStatusModule } from './observability/system-status.module.generated.js';",
     m.documents ? "import { DocumentsModule } from './documents/documents.module.generated.js';" : undefined,
     m.graphql ? "import { GraphqlModule } from './graphql/graphql.module.generated.js';" : undefined,
     m.grpc ? "import { GrpcModule } from './grpc/grpc.module.generated.js';" : undefined,
@@ -51,6 +53,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.search ? '    SearchModule,' : undefined,
     m.storage ? '    StorageModule,' : undefined,
     m.observability.metering ? '    UsageModule,' : undefined,
+    hasSystemStatus(m) && '    SystemStatusModule,',
     m.documents ? '    DocumentsModule,' : undefined,
     m.topology?.references?.length ? '    FederationModule,' : undefined,
     m.graphql ? '    GraphqlModule,' : undefined,
@@ -101,7 +104,8 @@ import helmet from '@fastify/helmet';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { loadConfig } from '../config/configuration.generated.js';
 import { ProblemFilter } from '../common/errors/problem.filter.generated.js';
-import { requestIdFrom, runWithContext${m.observability.metering ? ', type RequestContext' : ''} } from '../common/request-context/request-context.generated.js';${m.observability.metering ? "\nimport { UsageMeter } from '../observability/usage-meter.generated.js';" : ''}${m.observability.metrics ? "\nimport { observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
+import { appLogger, logRequests } from '../observability/logging.generated.js';${hasSystemStatus(m) ? "\nimport { SystemStatusService } from '../observability/system-status.generated.js';" : ''}
+import { requestIdFrom, runWithContext${m.observability.metering ? ', type RequestContext' : ''} } from '../common/request-context/request-context.generated.js';${m.observability.metering ? "\nimport { UsageMeter } from '../observability/usage-meter.generated.js';" : ''}${m.observability.metrics ? "\nimport { labelEnvironment, observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
 
 export async function createApp(module: Type<unknown>): Promise<NestFastifyApplication> {
   const config = loadConfig();
@@ -137,9 +141,10 @@ ${m.observability.metering ? `    const context: RequestContext = { requestId, i
     observeRequest(request.method, request.routeOptions.url ?? 'unmatched', reply.statusCode, reply.elapsedTime / 1000);
     done();
   });` : ''}
-  const app = await NestFactory.create<NestFastifyApplication>(module, adapter, {
-    logger: config.env === 'test' ? ['error'] : ['error', 'warn', 'log'],
-  });
+  const logger = appLogger(config.log);${m.observability.metrics ? `
+  labelEnvironment(config.log.environment);` : ''}
+  logRequests(fastify, config.log, logger);
+  const app = await NestFactory.create<NestFastifyApplication>(module, adapter, { logger });
   await app.register(helmet, {
     contentSecurityPolicy: {
       useDefaults: false,
@@ -164,7 +169,13 @@ ${m.observability.metering ? `    const context: RequestContext = { requestId, i
     transformOptions: { enableImplicitConversion: false },
     validationError: { target: false, value: false },
   }));
-  app.useGlobalFilters(new ProblemFilter());${m.observability.metering ? `
+  app.useGlobalFilters(new ProblemFilter());${hasSystemStatus(m) ? `
+  const system = app.get(SystemStatusService, { strict: false });
+  fastify.addHook('onResponse', (_request, reply, done) => {
+    // A stream lasts minutes and is not a slow answer.
+    if (!String(reply.getHeader('content-type') ?? '').startsWith('text/event-stream')) system.record(reply.statusCode, reply.elapsedTime);
+    done();
+  });` : ''}${m.observability.metering ? `
   const meter = app.get(UsageMeter);
   fastify.addHook('onResponse', (request, reply, done) => {
     const route = request.routeOptions.url;
@@ -187,7 +198,7 @@ ${m.observability.metering ? `    const context: RequestContext = { requestId, i
 export async function bootstrap(module: Type<unknown>): Promise<NestFastifyApplication> {
   const config = loadConfig();${m.observability.tracing ? `
   // Before the app is created, so the first requests are traced. Queued spans are flushed when the server closes.
-  const tracing = startTracing(config.tracing);` : ''}
+  const tracing = startTracing(config.tracing, undefined, config.log.environment);` : ''}
   const app = await createApp(module);${m.observability.tracing ? `
   if (tracing) {
     new Logger('Bootstrap').log(\`Tracing to \${new URL(config.tracing.endpoint!).origin} (sample ratio \${config.tracing.sampleRatio})\`);

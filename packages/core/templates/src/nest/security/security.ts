@@ -1,5 +1,7 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
+import { hasSystemStatus, systemStatusRoute } from '../observability/status.js';
+import { sharesRateLimits } from '../cache/rate-limit.js';
 
 /** apps/api/src/security/decorators.generated.ts */
 export function decorators(m: ProjectModel): string {
@@ -185,6 +187,9 @@ export function policies(m: ProjectModel): string {
   // Read-only GraphQL (ADR 0036): the endpoint is open to every role that may read some resource; each root field
   // checks its own <entity>:read.
   if (m.graphql) rows.push(`  'graphql:query': { public: false, roles: [${[...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort().map(q).join(', ')}] },`);
+  // Live system status (ADR 0066): infrastructure is shared by all tenants, so with tenants it needs the platform role.
+  const status = systemStatusRoute(m);
+  if (hasSystemStatus(m)) rows.push(`  ${q(status.permission)}: { public: false, roles: [${q(status.role)}] },`);
   // Usage metering (ADR 0055): tenant administrators read their tenant's usage, the platform role every tenant's.
   if (m.observability.metering) rows.push(`  'admin:usage': { public: false, roles: ['ROLE_ADMIN'] },`);
   if (shared && m.observability.metering) rows.push(`  'platform:usage': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
@@ -193,7 +198,7 @@ export function policies(m: ProjectModel): string {
   const federated = shared && m.entities.some(e => e.features.federated);
   if (federated) rows.push(`  'platform:federated': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
   const platformPermissions = shared
-    ? ['platform:tenants', ...(federated ? ['platform:federated'] : []), ...(m.observability.metering ? ['platform:usage'] : []), ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
+    ? ['platform:tenants', ...(federated ? ['platform:federated'] : []), ...(m.observability.metering ? ['platform:usage'] : []), ...(hasSystemStatus(m) ? ['platform:status'] : []), ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
     : [];
   const rowPolicies = policyEntities.filter(e => e.policy.rows === 'owner')
     .map(e => `  ${q(e.kebab)}: { rows: 'owner', bypass: [${e.policy.rowsBypass.map(q).join(', ')}] },`);
@@ -380,6 +385,7 @@ export function securityModule(m: ProjectModel): string {
     "import { Global, Module } from '@nestjs/common';",
     "import { APP_GUARD } from '@nestjs/core';",
     rl && "import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';",
+    sharesRateLimits(m) && "import { CacheService } from '../cache/cache.service.generated.js';\nimport { SharedRateLimit } from '../cache/shared-rate-limit.generated.js';",
     rl && "import { loadConfig } from '../config/configuration.generated.js';",
     "import { TokenVerifier } from './auth/token-verifier.generated.js';",
     "import { AuthenticationGuard } from './guards/authentication.guard.generated.js';",
@@ -390,7 +396,16 @@ export function securityModule(m: ProjectModel): string {
     rl && 'const config = loadConfig();\n',
     '@Global()',
     '@Module({',
-    rl ? `  imports: [
+    sharesRateLimits(m) ? `  imports: [
+    ThrottlerModule.forRootAsync({
+      inject: [CacheService],
+      useFactory: (cache: CacheService) => ({
+        throttlers: [{ name: 'default', ttl: 60_000, limit: config.rateLimit.perMinute }],
+        skipIf: () => !config.rateLimit.enabled,
+        storage: new SharedRateLimit(cache),
+      }),
+    }),
+  ],` : rl ? `  imports: [
     ThrottlerModule.forRoot({
       throttlers: [{ name: 'default', ttl: 60_000, limit: config.rateLimit.perMinute }],
       skipIf: () => !config.rateLimit.enabled,

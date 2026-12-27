@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless ? { serverless: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless ? { serverless: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(nest.sharesRateLimits(m) ? { sharedRateLimits: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -114,7 +114,9 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.cache) {
     put(src + 'cache/cache.service.generated.ts', t.cacheService(m));
     put(src + 'cache/cache.module.generated.ts', t.cacheModule());
+    if (t.sharesRateLimits(m)) put(src + 'cache/shared-rate-limit.generated.ts', t.sharedRateLimitFile(m));
   }
+  put(src + 'observability/logging.generated.ts', t.loggingFile(m));
   if (m.observability.metrics) {
     put(src + 'observability/metrics.generated.ts', t.metricsFile(m));
     put('infrastructure/monitoring/alerts.generated.yaml', t.alertRules(m));
@@ -145,6 +147,12 @@ function renderSources(m: ProjectModel): Rendered[] {
     put('disaster-recovery/storage/check-objects.generated.mjs', t.checkObjectsTool(m), true);
     put('disaster-recovery/runbooks/object-storage-recovery.md', t.storageRunbook(m));
   }
+  if (t.hasSystemStatus(m)) {
+    put(src + 'observability/system-status.generated.ts', t.systemStatusFile(m));
+    put(src + 'observability/system-status.controller.generated.ts', t.systemStatusController(m));
+    put(src + 'observability/system-status.module.generated.ts', t.systemStatusModule());
+    put('tests/generated/security/system-status.test.ts', t.systemStatusTest(m));
+  }
   if (m.observability.metering) {
     put(src + 'observability/usage-meter.generated.ts', t.usageMeter(m));
     put(src + 'observability/usage.controller.generated.ts', t.usageController(m));
@@ -166,7 +174,7 @@ function renderSources(m: ProjectModel): Rendered[] {
     if (m.documents) put('disaster-recovery/search/reindex-documents.generated.mjs', t.reindexDocumentsTool(m), true);
     put('disaster-recovery/runbooks/search-recovery.md', t.searchRunbook(m));
   }
-  if (m.observability.metrics || m.observability.tracing) put('docs/observability.generated.md', t.observabilityDoc(m));
+  put('docs/observability.generated.md', t.observabilityDoc(m));
   if (m.messaging) {
     put(src + 'messaging/events.generated.ts', t.messagingEvents(m));
     put(src + 'messaging/broker.generated.ts', t.messagingBroker(m));
@@ -291,6 +299,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   if (m.cache) put('tests/generated/security/cache.test.ts', t.cacheTest(m));
   if (m.messaging) put('tests/generated/messaging/outbox.test.ts', t.messagingTest(m));
   if (t.hasConsumers(m)) put('tests/generated/messaging/consumers.test.ts', t.consumersTest(m));
+  put('tests/generated/security/logging.test.ts', t.loggingTest(m));
   if (m.observability.metrics) put('tests/generated/security/metrics.test.ts', t.metricsTest(m));
   if (m.observability.tracing) put('tests/generated/security/tracing.test.ts', t.tracingTest(m));
   if (m.search) put('tests/generated/search/search.test.ts', t.searchTest(m));
