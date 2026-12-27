@@ -27,7 +27,8 @@ revoke=false
 
 kc() { local verb="$1"; shift; "\${kcadm[@]}" "$verb" "$@" -r "$REALM"; }
 # id_of <resource> <field> <value>: empty when there is none.
-id_of() { kc get "$1" --fields "id,$2" --format csv --noquotes --limit 10000 | tr -d '\\r' | awk -F, -v v="$3" '$2 == v { print $1; exit }'; }
+# awk reads to the end: leaving early breaks the pipe, and pipefail would stop the script.
+id_of() { kc get "$1" --fields "id,$2" --format csv --noquotes --limit 10000 | tr -d '\\r' | awk -F, -v v="$3" '$2 == v && !id { id = $1 } END { if (id) print id }'; }
 
 client_id="$(id_of clients clientId "$CLIENT")"
 [ -n "$client_id" ] || { echo "the realm $REALM has no client $CLIENT: import the realm of the gateway's project first" >&2; exit 1; }
