@@ -36,10 +36,9 @@ black-box suite is the first step before Go.
 | Delivery | Container image, health routes, Compose, Helm with autoscaling on CPU, secret stores | yes | Tested |
 | Delivery | SonarQube scan, build and deploy scripts | yes | Generated |
 | Delivery | AWS Lambda | no | Tested for NestJS |
-| Delivery | Google Cloud Run | open | Not tested |
-| Delivery | Vercel Functions | open | Missing |
+| Delivery | Google Cloud Run, with the same container image | yes | Planned |
 | Recovery | Encrypted backups, restore, drill, runbooks, standby | yes | Tested |
 
-"Open" rows wait for a decision of the owner: Cloud Run can run the same container image, while Vercel Functions cannot
-keep the outbox relay, event consumers and open sockets running. Service discovery belongs to the gateway, not to a backend language, and is
+Vercel Functions are not a target for services (Diya chose "Add Google Cloud Run only", 2026-12-27): they cannot keep the
+outbox relay, event consumers and open sockets running. Service discovery belongs to the gateway, not to a backend language, and is
 planned there.
