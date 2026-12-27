@@ -7,6 +7,7 @@ import { apiRoutes } from './apis.generated.mjs';
 import { blockRoutes } from './blocks.generated.mjs';
 import { clientRoutes } from './clients.generated.mjs';
 import { register } from './http.generated.mjs';
+import { serveConsole } from './console.generated.mjs';
 import { createKeycloak } from './keycloak.generated.mjs';
 import { createLive } from './live.generated.mjs';
 import { planRoutes } from './plans.generated.mjs';
@@ -37,6 +38,8 @@ export async function manage(server) {
   }
   app.get('/api/compose/*', dynamic);
   app.get('/open/*', dynamic);
+
+  if (config.gateway.console) serveConsole(app, { issuer: config.issuer, consoleClientId: config.gateway.consoleClientId });
 
   const preview = (api, requestId) => ({ upstreams: config.upstreams, serviceToken, requestId, deadline: Date.now() + api.timeoutMs, stepTimeoutMs: config.stepTimeoutMs });
   register(Object.assign({ changed: live.refresh }, server), [].concat(

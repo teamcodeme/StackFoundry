@@ -181,6 +181,9 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
     stub?.closeAllConnections();
     stub?.close();
     if (owner) {
+      // The pools say goodbye without waiting for PostgreSQL, so wait for it here: a forced drop would cut them off.
+      const open = async () => (await owner.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1', [database])).rows[0].n;
+      for (let i = 0; i < 50 && await open() > 0; i++) await new Promise(r => { setTimeout(r, 100); });
       await owner.query('DROP DATABASE IF EXISTS ' + database + ' WITH (FORCE)').catch(() => {});
       await owner.query('DROP ROLE IF EXISTS ' + role).catch(() => {});
       await owner.end();
@@ -207,6 +210,20 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
     }
     const foreign = await fetch(base + '/api/gateway/apis', { headers: { authorization: 'Bearer ' + await token({ roles: ['gateway:admin'] }, service + '-api') } });
     assert.equal(foreign.status, 401);
+  });
+
+  it('serves the admin screen with a strict policy, and only its own files', async () => {
+    const page = await fetch(base + '/gateway/');
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.ok(!/<script(?![^>]*\ssrc=)|<style|\sstyle=|\son[a-z]+=/.test(html), 'nothing inline, so the policy can forbid it');
+    const policy = page.headers.get('content-security-policy');
+    for (const part of ["default-src 'none'", "script-src 'self'", "connect-src 'self' " + new URL(issuer).origin, "frame-ancestors 'none'", "require-trusted-types-for 'script'"]) assert.ok(policy.includes(part), part);
+    for (const file of [...html.matchAll(/(?:src|href)="([a-z.]+)"/g)].map(m => m[1])) assert.equal((await fetch(base + '/gateway/' + file)).status, 200, file);
+    assert.deepEqual(await (await fetch(base + '/gateway/config.json')).json(), { issuer, clientId: 'gateway-console' });
+    for (const path of ['/gateway/package.json', '/gateway/..%2fserver.generated.mjs', '/gateway/%2e%2e/config.generated.mjs']) assert.equal((await fetch(base + path)).status, 404, path);
+    const off = await buildServer({ config: loadConfig(Object.assign({}, env, { GATEWAY_CONSOLE: 'false' })), logger: false });
+    try { assert.equal((await off.inject('/gateway/')).statusCode, 404); } finally { await off.close(); }
   });
 
   it('makes a closed copy that shows only the chosen fields, live on both replicas once published', async () => {

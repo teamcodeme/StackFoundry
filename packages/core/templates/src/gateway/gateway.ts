@@ -143,11 +143,22 @@ export function gatewayNginxTemplate(g: GatewayModel): string {
       '  }',
     ) : undefined,
     g.composer.management ? lines(
-      '  # Gateway management (ADR 0059): the composer checks the token and the role gateway:admin on every call.',
+      '  # Gateway management (ADR 0059): the composer checks the token and the role gateway:admin on every call. One page of',
+      '  # the admin screen makes a few calls at once, so the burst is wider than for a single API.',
       '  location ^~ /api/gateway/ {',
-      '    limit_req zone=api burst=10 nodelay;',
+      '    limit_req zone=api burst=40 nodelay;',
       '    include /etc/nginx/stackfoundry/security-headers.conf;',
       upstream(COMPOSER_NAME),
+      '  }',
+      '  # The admin screen (ADR 0062): static files. The composer sets their headers, because they need a wider policy than APIs.',
+      '  location ^~ /gateway/ {',
+      '    limit_req zone=screen burst=200 nodelay;',
+      '    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;',
+      upstream(COMPOSER_NAME),
+      '  }',
+      '  location = /gateway {',
+      '    absolute_redirect off;',
+      '    return 308 /gateway/;',
       '  }',
     ) : undefined,
     serves(g, true) ? lines(
@@ -164,6 +175,8 @@ export function gatewayNginxTemplate(g: GatewayModel): string {
     `# ${g.title} gateway. Rendered at container start by envsubst (only *_UPSTREAM and GATEWAY_RESOLVER are replaced).`,
     '# Routes come from the schema: each entity is served by the service that owns it (ADR 0027).',
     `limit_req_zone $binary_remote_addr zone=api:10m rate=${Math.max(1, Math.round(g.rateLimitPerMinute))}r/m;`,
+    // Signing in loads about 40 small files, and an office can share one address, so they must not use up the limit of the API calls that follow.
+    g.composer?.management ? 'limit_req_zone $binary_remote_addr zone=screen:10m rate=1200r/m;' : undefined,
     serves(g, true) ? `limit_req_zone $binary_remote_addr zone=open:10m rate=${Math.max(1, Math.round(g.composer!.openRateLimitPerMinute))}r/m;` : undefined,
     'limit_req_status 429;',
     '',
@@ -369,7 +382,7 @@ check 'gateway health' 200 "$URL/healthz"
 ${g.services.map(s => `check '${s.name} is reachable through the gateway' 200 "$URL/api/services/${s.name}/health/live"`).join('\n')}
 ${g.services.flatMap(s => s.resources.map(r => `check '${r} is routed to ${s.name}, which requires a token' 401 "$URL/api/${r}"`)).join('\n')}
 check 'unknown paths stop at the gateway' 404 "$URL/api/not-a-resource"
-${composedRoutes(g, false).map(r => `check '${r.name} is routed to the composer, which requires a token' 401 "$URL${r.path}"`).join('\n')}${composedRoutes(g, false).length ? '\n' : ''}${g.composer ? `check 'composed paths that are not declared stop at the composer' 404 "$URL/api/compose/not-a-composition"\n` : ''}${g.composer?.management ? `check 'the gateway management API requires a token' 401 "$URL/api/gateway/apis"\n` : ''}check 'service API docs are not exposed' 404 "$URL/api/docs"
+${composedRoutes(g, false).map(r => `check '${r.name} is routed to the composer, which requires a token' 401 "$URL${r.path}"`).join('\n')}${composedRoutes(g, false).length ? '\n' : ''}${g.composer ? `check 'composed paths that are not declared stop at the composer' 404 "$URL/api/compose/not-a-composition"\n` : ''}${g.composer?.management ? `check 'the gateway management API requires a token' 401 "$URL/api/gateway/apis"\ncheck 'the admin screen is served' 200 "$URL/gateway/"\n` : ''}check 'service API docs are not exposed' 404 "$URL/api/docs"
 check 'oversized bodies are refused' 413 -X POST -H 'Content-Type: application/json' --data-binary @<(head -c $((${g.bodyLimitBytes} + 1024)) /dev/zero | tr '\\0' 'a') "$URL/api/${first.resources[0] ?? 'x'}"
 headers="$(curl -s -D - -o /dev/null "$URL/healthz")"
 for h in X-Content-Type-Options X-Frame-Options Content-Security-Policy X-Request-Id; do
