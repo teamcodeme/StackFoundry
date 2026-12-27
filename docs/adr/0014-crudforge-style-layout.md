@@ -30,5 +30,5 @@ inputs in `config/` and `gdl/`, generates into the same project folder, splits `
 ## Consequences
 - Paths in docs and scripts change; package imports do not.
 - The layout planners stay pure and tested; renderers (P2 onward) must write exactly what they plan.
-- Native Go, Java, Python and Laravel paths are documented but not planned until their renderers are designed.
+- Native Go, Java and Python paths are documented but not planned until their renderers are designed.
 - A future layout change needs a new layout version and a reviewed move plan for existing projects.
