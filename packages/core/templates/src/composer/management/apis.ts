@@ -4,7 +4,7 @@ import { GENERATED_JS } from './header.js';
 export const apisModule = (): string => GENERATED_JS + String.raw`// APIs made at runtime (ADR 0059): copies and compositions, their lifecycle and their revisions.
 import { run } from '../engine.generated.mjs';
 import { runCopy } from './copies.generated.mjs';
-import { compile, shapeKeys } from './definitions.generated.mjs';
+import { compile, shapeKeys, versionOf } from './definitions.generated.mjs';
 import { Refused, body } from './http.generated.mjs';
 
 const MAX_APIS = 1000;
@@ -36,7 +36,7 @@ export function apiRoutes({ store, catalog, compositions, keycloak, preview }) {
     return api;
   };
   const view = row => ({
-    name: row.name, source: 'runtime', kind: row.definition.kind, state: row.state, next: LIFECYCLE[row.state], exposure: exposureOf(row.definition), url: urlOf(row.definition),
+    name: row.name, source: 'runtime', kind: row.definition.kind, version: 'v' + versionOf(row.definition).number, versionOf: row.definition.versionOf || null, state: row.state, next: LIFECYCLE[row.state], exposure: exposureOf(row.definition), url: urlOf(row.definition),
     role: exposureOf(row.definition) === 'open' ? null : 'api:' + row.name, revision: row.revision, definition: row.definition, problems: compile(row.definition, catalog).errors,
     stateChangedAt: row.state_changed_at, createdAt: row.created_at, createdBy: row.created_by, updatedAt: row.updated_at, updatedBy: row.updated_by,
   });
@@ -129,10 +129,23 @@ export function apiRoutes({ store, catalog, compositions, keycloak, preview }) {
     }));
   }
 
-  /** { state } */
+  /** { version }: a draft of the next version, next to this one. Each version has its own role, clients and lifecycle. */
+  async function addVersion(req, who, reply) {
+    const { version } = body(req, ['version']);
+    const { definition: from } = await read(store, nameOf(req));
+    const { family, number } = versionOf(from);
+    const wanted = typeof version === 'string' && /^v[1-9]\d{0,2}$/.test(version) ? Number(version.slice(1)) : 0;
+    if (wanted < 2 || wanted === number) throw new Refused(400, 'version: expected the version to make, such as v' + (number + 1) + '.');
+    const path = from.version ? from.path.slice(from.version.length + 1) : from.path;
+    const def = Object.assign({}, from, { name: family + '-' + version, versionOf: family, version, path: '/' + version + path });
+    return create({ body: { definition: def } }, who, reply);
+  }
+
+  /** { state, deprecateOlder? }: publishing a version can deprecate the published ones before it in the same step. */
   async function setState(req, who) {
     const name = nameOf(req);
-    const { state } = body(req, ['state']);
+    const { state, deprecateOlder = false } = body(req, ['state', 'deprecateOlder']);
+    if (typeof deprecateOlder !== 'boolean' || (deprecateOlder && state !== 'published')) throw new Refused(400, 'deprecateOlder: true or false, when publishing.');
     if (typeof state !== 'string' || !Object.prototype.hasOwnProperty.call(LIFECYCLE, state)) throw new Refused(400, 'state: expected ' + Object.keys(LIFECYCLE).join(', ') + '.');
     const before = await read(store, name);
     if (state === 'published') checked(before.definition);
@@ -142,7 +155,14 @@ export function apiRoutes({ store, catalog, compositions, keycloak, preview }) {
       if (!LIFECYCLE[row.state].includes(state)) throw new Refused(409, 'A ' + row.state + ' API cannot become ' + state + ' (next: ' + (LIFECYCLE[row.state].join(', ') || 'nothing') + ').');
       if (state === 'published') { checked(row.definition); await assertFree(tx, row.definition); }
       const [saved] = await tx.query('UPDATE gateway_api SET state = $2, state_changed_at = now(), updated_at = now(), updated_by = $3 WHERE name = $1 RETURNING ' + COLUMNS, [name, state, who.actor]);
-      return { result: saved, action: 'api.' + state, target: name, detail: { before: row.state } };
+      const detail = { before: row.state };
+      if (deprecateOlder) {
+        const own = versionOf(row.definition);
+        const published = await tx.query("SELECT name, definition FROM gateway_api WHERE state = 'published' AND name <> $1 AND (name = $2 OR definition->>'versionOf' = $2)", [name, own.family]);
+        detail.deprecated = published.filter(o => versionOf(o.definition).number < own.number).map(o => o.name);
+        await tx.query("UPDATE gateway_api SET state = 'deprecated', state_changed_at = now(), updated_at = now(), updated_by = $2 WHERE name = ANY($1)", [detail.deprecated, who.actor]);
+      }
+      return { result: saved, action: 'api.' + state, target: name, detail };
     }));
   }
 
@@ -199,7 +219,7 @@ export function apiRoutes({ store, catalog, compositions, keycloak, preview }) {
     if (missing.length) throw new Refused(400, 'params: missing ' + missing.join(', ') + '.');
     req.log.info({ actor: who.actor, api: api.name, requestId: who.requestId }, 'gateway preview');
     const ctx = preview(api, who.requestId);
-    const { body: data, partial } = api.copy ? await runCopy(api, params, ctx, texts(b.query, 'query')) : await run(api, params, ctx);
+    const { body: data, partial } = api.copy ? await runCopy(api, params, ctx, texts(b.query, 'query')) : await run(api, params, ctx, texts(b.query, 'query'));
     return { data, partial };
   }
 
@@ -213,6 +233,7 @@ export function apiRoutes({ store, catalog, compositions, keycloak, preview }) {
     ['DELETE', '/apis/:name', remove],
     ['POST', '/apis/:name/exposure', setExposure],
     ['POST', '/apis/:name/state', setState],
+    ['POST', '/apis/:name/versions', addVersion],
     ['GET', '/apis/:name/revisions', revisions],
     ['POST', '/apis/:name/revisions/:revision/restore', restore],
   ];

@@ -12,8 +12,10 @@ import { httpModule } from './http.js';
 import { keycloakModule } from './keycloak.js';
 import { liveModule } from './live.js';
 import { migrateModule } from './migrate.js';
+import { plansModule } from './plans.js';
 import { routerModule } from './router.js';
 import { storeModule } from './store.js';
+import { usageModule } from './usage.js';
 
 export type { GatewayCatalog } from './definitions.js';
 export { GATEWAY_ADMIN_ROLE } from './http.js';
@@ -23,7 +25,7 @@ export { managementTest } from './test.js';
 
 const MODULES: Readonly<Record<string, () => string>> = {
   index: entryModule, http: httpModule, live: liveModule, router: routerModule, definitions: definitionsModule, copies: copiesModule,
-  apis: apisModule, clients: clientsModule, blocks: blocksModule, store: storeModule, keycloak: keycloakModule, migrate: migrateModule,
+  apis: apisModule, clients: clientsModule, blocks: blocksModule, plans: plansModule, usage: usageModule, store: storeModule, keycloak: keycloakModule, migrate: migrateModule,
 };
 
 /** Paths under apps/composer/. */

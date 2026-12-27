@@ -146,7 +146,7 @@ function buildComposition(
   const stepNames = Object.keys(c.steps);
   const info = new Map<string, { kind: 'get' | 'list'; fields: string[]; queryable: Map<string, readonly string[]> }>();
   for (const [name, s] of Object.entries(c.steps)) {
-    if (name === 'path' || name === 'item') { err(`steps.${name}: '${name}' is reserved`); continue; }
+    if (name === 'path' || name === 'query' || name === 'item') { err(`steps.${name}: '${name}' is reserved`); continue; }
     const m = /^GET \/api\/([a-z0-9-]+)(\/\{[^{}]+\})?$/.exec(s.call)!;
     const target = byResource.get(`${s.service}/${m[1]}`);
     if (!target) { err(`steps.${name}: the ${s.service} service has no resource /api/${m[1]}`); continue; }
@@ -157,7 +157,8 @@ function buildComposition(
       queryable: new Map([...fields].filter(([, x]) => x.filters.length).map(([n, x]) => [x.parameter ?? n, x.filters])),
     });
   }
-  // Expressions: path.<param>, <step>.<field...>, item.<field> inside forEach, count(<list>).
+  for (const p of Object.keys(c.request?.path ?? {})) if (!params.includes(p)) err(`request.path.${p}: the path has no parameter ${p}`);
+  // Expressions: path.<param>, query.<name>, <step>.<field...>, item.<field> inside forEach, count(<list>).
   const deps = new Map<string, Set<string>>(stepNames.map(n => [n, new Set<string>()]));
   const check = (text: string, at: string, self: string | undefined, item: string[] | undefined) => {
     for (const m of text.matchAll(EXPR)) {
@@ -167,6 +168,7 @@ function buildComposition(
       const parts = inner.split('.');
       const head = parts[0]!;
       if (head === 'path') { if (parts.length !== 2 || !params.includes(parts[1]!)) err(`${at}: {${m[1]}} is not a path parameter of ${c.path}`); continue; }
+      if (head === 'query') { if (parts.length !== 2 || !Object.hasOwn(c.request?.query ?? {}, parts[1]!)) err(`${at}: {${m[1]}} is not declared in request.query`); continue; }
       if (head === 'item') {
         if (!item) { err(`${at}: {${m[1]}}: item is only defined inside forEach`); continue; }
         if (parts[1] && !item.includes(parts[1])) err(`${at}: {${m[1]}}: no field '${parts[1]}' (fields: ${item.join(', ')})`);
@@ -236,6 +238,7 @@ function buildComposition(
     role: composer.apiRole(c.name),
     clients: [...new Set((c.clients ?? []).map(x => x.clientId))].sort(),
     rateLimitPerMinute: c.rateLimit?.perMinute ?? 60,
+    ownRateLimit: c.rateLimit !== undefined,
     timeoutMs: c.timeoutMs,
     steps: order.map(n => {
       const s = c.steps[n]!;
@@ -246,6 +249,7 @@ function buildComposition(
       };
     }),
     response: c.response as Record<string, ComposerNode>,
+    ...(c.request ? { request: { path: c.request.path ?? {}, query: c.request.query ?? {} } } : {}),
     fields: Object.fromEntries(order.map(n => [n, info.get(n)!.fields])),
   };
 }

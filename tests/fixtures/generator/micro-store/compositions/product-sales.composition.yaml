@@ -6,12 +6,18 @@ method: GET
 path: /products/{productId}/sales
 exposure: authenticated
 rateLimit: { perMinute: 60 }
+# What callers may send (ADR 0061); anything else is refused before a service is called.
+request:
+  path:
+    productId: { type: uuid }
+  query:
+    minQuantity: { type: integer, min: 1 }
 steps:
   product: { service: catalog, call: "GET /api/products/{path.productId}", as: service }
   lines:
     service: orders
     call: GET /api/order-lines
-    query: { productId.equals: "{product.id}", size: 100 }
+    query: { productId.equals: "{product.id}", quantity.gte: "{query.minQuantity}", size: 100 }
     optional: true
     as: service
 response:
