@@ -203,6 +203,8 @@ export function envExample(m: ProjectModel): string {
       '# s3:PutObject/GetObject/DeleteObject on it; leave the keys empty to use the platform role (IAM role, IRSA).',
       `STORAGE_BUCKET=${m.name.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-files`,
       'STORAGE_REGION=us-east-1',
+      '# How the store checks an upload: sha256, or md5 for Google Cloud Storage (the default for storage.googleapis.com).',
+      '# STORAGE_CHECKSUM=sha256',
       'STORAGE_ENDPOINT=http://localhost:8333',
       '# The endpoint in presigned download URLs, when clients reach storage at another address than the API does.',
       'STORAGE_PUBLIC_ENDPOINT=',

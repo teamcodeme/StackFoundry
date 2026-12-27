@@ -168,7 +168,7 @@ export const ProjectConfigSchema = z.strictObject({
     docker: z.boolean().default(true),
     kubernetes: z.boolean().default(false),
     // AWS Lambda behind an API Gateway HTTP API (ADR 0054): a handler, an AWS SAM template and a packaging script.
-    serverless: z.enum(['aws-lambda']).optional(),
+    serverless: z.enum(['aws-lambda', 'google-cloud-run']).optional(),
   }).default({ docker: true, kubernetes: false }),
   security: SecurityConfigSchema.default({
     level: 'high', acceptReducedSecurity: false, encryptionAtRest: true, auditLog: true, rateLimiting: true, secrets: { provider: 'env' }, cors: { origins: [] },
@@ -209,7 +209,7 @@ export const ProjectConfigSchema = z.strictObject({
   if (c.mobile && c.auth.mode !== 'keycloak' && c.auth.mode !== 'oidc') {
     ctx.addIssue({ code: 'custom', path: ['mobile'], message: 'mobile apps (ADR 0056) sign in with OIDC and PKCE in the system browser; set auth.mode to keycloak or oidc (the built-in refresh cookie does not reach an app webview)' });
   }
-  if (c.deployment.serverless) {
+  if (c.deployment.serverless === 'aws-lambda') {
     const why = (path: string[], message: string) => ctx.addIssue({ code: 'custom', path, message: `serverless (ADR 0054): ${message}` });
     if (c.mode !== 'api') why(['deployment', 'serverless'], 'supports mode: api; the web apps need a static host');
     if (c.deployment.kubernetes) why(['deployment', 'serverless'], 'choose either deployment.kubernetes or deployment.serverless');
@@ -223,7 +223,15 @@ export const ProjectConfigSchema = z.strictObject({
     if (sec.secrets.provider !== 'env' && sec.secrets.provider !== 'aws-secrets-manager') why(['security', 'secrets', 'provider'], 'secrets come from AWS Secrets Manager (aws-secrets-manager) or env');
     if (sec.level === 'high' && sec.secrets.provider !== 'aws-secrets-manager') why(['security', 'secrets', 'provider'], 'high security on Lambda needs security.secrets.provider: aws-secrets-manager');
   }
-  if (sec.secrets.provider !== 'env' && !c.deployment.kubernetes && !(c.deployment.serverless && sec.secrets.provider === 'aws-secrets-manager')) {
+  if (c.deployment.serverless === 'google-cloud-run') {
+    const why = (path: string[], message: string) => ctx.addIssue({ code: 'custom', path, message: `serverless (ADR 0067): ${message}` });
+    if (c.mode !== 'api') why(['deployment', 'serverless'], 'supports mode: api; the web apps need a static host');
+    if (c.deployment.kubernetes) why(['deployment', 'serverless'], 'choose either deployment.kubernetes or deployment.serverless');
+    if (c.api.grpc) why(['api', 'grpc'], 'Cloud Run opens one port, and the API needs it for HTTP');
+    if (c.tenancy.mode === 'database' || c.tenancy.mode === 'hybrid') why(['tenancy', 'mode'], 'one connection pool per tenant database does not fit instances that come and go');
+    if (sec.secrets.provider !== 'gcp-secret-manager') why(['security', 'secrets', 'provider'], 'the service reads its secrets from Google Secret Manager; set security.secrets.provider: gcp-secret-manager');
+  }
+  if (sec.secrets.provider !== 'env' && !c.deployment.kubernetes && !(c.deployment.serverless === 'aws-lambda' && sec.secrets.provider === 'aws-secrets-manager') && !(c.deployment.serverless === 'google-cloud-run' && sec.secrets.provider === 'gcp-secret-manager')) {
     ctx.addIssue({ code: 'custom', path: ['security', 'secrets', 'provider'], message: `secret provider '${sec.secrets.provider}' is delivered through Kubernetes (Secrets or the External Secrets Operator); set deployment.kubernetes: true or use env` });
   }
   if (sec.level === 'high' && sec.secrets.provider === 'env' && c.deployment.kubernetes) {

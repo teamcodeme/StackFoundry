@@ -36,7 +36,7 @@ black-box suite is the first step before Go.
 | Delivery | Container image, health routes, Compose, Helm with autoscaling on CPU, secret stores | yes | Tested |
 | Delivery | SonarQube scan, build and deploy scripts | yes | Generated |
 | Delivery | AWS Lambda | no | Tested for NestJS |
-| Delivery | Google Cloud Run, with the same container image | yes | Planned |
+| Delivery | Google Cloud Run, with the same container image | yes | Tested without a Google account ([ADR 0067](../adr/0067-google-cloud-run.md)) |
 | Recovery | Encrypted backups, restore, drill, runbooks, standby | yes | Tested |
 
 Vercel Functions are not a target for services (Diya chose "Add Google Cloud Run only", 2026-12-27): they cannot keep the

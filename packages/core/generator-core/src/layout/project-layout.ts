@@ -184,6 +184,15 @@ const NEST_SERVERLESS: readonly LayoutEntry[] = [
   s('disaster-recovery/runbooks/serverless-recovery.md'),
 ];
 
+/** Google Cloud Run (ADR 0067): service, migration job, deploy script, test and runbook around the container image. */
+const NEST_CLOUD_RUN: readonly LayoutEntry[] = [
+  g('infrastructure/serverless/service.generated.yaml'),
+  g('infrastructure/serverless/migrate-job.generated.yaml'),
+  g('infrastructure/serverless/deploy.generated.sh'),
+  g('tests/generated/serverless/'),
+  s('disaster-recovery/runbooks/serverless-recovery.md'),
+];
+
 /** Observability (ADR 0032): Prometheus metrics on their own port and alert rules. */
 const NEST_OBSERVABILITY: readonly LayoutEntry[] = [
   g('apps/api/src/observability/metrics.generated.ts'),
@@ -532,7 +541,7 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   // Native NestJS is the only backend with a designed renderer layout. External providers own apps/api; other
   // native targets keep their documented framework idioms and get paths once their renderer is designed.
   if (backend.ownership === 'native-layout') {
-    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' || selection.tenancy === 'hybrid' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.messaging ? NEST_CONSUMERS : []), ...(selection.search ? NEST_SEARCH : []), ...(selection.documents ? NEST_DOCUMENTS : []), ...(selection.storage ? NEST_STORAGE : []), ...(selection.serverless ? NEST_SERVERLESS : NEST_SYSTEM_STATUS), ...(selection.sharedRateLimits ? NEST_SHARED_RATE_LIMITS : []), ...(selection.metering ? NEST_METERING : []), ...(selection.mobile ? NEST_MOBILE : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.search && selection.documents ? NEST_DOCUMENT_SEARCH : []), ...(selection.references ? NEST_REFERENCES : []), ...(selection.graphql ? NEST_GRAPHQL : []), ...(selection.grpc ? NEST_GRPC : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []), ...NEST_OBSERVABILITY_DOC);
+    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' || selection.tenancy === 'hybrid' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.messaging ? NEST_CONSUMERS : []), ...(selection.search ? NEST_SEARCH : []), ...(selection.documents ? NEST_DOCUMENTS : []), ...(selection.storage ? NEST_STORAGE : []), ...(selection.serverless ? NEST_SERVERLESS : NEST_SYSTEM_STATUS), ...(selection.cloudRun ? NEST_CLOUD_RUN : []), ...(selection.sharedRateLimits ? NEST_SHARED_RATE_LIMITS : []), ...(selection.metering ? NEST_METERING : []), ...(selection.mobile ? NEST_MOBILE : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.search && selection.documents ? NEST_DOCUMENT_SEARCH : []), ...(selection.references ? NEST_REFERENCES : []), ...(selection.graphql ? NEST_GRAPHQL : []), ...(selection.grpc ? NEST_GRPC : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []), ...NEST_OBSERVABILITY_DOC);
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));
   }
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));
