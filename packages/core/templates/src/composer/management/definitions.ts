@@ -14,6 +14,8 @@ export const definitionsModule = (): string => GENERATED_JS + String.raw`// API 
 // - copy: list and read one existing resource, with a field allowlist;
 // - composition: the same steps and response mapping as compositions/*.composition.yaml.
 // Both read with the composer's own account, so what they may reach is what catalog.generated.json lists.
+import { readInput } from '../engine.generated.mjs';
+
 const NAME = /^[a-z][a-z0-9-]{0,62}$/;
 const STEP = /^[a-z][A-Za-z0-9]{0,62}$/;
 const PATH = /^(\/([a-z0-9-]+|\{[A-Za-z][A-Za-z0-9]{0,62}\}))+$/;
@@ -25,6 +27,9 @@ const OPS = ['equals', 'notEquals', 'in', 'contains', 'gt', 'gte', 'lt', 'lte', 
 const PAGE_FIELDS = ['items', 'page', 'size', 'total'];
 const MAX_NODES = 1000;
 const MAX_DEPTH = 10;
+const INPUT_NAME = /^[A-Za-z][A-Za-z0-9]{0,62}$/;
+const MAX_INTEGER = 1e12;
+const VERSION = /^v[1-9]\d{0,2}$/;
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -55,8 +60,8 @@ export function compile(def, catalog) {
   if (!isObject(def)) return { errors: ['expected an object'] };
   const copy = def.kind === 'copy';
   if (!copy && def.kind !== 'composition') return { errors: ["kind: expected 'copy' or 'composition'"] };
-  const common = ['kind', 'name', 'description', 'path', 'exposure', 'rateLimit', 'timeoutMs'];
-  strict(def, common.concat(copy ? ['source', 'fields', 'filters', 'operations'] : ['method', 'steps', 'response']), '', err);
+  const common = ['kind', 'name', 'description', 'path', 'exposure', 'rateLimit', 'timeoutMs', 'version', 'versionOf'];
+  strict(def, common.concat(copy ? ['source', 'fields', 'filters', 'operations'] : ['method', 'request', 'steps', 'response']), '', err);
   if (typeof def.name !== 'string' || !NAME.test(def.name)) err('name: expected a lower-case name such as owner-overview');
   if (def.description !== undefined && (typeof def.description !== 'string' || def.description.length > 500)) err('description: expected at most 500 characters');
   if (typeof def.path !== 'string' || def.path.length > 300 || !PATH.test(def.path)) err('path: expected a path such as /owners/{ownerId}/overview');
@@ -68,16 +73,64 @@ export function compile(def, catalog) {
     else { strict(def.rateLimit, ['perMinute'], 'rateLimit', err); integer(def.rateLimit.perMinute, 'rateLimit.perMinute', 1, 100000, err); }
   } else if (exposure === 'open') err('an open API needs rateLimit (requests per minute per client address)');
   if (def.timeoutMs !== undefined) integer(def.timeoutMs, 'timeoutMs', 100, 30000, err);
+  if (def.version !== undefined || def.versionOf !== undefined) {
+    if (typeof def.version !== 'string' || !VERSION.test(def.version)) err('version: expected v1 to v999');
+    else if (typeof def.versionOf !== 'string' || !NAME.test(def.versionOf)) err('versionOf: expected the name of the first version');
+    else {
+      if (def.name !== def.versionOf + '-' + def.version) err('name: ' + def.version + ' of ' + def.versionOf + ' is named ' + def.versionOf + '-' + def.version);
+      if (typeof def.path === 'string' && !def.path.startsWith('/' + def.version + '/')) err('path: ' + def.version + ' is served below /' + def.version + '/');
+    }
+  }
   if (errors.length) return { errors };
   const params = Array.from(def.path.matchAll(/\{([A-Za-z0-9]+)\}/g), m => m[1]);
   if (new Set(params).size !== params.length) err('path: a parameter is used twice');
   const base = {
     name: def.name, method: 'GET', path: def.path.replace(/\{([A-Za-z0-9]+)\}/g, ':$1'), params, exposure,
-    role: 'api:' + def.name, clients: [], rateLimitPerMinute: def.rateLimit ? def.rateLimit.perMinute : 60, timeoutMs: def.timeoutMs === undefined ? 5000 : def.timeoutMs,
+    role: 'api:' + def.name, clients: [], rateLimitPerMinute: def.rateLimit ? def.rateLimit.perMinute : 60, ownRateLimit: def.rateLimit !== undefined, timeoutMs: def.timeoutMs === undefined ? 5000 : def.timeoutMs,
   };
   const built = copy ? compileCopy(def, params, catalog, err) : compileComposition(def, params, catalog, err);
   return errors.length ? { errors } : { errors, api: Object.assign(base, built) };
 }
+
+/** The family an API belongs to and its place in it: the first version has no version key and counts as 1. */
+export const versionOf = def => ({ family: def.versionOf || def.name, number: def.version ? Number(def.version.slice(1)) : 1 });
+
+const INPUT_TYPES = ['text', 'uuid', 'integer', 'boolean', 'date'];
+
+/** request: { path?, query? }: what callers may send. Returns { path, query } for the engine. */
+function compileRequest(request, params, err) {
+  if (!isObject(request)) { err('request: expected { path, query }'); return undefined; }
+  strict(request, ['path', 'query'], 'request', err);
+  const out = { path: {}, query: {} };
+  for (const where of ['path', 'query']) {
+    if (request[where] === undefined) continue;
+    if (!isObject(request[where]) || Object.keys(request[where]).length > 50) { err('request.' + where + ': expected at most 50 parameters'); continue; }
+    for (const [name, given] of Object.entries(request[where])) {
+      const at = 'request.' + where + '.' + name.slice(0, 64);
+      if (!INPUT_NAME.test(name)) { err(at + ': expected a name such as status'); continue; }
+      if (!isObject(given)) { err(at + ': expected { type }'); continue; }
+      const input = Object.assign({ type: 'text' }, given);
+      strict(given, ['type', 'values', 'maxLength', 'min', 'max'].concat(where === 'query' ? ['required', 'default'] : []), at, err);
+      if (where === 'path' && !params.includes(name)) err(at + ': the path has no parameter ' + name);
+      if (!INPUT_TYPES.includes(input.type)) { err(at + '.type: expected ' + INPUT_TYPES.join(', ')); continue; }
+      const before = counting(err);
+      if (input.values !== undefined && (input.type !== 'text' || !Array.isArray(input.values) || !input.values.length || input.values.length > 100 || input.values.some(v => typeof v !== 'string' || !v.length || v.length > 200))) before.err(at + '.values: expected 1 to 100 texts, for type text');
+      if (input.maxLength !== undefined) { if (input.type !== 'text') before.err(at + '.maxLength: for type text only'); else integer(input.maxLength, at + '.maxLength', 1, 1000, before.err); }
+      for (const k of ['min', 'max']) if (input[k] !== undefined) { if (input.type !== 'integer') before.err(at + '.' + k + ': for type integer only'); else integer(input[k], at + '.' + k, -MAX_INTEGER, MAX_INTEGER, before.err); }
+      if (Number.isInteger(input.min) && Number.isInteger(input.max) && input.min > input.max) before.err(at + ': min is above max');
+      if (input.required !== undefined && typeof input.required !== 'boolean') before.err(at + '.required: expected true or false');
+      if (input.default !== undefined) {
+        if (input.required === true) before.err(at + '.default: a required parameter has none');
+        else if (!before.any() && (!['string', 'number', 'boolean'].includes(typeof input.default) || !readInput(input, String(input.default)).ok)) before.err(at + '.default: not a value this parameter takes');
+      }
+      out[where][name] = input;
+    }
+  }
+  return out;
+}
+
+/** Reports problems and remembers whether there were any. */
+const counting = err => { let n = 0; return { err: m => { n += 1; err(m); }, any: () => n > 0 }; };
 
 function resourceOf(catalog, service, resource) {
   const s = typeof service === 'string' && own(catalog.services, service) ? catalog.services[service] : undefined;
@@ -123,13 +176,14 @@ function compileCopy(def, params, catalog, err) {
 function compileComposition(def, params, catalog, err) {
   if (!isObject(def.steps) || !Object.keys(def.steps).length || Object.keys(def.steps).length > 20) { err('steps: expected 1 to 20 steps'); return undefined; }
   if (!isObject(def.response) || !Object.keys(def.response).length) { err('response: expected the fields to return'); return undefined; }
+  const request = def.request === undefined ? undefined : compileRequest(def.request, params, err);
   const names = Object.keys(def.steps);
   const info = new Map();
   const deps = new Map(names.map(n => [n, new Set()]));
   for (const name of names) {
     const s = def.steps[name];
     if (!STEP.test(name)) { err('steps.' + name.slice(0, 64) + ': expected a camelCase step name'); continue; }
-    if (name === 'path' || name === 'item') { err('steps.' + name + ": '" + name + "' is reserved"); continue; }
+    if (name === 'path' || name === 'query' || name === 'item') { err('steps.' + name + ": '" + name + "' is reserved"); continue; }
     if (!isObject(s)) { err('steps.' + name + ': expected { service, call }'); continue; }
     strict(s, ['service', 'call', 'query', 'optional', 'as'], 'steps.' + name, err);
     if (s.optional !== undefined && typeof s.optional !== 'boolean') err('steps.' + name + '.optional: expected true or false');
@@ -150,6 +204,7 @@ function compileComposition(def, params, catalog, err) {
       const head = parts[0];
       const shown = '{' + m[1] + '}';
       if (head === 'path') { if (parts.length !== 2 || !params.includes(parts[1])) err(at + ': ' + shown + ' is not a path parameter of ' + def.path); continue; }
+      if (head === 'query') { if (parts.length !== 2 || !request || !own(request.query, parts[1])) err(at + ': ' + shown + ' is not declared in request.query'); continue; }
       if (head === 'item') {
         if (!item) err(at + ': ' + shown + ': item is only defined inside forEach');
         else if (parts[1] && !item.includes(parts[1])) err(at + ': ' + shown + ": no field '" + parts[1] + "' (fields: " + item.join(', ') + ')');
@@ -227,6 +282,7 @@ function compileComposition(def, params, catalog, err) {
       return Object.assign({ name: n, service: s.service, kind: i.kind, resource: i.resource }, i.id ? { id: i.id } : {}, { query: s.query || {}, optional: s.optional === true, as: 'service', after: Array.from(deps.get(n)).sort() });
     }),
     response: def.response,
+    ...(request ? { request } : {}),
   };
 }
 `;

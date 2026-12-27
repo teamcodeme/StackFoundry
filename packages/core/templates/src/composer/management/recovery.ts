@@ -6,7 +6,7 @@ import { backupScript, restoreDatabaseScript, restoreDrillScript } from '../../n
 import type { DisasterRecoveryModel, EntityModel, ProjectModel } from '../../nest/model.js';
 import { file, lines } from '../../nest/shared/code.js';
 
-const STORE_TABLES = ['gateway_api', 'gateway_block', 'gateway_client', 'gateway_revision', 'gateway_state'];
+const STORE_TABLES = ['gateway_api', 'gateway_block', 'gateway_client', 'gateway_plan', 'gateway_quota', 'gateway_revision', 'gateway_state', 'gateway_usage'];
 
 /** The store as the DR templates see it: its tables, an append-only audit log and a migration history. */
 function storeModel(project: string, dr: DisasterRecoveryModel): ProjectModel {
@@ -49,7 +49,7 @@ function storeRunbook(project: string, dr: DisasterRecoveryModel): string {
     `Tier **${dr.tier}**: RPO ${dr.rpo}, RTO ${dr.rto}. Who: the on-call operator with the store's owner credentials and the age private key.`,
     '',
     'The store (`composer-db`, database `composer`) holds the APIs made at runtime with their revisions, which client may call which',
-    'API, the block list and the audit log. Keycloak holds the clients and their secrets, and git holds the compositions in `compositions/`.',
+    'API and its plan, the usage counts, the block list and the audit log. Keycloak holds the clients and their secrets, and git holds the compositions in `compositions/`.',
     '',
     '## While the store is down',
     '',

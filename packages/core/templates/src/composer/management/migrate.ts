@@ -20,6 +20,13 @@ export const MIGRATIONS = [
     "CREATE FUNCTION audit_log_no_change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit_log is append-only'; END $$",
     'CREATE TRIGGER audit_log_no_change BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_log FOR EACH STATEMENT EXECUTE FUNCTION audit_log_no_change()',
   ]],
+  ['0002-plans-and-usage', [
+    'CREATE TABLE gateway_plan (name text PRIMARY KEY, description text NOT NULL, per_minute integer CHECK (per_minute > 0), per_day integer CHECK (per_day > 0), per_month integer CHECK (per_month > 0), updated_at timestamptz NOT NULL DEFAULT now(), updated_by text NOT NULL)',
+    'ALTER TABLE gateway_client ADD COLUMN plan text REFERENCES gateway_plan (name)',
+    "CREATE TABLE gateway_usage (hour timestamptz NOT NULL, api text NOT NULL, client text NOT NULL, outcome text NOT NULL CHECK (outcome IN ('served', 'refused', 'limited', 'failed')), calls bigint NOT NULL, ms_total bigint NOT NULL, ms_max integer NOT NULL, PRIMARY KEY (hour, api, client, outcome))",
+    "CREATE TABLE gateway_quota (client text NOT NULL, period text NOT NULL CHECK (period IN ('minute', 'day', 'month')), start timestamptz NOT NULL, calls bigint NOT NULL, PRIMARY KEY (client, period, start))",
+    'CREATE INDEX gateway_quota_window ON gateway_quota (period, start)',
+  ]],
 ];
 
 /** Applies what is missing, in one transaction; a second run at the same time waits for the first. */
@@ -43,7 +50,7 @@ export async function migrate(config, role = process.env.DATABASE_APP_ROLE || 'a
     if ((await client.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [role])).rowCount) {
       await client.query('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ' + role);
       await client.query('GRANT USAGE ON SCHEMA public TO ' + role);
-      await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON gateway_api, gateway_client, gateway_block TO ' + role);
+      await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON gateway_api, gateway_client, gateway_block, gateway_plan, gateway_usage, gateway_quota TO ' + role);
       await client.query('GRANT SELECT, UPDATE ON gateway_state TO ' + role);
       await client.query('GRANT SELECT, INSERT ON audit_log, gateway_revision TO ' + role);
     }

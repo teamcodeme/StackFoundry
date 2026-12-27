@@ -35,12 +35,12 @@ const refused = (edits, message) => project(edits, dir => {
 });
 
 test('managed gateway: the composer gets its modules, store and recovery; regenerating changes nothing', () => generated({}, dir => {
-  for (const m of ['index', 'http', 'live', 'router', 'definitions', 'copies', 'apis', 'clients', 'blocks', 'store', 'keycloak', 'migrate']) assert.ok(existsSync(join(dir, `apps/composer/src/management/${m}.generated.mjs`)), m);
+  for (const m of ['index', 'http', 'live', 'router', 'definitions', 'copies', 'apis', 'clients', 'blocks', 'plans', 'usage', 'store', 'keycloak', 'migrate']) assert.ok(existsSync(join(dir, `apps/composer/src/management/${m}.generated.mjs`)), m);
   for (const script of ['infrastructure/docker/composer-db-init.generated.sh', 'disaster-recovery/gateway/backup/backup.generated.sh', 'disaster-recovery/gateway/restore/restore-database.generated.sh', 'disaster-recovery/gateway/drills/restore-drill.generated.sh']) {
     assert.ok(statSync(join(dir, script)).mode & 0o100, `${script} is executable`);
   }
   const drill = read(dir, 'disaster-recovery/gateway/drills/restore-drill.generated.sh');
-  for (const table of ['gateway_api', 'gateway_block', 'gateway_client', 'gateway_revision', 'gateway_state', 'audit_log', 'migrations']) assert.match(drill, new RegExp(`for t in .*\\b${table}\\b`), table);
+  for (const table of ['gateway_api', 'gateway_block', 'gateway_client', 'gateway_plan', 'gateway_quota', 'gateway_usage', 'gateway_revision', 'gateway_state', 'audit_log', 'migrations']) assert.match(drill, new RegExp(`for t in .*\\b${table}\\b`), table);
   assert.match(read(dir, 'disaster-recovery/gateway/runbook.generated.md'), /RPO 1h, RTO 4h/);
   const pkg = readJson(dir, 'apps/composer/package.json');
   assert.match(pkg.dependencies.pg, /^\d+\.\d+\.\d+$/);
@@ -138,6 +138,10 @@ test('managed gateway: a definition passes at runtime exactly when the same comp
     base: {},
     'open with a limit': { exposure: 'open', rateLimit: { perMinute: 5 } },
     'a relation filter by its parameter': { steps: { products: { ...products, query: { 'categoryId.in': 'a,b', sort: 'name,asc' } } }, response: { n: '{products.total}' }, path: '/x' },
+    'declared input': {
+      request: { path: { id: { type: 'uuid' } }, query: { state: { values: ['A', 'B'], default: 'A' }, n: { type: 'integer', min: 1, max: 9, default: 3 }, on: { type: 'date', required: true }, flag: { type: 'boolean', default: false } } },
+      ...steps({ lines: { ...base.steps.lines, query: { 'productId.equals': '{product.id}', page: '{query.n}' } } }), ...response({ state: '{query.state}' }),
+    },
     'nested response': response({ a: { b: { c: '{product.name}' } }, none: null }),
   };
   const rejected = {
@@ -163,6 +167,19 @@ test('managed gateway: a definition passes at runtime exactly when the same comp
     'a reserved step name': steps({ item: products }),
     'a bad step name': steps({ 'Bad-Name': products }),
     'an unknown key': { extra: 1 },
+    'input that is not declared': response({ x: '{query.state}' }),
+    'input for a parameter the path lacks': { request: { path: { other: {} } } },
+    'an unknown input type': { request: { query: { a: { type: 'regex' } } } },
+    'an unknown input key': { request: { query: { a: { pattern: 'x' } } } },
+    'values for a number': { request: { query: { a: { type: 'integer', values: ['1'] } } } },
+    'a range for text': { request: { query: { a: { min: 1 } } } },
+    'min above max': { request: { query: { a: { type: 'integer', min: 2, max: 1 } } } },
+    'a default outside the values': { request: { query: { a: { values: ['x'], default: 'y' } } } },
+    'a default that is no date': { request: { query: { a: { type: 'date', default: '2027-02-30' } } } },
+    'a default for a required input': { request: { query: { a: { required: true, default: 'x' } } } },
+    'a default in the path': { request: { path: { id: { default: 'x' } } } },
+    'a bad input name': { request: { query: { 'a-b': {} } } },
+    'a step named query': steps({ query: products }),
     'a bad path': { path: '/Bad Path' },
     'a bad timeout': { timeoutMs: 5 },
     'a bad response name': response({ 'a-b': 1 }),

@@ -121,12 +121,51 @@ export async function call(step, ctx, scope) {
   throw new SourceError(step.name, 503, 'unavailable');
 }
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
+
+/** Reads one value the way its declaration says: { ok, value }. */
+export function readInput(input, text) {
+  if (input.type === 'integer') {
+    const n = /^-?\d{1,15}$/.test(text) ? Number(text) : NaN;
+    return { ok: Number.isInteger(n) && (input.min === undefined || n >= input.min) && (input.max === undefined || n <= input.max), value: n };
+  }
+  if (input.type === 'boolean') return { ok: text === 'true' || text === 'false', value: text === 'true' };
+  if (input.type === 'uuid') return { ok: UUID.test(text), value: text };
+  if (input.type === 'date') return { ok: isDate(text), value: text };
+  return { ok: text.length > 0 && text.length <= (input.maxLength || 200) && (!input.values || input.values.includes(text)), value: text };
+}
+
+const expected = input => (input.values ? 'one of ' + input.values.join(', ') : { integer: 'an integer' + (input.min === undefined ? '' : ' from ' + input.min) + (input.max === undefined ? '' : ' up to ' + input.max), boolean: 'true or false', uuid: 'a UUID', date: 'a date such as 2027-01-31' }[input.type] || 'a text of 1 to ' + (input.maxLength || 200) + ' characters');
+
+/**
+ * Checks a call against the request declared by the API (ADR 0061), before any service is called, and returns the query
+ * values. An API that declares nothing takes no query; what callers send anyway is ignored.
+ */
+function checkRequest(request, params, query) {
+  const values = {};
+  if (!request) return values;
+  const bad = detail => { throw Object.assign(new SourceError('request', 400, 'bad-request'), { detail }); };
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  for (const [name, input] of Object.entries(request.path)) if (!readInput(input, params[name]).ok) bad("Parameter '" + name + "' must be " + expected(input) + '.');
+  for (const name of Object.keys(query)) if (!has(request.query, name)) bad("Unknown query parameter '" + name.slice(0, 80) + "'.");
+  for (const [name, input] of Object.entries(request.query)) {
+    const given = has(query, name) ? query[name] : input.default === undefined ? undefined : String(input.default);
+    if (given === undefined) { if (input.required) bad("Parameter '" + name + "' is required."); values[name] = null; continue; }
+    if (typeof given !== 'string') bad("Parameter '" + name + "' must be given once.");
+    const read = readInput(input, given);
+    if (!read.ok) bad("Parameter '" + name + "' must be " + expected(input) + '.');
+    values[name] = read.value;
+  }
+  return values;
+}
+
 /**
  * Runs the steps of a composition. Returns { body, partial } or throws SourceError for a required source.
- * ctx: { upstreams, callerToken, serviceToken(), requestId, deadline, stepTimeoutMs }
+ * ctx: { upstreams, callerToken, serviceToken(), requestId, deadline, stepTimeoutMs }. query: what the caller sent.
  */
-export async function run(composition, params, ctx) {
-  const scope = { path: params };
+export async function run(composition, params, ctx, query = {}) {
+  const scope = { path: params, query: checkRequest(composition.request, params, query) };
   const done = new Set();
   const partial = [];
   let pending = composition.steps.slice();
@@ -151,7 +190,10 @@ export async function run(composition, params, ctx) {
 export function composerServer(authMode: string, management = false): string {
   const server = SERVER
     .replace('__MANAGEMENT_IMPORT__\n', management ? "import { manage } from './management/index.generated.mjs';\n" : '')
-    .replace('__MANAGEMENT__\n', management ? '\n  // APIs, copies and clients made at runtime, and the block list (ADR 0059).\n  const live = await manage({ app, config, compositions, verify, unauthorized, problem, serve, serviceToken });\n\n' : '\n')
+    .replace('__MANAGEMENT__\n', management ? '\n  // APIs, copies and clients made at runtime, client plans and the block list (ADR 0059, 0061).\n  const gateway = await manage({ app, config, compositions, verify, unauthorized, problem, serve, serviceToken });\n\n' : '\n')
+    .replace('__RECORD__', management ? ' gateway.record(c.name, clientId, status, Date.now() - started);' : '')
+    .replace('__CLIENT_ID__\n', management ? "    let clientId = '';\n" : '')
+    .replace('__UNLESS_PLAN__', management ? " && (c.exposure === 'open' || c.ownRateLimit)" : '')
     .replace('__REFUSE_ADDRESS__\n', management ? REFUSE_ADDRESS : '')
     .replace('__REFUSE_CLIENT__\n', management ? REFUSE_CLIENT : '');
   return GENERATED_JS + '\n' + server.replace('__ROLES__', authMode === 'keycloak'
@@ -160,14 +202,24 @@ export function composerServer(authMode: string, management = false): string {
 }
 
 /** Management only: before anything is spent on the call. */
-const REFUSE_ADDRESS = String.raw`    if (live.isBlocked(req.ip)) { finish(403, { reason: 'blocked-address' }); return problem(reply, 403, 'Forbidden', 'Calls from this address are blocked.', requestId); }
+const REFUSE_ADDRESS = String.raw`    if (gateway.isBlocked(req.ip)) { finish(403, { reason: 'blocked-address' }); return problem(reply, 403, 'Forbidden', 'Calls from this address are blocked.', requestId); }
     if (c.state === 'blocked') { finish(503, { reason: 'blocked-api' }); return problem(reply, 503, 'Service Unavailable', c.name + ' is blocked for now.', requestId); }
     // RFC 9745: since when the API is deprecated.
-    if (c.state === 'deprecated') reply.header('deprecation', '@' + Math.floor(c.stateChangedAt.getTime() / 1000));
+    if (c.state === 'deprecated') {
+      reply.header('deprecation', '@' + Math.floor(c.stateChangedAt.getTime() / 1000));
+      const next = gateway.successorUrl(c, given);
+      if (next) reply.header('link', '<' + next + '>; rel="successor-version"');
+    }
 `;
 
-const REFUSE_CLIENT = String.raw`      if (live.isBlocked(req.ip, caller.claims)) { finish(403, { reason: 'blocked-caller' }); return problem(reply, 403, 'Forbidden', 'This client or user is blocked.', requestId); }
-      if (!live.mayCall(caller.claims, c)) { finish(403, { reason: 'not-assigned' }); return problem(reply, 403, 'Forbidden', 'This client may not call ' + c.name + '.', requestId); }
+const REFUSE_CLIENT = String.raw`      clientId = String(caller.claims.azp || '').slice(0, 255);
+      if (gateway.isBlocked(req.ip, caller.claims)) { finish(403, { reason: 'blocked-caller' }); return problem(reply, 403, 'Forbidden', 'This client or user is blocked.', requestId); }
+      if (!gateway.mayCall(caller.claims, c)) { finish(403, { reason: 'not-assigned' }); return problem(reply, 403, 'Forbidden', 'This client may not call ' + c.name + '.', requestId); }
+      // A client's plan replaces the default limit per address; a limit written in the API's definition always holds.
+      const plan = gateway.planOf(caller.claims);
+      if (!plan && !within) return tooMany(60, 'Rate limit of ' + c.name + ' exceeded.');
+      const over = plan && gateway.take(caller.claims, plan);
+      if (over) return tooMany(over.retryAfter, 'The plan ' + plan.name + ' allows ' + plan.limits[over.period] + ' calls per ' + over.period + '.', { plan: plan.name, period: over.period });
 `;
 
 const SERVER = String.raw`// The composition gateway (ADR 0046): /api/compose/<path> for every composed API. A caller needs a valid token for the
@@ -265,14 +317,13 @@ export async function buildServer(options = {}) {
   async function serve(c, given, req, reply) {
     const started = Date.now();
     const requestId = req.id;
+__CLIENT_ID__
     // Every call is logged; open APIs also record the client address (the audit trail). Never bodies.
-    const finish = (status, extra) => req.log.info(Object.assign({ api: c.name, exposure: c.exposure, status, ms: Date.now() - started, requestId }, c.exposure === 'open' ? { client: req.ip } : {}, extra), 'composition');
+    const finish = (status, extra) => {__RECORD__ req.log.info(Object.assign({ api: c.name, exposure: c.exposure, status, ms: Date.now() - started, requestId }, c.exposure === 'open' ? { client: req.ip } : {}, extra), 'composition'); };
+    const tooMany = (seconds, detail, extra) => { finish(429, extra); reply.header('retry-after', String(seconds)); return problem(reply, 429, 'Too Many Requests', detail, requestId); };
 __REFUSE_ADDRESS__
-    if (!allow(c.name + '|' + req.ip, c.rateLimitPerMinute)) {
-      finish(429);
-      reply.header('retry-after', '60');
-      return problem(reply, 429, 'Too Many Requests', 'Rate limit of ' + c.name + ' exceeded.', requestId);
-    }
+    const within = allow(c.name + '|' + req.ip, c.rateLimitPerMinute);
+    if (!within__UNLESS_PLAN__) return tooMany(60, 'Rate limit of ' + c.name + ' exceeded.');
     let callerToken;
     if (c.exposure !== 'open') {
       const caller = await verify(req);
@@ -289,7 +340,7 @@ __REFUSE_CLIENT__
     }
     try {
       const ctx = { upstreams: config.upstreams, callerToken, serviceToken, requestId, deadline: started + c.timeoutMs, stepTimeoutMs: config.stepTimeoutMs };
-      const result = c.execute ? await c.execute(c, params, ctx, req.query) : await run(c, params, ctx);
+      const result = c.execute ? await c.execute(c, params, ctx, req.query) : await run(c, params, ctx, req.query);
       if (result.partial.length) reply.header('composition-partial', result.partial.join(', '));
       finish(200, result.partial.length ? { partial: result.partial } : undefined);
       return reply.code(200).send(result.body);
@@ -382,6 +433,8 @@ export function loadConfig(env) {
 ` + (management ? String.raw`    // Management API (ADR 0059).
     gateway: {
       pollMs: int(env, 'GATEWAY_POLL_MS', 2000, 200, 60000),
+      syncMs: int(env, 'GATEWAY_USAGE_SYNC_MS', 1000, 100, 60000),
+      keepDays: int(env, 'GATEWAY_USAGE_DAYS', 90, 7, 400),
       database: loadStoreConfig(env),
       keycloak: {
         clientId: env.COMPOSER_ADMIN_CLIENT_ID || 'composer-admin',
@@ -533,7 +586,11 @@ describe('composed APIs', () => {
 
   const SERVICES = [...new Set(COMPOSITIONS.flatMap(c => c.steps.map(s => s.service)))];
   const FIELDS = Object.fromEntries(COMPOSITIONS.flatMap(c => c.steps.map(s => [s.resource, c.fields[s.name] || []])));
-  const urlOf = c => base + (c.exposure === 'open' ? '/open' : '/api/compose') + c.path.replace(/:([A-Za-z0-9_]+)/g, (_, p) => 'p-' + p);
+  // A value the API's declaration takes (request, ADR 0061).
+  const sample = i => (i.values ? i.values[0] : i.type === 'uuid' ? '00000000-0000-4000-8000-000000000000' : i.type === 'integer' ? String(i.min ?? i.max ?? 1) : i.type === 'boolean' ? 'true' : i.type === 'date' ? '2027-01-31' : 'x');
+  const pathOf = c => (c.exposure === 'open' ? '/open' : '/api/compose') + c.path.replace(/:([A-Za-z0-9_]+)/g, (_, p) => (c.request?.path[p] ? sample(c.request.path[p]) : 'p-' + p));
+  const required = c => new URLSearchParams(Object.entries(c.request?.query ?? {}).filter(([, i]) => i.required).map(([k, i]) => [k, sample(i)])).toString();
+  const urlOf = c => base + pathOf(c) + (required(c) ? '?' + required(c) : '');
   const get = async (c, auth) => fetch(urlOf(c), { headers: auth ? { authorization: 'Bearer ' + auth } : {} });
 
   for (const c of COMPOSITIONS) {
@@ -570,6 +627,18 @@ describe('composed APIs', () => {
           assert.equal(res.status, 200);
           await res.body?.cancel();
           assert.ok(seen.every(x => x.authorization === 'Bearer composer-service-token'));
+        });
+      }
+
+      if (c.request) {
+        it('refuses what its declared request does not allow, before any service is called', async () => {
+          seen.length = 0;
+          const t = c.exposure === 'open' ? undefined : await token([c.role]);
+          const headers = t ? { authorization: 'Bearer ' + t } : {};
+          const bad = [new URL('?undeclared=1', base + pathOf(c))];
+          for (const [k, i] of Object.entries(c.request.query)) if (i.type !== 'text' || i.values) { const u = new URL(urlOf(c)); u.searchParams.set(k, 'not-a-value'); bad.push(u); }
+          for (const u of bad) { const res = await fetch(u, { headers }); assert.equal(res.status, 400, u.search); await res.body?.cancel(); }
+          assert.deepEqual(seen.filter(x => x.path.startsWith('/api/')), []);
         });
       }
 
@@ -676,7 +745,7 @@ export function composerReadme(names: readonly { name: string; path: string; rol
 const MANAGEMENT_README = [
   '- Disaster recovery: `disaster-recovery/gateway/runbook.generated.md` (the store of the APIs made at runtime).',
   '',
-  '## APIs made at runtime (ADR 0059)',
+  '## APIs made at runtime (ADR 0059, ADR 0061)',
   '',
   'A person with the realm role `gateway:admin` and a token for the `composer-api` audience manages the gateway under',
   '`/api/gateway`. Every change is live on every replica within `GATEWAY_POLL_MS` (default 2 s) and is in the audit log.',
@@ -688,9 +757,12 @@ const MANAGEMENT_README = [
   '| `POST /preview` | Runs a definition once without saving it |',
   '| `POST /apis/{name}/state` | `draft`, `published`, `blocked`, `deprecated`, `retired` |',
   '| `POST /apis/{name}/exposure` | `open` (needs `rateLimit`) or `authenticated` |',
+  '| `POST /apis/{name}/versions` | `{ "version": "v2" }`: a draft next to this one, served below `/v2/`. Publish it with `"deprecateOlder": true` to deprecate the earlier ones |',
   '| `GET /apis/{name}/revisions`, `POST /apis/{name}/revisions/{n}/restore` | History and rollback |',
   '| `GET, POST /clients`, `GET, DELETE /clients/{clientId}` | Keycloak clients; the secret is shown once |',
   '| `PUT /clients/{clientId}/apis`, `POST /clients/{clientId}/secret` | Assign APIs; make a new secret |',
+  '| `GET, POST /plans`, `PUT, DELETE /plans/{name}`, `PUT /clients/{clientId}/plan` | Plans: `perMinute`, `perDay`, `perMonth` over all APIs of a client |',
+  '| `GET /usage?by=api` | Calls, refusals, limits and times by `api`, `client`, `outcome`, `hour` or `day`; also `from`, `to`, `api`, `client` |',
   '| `GET, POST /blocks`, `DELETE /blocks/{id}` | Block a `client`, a `user` (token subject) or an `address` (or range) |',
   '| `GET /audit` | Who changed what, newest first |',
   '',
@@ -704,6 +776,13 @@ const MANAGEMENT_README = [
   '- Copies are read-only: list and read by id. Callers can filter and sort on the returned fields only.',
   '- APIs made here read with the composer\'s own account. Fields with a read policy and records that belong to their',
   '  owner (`rows: owner`) are not in the catalog; `gateway.exclude` in the config keeps more entities out.',
+  '- `request` in a composition says what callers may send. A call that does not fit is refused with 400 before any service',
+  '  is called; `{query.state}` reads a value: `"request": { "query": { "state": { "values": ["NEW", "PAID"], "default": "NEW" } } }`.',
+  '  Types: `text`, `uuid`, `integer` (`min`, `max`), `boolean`, `date`.',
+  '- Plans are counted in UTC over all replicas. Replicas exchange counts every `GATEWAY_USAGE_SYNC_MS` (default 1 s), so a',
+  '  client can go over a limit by what the other replicas served in that time. Usage is kept `GATEWAY_USAGE_DAYS` (default 90).',
+  '- A client on a plan is not held to the default limit of 60 calls a minute per address. A `rateLimit` in a definition',
+  '  always holds.',
   '- The block list covers the APIs served here, not the services\' own routes, and never the management API.',
   '- Environment: `DATABASE_URL` (the `app` role), `COMPOSER_ADMIN_CLIENT_SECRET`, optional `KEYCLOAK_ADMIN_URL`. The',
   '  management tests need `TEST_DATABASE_URL`.',
