@@ -10,12 +10,17 @@ const TEST = String.raw`// The managed gateway (ADR 0059): copies and composed A
 // a role. Services and Keycloak's admin API are stand-ins; the CI of StackFoundry runs the same flow on a real Keycloak.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import dns from 'node:dns';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import pg from 'pg';
 import { loadConfig } from '../src/config.generated.mjs';
 import { compile } from '../src/management/definitions.generated.mjs';
+import { readCatalog } from '../src/management/discovery.generated.mjs';
 import { loadCatalog } from '../src/management/index.generated.mjs';
 import { migrate } from '../src/management/migrate.generated.mjs';
 import { router } from '../src/management/router.generated.mjs';
@@ -94,6 +99,8 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
   const password = randomBytes(18).toString('hex');
   const secret = randomBytes(24).toString('base64url');
   const adminSecret = randomBytes(24).toString('base64url');
+  const discoverySecret = randomBytes(24).toString('base64url');
+  const cluster = { items: [], asked: [] };
   let keys, issuer, stub, stubUrl, app, other, base, otherBase, owner, env;
   let keycloakDown = false;
   let sourceStatus = 200;
@@ -135,7 +142,7 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
     await owner.query('CREATE DATABASE ' + database);
     await owner.query('CREATE ROLE ' + role + " LOGIN NOSUPERUSER PASSWORD '" + password + "'");
     const url = dbUrl(OWNER, u => { u.pathname = '/' + database; });
-    assert.deepEqual(await migrate({ url, ssl: false }, role), ['0001-gateway-store', '0002-plans-and-usage']);
+    assert.deepEqual(await migrate({ url, ssl: false }, role), ['0001-gateway-store', '0002-plans-and-usage', '0003-services']);
     assert.deepEqual(await migrate({ url, ssl: false }, role), [], 'a second run changes nothing');
 
     keys = await generateKeyPair('ES256');
@@ -150,9 +157,14 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
       if (path === '/jwks') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ keys: [jwk] })); }
       if (path === '/token') {
         const who = Buffer.from((req.headers.authorization || '').slice(6), 'base64').toString();
-        const id = who === 'composer-service:' + secret ? 'composer-service-token' : who === 'composer-admin:' + adminSecret ? 'composer-admin-token' : undefined;
+        const id = who === 'composer-service:' + secret ? 'composer-service-token' : who === 'composer-admin:' + adminSecret ? 'composer-admin-token' : who === 'composer-discovery:' + discoverySecret ? 'token for ' + new URLSearchParams(text).get('scope') : undefined;
         res.writeHead(id ? 200 : 401, { 'content-type': 'application/json' });
         return res.end(JSON.stringify(id ? { access_token: id, expires_in: 300 } : { error: 'invalid_client' }));
+      }
+      if (path.startsWith('/api/v1/namespaces/')) {
+        cluster.asked.push({ url: req.url, authorization: req.headers.authorization });
+        res.writeHead(path.includes('/closed/') ? 403 : 200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ metadata: {}, items: cluster.items }));
       }
       if (path.startsWith('/admin/realms/test/clients')) return keycloak(req, res, path, text ? JSON.parse(text) : undefined);
       seen.push({ url: req.url, authorization: req.headers.authorization });
@@ -220,7 +232,7 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
     const policy = page.headers.get('content-security-policy');
     for (const part of ["default-src 'none'", "script-src 'self'", "connect-src 'self' " + new URL(issuer).origin, "frame-ancestors 'none'", "require-trusted-types-for 'script'"]) assert.ok(policy.includes(part), part);
     for (const file of [...html.matchAll(/(?:src|href)="([a-z.]+)"/g)].map(m => m[1])) assert.equal((await fetch(base + '/gateway/' + file)).status, 200, file);
-    assert.deepEqual(await (await fetch(base + '/gateway/config.json')).json(), { issuer, clientId: 'gateway-console' });
+    assert.deepEqual(await (await fetch(base + '/gateway/config.json')).json(), { issuer, clientId: 'gateway-console', discovery: false });
     for (const path of ['/gateway/package.json', '/gateway/..%2fserver.generated.mjs', '/gateway/%2e%2e/config.generated.mjs']) assert.equal((await fetch(base + path)).status, 404, path);
     const off = await buildServer({ config: loadConfig(Object.assign({}, env, { GATEWAY_CONSOLE: 'false' })), logger: false });
     try { assert.equal((await off.inject('/gateway/')).statusCode, 404); } finally { await off.close(); }
@@ -531,6 +543,81 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
       for (const sql of ['UPDATE audit_log SET actor = $1', 'DELETE FROM audit_log WHERE actor <> $1', 'UPDATE gateway_revision SET created_by = $1', 'DELETE FROM migrations WHERE name <> $1']) await assert.rejects(c.query(sql, ['x']), /permission denied/);
       await assert.rejects(c.query('CREATE TABLE x (id int)'), /permission denied/);
     } finally { await c.end(); }
+  });
+
+  it('finds services of other projects, and lets an administrator connect one', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'composer-cluster-'));
+    writeFileSync(join(folder, 'token'), 'pod-token\n');
+    writeFileSync(join(folder, 'ca.crt'), '');
+    const invoices = { invoices: { entity: 'Invoice', fields: { id: { filters: ['equals'], sortable: true }, total: { filters: [], sortable: false }, note: { filters: [], sortable: false } } } };
+    const offered = (name, resources, spec) => ({
+      metadata: { name, labels: { 'app.kubernetes.io/part-of': 'finance-app' }, annotations: { 'stackfoundry.io/gateway-catalog': typeof resources === 'string' ? resources : JSON.stringify(resources) } },
+      spec: Object.assign({ type: 'ClusterIP', clusterIP: '10.0.0.1', ports: [{ name: 'http', port: Number(new URL(stubUrl).port) }] }, spec),
+    });
+    cluster.items = [offered('billing-api', invoices), offered('odd-api', '{"a b": {}}'), offered('outside', invoices, { type: 'ExternalName', externalName: 'evil.example', clusterIP: undefined })];
+    // The names of the cluster, without a cluster.
+    const lookup = dns.lookup;
+    dns.lookup = (host, options, done) => lookup(host === 'billing-api.finance.svc.cluster.local' ? '127.0.0.1' : host, options, done);
+    const joined = await buildServer({ config: loadConfig(Object.assign({}, env, { GATEWAY_DISCOVERY_NAMESPACES: 'finance, closed', KUBERNETES_API_URL: stubUrl, KUBERNETES_TOKEN_DIR: folder, COMPOSER_DISCOVERY_CLIENT_SECRET: discoverySecret, APP_ENVIRONMENT: 'staging' })), logger: false });
+    try {
+      const at = await joined.listen({ port: 0, host: '127.0.0.1' });
+      const here = (method, path, body) => as({ roles: ['gateway:admin'] }, method, '/api/gateway' + path, body, at);
+      assert.equal((await as({ roles: ['ROLE_ADMIN'] }, 'GET', '/api/gateway/services', undefined, at)).status, 403);
+      const { items, namespaces } = await must(200, here('POST', '/services/look'));
+      assert.deepEqual(items.map(i => [i.id, i.state]), [['billing-api.finance', 'found'], ['odd-api.finance', 'unreadable']], 'and never a name outside the cluster');
+      assert.deepEqual(namespaces.map(n => [n.name, n.problem]), [['finance', null], ['closed', 'this gateway may not list its services']]);
+      assert.equal(items[0].project, 'finance-app');
+      assert.equal(cluster.asked[0].authorization, 'Bearer pod-token');
+      assert.match(decodeURIComponent(cluster.asked[0].url), /stackfoundry\.io\/environment=staging/);
+
+      const definition = { kind: 'copy', name: 'invoices', path: '/invoices', source: { service: 'billing-api.finance', resource: 'invoices' }, fields: ['id', 'total'] };
+      assert.equal((await here('POST', '/apis', { definition })).status, 422, 'found is not connected');
+      assert.equal((await here('POST', '/services/odd-api.finance/connect', {})).status, 422);
+      assert.equal((await here('POST', '/services/nope.finance/connect', {})).status, 404);
+      sourceStatus = 403;
+      assert.equal((await must(200, here('POST', '/services/billing-api.finance/connect', {}))).access, 'refused', 'connected, and Keycloak still decides');
+      sourceStatus = 200;
+      assert.equal((await must(200, here('POST', '/services/billing-api.finance/connect', {}))).access, 'ok');
+      await must(201, here('POST', '/apis', { definition }));
+      await must(200, here('POST', '/apis/invoices/state', { state: 'published' }));
+      seen.length = 0;
+      const page = await must(200, as({ roles: ['api:invoices'] }, 'GET', '/api/compose/invoices', undefined, at));
+      assert.deepEqual(Object.keys(page.items[0]).sort(), ['id', 'total']);
+      assert.deepEqual(seen.map(x => x.authorization), ['Bearer token for billing-api.finance'], 'a token for this service only');
+      assert.equal((await here('DELETE', '/services/billing-api.finance')).status, 409, 'an API uses it');
+
+      // The other project renames a field: nothing changes here until someone takes it over.
+      const { total, ...others } = invoices.invoices.fields;
+      cluster.items = [offered('billing-api', { invoices: { entity: 'Invoice', fields: { ...others, amount: total } } })];
+      const changed = (await must(200, here('POST', '/services/look'))).items[0];
+      assert.equal(changed.state, 'changed');
+      assert.deepEqual([changed.changes.added, changed.changes.removed, changed.usedBy], [['invoices.amount'], ['invoices.total'], ['invoices']]);
+      const refused = await here('POST', '/services/billing-api.finance/connect', {});
+      assert.equal(refused.status, 409);
+      assert.match(refused.body.errors[0], /^invoices: fields: no field "total"/);
+      assert.equal((await as({ roles: ['api:invoices'] }, 'GET', '/api/compose/invoices', undefined, at)).status, 200);
+
+      cluster.items = [];
+      assert.equal((await must(200, here('POST', '/services/look'))).items[0].state, 'missing');
+      await must(200, here('POST', '/apis/invoices/state', { state: 'draft' }));
+      await must(204, here('DELETE', '/apis/invoices'));
+      await must(204, here('DELETE', '/services/billing-api.finance'));
+      assert.deepEqual((await must(200, here('GET', '/services'))).items, []);
+      const actions = (await must(200, here('GET', '/audit?limit=200'))).items.map(i => i.action);
+      for (const action of ['service.connect', 'service.update', 'service.disconnect']) assert.ok(actions.includes(action), action);
+      assert.equal((await admin('GET', '/services')).status, 404, 'a gateway without discovery has no such address');
+    } finally {
+      dns.lookup = lookup;
+      sourceStatus = 200;
+      await joined.close();
+      rmSync(folder, { recursive: true });
+    }
+  });
+
+  it('takes over from another project only what it understands', () => {
+    const fields = { id: { filters: ['equals'], sortable: 'yes', extra: 1 } };
+    assert.deepEqual(readCatalog(JSON.stringify({ things: { entity: 'Thing', fields, url: 'http://evil.example' } })), { things: { entity: 'Thing', fields: { id: { filters: ['equals'], sortable: false } } } });
+    for (const odd of ['', '[]', '{}', '{"things": {}}', '{"../x": {"entity": "X", "fields": {"id": {"filters": []}}}}', '{"things": {"entity": "X", "fields": {"id": {"filters": ["like"]}}}}', '{"things": {"entity": "X", "fields": {"id": {"filters": [], "parameter": "a&b"}}}}', '{"__proto__": {"entity": "X", "fields": {"id": {"filters": []}}}}']) assert.throws(() => readCatalog(odd), /cannot be read/, odd);
   });
 
   it('keeps serving while the store is down, and says so to administrators', async () => {

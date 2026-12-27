@@ -358,7 +358,7 @@ jobs:
         run: |
           secret=$(openssl rand -hex 24)
           docker run -d --name keycloak -p 8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
-            -e ORDERS_SERVICE_CLIENT_SECRET="$secret" -e COMPOSER_SERVICE_CLIENT_SECRET="$secret-c" -e PARTNER_PORTAL_CLIENT_SECRET="$secret-p" -e COMPOSER_ADMIN_CLIENT_SECRET="$secret-a" -v "$APP_DIR/infrastructure/keycloak:/opt/keycloak/data/import:ro" \
+            -e ORDERS_SERVICE_CLIENT_SECRET="$secret" -e COMPOSER_SERVICE_CLIENT_SECRET="$secret-c" -e PARTNER_PORTAL_CLIENT_SECRET="$secret-p" -e COMPOSER_ADMIN_CLIENT_SECRET="$secret-a" -e COMPOSER_DISCOVERY_CLIENT_SECRET="$secret-d" -v "$APP_DIR/infrastructure/keycloak:/opt/keycloak/data/import:ro" \
             quay.io/keycloak/keycloak:26.4 start-dev --import-realm
           for _ in $(seq 1 60); do curl -sf "$KC" >/dev/null && break; sleep 3; done
           curl -sf "$KC" >/dev/null
@@ -401,7 +401,27 @@ jobs:
             DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_orders" REFERENCE_CATALOG_URL=http://127.0.0.1:8091 \
             OIDC_ISSUER_URL="$KC" OIDC_AUDIENCE=orders-api KEYCLOAK_CLIENT_ID=orders-api METRICS_PORT=9192 \
             nohup node dist/main.js > /tmp/api-orders-kc.log 2>&1 &)
+          # Services of other projects (ADR 0068): a token for one service is worth nothing at another, and it can be taken away.
+          docker exec keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user admin --password admin
+          allow() { REALM=micro-store KCADM="docker exec -i keycloak /opt/keycloak/bin/kcadm.sh" bash "$APP_DIR/infrastructure/keycloak/allow-gateway.generated.sh" "$@"; }
+          found() { curl -s -u "composer-discovery:$secret-d" -d grant_type=client_credentials -d "scope=$1" "$tokenurl" | jq -r '.access_token // .error'; }
+          test "$(found catalog-api.micro-store)" = invalid_scope
+          allow; allow
+          reads() { curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $(found "$1")" http://127.0.0.1:8091/api/products; }
+          test "$(reads catalog-api.micro-store)" = 200
+          test "$(reads orders-api.micro-store)" = 401
+          allow --revoke
+          test "$(found catalog-api.micro-store)" = invalid_scope
+          allow
+          echo "composer-discovery: products 200 with a token for catalog, 401 with one for orders, none after --revoke"
+          # The gateway finds the services in a stand-in for the Kubernetes API; the kind job has the real one.
+          export KUBERNETES_TOKEN_DIR=/tmp/kubernetes-token
+          echo '127.0.0.1 catalog-api.micro-store.svc.cluster.local orders-api.micro-store.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
+          nohup node "$GITHUB_WORKSPACE/tests/integration/cluster-stand-in.mjs" 8096 "$APP_DIR/deploy/helm/micro-store/values.yaml" micro-store \
+            catalog-api=8091 orders-api=8092 > /tmp/cluster-stand-in.log 2>&1 &
+          for _ in $(seq 1 30); do grep -q '2 services' /tmp/cluster-stand-in.log && break; sleep 1; done
           (cd "$APP_DIR/apps/composer" && PORT=8095 HOST=127.0.0.1 OIDC_ISSUER_URL="$KC" CATALOG_URL=http://127.0.0.1:8091 \
+            GATEWAY_DISCOVERY_NAMESPACES=micro-store KUBERNETES_API_URL=http://127.0.0.1:8096 COMPOSER_DISCOVERY_CLIENT_SECRET="$secret-d" \
             ORDERS_URL=http://127.0.0.1:8092 COMPOSER_CLIENT_SECRET="$secret-c" \
             DATABASE_URL=postgres://app:app@localhost:5432/composer COMPOSER_ADMIN_CLIENT_SECRET="$secret-a" nohup node src/main.generated.mjs > /tmp/api-composer.log 2>&1 &)
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8092/api/health/live >/dev/null && curl -sf http://127.0.0.1:8095/healthz >/dev/null && break; sleep 1; done

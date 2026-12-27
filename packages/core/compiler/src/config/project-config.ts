@@ -17,6 +17,8 @@ const backendProviders = [...new Set(BACKEND_PROFILES.map(p => p.provider))] as 
 const authModes = AUTH_PROFILES.map(p => p.mode) as unknown as [string, ...string[]];
 const version = z.string().regex(/^\d+(\.(\d+|x))?(\.(\d+|x))?$/, 'expected a version such as 2.23.1, 2.23.x or 8');
 
+const NamespaceSchema = z.string().regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/, 'expected the name of a Kubernetes namespace, such as shop');
+
 export const BackendConfigSchema = z.strictObject({
   language: z.enum(backendLanguages),
   framework: z.enum(backendFrameworks),
@@ -154,11 +156,15 @@ export const ProjectConfigSchema = z.strictObject({
   /**
    * Gateway topologies: management (ADR 0059) adds an API to make, copy, open, close and version APIs and their
    * Keycloak clients while the gateway runs. exclude: entities those APIs may never read.
+   * Kubernetes (ADR 0068): discover names the namespaces where the gateway looks for services of other projects;
+   * discoverableBy names the namespaces whose gateway may find and call the services of this one.
    */
   gateway: z.strictObject({
     management: z.boolean().default(false),
     exclude: z.array(z.string().min(1).max(128)).max(200).default([]),
-  }).default({ management: false, exclude: [] }),
+    discover: z.array(NamespaceSchema).max(50).default([]),
+    discoverableBy: z.array(NamespaceSchema).max(50).default([]),
+  }).default({ management: false, exclude: [], discover: [], discoverableBy: [] }),
   /**
    * Mobile apps (ADR 0056). ionic: an Angular SDK package (packages/sdk-angular) for Ionic/Capacitor apps, and the
    * Capacitor app origins (capacitor://localhost, https://localhost) in the CORS allow-list. Sign-in is OIDC with PKCE.
@@ -205,6 +211,14 @@ export const ProjectConfigSchema = z.strictObject({
   }
   if (c.gateway.management && c.auth.mode !== 'keycloak') {
     ctx.addIssue({ code: 'custom', path: ['gateway', 'management'], message: 'the managed gateway (ADR 0059) makes API clients in Keycloak; set auth.mode: keycloak' });
+  }
+  if (c.gateway.discover.length && !c.gateway.management) {
+    ctx.addIssue({ code: 'custom', path: ['gateway', 'discover'], message: 'finding services (ADR 0068) is for the managed gateway; set gateway.management: true' });
+  }
+  for (const key of ['discover', 'discoverableBy'] as const) {
+    if (!c.gateway[key].length) continue;
+    if (!c.deployment.kubernetes) ctx.addIssue({ code: 'custom', path: ['gateway', key], message: 'services are found in Kubernetes (ADR 0068); set deployment.kubernetes: true' });
+    if (c.auth.mode !== 'keycloak') ctx.addIssue({ code: 'custom', path: ['gateway', key], message: 'a gateway reads services of other projects with a Keycloak account (ADR 0068); set auth.mode: keycloak' });
   }
   if (c.mobile && c.auth.mode !== 'keycloak' && c.auth.mode !== 'oidc') {
     ctx.addIssue({ code: 'custom', path: ['mobile'], message: 'mobile apps (ADR 0056) sign in with OIDC and PKCE in the system browser; set auth.mode to keycloak or oidc (the built-in refresh cookie does not reach an app webview)' });

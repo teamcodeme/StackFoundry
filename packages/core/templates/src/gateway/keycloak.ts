@@ -31,6 +31,8 @@ export interface RealmModel {
     readonly clients?: readonly { readonly clientId: string; readonly roles: readonly string[] }[] | undefined;
     /** gateway.management (ADR 0059): the admin role and the account that makes API clients. */
     readonly management?: boolean | undefined;
+    /** gateway.discover (ADR 0068): the account for services of other projects. */
+    readonly discovery?: boolean | undefined;
   } | undefined;
 }
 
@@ -46,6 +48,8 @@ export const GATEWAY_ADMIN_CLIENT = 'composer-admin';
 /** The admin screen's client (ADR 0062): people sign in with it, so it has no secret. */
 export const GATEWAY_CONSOLE_CLIENT = 'gateway-console';
 const GATEWAY_ADMIN_SECRET = 'COMPOSER_ADMIN_CLIENT_SECRET';
+/** Reads services of other projects (ADR 0068). It starts with no right at all: each project gives its own. */
+export const GATEWAY_DISCOVERY_CLIENT = 'composer-discovery';
 const REALM_MANAGEMENT = 'realm-management';
 const GATEWAY_ADMIN_RIGHTS = ['manage-clients'];
 
@@ -171,6 +175,16 @@ export function realmImport(r: RealmModel): string {
         attributes: { 'pkce.code.challenge.method': 'S256', 'post.logout.redirect.uris': '+' },
         protocolMappers: [audience('composer-api')],
       }] : []),
+      ...(r.composer?.discovery ? [{
+        clientId: GATEWAY_DISCOVERY_CLIENT,
+        name: 'Gateway account for other projects',
+        description: 'The composer reads connected services of other projects with this account (ADR 0068). It may read nothing until such a project allows it.',
+        ...noLogin,
+        serviceAccountsEnabled: true,
+        clientAuthenticatorType: 'client-secret',
+        secret: '${COMPOSER_DISCOVERY_CLIENT_SECRET}',
+        fullScopeAllowed: false,
+      }] : []),
     ],
     // fullScopeAllowed is off: a service token carries only the roles mapped here.
     scopeMappings: [
@@ -222,6 +236,10 @@ export function realmDoc(r: RealmModel): string[] {
       `The managed gateway (ADR 0059) adds the realm role \`${GATEWAY_ADMIN_ROLE}\` (give it to the people who manage APIs) and the client \`${GATEWAY_ADMIN_CLIENT}\` (secret \`${GATEWAY_ADMIN_SECRET}\`). That account holds only the \`${REALM_MANAGEMENT}\` role \`manage-clients\`. Clients made with the gateway carry the attribute \`stackfoundry.managed=true\`; it changes no others.`,
       '',
       `People sign in to the admin screen at \`/gateway/\` with the client \`${GATEWAY_CONSOLE_CLIENT}\` (code flow with PKCE, no secret). Set \`GATEWAY_PUBLIC_URL\` in Keycloak's environment at import to the gateway's address, such as \`https://api.example.com\`; without it, only \`http://localhost:8080\` works. A realm that was imported before keeps its clients: add this one by hand from \`realm.generated.json\`.`,
+    ] : []),
+    ...(r.composer?.discovery ? [
+      '',
+      `The gateway reads connected services of other projects (ADR 0068) with the client \`${GATEWAY_DISCOVERY_CLIENT}\` (secret \`COMPOSER_DISCOVERY_CLIENT_SECRET\`). It has no role until such a project gives it some with its \`infrastructure/keycloak/allow-gateway.generated.sh\`. Each service is a client scope of its own, so a token for one service is refused by every other one.`,
     ] : []),
   ];
 }

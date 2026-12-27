@@ -6,6 +6,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeF
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parse } from 'yaml';
 import { run } from '../../packages/core/cli/dist/index.js';
 
 const fixture = new URL('../fixtures/generator/micro-store/', import.meta.url);
@@ -35,12 +36,12 @@ const refused = (edits, message) => project(edits, dir => {
 });
 
 test('managed gateway: the composer gets its modules, store and recovery; regenerating changes nothing', () => generated({}, dir => {
-  for (const m of ['index', 'http', 'live', 'router', 'definitions', 'copies', 'apis', 'clients', 'blocks', 'plans', 'usage', 'store', 'keycloak', 'migrate', 'console']) assert.ok(existsSync(join(dir, `apps/composer/src/management/${m}.generated.mjs`)), m);
+  for (const m of ['index', 'http', 'live', 'router', 'definitions', 'copies', 'apis', 'clients', 'blocks', 'plans', 'usage', 'store', 'keycloak', 'migrate', 'console', 'discovery', 'services']) assert.ok(existsSync(join(dir, `apps/composer/src/management/${m}.generated.mjs`)), m);
   for (const script of ['infrastructure/docker/composer-db-init.generated.sh', 'disaster-recovery/gateway/backup/backup.generated.sh', 'disaster-recovery/gateway/restore/restore-database.generated.sh', 'disaster-recovery/gateway/drills/restore-drill.generated.sh']) {
     assert.ok(statSync(join(dir, script)).mode & 0o100, `${script} is executable`);
   }
   const drill = read(dir, 'disaster-recovery/gateway/drills/restore-drill.generated.sh');
-  for (const table of ['gateway_api', 'gateway_block', 'gateway_client', 'gateway_plan', 'gateway_quota', 'gateway_usage', 'gateway_revision', 'gateway_state', 'audit_log', 'migrations']) assert.match(drill, new RegExp(`for t in .*\\b${table}\\b`), table);
+  for (const table of ['gateway_api', 'gateway_block', 'gateway_client', 'gateway_plan', 'gateway_quota', 'gateway_usage', 'gateway_revision', 'gateway_service', 'gateway_state', 'audit_log', 'migrations']) assert.match(drill, new RegExp(`for t in .*\\b${table}\\b`), table);
   assert.match(read(dir, 'disaster-recovery/gateway/runbook.generated.md'), /RPO 1h, RTO 4h/);
   const pkg = readJson(dir, 'apps/composer/package.json');
   assert.match(pkg.dependencies.pg, /^\d+\.\d+\.\d+$/);
@@ -130,6 +131,50 @@ test('managed gateway: the catalog leaves out excluded entities, owner-scoped on
     assert.equal(catalog(dir).orders, undefined);
     assert.deepEqual(Object.keys(catalog(dir).catalog.products.fields), ['id', 'sku', 'name', 'price', 'category']);
   });
+});
+
+const DISCOVERY = '  discover: [micro-store]\n  discoverableBy: [micro-store]\n';
+
+test('service discovery: a service offers its catalog in the cluster, and only the named gateway may see and call it', () => generated({ [CONFIG]: s => s.replace(DISCOVERY, '  discover: [finance]\n  discoverableBy: [platform]\n') }, dir => {
+  const { components, gatewayAccess, networkPolicy } = parse(read(dir, 'deploy/helm/micro-store/values.yaml'));
+  assert.deepEqual(JSON.parse(components['catalog-api'].gatewayCatalog), readJson(dir, 'apps/composer/src/catalog.generated.json').services.catalog);
+  assert.deepEqual(Object.keys(JSON.parse(components['orders-api'].gatewayCatalog)), ['order-lines'], 'gateway.exclude holds here too');
+  assert.deepEqual(gatewayAccess, { namespaces: ['platform'] });
+  assert.deepEqual(components.composer.discovery, { namespaces: ['finance'] });
+  assert.deepEqual(networkPolicy.kubernetesApi.ports, [443, 6443]);
+  assert.match(read(dir, 'deploy/helm/micro-store/values.yaml'), /composer-secrets: .*COMPOSER_DISCOVERY_CLIENT_SECRET/);
+  // Listing Services is all the role allows.
+  assert.match(read(dir, 'deploy/helm/micro-store/templates/gateway-access.yaml'), /resources: \[services\]\n {4}verbs: \[list\]\n---/);
+  assert.doesNotMatch(read(dir, 'deploy/helm/micro-store/templates/gateway-access.yaml'), /ClusterRole/);
+
+  const realm = readJson(dir, 'infrastructure/keycloak/realm.generated.json');
+  const client = realm.clients.find(c => c.clientId === 'composer-discovery');
+  assert.deepEqual([client.secret, client.fullScopeAllowed, client.standardFlowEnabled], ['${COMPOSER_DISCOVERY_CLIENT_SECRET}', false, false]);
+  assert.ok(!realm.users.some(u => u.serviceAccountClientId === 'composer-discovery' && u.realmRoles?.length), 'it starts with no right');
+  const script = 'infrastructure/keycloak/allow-gateway.generated.sh';
+  assert.ok(statSync(join(dir, script)).mode & 0o100);
+  assert.match(read(dir, script), /^allow catalog service:category:read service:product:read\nallow orders service:order-line:read$/m);
+}));
+
+test('service discovery: a project without a gateway of its own can offer services, and nothing is offered unasked', async () => {
+  await generated({ [CONFIG]: s => s.replace('management: true', 'management: false').replace('  discover: [micro-store]\n', '') }, dir => {
+    // The entity rule lives in the service: without it a token with the right role would still get 403.
+    assert.match(read(dir, 'services/catalog/apps/api/src/security/policies/policies.generated.ts'), /'category:read'.*service:category:read/);
+    assert.ok(parse(read(dir, 'deploy/helm/micro-store/values.yaml')).components['catalog-api'].gatewayCatalog);
+  });
+  await generated({ [CONFIG]: s => s.replace(DISCOVERY, '') }, dir => {
+    const values = parse(read(dir, 'deploy/helm/micro-store/values.yaml'));
+    assert.deepEqual([values.gatewayAccess, values.networkPolicy.kubernetesApi, values.components.composer.discovery, values.components['catalog-api'].gatewayCatalog], [undefined, undefined, undefined, undefined]);
+    assert.ok(!existsSync(join(dir, 'infrastructure/keycloak/allow-gateway.generated.sh')));
+    assert.ok(!readJson(dir, 'infrastructure/keycloak/realm.generated.json').clients.some(c => c.clientId === 'composer-discovery'));
+  });
+});
+
+test('service discovery: refused where it cannot work', async () => {
+  await refused({ [CONFIG]: s => s.replace('management: true', 'management: false') }, /gateway\.discover.*managed gateway/);
+  await refused({ [CONFIG]: s => s.replace('kubernetes: true', 'kubernetes: false') }, /gateway\.discover.*Kubernetes/);
+  await refused({ [CONFIG]: s => s.replace('discover: [micro-store]', 'discover: ["shop, *"]') }, /gateway\.discover.*namespace/);
+  await refused({ [CONFIG]: s => s.replace('management: true', 'management: false').replace('  discover: [micro-store]\n', '').replace('  exclude: [PurchaseOrder]\n', ''), 'jdl/store.jdl': () => 'entity Product {\n  name String required\n}\n' }, /offers the services of a topology/);
 });
 
 test('managed gateway: works without composition files, and is refused where it cannot work', async () => {

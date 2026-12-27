@@ -98,7 +98,7 @@ export async function call(step, ctx, scope) {
   if (!base) throw new SourceError(step.name, 503, 'not-configured');
   const remaining = ctx.deadline - Date.now();
   if (remaining <= 0) throw new SourceError(step.name, 503, 'timeout');
-  const token = step.as === 'service' ? await ctx.serviceToken() : ctx.callerToken;
+  const token = step.as === 'service' ? await ctx.serviceToken(step.service) : ctx.callerToken;
   if (!token) throw new SourceError(step.name, 503, 'no-credentials');
   const headers = { accept: 'application/json', 'x-request-id': ctx.requestId };
   if (token) headers.authorization = 'Bearer ' + token;
@@ -190,7 +190,8 @@ export async function run(composition, params, ctx, query = {}) {
 export function composerServer(authMode: string, management = false): string {
   const server = SERVER
     .replace('__MANAGEMENT_IMPORT__\n', management ? "import { manage } from './management/index.generated.mjs';\n" : '')
-    .replace('__MANAGEMENT__\n', management ? '\n  // APIs, copies and clients made at runtime, client plans and the block list (ADR 0059, 0061).\n  const gateway = await manage({ app, config, compositions, verify, unauthorized, problem, serve, serviceToken });\n\n' : '\n')
+    .replace('__MANAGEMENT__\n', management ? '\n  // APIs, copies and clients made at runtime, client plans and the block list (ADR 0059, 0061).\n  const gateway = await manage({ app, config, compositions, verify, unauthorized, problem, serve, serviceToken, serviceAccount });\n\n' : '\n')
+    .replace('__CTX__', management ? 'upstreams: gateway.upstreams(), serviceToken: gateway.serviceToken' : 'upstreams: config.upstreams, serviceToken')
     .replace('__RECORD__', management ? ' gateway.record(c.name, clientId, status, Date.now() - started);' : '')
     .replace('__CLIENT_ID__\n', management ? "    let clientId = '';\n" : '')
     .replace('__UNLESS_PLAN__', management ? " && (c.exposure === 'open' || c.ownRateLimit)" : '')
@@ -245,16 +246,16 @@ function rolesOf(claims, config) {
 __ROLES__
 }
 
-/** Client-credentials token for steps with as: service, cached until 30 s before it expires. */
-function serviceAccount(config) {
+/** Client-credentials token of an account, cached until 30 s before it expires. scope: what it is for, when not everything. */
+function serviceAccount({ clientId, clientSecret, tokenUrl }, scope) {
   let cached;
   let pending;
   async function fetchToken() {
-    if (!config.account.clientSecret || !config.account.tokenUrl) throw new SourceError('service-account', 503, 'not-configured');
-    const basic = Buffer.from(encodeURIComponent(config.account.clientId) + ':' + encodeURIComponent(config.account.clientSecret)).toString('base64');
+    if (!clientSecret || !tokenUrl) throw new SourceError('service-account', 503, 'not-configured');
+    const basic = Buffer.from(encodeURIComponent(clientId) + ':' + encodeURIComponent(clientSecret)).toString('base64');
     let res;
     try {
-      res = await fetch(config.account.tokenUrl, { method: 'POST', headers: { authorization: 'Basic ' + basic, 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: 'grant_type=client_credentials', redirect: 'error', signal: AbortSignal.timeout(5000) });
+      res = await fetch(tokenUrl, { method: 'POST', headers: { authorization: 'Basic ' + basic, 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: 'grant_type=client_credentials' + (scope ? '&scope=' + encodeURIComponent(scope) : ''), redirect: 'error', signal: AbortSignal.timeout(5000) });
     } catch {
       throw new SourceError('service-account', 503, 'unavailable');
     }
@@ -304,7 +305,7 @@ export async function buildServer(options = {}) {
   const config = options.config ?? loadConfig(process.env);
   const compositions = options.compositions ?? loadCompositions();
   const jwks = createRemoteJWKSet(new URL(config.jwksUrl), { timeoutDuration: 5000, cooldownDuration: 30000 });
-  const serviceToken = serviceAccount(config);
+  const serviceToken = serviceAccount(config.account);
   const allow = limiter();
   // A function, not the number: Fastify trusts nobody with a number, and then every caller behind the gateway would share
   // one address and one rate limit.
@@ -363,7 +364,7 @@ __REFUSE_CLIENT__
       params[p] = v;
     }
     try {
-      const ctx = { upstreams: config.upstreams, callerToken, serviceToken, requestId, deadline: started + c.timeoutMs, stepTimeoutMs: config.stepTimeoutMs };
+      const ctx = { __CTX__, callerToken, requestId, deadline: started + c.timeoutMs, stepTimeoutMs: config.stepTimeoutMs };
       const result = c.execute ? await c.execute(c, params, ctx, req.query) : await run(c, params, ctx, req.query);
       if (result.partial.length) reply.header('composition-partial', result.partial.join(', '));
       finish(200, result.partial.length ? { partial: result.partial } : undefined);
@@ -465,6 +466,7 @@ export function loadConfig(env) {
       console: env.GATEWAY_CONSOLE !== 'false',
       consoleClientId: env.GATEWAY_CONSOLE_CLIENT_ID || 'gateway-console',
       database: loadStoreConfig(env),
+      discovery: discoveryConfig(env, tokenUrl, production),
       keycloak: {
         clientId: env.COMPOSER_ADMIN_CLIENT_ID || 'composer-admin',
         clientSecret: adminSecret(env),
@@ -478,6 +480,31 @@ export function loadConfig(env) {
 }
 
 const STORE_CONFIG = String.raw`
+/** Looking for services in the cluster (ADR 0068): only with GATEWAY_DISCOVERY_NAMESPACES, inside Kubernetes. */
+function discoveryConfig(env, tokenUrl, production) {
+  const namespaces = (env.GATEWAY_DISCOVERY_NAMESPACES || '').split(',').map(n => n.trim()).filter(Boolean);
+  if (!namespaces.length) return undefined;
+  const name = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+  if (namespaces.length > 50 || !namespaces.every(n => name.test(n))) throw new ConfigError('GATEWAY_DISCOVERY_NAMESPACES must list at most 50 namespaces');
+  const domain = env.KUBERNETES_CLUSTER_DOMAIN || 'cluster.local';
+  if (!domain.split('.').every(p => name.test(p))) throw new ConfigError('KUBERNETES_CLUSTER_DOMAIN must be a domain such as cluster.local');
+  const host = env.KUBERNETES_SERVICE_HOST;
+  if (!env.KUBERNETES_API_URL && !host) throw new ConfigError('GATEWAY_DISCOVERY_NAMESPACES works inside Kubernetes only');
+  const secret = env.COMPOSER_DISCOVERY_CLIENT_SECRET || undefined;
+  if (secret !== undefined && secret.length < 32) throw new ConfigError('COMPOSER_DISCOVERY_CLIENT_SECRET must be at least 32 characters');
+  const mounted = env.KUBERNETES_TOKEN_DIR || '/var/run/secrets/stackfoundry/kubernetes';
+  return {
+    namespaces: [...new Set(namespaces)],
+    domain,
+    everyMs: int(env, 'GATEWAY_DISCOVERY_MS', 30000, 1000, 3600000),
+    apiUrl: httpsUrl(env.KUBERNETES_API_URL || 'https://' + (host.includes(':') ? '[' + host + ']' : host) + ':' + (env.KUBERNETES_SERVICE_PORT || '443'), 'KUBERNETES_API_URL', production, false),
+    tokenFile: mounted + '/token',
+    caFile: mounted + '/ca.crt',
+    // Its own account: a token for one of these services is valid at no other.
+    account: { clientId: env.COMPOSER_DISCOVERY_CLIENT_ID || 'composer-discovery', clientSecret: secret, tokenUrl: httpsUrl(tokenUrl, 'COMPOSER_TOKEN_URL', production, false) },
+  };
+}
+
 function adminSecret(env) {
   const secret = env.COMPOSER_ADMIN_CLIENT_SECRET || undefined;
   if (secret !== undefined && secret.length < 32) throw new ConfigError('COMPOSER_ADMIN_CLIENT_SECRET must be at least 32 characters');
@@ -810,6 +837,8 @@ const MANAGEMENT_README = [
   '| `PUT /clients/{clientId}/apis`, `POST /clients/{clientId}/secret` | Assign APIs; make a new secret |',
   '| `GET, POST /plans`, `PUT, DELETE /plans/{name}`, `PUT /clients/{clientId}/plan` | Plans: `perMinute`, `perDay`, `perMonth` over all APIs of a client |',
   '| `GET /usage?by=api` | Calls, refusals, limits and times by `api`, `client`, `outcome`, `hour` or `day`; also `from`, `to`, `api`, `client` |',
+  '| `GET /services`, `POST /services/look` | Services of other projects in the cluster (`gateway.discover`, ADR 0068) |',
+  '| `POST /services/{id}/connect`, `DELETE /services/{id}` | Use the resources of a found service, or stop; `id` is `<service>.<namespace>` |',
   '| `GET, POST /blocks`, `DELETE /blocks/{id}` | Block a `client`, a `user` (token subject) or an `address` (or range) |',
   '| `GET /audit` | Who changed what, newest first |',
   '',
@@ -831,6 +860,6 @@ const MANAGEMENT_README = [
   '- A client on a plan is not held to the default limit of 60 calls a minute per address. A `rateLimit` in a definition',
   '  always holds.',
   '- The block list covers the APIs served here, not the services\' own routes, and never the management API.',
-  '- Environment: `DATABASE_URL` (the `app` role), `COMPOSER_ADMIN_CLIENT_SECRET`, optional `KEYCLOAK_ADMIN_URL`. The',
+  '- Environment: `DATABASE_URL` (the `app` role), `COMPOSER_ADMIN_CLIENT_SECRET`, optional `KEYCLOAK_ADMIN_URL`. For services in','  the cluster: `GATEWAY_DISCOVERY_NAMESPACES`, `GATEWAY_DISCOVERY_MS` and `COMPOSER_DISCOVERY_CLIENT_SECRET`. The',
   '  management tests need `TEST_DATABASE_URL`.',
 ];

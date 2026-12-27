@@ -46,6 +46,10 @@ export interface KubeComponent {
   readonly search?: boolean | undefined;
   /** Verifies tokens against an external identity provider (keycloak/oidc), so it needs egress to it. */
   readonly identityProvider?: boolean | undefined;
+  /** What it offers to gateways of other projects (ADR 0068), as JSON. */
+  readonly gatewayCatalog?: string | undefined;
+  /** The composer: namespaces where it looks for services of other projects (ADR 0068). */
+  readonly discover?: readonly string[] | undefined;
   /** Components allowed to call this one (NetworkPolicy ingress). */
   readonly callers: readonly string[];
   /** Components this one calls: the gateway's services, the web container's api. */
@@ -72,6 +76,8 @@ export interface KubernetesModel {
   readonly backupCron: string;
   readonly retentionDays: number;
   readonly components: readonly KubeComponent[];
+  /** Namespaces whose gateway may find and call the services that have a gatewayCatalog (ADR 0068). */
+  readonly gatewayAccess?: readonly string[] | undefined;
   /** The component the ingress (or a port-forward) points at. */
   readonly entry: string;
   /** Script that checks a running deployment through the entry component (relative to the project root). */

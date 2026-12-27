@@ -410,7 +410,11 @@ ${k.smoke ? `  ${k.smoke.env}="$URL" bash ${k.smoke.script} || fail=1` : singleC
   if kubectl -n "$NS" run sf-netpol-probe --rm -i --restart=Never --quiet --image=${POSTGRES_IMAGE} --image-pull-policy=IfNotPresent \\
     --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":70,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"probe","image":"${POSTGRES_IMAGE}","command":["sh","-c","wget -q -T 3 -O- http://${firstApi.name}:3000/api/health/live"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null 2>&1
   then echo "not ok - a pod outside the release reached ${firstApi.name}"; fail=1; else echo "ok - pods outside the release are denied"; fi
-${entry.database === undefined ? `  # ${entry.name} has no database: it must not reach one.
+${k.gatewayAccess?.includes(k.name) && k.components.some(c => c.discover?.includes(k.name)) ? `  # Discovery (ADR 0068): the composer lists the Services of this namespace with its own token.
+  local found=''
+  for _ in $(seq 1 30); do found="$(kubectl -n "$NS" logs deploy/composer --tail=-1 | grep 'services found in the cluster' || true)"; [ -n "$found" ] && break; sleep 2; done
+  if [[ "$found" == *${firstApi.name}* ]]; then echo 'ok - the composer finds the services of the cluster'; else echo 'not ok - the composer found no service'; kubectl -n "$NS" logs deploy/composer --tail=20; fail=1; fi
+` : ''}${entry.database === undefined ? `  # ${entry.name} has no database: it must not reach one.
   local rc=0
   kubectl -n "$NS" exec deploy/${entry.name} -- sh -c 'command -v nc >/dev/null || exit 3; nc -z -w 3 postgres-${firstApi.database} 5432' >/dev/null 2>&1 || rc=$?
   case $rc in
@@ -549,7 +553,14 @@ export function kubernetesDoc(k: KubernetesModel): string {
     '- NetworkPolicies deny all traffic by default. Allowed: DNS; the ingress controller to the entry component; each',
     '  component to the components it calls; each API to its own database and cache; APIs that verify tokens to the',
     '  identity provider on 443 (private ranges and cloud metadata excluded unless you add a peer).',
-    '- No service account tokens are mounted. Secrets are never in values or ConfigMaps; the migration role is only in',
+    k.components.some(c => c.discover)
+      ? '- No service account tokens are mounted, except one in the composer: it lasts an hour and may only list Services in'
+      : '- No service account tokens are mounted. Secrets are never in values or ConfigMaps; the migration role is only in',
+    ...(k.components.some(c => c.discover) ? [
+      '  the namespaces of `components.composer.discovery` whose chart allows it (ADR 0068). Narrow',
+      '  `networkPolicy.kubernetesApi` to the address of your API server.',
+      '- Secrets are never in values or ConfigMaps; the migration role is only in',
+    ] : []),
     '  the migration Job, never in the API pods.',
     '- Image tags are required and `latest` is refused. Set `global.imageRegistry` to your registry.',
     '',

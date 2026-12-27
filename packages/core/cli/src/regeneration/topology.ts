@@ -9,7 +9,7 @@ import { canonicalize, type Application, type Entity, type FieldType, type Proje
 import { PROJECT_LAYOUT_VERSION, planWrites, sha256, type GeneratedFile } from '@teamcodeme/stackfoundry-generator-core';
 import { CATALOG, KUBERNETES_IN_CONFIG, buildModel } from '@teamcodeme/stackfoundry-generator-nest';
 import { composer as cmp, gateway as gw, kubernetes as k8s, nest } from '@teamcodeme/stackfoundry-templates';
-import { COMPOSER, composerReads, loadCompositions, managedEntity } from './compositions.js';
+import { COMPOSER, composerReads, gatewayCatalog, loadCompositions, managedEntity } from './compositions.js';
 import { ProjectFs } from '../utils/write-files.js';
 import { CONFIG_IN_PROJECT, GenerationError, planRegeneration, type PlanInput, type RegenerationPlan } from './pipeline.js';
 import { SNAPSHOT, readPrevious } from './state.js';
@@ -141,6 +141,8 @@ export function serviceIr(ir: SchemaIR, service: string): SchemaIR {
 const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n';
 const RESERVED_RESOURCES = new Set(['services', 'health', 'admin', 'docs', 'account', 'platform', 'compose']);
 
+const MAX_CATALOG_BYTES = 200_000;
+
 export function planTopology(input: PlanInput & { readonly outDir: string }): TopologyPlan {
   const topo = topologyServices(input.ir)!;
   const { config } = input;
@@ -178,6 +180,8 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   // The managed gateway (ADR 0059) may also read every entity its catalog offers.
   const managed = config.gateway.management ? { exclude: config.gateway.exclude } : undefined;
   for (const e of config.gateway.exclude) if (!input.ir.entities.some(x => x.name === e)) errors.push(`gateway.exclude: there is no entity ${e}`);
+  // A gateway of another project may find these services (ADR 0068): they accept the same read roles.
+  const offered = config.gateway.discoverableBy.length > 0;
   const build = (ir: SchemaIR, svcConfig: ProjectConfig, name: string) => {
     const built = buildModel(ir, svcConfig, { generatorVersion: input.version });
     if (!built.model) throw new GenerationError(built.errors.map(e => `services/${name}: ${e}`));
@@ -197,7 +201,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     for (const e of model.entities) {
       const callers = new Set(readers.get(e.name) ?? []);
       if (composerReading.some(r => r.service === name && r.resource === e.resource) || (managed && managedEntity(e, managed.exclude))) callers.add(COMPOSER);
-      if (!callers.size || !e.actions.includes('read') || e.publicActions.includes('read')) continue;
+      if ((!callers.size && !(offered && managedEntity(e, config.gateway.exclude))) || !e.actions.includes('read') || e.publicActions.includes('read')) continue;
       const role = serviceReadRole(e.kebab);
       serviceRoles.push({ entity: e.name, role, services: [...callers].sort() });
       const current = extended[e.name] ?? {};
@@ -246,6 +250,13 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   if ((input.ir.deployments ?? []).some(d => d.type === 'kubernetes') && !kubernetes) errors.push(KUBERNETES_IN_CONFIG);
   // Kubernetes names (Services, labels, Secrets) are DNS labels: <service>-api must be one.
   if (kubernetes) for (const s of services) if (!/^[a-z]([a-z0-9-]{0,45}[a-z0-9])?$/.test(s.name)) errors.push(`services/${s.name}: on Kubernetes a service name must be lower-case letters, digits and '-' (it names the Service ${s.name}-api)`);
+  // What the services offer to gateways of other projects: an annotation, which Kubernetes limits to 256 KiB for all of them.
+  const offers = offered ? Object.entries(gatewayCatalog(models.map(m => ({ name: m.topology!.service, model: m })), config.gateway.exclude).services).map(([name, resources]) => ({
+    name,
+    catalog: JSON.stringify(resources),
+    roles: prepared.find(p => p.name === name)!.serviceRoles.filter(r => Object.values(resources).some(x => x.entity === r.entity)).map(r => r.role).sort(),
+  })) : [];
+  for (const o of offers) if (Buffer.byteLength(o.catalog) > MAX_CATALOG_BYTES) errors.push(`services/${o.name}: it offers too much for discovery (${Buffer.byteLength(o.catalog)} of ${MAX_CATALOG_BYTES} bytes); leave entities out with gateway.exclude`);
   // Composed APIs (ADR 0046 build 3): checked against the services' models before anything is written.
   const composed = loadCompositions(input.fs, models.map(m => ({ name: m.topology!.service, model: m })), config.auth.mode, errors, managed);
   if (errors.length) throw new GenerationError(errors);
@@ -273,6 +284,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
         clientId, roles: composed.compositions.filter(c => c.clients.includes(clientId)).map(c => c.role).sort(),
       })),
       management: managed !== undefined,
+      discovery: config.gateway.discover.length > 0,
     } } : {}),
   } : undefined;
   const rateLimitPerMinute = config.security.level === 'high' ? 300 : 600;
@@ -291,7 +303,9 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
       // Open APIs made at runtime have their own limits too; the edge allows them what it allows every client.
       openRateLimitPerMinute: Math.max(managed ? rateLimitPerMinute : 1, ...composed.compositions.filter(c => c.exposure === 'open').map(c => c.rateLimitPerMinute)),
       management: managed !== undefined,
+      discover: config.gateway.discover,
     } } : {}),
+    ...(offered ? { offers: { to: config.gateway.discoverableBy, catalogs: Object.fromEntries(offers.map(o => [o.name, o.catalog])) } } : {}),
   };
   const workflows = services.flatMap(s => s.plan.workflows.map(f => ({
     ...f, path: `.github/workflows/${s.name}-${f.path.slice('.github/workflows/'.length)}`, content: gw.serviceWorkflow(f.content, s.name),
@@ -307,6 +321,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     { path: 'tests/generated/gateway/smoke.generated.sh', ownership: 'generated', content: gw.gatewaySmokeTest(model), executable: true },
     { path: 'tests/generated/gateway/partial-failure.generated.sh', ownership: 'generated', content: gw.gatewayPartialFailureTest(model), executable: true },
     ...(realm ? [{ path: 'infrastructure/keycloak/realm.generated.json', ownership: 'generated' as const, content: gw.realmImport(realm) }] : []),
+    ...(offers.length ? [{ path: 'infrastructure/keycloak/allow-gateway.generated.sh', ownership: 'generated' as const, content: gw.allowGatewayScript(project, offers), executable: true }] : []),
     ...(composed ? composerFiles(composed) : []),
     ...(composed && managed ? storeFiles(project, prepared[0]!.model.dr) : []),
     ...(composed ? [

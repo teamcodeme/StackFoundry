@@ -32,14 +32,14 @@ function blockCheck(rows) {
   return (ip, claims) => entries.some(e => e.until > Date.now() && e.matches(ip, claims));
 }
 
-export async function createLive({ store, catalog, compositions, pollMs, log }) {
+export async function createLive({ store, catalog: own, upstreams, compositions, pollMs, log }) {
   const fileNames = new Set(compositions.map(c => c.name));
   const fileShapes = compositions.flatMap(shapeKeys);
-  let current = { revision: undefined, find: undefined, clients: new Map(), isBlocked: () => false };
+  let current = { revision: undefined, find: undefined, clients: new Map(), isBlocked: () => false, catalog: own, upstreams };
   let loading;
   let failing = false;
 
-  function compileAll(rows) {
+  function compileAll(rows, catalog) {
     const taken = new Set(fileShapes);
     const served = [];
     for (const row of rows) {
@@ -61,13 +61,16 @@ export async function createLive({ store, catalog, compositions, pollMs, log }) 
   async function load() {
     const revision = await store.revision();
     if (revision === current.revision) return;
-    const [apis, clients, blocks] = await Promise.all([
+    const [apis, clients, blocks, services] = await Promise.all([
       store.query('SELECT name, definition, state, state_changed_at FROM gateway_api WHERE state = ANY($1) ORDER BY name', [ROUTED]),
       store.query('SELECT client_id, status, apis, per_minute, per_day, per_month, p.name AS plan FROM gateway_client c LEFT JOIN gateway_plan p ON p.name = c.plan'),
       store.query('SELECT kind, value, expires_at FROM gateway_block'),
+      store.query('SELECT id, url, resources FROM gateway_service'),
     ]);
-    const served = compileAll(apis);
-    current = { revision, find: router(served), clients: new Map(clients.map(c => [c.client_id, { status: c.status, apis: c.apis, plan: c.plan ? { name: c.plan, limits: { minute: c.per_minute, day: c.per_day, month: c.per_month } } : undefined }])), isBlocked: blockCheck(blocks) };
+    // The services of the build, and the connected ones (ADR 0068).
+    const catalog = { services: Object.assign({}, own.services, Object.fromEntries(services.map(s => [s.id, s.resources]))) };
+    const served = compileAll(apis, catalog);
+    current = { revision, find: router(served), clients: new Map(clients.map(c => [c.client_id, { status: c.status, apis: c.apis, plan: c.plan ? { name: c.plan, limits: { minute: c.per_minute, day: c.per_day, month: c.per_month } } : undefined }])), isBlocked: blockCheck(blocks), catalog, upstreams: Object.assign({}, upstreams, Object.fromEntries(services.map(s => [s.id, s.url]))) };
     log.info({ revision, apis: served.length, blocks: blocks.length }, 'gateway definitions loaded');
   }
 
@@ -88,6 +91,9 @@ export async function createLive({ store, catalog, compositions, pollMs, log }) 
 
   return {
     ready: () => current.find !== undefined,
+    catalog: () => current.catalog,
+    catalogWith: (id, resources) => ({ services: Object.assign({}, current.catalog.services, { [id]: resources }) }),
+    upstreams: () => current.upstreams,
     find: pathname => current.find(pathname),
     isBlocked: (ip, claims) => current.isBlocked(ip, claims),
     /**

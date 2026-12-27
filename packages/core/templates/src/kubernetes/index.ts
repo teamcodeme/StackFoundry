@@ -1,5 +1,5 @@
 import type { KubernetesFile } from './build.js';
-import { chartYaml, externalSecretsTpl, helmignore, helpersTpl, ingressTpl, migrationsTpl, networkPoliciesTpl, notesTxt, valuesYaml, veleroScheduleTpl, workloadsTpl } from './chart.js';
+import { chartYaml, externalSecretsTpl, gatewayAccessTpl, helmignore, helpersTpl, ingressTpl, migrationsTpl, networkPoliciesTpl, notesTxt, valuesYaml, veleroScheduleTpl, workloadsTpl } from './chart.js';
 import { clusterLossDrill, kindConfig, kindDatabases, kindScript, kubernetesDoc, kubernetesWorkflow, namespaceYaml } from './deploy.js';
 import type { KubernetesModel } from './model.js';
 
@@ -19,6 +19,7 @@ export function kubernetesFiles(k: KubernetesModel): KubernetesFile[] {
     { path: chart + 'templates/workloads.yaml', content: workloadsTpl() },
     { path: chart + 'templates/migrations.yaml', content: migrationsTpl() },
     { path: chart + 'templates/network-policies.yaml', content: networkPoliciesTpl() },
+    { path: chart + 'templates/gateway-access.yaml', content: gatewayAccessTpl() },
     { path: chart + 'templates/external-secrets.yaml', content: externalSecretsTpl() },
     { path: chart + 'templates/ingress.yaml', content: ingressTpl(k) },
     { path: chart + 'templates/velero-schedule.yaml', content: veleroScheduleTpl() },

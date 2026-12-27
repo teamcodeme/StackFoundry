@@ -40,5 +40,6 @@ black-box suite is the first step before Go.
 | Recovery | Encrypted backups, restore, drill, runbooks, standby | yes | Tested |
 
 Vercel Functions are not a target for services (Diya chose "Add Google Cloud Run only", 2026-12-27): they cannot keep the
-outbox relay, event consumers and open sockets running. Service discovery belongs to the gateway, not to a backend language, and is
-planned there.
+outbox relay, event consumers and open sockets running. Service discovery belongs to the gateway, not to a backend language
+([ADR 0068](../adr/0068-gateway-service-discovery.md)). A backend of any language is found the same way: by the label and
+the annotation its Helm chart puts on the Service, and by accepting the `service:<entity>:read` roles.

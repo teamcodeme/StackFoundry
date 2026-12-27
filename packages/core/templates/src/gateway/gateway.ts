@@ -31,6 +31,8 @@ export interface GatewayModel {
   readonly realm?: RealmModel | undefined;
   /** Composed APIs (ADR 0046 build 5): nginx routes /api/compose/ and /open/ to the composer. */
   readonly composer?: GatewayComposerModel | undefined;
+  /** gateway.discoverableBy (ADR 0068): who may find the services, and the catalog each one offers, as JSON. */
+  readonly offers?: { readonly to: readonly string[]; readonly catalogs: Readonly<Record<string, string>> } | undefined;
 }
 
 export interface GatewayComposerModel {
@@ -42,6 +44,8 @@ export interface GatewayComposerModel {
   readonly openRateLimitPerMinute: number;
   /** gateway.management (ADR 0059): APIs made at runtime, their store and /api/gateway/. */
   readonly management: boolean;
+  /** gateway.discover (ADR 0068): namespaces with services of other projects. */
+  readonly discover: readonly string[];
 }
 
 /** The composer's Compose service and Kubernetes component name, and its port. */
@@ -484,6 +488,22 @@ function composerDoc(c: GatewayComposerModel): string[] {
   ];
 }
 
+function offersDoc(offers: NonNullable<GatewayModel['offers']>): string[] {
+  return [
+    '',
+    '## Offered to other gateways (ADR 0068)',
+    '',
+    `The managed gateway in ${offers.to.map(n => `\`${n}\``).join(', ')} finds these services in Kubernetes: ${Object.keys(offers.catalogs).map(s => `\`${s}\``).join(', ') || '(none: no entity can be offered)'}.`,
+    'Each one offers the names of its resources and fields, without data. Entities in `gateway.exclude`, records that belong',
+    'to their owner and fields with a read policy are left out.',
+    '',
+    '1. Deploy the Helm chart. It lets that gateway list the Services of this namespace and call these APIs.',
+    '2. Give it the right to read, once: `REALM=<realm> NAMESPACE=<namespace> bash infrastructure/keycloak/allow-gateway.generated.sh`.',
+    '   Both projects use the same realm. Run it again after an entity is added; `--revoke` takes the right away.',
+    '3. Someone with the role `gateway:admin` connects the service on the page Services of the admin screen.',
+  ];
+}
+
 /** docs/topology.generated.md */
 export function topologyDoc(g: GatewayModel): string {
   return file(lines(
@@ -512,6 +532,7 @@ export function topologyDoc(g: GatewayModel): string {
     '4. Partial failure: stop one service, run `bash tests/generated/gateway/partial-failure.generated.sh <service>` (its',
     '   routes answer 503 with Retry-After, the others keep working), start it again and rerun the smoke test.',
     ...(g.composer ? composerDoc(g.composer) : []),
+    ...(g.offers ? offersDoc(g.offers) : []),
     ...(g.realm ? ['', ...realmDoc(g.realm)] : []),
   ));
 }

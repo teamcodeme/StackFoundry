@@ -86,6 +86,7 @@ const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n';
 export function planRegeneration(input: PlanInput): RegenerationPlan {
   const { fs, config } = input;
   if (config.gateway.management && !input.topology) throw new GenerationError(['gateway.management (ADR 0059) manages the gateway of a topology; declare the services with application blocks, or remove it']);
+  if (config.gateway.discoverableBy.length && !input.topology) throw new GenerationError(['gateway.discoverableBy (ADR 0068) offers the services of a topology to another gateway; declare the services with application blocks, or remove it']);
   const previous = readPrevious(fs);
   const renames = parseRenames(input.renames);
   const generated = generateNest(input.ir, config, {
