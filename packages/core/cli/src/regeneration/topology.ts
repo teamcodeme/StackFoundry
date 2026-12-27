@@ -35,6 +35,7 @@ function composerFiles(c: cmp.ComposerModel): GeneratedFile[] {
     ...(c.catalog ? [
       at('src/catalog.generated.json', json(c.catalog)),
       ...cmp.managementModules().map(f => at(f.path, f.content)),
+      ...cmp.consoleFiles(c.project).map(f => at(f.path, f.content)),
       at('tests/management.test.generated.mjs', cmp.managementTest()),
     ] : []),
   ];

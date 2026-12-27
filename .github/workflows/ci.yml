@@ -440,6 +440,15 @@ jobs:
           GATEWAY_E2E_URL=http://127.0.0.1:8080 GATEWAY_E2E_KEYCLOAK=http://localhost:8180 \
             node --test --test-reporter=tap "$GITHUB_WORKSPACE/tests/integration/gateway-keycloak.test.mjs" | tee /tmp/gateway-e2e.log
           grep -q '^# skipped 0$' /tmp/gateway-e2e.log
+      - name: Admin screen of the gateway in a browser (ADR 0062)
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          npm install --no-save --no-package-lock --ignore-scripts playwright@1.66.0
+          npx playwright install --with-deps chromium
+          # localhost, not 127.0.0.1: the address the realm sends people back to.
+          GATEWAY_E2E_URL=http://localhost:8080 GATEWAY_E2E_KEYCLOAK=http://localhost:8180 \
+            node --test --test-reporter=tap tests/integration/gateway-console.test.mjs | tee /tmp/gateway-console.log
+          grep -q '^# skipped 0$' /tmp/gateway-console.log
       - name: Restore drill of the gateway store (ADR 0059)
         run: |
           sudo apt-get update -qq

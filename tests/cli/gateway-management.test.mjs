@@ -35,7 +35,7 @@ const refused = (edits, message) => project(edits, dir => {
 });
 
 test('managed gateway: the composer gets its modules, store and recovery; regenerating changes nothing', () => generated({}, dir => {
-  for (const m of ['index', 'http', 'live', 'router', 'definitions', 'copies', 'apis', 'clients', 'blocks', 'plans', 'usage', 'store', 'keycloak', 'migrate']) assert.ok(existsSync(join(dir, `apps/composer/src/management/${m}.generated.mjs`)), m);
+  for (const m of ['index', 'http', 'live', 'router', 'definitions', 'copies', 'apis', 'clients', 'blocks', 'plans', 'usage', 'store', 'keycloak', 'migrate', 'console']) assert.ok(existsSync(join(dir, `apps/composer/src/management/${m}.generated.mjs`)), m);
   for (const script of ['infrastructure/docker/composer-db-init.generated.sh', 'disaster-recovery/gateway/backup/backup.generated.sh', 'disaster-recovery/gateway/restore/restore-database.generated.sh', 'disaster-recovery/gateway/drills/restore-drill.generated.sh']) {
     assert.ok(statSync(join(dir, script)).mode & 0o100, `${script} is executable`);
   }
@@ -84,6 +84,33 @@ test('managed gateway: the realm gives the composer the right to manage clients,
   assert.deepEqual([user.clientRoles, user.realmRoles], [{ 'realm-management': ['manage-clients'] }, undefined]);
   // No machine holds the admin role.
   assert.ok(realm.users.every(u => !(u.realmRoles ?? []).includes('gateway:admin')));
+}));
+
+test('managed gateway: people sign in to the admin screen with PKCE, and its tokens hold one role at most', () => generated({}, dir => {
+  const realm = readJson(dir, 'infrastructure/keycloak/realm.generated.json');
+  const client = realm.clients.find(c => c.clientId === 'gateway-console');
+  assert.deepEqual([client.publicClient, client.secret, client.standardFlowEnabled, client.implicitFlowEnabled, client.directAccessGrantsEnabled, client.serviceAccountsEnabled, client.fullScopeAllowed], [true, undefined, true, false, false, false, false]);
+  assert.equal(client.attributes['pkce.code.challenge.method'], 'S256');
+  assert.deepEqual(client.redirectUris, ['${GATEWAY_PUBLIC_URL:http://localhost:8080}/gateway/']);
+  assert.deepEqual(realm.scopeMappings.filter(m => m.client === 'gateway-console'), [{ client: 'gateway-console', roles: ['gateway:admin'] }]);
+  assert.match(read(dir, 'apps/gateway/nginx/gateway.generated.conf.template'), /location \^~ \/gateway\/ \{/);
+}));
+
+test('managed gateway: the form of a combined API gives back every definition it can show, and declines the others', () => generated({}, async dir => {
+  const { toDefinition, toForm } = await import(pathToFileURL(join(dir, 'apps/composer/src/console/model.generated.mjs')));
+  const definition = {
+    kind: 'composition', name: 'overview', path: '/products/{productId}/overview', exposure: 'authenticated',
+    request: { path: { productId: { type: 'uuid' } }, query: { minimum: { type: 'integer', min: 1, default: 1 } } },
+    steps: {
+      product: { service: 'catalog', call: 'GET /api/products/{path.productId}' },
+      orderLines: { service: 'orders', call: 'GET /api/order-lines', query: { 'productId.equals': '{path.productId}', 'quantity.gte': '{query.minimum}', size: 100 }, optional: true },
+    },
+    response: { product: { id: '{product.id}', title: '{product.name}' }, orderLinesCount: '{orderLines.total}', orderLines: { forEach: '{orderLines.items}', fields: { id: '{item.id}' } } },
+  };
+  const form = toForm(definition);
+  assert.ok(form, 'the form shows it');
+  assert.deepEqual(toDefinition(form, definition), definition);
+  assert.equal(toForm({ ...definition, response: { nested: { deeper: { id: '{product.id}' } } } }), undefined, 'what the form cannot show is edited as text');
 }));
 
 test('managed gateway: the catalog leaves out excluded entities, owner-scoped ones and fields with a read policy', async () => {

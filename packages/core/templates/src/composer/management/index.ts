@@ -5,6 +5,7 @@
 import { apisModule } from './apis.js';
 import { blocksModule } from './blocks.js';
 import { clientsModule } from './clients.js';
+import { consoleModule } from './console.js';
 import { copiesModule } from './copies.js';
 import { definitionsModule } from './definitions.js';
 import { entryModule } from './entry.js';
@@ -25,7 +26,7 @@ export { managementTest } from './test.js';
 
 const MODULES: Readonly<Record<string, () => string>> = {
   index: entryModule, http: httpModule, live: liveModule, router: routerModule, definitions: definitionsModule, copies: copiesModule,
-  apis: apisModule, clients: clientsModule, blocks: blocksModule, plans: plansModule, usage: usageModule, store: storeModule, keycloak: keycloakModule, migrate: migrateModule,
+  apis: apisModule, clients: clientsModule, blocks: blocksModule, plans: plansModule, usage: usageModule, console: consoleModule, store: storeModule, keycloak: keycloakModule, migrate: migrateModule,
 };
 
 /** Paths under apps/composer/. */

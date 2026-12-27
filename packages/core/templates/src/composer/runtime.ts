@@ -435,6 +435,9 @@ export function loadConfig(env) {
       pollMs: int(env, 'GATEWAY_POLL_MS', 2000, 200, 60000),
       syncMs: int(env, 'GATEWAY_USAGE_SYNC_MS', 1000, 100, 60000),
       keepDays: int(env, 'GATEWAY_USAGE_DAYS', 90, 7, 400),
+      // The admin screen below /gateway/ (ADR 0062).
+      console: env.GATEWAY_CONSOLE !== 'false',
+      consoleClientId: env.GATEWAY_CONSOLE_CLIENT_ID || 'gateway-console',
       database: loadStoreConfig(env),
       keycloak: {
         clientId: env.COMPOSER_ADMIN_CLIENT_ID || 'composer-admin',
@@ -748,7 +751,7 @@ const MANAGEMENT_README = [
   '## APIs made at runtime (ADR 0059, ADR 0061)',
   '',
   'A person with the realm role `gateway:admin` and a token for the `composer-api` audience manages the gateway under',
-  '`/api/gateway`. Every change is live on every replica within `GATEWAY_POLL_MS` (default 2 s) and is in the audit log.',
+  '`/api/gateway`, or on the admin screen at `/gateway/` (ADR 0062; `GATEWAY_CONSOLE=false` turns it off). Every change is live on every replica within `GATEWAY_POLL_MS` (default 2 s) and is in the audit log.',
   '',
   '| Call | What it does |',
   '|---|---|',
