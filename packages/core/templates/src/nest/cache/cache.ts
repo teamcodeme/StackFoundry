@@ -7,6 +7,7 @@
  */
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines } from '../shared/code.js';
+import { sharesRateLimits } from './rate-limit.js';
 
 /** apps/api/src/cache/cache.service.generated.ts */
 export function cacheService(m: ProjectModel): string {
@@ -80,6 +81,19 @@ export function cacheService(m: ProjectModel): string {
     '    return value;',
     '  }',
     '',
+    ...(sharesRateLimits(m) ? [
+      '  /** Whether the server can be asked now. */',
+      '  get ready(): boolean {',
+      '    return this.client?.isReady ?? false;',
+      '  }',
+      '',
+      '  /** Runs a script on one key of this service, for counts that several replicas share (ADR 0065). */',
+      '  async script(source: string, key: string, args: string[]): Promise<unknown> {',
+      "    if (!this.client?.isReady) throw new Error('not connected');",
+      '    return this.client.eval(source, { keys: [`${this.config.prefix}:${key}`], arguments: args });',
+      '  }',
+      '',
+    ] : []),
     '  /** Call after a write to `resource` committed: entries that read the old version are never served again. */',
     '  async changed(resource: string, scope: CacheScope): Promise<void> {',
     '    const ns = this.namespace(scope);',

@@ -283,6 +283,23 @@ function limiter() {
   };
 }
 
+/**
+ * One JSON line per answered request, with the field names every service uses (ADR 0064). The route template is logged,
+ * never the address, and no caller, header or body. The audit line of a call to an open API is separate and holds the
+ * client address, because nothing else says who called.
+ */
+function logging(config, stream) {
+  return {
+    level: config.logLevel,
+    base: { service: config.serviceName, environment: config.environment },
+    messageKey: 'message',
+    mixin: () => ({ logger: 'app' }),
+    timestamp: () => ',"time":"' + new Date().toISOString() + '"',
+    formatters: { level: label => ({ level: label }) },
+    ...(stream ? { stream } : {}),
+  };
+}
+
 export async function buildServer(options = {}) {
   const config = options.config ?? loadConfig(process.env);
   const compositions = options.compositions ?? loadCompositions();
@@ -292,11 +309,18 @@ export async function buildServer(options = {}) {
   // A function, not the number: Fastify trusts nobody with a number, and then every caller behind the gateway would share
   // one address and one rate limit.
   const trustProxy = config.trustProxy > 0 ? (_address, hop) => hop < config.trustProxy : false;
-  const app = Fastify({ logger: options.logger ?? { level: config.logLevel }, bodyLimit: 1024, forceCloseConnections: true, trustProxy, requestIdHeader: false, genReqId: () => randomUUID() });
+  const app = Fastify({ logger: options.logger ?? logging(config, options.logStream), disableRequestLogging: true, requestIdLogLabel: 'requestId', bodyLimit: 1024, forceCloseConnections: true, trustProxy, requestIdHeader: false, genReqId: () => randomUUID() });
 
   app.addHook('onSend', async (_req, reply) => {
     reply.header('cache-control', 'no-store');
     reply.header('x-content-type-options', 'nosniff');
+  });
+  app.addHook('onResponse', async (req, reply) => {
+    const route = req.routeOptions.url ?? 'unmatched';
+    if (reply.statusCode < 500 && route === '/healthz') return;
+    const line = { logger: 'request', method: req.method, route, status: reply.statusCode, ms: Math.round(reply.elapsedTime * 10) / 10 };
+    if (reply.statusCode >= 500) req.log.error(line, 'request');
+    else req.log.info(line, 'request');
   });
   app.get('/healthz', async () => ({ status: 'ok' }));
 
@@ -319,7 +343,7 @@ export async function buildServer(options = {}) {
     const requestId = req.id;
 __CLIENT_ID__
     // Every call is logged; open APIs also record the client address (the audit trail). Never bodies.
-    const finish = (status, extra) => {__RECORD__ req.log.info(Object.assign({ api: c.name, exposure: c.exposure, status, ms: Date.now() - started, requestId }, c.exposure === 'open' ? { client: req.ip } : {}, extra), 'composition'); };
+    const finish = (status, extra) => {__RECORD__ req.log.info(Object.assign({ api: c.name, exposure: c.exposure, status, ms: Date.now() - started, logger: 'composition' }, c.exposure === 'open' ? { client: req.ip } : {}, extra), 'composition'); };
     const tooMany = (seconds, detail, extra) => { finish(429, extra); reply.header('retry-after', String(seconds)); return problem(reply, 429, 'Too Many Requests', detail, requestId); };
 __REFUSE_ADDRESS__
     const within = allow(c.name + '|' + req.ip, c.rateLimitPerMinute);
@@ -366,7 +390,7 @@ __MANAGEMENT__
   app.setErrorHandler((err, req, reply) => {
     // Fastify's own refusals (malformed JSON, body too large, wrong content type).
     if (err.statusCode >= 400 && err.statusCode < 500) return problem(reply, err.statusCode, 'Bad Request', err.message, req.id);
-    req.log.error({ err: err.message, requestId: req.id }, 'composition failed');
+    req.log.error({ err: err.message }, 'composition failed');
     return problem(reply, 500, 'Internal Server Error', 'The composition failed.', req.id);
   });
   return app;
@@ -414,6 +438,8 @@ export function loadConfig(env) {
     port: int(env, 'PORT', 3000, 1, 65535),
     host: env.HOST || '0.0.0.0',
     logLevel: env.LOG_LEVEL || 'info',
+    serviceName: env.OTEL_SERVICE_NAME || 'composer',
+    environment: env.APP_ENVIRONMENT || (production ? 'production' : 'development'),
     // Trusted hops in front (1: the gateway; 2: an ingress and the gateway): the client address is the one they appended,
     // never one the client sent.
     trustProxy: env.TRUST_PROXY === 'true' ? 1 : env.TRUST_PROXY === 'false' ? 0 : int(env, 'TRUST_PROXY', 0, 0, 5),
@@ -579,11 +605,12 @@ describe('composed APIs', () => {
     issuer = stubUrl + '/realms/test';
     const env = { NODE_ENV: 'test', OIDC_ISSUER_URL: issuer, OIDC_JWKS_URL: stubUrl + '/jwks', COMPOSER_TOKEN_URL: stubUrl + '/token', COMPOSER_CLIENT_SECRET: secret, ...STORE };
     for (const s of SERVICES) env[s.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_URL'] = stubUrl;
-    app = await buildServer({ config: loadConfig(env), compositions: COMPOSITIONS, logger: false });
+    app = await buildServer({ config: loadConfig(env), compositions: COMPOSITIONS, logStream: { write: line => { logs.push(line); } } });
     base = await app.listen({ port: 0, host: '127.0.0.1' });
   });
   after(async () => { await app?.close(); stub?.closeAllConnections(); stub?.close(); });
 
+  const logs = [];
   const SERVICES = [...new Set(COMPOSITIONS.flatMap(c => c.steps.map(s => s.service)))];
   const FIELDS = Object.fromEntries(COMPOSITIONS.flatMap(c => c.steps.map(s => [s.resource, c.fields[s.name] || []])));
   // A value the API's declaration takes (request, ADR 0061).
@@ -592,6 +619,23 @@ describe('composed APIs', () => {
   const required = c => new URLSearchParams(Object.entries(c.request?.query ?? {}).filter(([, i]) => i.required).map(([k, i]) => [k, sample(i)])).toString();
   const urlOf = c => base + pathOf(c) + (required(c) ? '?' + required(c) : '');
   const get = async (c, auth) => fetch(urlOf(c), { headers: auth ? { authorization: 'Bearer ' + auth } : {} });
+
+  it('logs one line for a request, by route template, with no token, address or query', async () => {
+    const auth = await token(['ROLE_USER']);
+    const marker = 'in-the-address';
+    logs.length = 0;
+    for (const c of COMPOSITIONS) await fetch(urlOf(c) + (urlOf(c).includes('?') ? '&' : '?') + marker + '=1', { headers: { authorization: 'Bearer ' + auth } });
+    assert.equal((await fetch(base + '/healthz')).status, 200);
+    await new Promise(done => { setTimeout(done, 50); });
+    const lines = logs.map(l => JSON.parse(l)).filter(l => l.logger === 'request');
+    assert.equal(lines.length, COMPOSITIONS.length, 'one line each, none for the health check');
+    for (const line of lines) {
+      assert.deepEqual([line.service, line.environment, line.method, typeof line.status, typeof line.ms, typeof line.requestId], ['composer', 'development', 'GET', 'number', 'number', 'string']);
+      assert.ok(!Number.isNaN(Date.parse(line.time)) && ['info', 'error'].includes(line.level) && line.route.startsWith('/'), JSON.stringify(line));
+    }
+    for (const hidden of [auth, marker]) assert.ok(!logs.join('').includes(hidden), 'the log holds ' + hidden);
+    assert.ok(!JSON.stringify(lines).includes('127.0.0.1'), 'a request line holds the caller\'s address');
+  });
 
   for (const c of COMPOSITIONS) {
     describe(c.name, () => {

@@ -50,7 +50,7 @@ export function register({ app, verify, unauthorized, problem, changed }, routes
         const { sub, preferred_username: username, azp } = caller.claims;
         const name = String(username || azp || '').slice(0, 200);
         if (!caller.roles.includes(ADMIN_ROLE)) {
-          req.log.warn({ sub, name, requestId: req.id }, 'gateway management refused');
+          req.log.warn({ sub, name }, 'gateway management refused');
           return problem(reply, 403, 'Forbidden', 'Managing the gateway needs the role ' + ADMIN_ROLE + '.', req.id);
         }
         req.who = { actor: String(sub || azp || 'unknown') + (name ? ' (' + name + ')' : ''), requestId: req.id };
@@ -64,7 +64,7 @@ export function register({ app, verify, unauthorized, problem, changed }, routes
           const a = answer(err);
           if (!a) throw err;
           if (a.status === 503) {
-            req.log.error({ err: String(err.cause?.message || err.message), requestId: req.id }, 'gateway management');
+            req.log.error({ err: String(err.cause?.message || err.message) }, 'gateway management');
             reply.header('retry-after', '5');
           }
           return reply.code(a.status).type('application/problem+json').send(Object.assign({ type: 'about:blank', title: TITLES[a.status], status: a.status, detail: a.detail, requestId: req.id }, a.errors ? { errors: a.errors } : {}));

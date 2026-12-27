@@ -101,7 +101,8 @@ import helmet from '@fastify/helmet';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { loadConfig } from '../config/configuration.generated.js';
 import { ProblemFilter } from '../common/errors/problem.filter.generated.js';
-import { requestIdFrom, runWithContext${m.observability.metering ? ', type RequestContext' : ''} } from '../common/request-context/request-context.generated.js';${m.observability.metering ? "\nimport { UsageMeter } from '../observability/usage-meter.generated.js';" : ''}${m.observability.metrics ? "\nimport { observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
+import { appLogger, logRequests } from '../observability/logging.generated.js';
+import { requestIdFrom, runWithContext${m.observability.metering ? ', type RequestContext' : ''} } from '../common/request-context/request-context.generated.js';${m.observability.metering ? "\nimport { UsageMeter } from '../observability/usage-meter.generated.js';" : ''}${m.observability.metrics ? "\nimport { labelEnvironment, observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
 
 export async function createApp(module: Type<unknown>): Promise<NestFastifyApplication> {
   const config = loadConfig();
@@ -137,9 +138,10 @@ ${m.observability.metering ? `    const context: RequestContext = { requestId, i
     observeRequest(request.method, request.routeOptions.url ?? 'unmatched', reply.statusCode, reply.elapsedTime / 1000);
     done();
   });` : ''}
-  const app = await NestFactory.create<NestFastifyApplication>(module, adapter, {
-    logger: config.env === 'test' ? ['error'] : ['error', 'warn', 'log'],
-  });
+  const logger = appLogger(config.log);${m.observability.metrics ? `
+  labelEnvironment(config.log.environment);` : ''}
+  logRequests(fastify, config.log, logger);
+  const app = await NestFactory.create<NestFastifyApplication>(module, adapter, { logger });
   await app.register(helmet, {
     contentSecurityPolicy: {
       useDefaults: false,
@@ -187,7 +189,7 @@ ${m.observability.metering ? `    const context: RequestContext = { requestId, i
 export async function bootstrap(module: Type<unknown>): Promise<NestFastifyApplication> {
   const config = loadConfig();${m.observability.tracing ? `
   // Before the app is created, so the first requests are traced. Queued spans are flushed when the server closes.
-  const tracing = startTracing(config.tracing);` : ''}
+  const tracing = startTracing(config.tracing, undefined, config.log.environment);` : ''}
   const app = await createApp(module);${m.observability.tracing ? `
   if (tracing) {
     new Logger('Bootstrap').log(\`Tracing to \${new URL(config.tracing.endpoint!).origin} (sample ratio \${config.tracing.sampleRatio})\`);

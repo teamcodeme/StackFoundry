@@ -83,6 +83,8 @@ export function valuesYaml(k: KubernetesModel): string {
     '',
     yaml({
       global: {
+        // Names this deployment on logs, metrics and traces (ADR 0064), such as staging.
+        environment: 'production',
         imageRegistry: '',
         imageTag: k.version,
         imagePullPolicy: 'IfNotPresent',
@@ -168,6 +170,8 @@ capabilities:
 {{- end }}
 
 {{- define "sf.env" -}}
+- name: APP_ENVIRONMENT
+  value: {{ .root.Values.global.environment | quote }}
 {{- range $key, $value := .c.env }}
 - name: {{ $key }}
   value: {{ $value | toString | quote }}

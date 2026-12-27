@@ -217,7 +217,7 @@ export function apiRoutes({ store, catalog, compositions, keycloak, preview }) {
     const params = texts(b.params, 'params');
     const missing = api.params.filter(p => !Object.prototype.hasOwnProperty.call(params, p));
     if (missing.length) throw new Refused(400, 'params: missing ' + missing.join(', ') + '.');
-    req.log.info({ actor: who.actor, api: api.name, requestId: who.requestId }, 'gateway preview');
+    req.log.info({ actor: who.actor, api: api.name }, 'gateway preview');
     const ctx = preview(api, who.requestId);
     const { body: data, partial } = api.copy ? await runCopy(api, params, ctx, texts(b.query, 'query')) : await run(api, params, ctx, texts(b.query, 'query'));
     return { data, partial };

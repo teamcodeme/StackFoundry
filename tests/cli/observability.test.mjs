@@ -1,7 +1,7 @@
 // Observability (P5, ADR 0032): Prometheus metrics on their own port, alert rules tied to the runbooks, Helm wiring.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../packages/core/cli/dist/index.js';
@@ -62,7 +62,7 @@ test('observability: metrics: false generates none of it', () => {
   try {
     const out = cli(dir, 'generate');
     assert.equal(out.exitCode, 0, out.stderr);
-    assert.ok(!existsSync(at(dir, 'apps/api/src/observability')));
+    assert.deepEqual(readdirSync(at(dir, 'apps/api/src/observability')), ['logging.generated.ts'], 'only the logs, which every project has');
     assert.doesNotMatch(read(dir, 'apps/api/src/bootstrap/bootstrap.generated.ts'), /metrics/);
     assert.doesNotMatch(read(dir, 'apps/api/package.json'), /prom-client/);
   } finally { rmSync(dir, { recursive: true, force: true }); }

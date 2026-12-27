@@ -1,5 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
+import { sharesRateLimits } from '../cache/rate-limit.js';
 
 /** apps/api/src/security/decorators.generated.ts */
 export function decorators(m: ProjectModel): string {
@@ -380,6 +381,7 @@ export function securityModule(m: ProjectModel): string {
     "import { Global, Module } from '@nestjs/common';",
     "import { APP_GUARD } from '@nestjs/core';",
     rl && "import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';",
+    sharesRateLimits(m) && "import { CacheService } from '../cache/cache.service.generated.js';\nimport { SharedRateLimit } from '../cache/shared-rate-limit.generated.js';",
     rl && "import { loadConfig } from '../config/configuration.generated.js';",
     "import { TokenVerifier } from './auth/token-verifier.generated.js';",
     "import { AuthenticationGuard } from './guards/authentication.guard.generated.js';",
@@ -390,7 +392,16 @@ export function securityModule(m: ProjectModel): string {
     rl && 'const config = loadConfig();\n',
     '@Global()',
     '@Module({',
-    rl ? `  imports: [
+    sharesRateLimits(m) ? `  imports: [
+    ThrottlerModule.forRootAsync({
+      inject: [CacheService],
+      useFactory: (cache: CacheService) => ({
+        throttlers: [{ name: 'default', ttl: 60_000, limit: config.rateLimit.perMinute }],
+        skipIf: () => !config.rateLimit.enabled,
+        storage: new SharedRateLimit(cache),
+      }),
+    }),
+  ],` : rl ? `  imports: [
     ThrottlerModule.forRoot({
       throttlers: [{ name: 'default', ttl: 60_000, limit: config.rateLimit.perMinute }],
       skipIf: () => !config.rateLimit.enabled,
