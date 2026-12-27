@@ -25,8 +25,10 @@ export interface KubeComponent {
   readonly env: Readonly<Record<string, string>>;
   /** Keys the runtime secret must hold (documented in values.yaml, checked by the kind script). */
   readonly secretKeys: readonly string[];
-  /** API components: database name (pod label stackfoundry.io/database-client) and a migration hook Job. */
+  /** Database name (pod label stackfoundry.io/database-client) and a migration hook Job. */
   readonly database?: string | undefined;
+  /** What the migration Job runs in the component's image. */
+  readonly migrateCommand?: readonly string[] | undefined;
   /** Database tenancy: the tenant provisioner runs next to the API with the owner role (ADR 0023). */
   readonly tenantProvisioner?: boolean | undefined;
   readonly cache?: 'redis' | 'valkey' | undefined;

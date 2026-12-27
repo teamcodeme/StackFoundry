@@ -152,6 +152,14 @@ export const ProjectConfigSchema = z.strictObject({
     metering: z.boolean().default(false),
   }).default({ metrics: true, tracing: false, metering: false }),
   /**
+   * Gateway topologies: management (ADR 0059) adds an API to make, copy, open, close and version APIs and their
+   * Keycloak clients while the gateway runs. exclude: entities those APIs may never read.
+   */
+  gateway: z.strictObject({
+    management: z.boolean().default(false),
+    exclude: z.array(z.string().min(1).max(128)).max(200).default([]),
+  }).default({ management: false, exclude: [] }),
+  /**
    * Mobile apps (ADR 0056). ionic: an Angular SDK package (packages/sdk-angular) for Ionic/Capacitor apps, and the
    * Capacitor app origins (capacitor://localhost, https://localhost) in the CORS allow-list. Sign-in is OIDC with PKCE.
    */
@@ -194,6 +202,9 @@ export const ProjectConfigSchema = z.strictObject({
   }
   if (sec.level === 'standard' && !sec.acceptReducedSecurity) {
     ctx.addIssue({ code: 'custom', path: ['security', 'level'], message: 'security.level: standard needs security.acceptReducedSecurity: true (high is the default)' });
+  }
+  if (c.gateway.management && c.auth.mode !== 'keycloak') {
+    ctx.addIssue({ code: 'custom', path: ['gateway', 'management'], message: 'the managed gateway (ADR 0059) makes API clients in Keycloak; set auth.mode: keycloak' });
   }
   if (c.mobile && c.auth.mode !== 'keycloak' && c.auth.mode !== 'oidc') {
     ctx.addIssue({ code: 'custom', path: ['mobile'], message: 'mobile apps (ADR 0056) sign in with OIDC and PKCE in the system browser; set auth.mode to keycloak or oidc (the built-in refresh cookie does not reach an app webview)' });

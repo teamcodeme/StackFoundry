@@ -30,7 +30,7 @@ Proposed CLI: stackfoundry create example --preset api --backend nodejs --backen
 Other modes: --auth keycloak | oidc | local. Config values are illustrative; no real secrets.
 
 ## Provider targets
-Node/NestJS: maintained JWT/Passport or JOSE library; Go: vetted JWT/OIDC middleware; Java: Spring Security; Python: FastAPI plus vetted JOSE library; PHP: Laravel-compatible vetted JWT library (Sanctum opaque tokens are not JWT). External GO-DUCK/JHipster adapters must prove selected auth profile support or fail. No promise that all profiles are implemented in any external provider. Generated UI must match actual authentication flow and verify backend contracts. Native JWT must not imply an automatically generated OAuth2/OIDC authorization server.
+Node/NestJS: maintained JWT/Passport or JOSE library; Go: vetted JWT/OIDC middleware; Java: Spring Security; Python: FastAPI plus vetted JOSE library. External GO-DUCK/JHipster adapters must prove selected auth profile support or fail. No promise that all profiles are implemented in any external provider. Generated UI must match actual authentication flow and verify backend contracts. Native JWT must not imply an automatically generated OAuth2/OIDC authorization server.
 
 ## Release gates
 Real signed-token tests, tampered/expired/wrong issuer/audience/algorithm/type, rotation and revoked sessions, refresh reuse, login throttling, password reset, CSRF/session fixation where applicable, tenant escape/membership revocation, service credentials and role/field/row policy tests across enabled transports. No security capability is production-ready until tested against generated backend and actual frontend. Phase 0 tests selection, independence and validation only.

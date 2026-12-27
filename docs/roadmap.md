@@ -62,7 +62,7 @@ planners. Each later phase renders into that layout:
 | P2 | NestJS renderer writes `apps/api`, `packages/contracts`, `security/`, `disaster-recovery/`, `tests/generated/` and `.stackfoundry/manifest.json` as planned; templates in `packages/core/templates/src/nest/<unit>/` |
 | P3 | Enforce the ownership classes: 3-way merge for `shared` files and merge zones, never touch `custom` files or `tests/custom/`, layout-version moves need a reviewed plan |
 | P4 | Frontend renderers fill the `apps/web` shells; CRUDForge owns `apps/web` when selected |
-| P5 | Native Go/Java/Python/Laravel layouts become planned paths; `services/<service>/` for microservices with per-service backup and restore |
+| P5 | Native Go/Java/Python layouts become planned paths; `services/<service>/` for microservices with per-service backup and restore |
 | P6 | Studio shows the layout and ownership; plugin SDK template packs follow `templates/<stack>/<unit>/` |
 
 ## P0 — Foundation
@@ -193,8 +193,9 @@ a Redis/Valkey response cache with tenant namespaces, per-tenant version invalid
 
 ## P5 — Microservices and infrastructure
 
-**Scope.** Backend adapters: go-duck (Go) and JHipster (Java) through version-pinned external providers, native Go,
-Python/FastAPI and PHP/Laravel (ADR 0007); MongoDB and hybrid stores, nested documents; Elasticsearch search;
+**Scope.** Backend adapters: native Go, then Java/Spring Boot, then Python/FastAPI, matching NestJS
+([ADR 0060](adr/0060-v1-backend-languages.md)); go-duck and JHipster stay references and optional external providers;
+MongoDB and hybrid stores, nested documents; Elasticsearch search;
 GraphQL and gRPC/Protobuf; NATS/MQTT, outbox/saga, SSE/WebSockets, AsyncAPI; explicit federation; service
 assignment (JDL `microservice`, `application` and `deployment` blocks); gateway with discovery, WSO2; Docker,
 Kubernetes/Helm, storage adapters, observability, serverless.
@@ -228,7 +229,9 @@ with durable state, leases, retries and reverse compensation. Part 18
 partial-failure test proves the others keep working, and [consistency.md](architecture/consistency.md) maps every
 feature's failure behaviour to its test. Part 19 ([ADR 0044](adr/0044-mongodb-document-entities.md)): `@Document` entities in
 MongoDB next to PostgreSQL, with strict collection validators, the relational API conventions, and their own
-encrypted backup, restore and drill.
+encrypted backup, restore and drill. The managed gateway ([ADR 0059](adr/0059-managed-gateway.md)): APIs, copies, clients
+and blocks made at runtime in the composer, with their own store, audit log and restore drill; client plans, versions,
+analytics and an admin screen follow.
 
 **Exit criteria.**
 - Each backend profile passes the same API contract test suite generated from the IR.

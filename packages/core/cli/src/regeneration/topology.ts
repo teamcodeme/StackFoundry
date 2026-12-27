@@ -9,28 +9,42 @@ import { canonicalize, type Application, type Entity, type FieldType, type Proje
 import { PROJECT_LAYOUT_VERSION, planWrites, sha256, type GeneratedFile } from '@teamcodeme/stackfoundry-generator-core';
 import { CATALOG, KUBERNETES_IN_CONFIG, buildModel } from '@teamcodeme/stackfoundry-generator-nest';
 import { composer as cmp, gateway as gw, kubernetes as k8s, nest } from '@teamcodeme/stackfoundry-templates';
-import { COMPOSER, composerReads, loadCompositions } from './compositions.js';
+import { COMPOSER, composerReads, loadCompositions, managedEntity } from './compositions.js';
 import { ProjectFs } from '../utils/write-files.js';
 import { CONFIG_IN_PROJECT, GenerationError, planRegeneration, type PlanInput, type RegenerationPlan } from './pipeline.js';
 import { SNAPSHOT, readPrevious } from './state.js';
 
 // Same pins as the NestJS services (one dependency catalog).
 const COMPOSER_VERSIONS = { fastify: CATALOG['fastify']!, jose: CATALOG['jose']! };
+const STORE_VERSIONS = { pg: CATALOG['pg']! };
 
 /** apps/composer/: the composition gateway (ADR 0046 build 3). */
 function composerFiles(c: cmp.ComposerModel): GeneratedFile[] {
-  const json = JSON.stringify({ compositions: c.compositions }, null, 2) + '\n';
   const at = (path: string, content: string): GeneratedFile => ({ path: `apps/composer/${path}`, ownership: 'generated', content });
+  const management = c.catalog !== undefined;
   return [
-    at('package.json', cmp.composerPackage(c.project, COMPOSER_VERSIONS)),
-    at('Dockerfile.generated', cmp.composerDockerfile()),
-    at('src/compositions.generated.json', json),
+    at('package.json', cmp.composerPackage(c.project, { ...COMPOSER_VERSIONS, ...(management ? STORE_VERSIONS : {}) })),
+    at('Dockerfile.generated', cmp.composerDockerfile(management)),
+    at('src/compositions.generated.json', json({ compositions: c.compositions })),
     at('src/engine.generated.mjs', cmp.composerEngine()),
-    at('src/server.generated.mjs', cmp.composerServer(c.authMode)),
-    at('src/config.generated.mjs', cmp.composerConfig(c.services, c.project, c.authMode)),
+    at('src/server.generated.mjs', cmp.composerServer(c.authMode, management)),
+    at('src/config.generated.mjs', cmp.composerConfig(c.services, c.project, c.authMode, management)),
     at('src/main.generated.mjs', cmp.composerMain()),
-    at('tests/compositions.test.generated.mjs', cmp.composerTest(JSON.stringify(c.compositions))),
-    at('README.generated.md', cmp.composerReadme(c.compositions.map(x => ({ name: x.name, path: x.path.replace(/:([A-Za-z0-9]+)/g, '{$1}'), role: x.role, steps: x.steps.length })))),
+    at('tests/compositions.test.generated.mjs', cmp.composerTest(JSON.stringify(c.compositions), management)),
+    at('README.generated.md', cmp.composerReadme(c.compositions.map(x => ({ name: x.name, path: x.path.replace(/:([A-Za-z0-9]+)/g, '{$1}'), role: x.role, steps: x.steps.length })), management)),
+    ...(c.catalog ? [
+      at('src/catalog.generated.json', json(c.catalog)),
+      ...cmp.managementModules().map(f => at(f.path, f.content)),
+      at('tests/management.test.generated.mjs', cmp.managementTest()),
+    ] : []),
+  ];
+}
+
+/** The gateway store (ADR 0059): the role it runs with, and its backups, restore, drill and runbook. */
+function storeFiles(project: string, dr: nest.DisasterRecoveryModel): GeneratedFile[] {
+  return [
+    { path: 'infrastructure/docker/composer-db-init.generated.sh', ownership: 'generated', content: nest.postgresInit(), executable: true },
+    ...cmp.storeRecoveryFiles(project, dr).map(f => ({ ...f, ownership: 'generated' as const })),
   ];
 }
 
@@ -160,6 +174,9 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   }
   // The composer's own account reads what its as: service steps and open APIs call (build 4).
   const composerReading = composerReads(input.fs);
+  // The managed gateway (ADR 0059) may also read every entity its catalog offers.
+  const managed = config.gateway.management ? { exclude: config.gateway.exclude } : undefined;
+  for (const e of config.gateway.exclude) if (!input.ir.entities.some(x => x.name === e)) errors.push(`gateway.exclude: there is no entity ${e}`);
   const build = (ir: SchemaIR, svcConfig: ProjectConfig, name: string) => {
     const built = buildModel(ir, svcConfig, { generatorVersion: input.version });
     if (!built.model) throw new GenerationError(built.errors.map(e => `services/${name}: ${e}`));
@@ -178,7 +195,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     const extended = { ...policies };
     for (const e of model.entities) {
       const callers = new Set(readers.get(e.name) ?? []);
-      if (composerReading.some(r => r.service === name && r.resource === e.resource)) callers.add(COMPOSER);
+      if (composerReading.some(r => r.service === name && r.resource === e.resource) || (managed && managedEntity(e, managed.exclude))) callers.add(COMPOSER);
       if (!callers.size || !e.actions.includes('read') || e.publicActions.includes('read')) continue;
       const role = serviceReadRole(e.kebab);
       serviceRoles.push({ entity: e.name, role, services: [...callers].sort() });
@@ -199,7 +216,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   for (const { app, name, port, ir, svcConfig, model: built } of prepared) {
     const resources = built.entities.map(e => e.resource);
     for (const r of resources) {
-      if (RESERVED_RESOURCES.has(r)) errors.push(`services/${name}: the resource path /api/${r} is reserved by the gateway; rename the entity or give it another table name`);
+      if (RESERVED_RESOURCES.has(r) || (managed && r === 'gateway')) errors.push(`services/${name}: the resource path /api/${r} is reserved by the gateway; rename the entity or give it another table name`);
       const other = seen.get(r);
       if (other) errors.push(`/api/${r} would be served by both ${other} and ${name}`);
       seen.set(r, name);
@@ -229,7 +246,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   // Kubernetes names (Services, labels, Secrets) are DNS labels: <service>-api must be one.
   if (kubernetes) for (const s of services) if (!/^[a-z]([a-z0-9-]{0,45}[a-z0-9])?$/.test(s.name)) errors.push(`services/${s.name}: on Kubernetes a service name must be lower-case letters, digits and '-' (it names the Service ${s.name}-api)`);
   // Composed APIs (ADR 0046 build 3): checked against the services' models before anything is written.
-  const composed = loadCompositions(input.fs, models.map(m => ({ name: m.topology!.service, model: m })), config.auth.mode, errors);
+  const composed = loadCompositions(input.fs, models.map(m => ({ name: m.topology!.service, model: m })), config.auth.mode, errors, managed);
   if (errors.length) throw new GenerationError(errors);
 
   // Keycloak (ADR 0046 build 2): the realm import with audience clients, service accounts and every policy role.
@@ -254,21 +271,25 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
       clients: [...new Set(composed.compositions.flatMap(c => c.clients))].sort().map(clientId => ({
         clientId, roles: composed.compositions.filter(c => c.clients.includes(clientId)).map(c => c.role).sort(),
       })),
+      management: managed !== undefined,
     } } : {}),
   } : undefined;
+  const rateLimitPerMinute = config.security.level === 'high' ? 300 : 600;
   const model: gw.GatewayModel = {
     name: project,
     title: project.split(/[-_]/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(''),
     edgeNetwork,
     authMode: config.auth.mode,
-    rateLimitPerMinute: config.security.level === 'high' ? 300 : 600,
+    rateLimitPerMinute,
     bodyLimitBytes: 1_048_576,
     services: routes,
     ...(realm ? { realm } : {}),
     ...(composed ? { composer: {
       services: composed.services,
       routes: composed.compositions.map(c => ({ name: c.name, path: cmp.routePrefix(c) + c.path.replace(/:[A-Za-z0-9]+/g, gw.SAMPLE_ID), open: c.exposure === 'open' })),
-      openRateLimitPerMinute: Math.max(1, ...composed.compositions.filter(c => c.exposure === 'open').map(c => c.rateLimitPerMinute)),
+      // Open APIs made at runtime have their own limits too; the edge allows them what it allows every client.
+      openRateLimitPerMinute: Math.max(managed ? rateLimitPerMinute : 1, ...composed.compositions.filter(c => c.exposure === 'open').map(c => c.rateLimitPerMinute)),
+      management: managed !== undefined,
     } } : {}),
   };
   const workflows = services.flatMap(s => s.plan.workflows.map(f => ({
@@ -286,6 +307,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     { path: 'tests/generated/gateway/partial-failure.generated.sh', ownership: 'generated', content: gw.gatewayPartialFailureTest(model), executable: true },
     ...(realm ? [{ path: 'infrastructure/keycloak/realm.generated.json', ownership: 'generated' as const, content: gw.realmImport(realm) }] : []),
     ...(composed ? composerFiles(composed) : []),
+    ...(composed && managed ? storeFiles(project, prepared[0]!.model.dr) : []),
     ...(composed ? [
       { path: '.env.example', ownership: 'generated' as const, content: gw.composerEnvExample(model) },
       // Shared (three-way merged): the root .env holds the composer's client secret and must never be committed.

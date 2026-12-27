@@ -43,6 +43,7 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     databasePeers: c.database ? [{ podSelector: { matchLabels: { 'stackfoundry.io/database': c.database } } }] : [],
     databasePort: 5432,
     migrate: c.database !== undefined,
+    ...(c.migrateCommand ? { migrateCommand: c.migrateCommand } : {}),
     tenantProvisioner: c.tenantProvisioner === true,
     cachePeers: c.cache ? [{ podSelector: { matchLabels: { 'stackfoundry.io/cache': c.name } } }] : [],
     cachePort: 6379,
@@ -457,7 +458,7 @@ spec:
         - name: migrate
           image: {{ include "sf.image" $ctx }}
           imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
-          command: [node, dist/database/migrate.generated.js]
+          command: {{ toJson $c.migrateCommand }}
           env:
             {{- include "sf.env" $ctx | nindent 12 }}
           envFrom:

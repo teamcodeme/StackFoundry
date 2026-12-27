@@ -5,6 +5,7 @@
  * authorization); the gateway adds rate limiting, body limits, request ids and security headers.
  */
 import { realmDoc, type RealmModel } from './keycloak.js';
+import { STORE_NETWORK, storeComposeNetwork, storeComposeServices, storeComposeVolumes, storeComposerSettings, storeEnvExample } from '../composer/management/index.js';
 import { composerUpstreamVariable } from '../composer/model.js';
 import { GENERATED_HASH, file, lines } from '../nest/shared/code.js';
 
@@ -39,6 +40,8 @@ export interface GatewayComposerModel {
   readonly routes: readonly { readonly name: string; readonly path: string; readonly open: boolean }[];
   /** Edge limit per client for /open/ (the highest open API limit; the composer enforces each API's own). */
   readonly openRateLimitPerMinute: number;
+  /** gateway.management (ADR 0059): APIs made at runtime, their store and /api/gateway/. */
+  readonly management: boolean;
 }
 
 /** The composer's Compose service and Kubernetes component name, and its port. */
@@ -46,6 +49,8 @@ export const COMPOSER_NAME = 'composer';
 export const COMPOSER_PORT = 3000;
 /** The id the smoke tests put in a composed path: a valid UUID that names no record. */
 export const SAMPLE_ID = '00000000-0000-4000-8000-000000000000';
+/** Whether nginx passes /api/compose/ or /open/ on: with management, an API may appear there at any time. */
+const serves = (g: GatewayModel, open: boolean) => g.composer !== undefined && (g.composer.management || composedRoutes(g, open).length > 0);
 const composedRoutes = (g: GatewayModel, open: boolean) => (g.composer?.routes ?? []).filter(r => r.open === open);
 
 const envName = (service: string) => `${service.replace(/[^A-Za-z0-9]/g, '_').toUpperCase()}_UPSTREAM`;
@@ -129,7 +134,7 @@ export function gatewayNginxTemplate(g: GatewayModel): string {
   ));
   // Composed APIs (ADR 0046): ^~ wins over the resource regex locations, and no resource may be named compose.
   const composed = g.composer ? lines(
-    composedRoutes(g, false).length ? lines(
+    serves(g, false) ? lines(
       '  # Composed APIs: the composer verifies the token (audience composer-api) and the api:<name> role itself.',
       '  location ^~ /api/compose/ {',
       '    limit_req zone=api burst=20 nodelay;',
@@ -137,7 +142,15 @@ export function gatewayNginxTemplate(g: GatewayModel): string {
       upstream(COMPOSER_NAME),
       '  }',
     ) : undefined,
-    composedRoutes(g, true).length ? lines(
+    g.composer.management ? lines(
+      '  # Gateway management (ADR 0059): the composer checks the token and the role gateway:admin on every call.',
+      '  location ^~ /api/gateway/ {',
+      '    limit_req zone=api burst=10 nodelay;',
+      '    include /etc/nginx/stackfoundry/security-headers.conf;',
+      upstream(COMPOSER_NAME),
+      '  }',
+    ) : undefined,
+    serves(g, true) ? lines(
       '  # Open APIs: no token. The composer calls the services with its own account and returns only mapped fields.',
       '  location ^~ /open/ {',
       '    limit_req zone=open burst=10 nodelay;',
@@ -151,7 +164,7 @@ export function gatewayNginxTemplate(g: GatewayModel): string {
     `# ${g.title} gateway. Rendered at container start by envsubst (only *_UPSTREAM and GATEWAY_RESOLVER are replaced).`,
     '# Routes come from the schema: each entity is served by the service that owns it (ADR 0027).',
     `limit_req_zone $binary_remote_addr zone=api:10m rate=${Math.max(1, Math.round(g.rateLimitPerMinute))}r/m;`,
-    composedRoutes(g, true).length ? `limit_req_zone $binary_remote_addr zone=open:10m rate=${Math.max(1, Math.round(g.composer!.openRateLimitPerMinute))}r/m;` : undefined,
+    serves(g, true) ? `limit_req_zone $binary_remote_addr zone=open:10m rate=${Math.max(1, Math.round(g.composer!.openRateLimitPerMinute))}r/m;` : undefined,
     'limit_req_status 429;',
     '',
     'server {',
@@ -221,7 +234,8 @@ function composerComposeService(g: GatewayModel, c: GatewayComposerModel): strin
     '      dockerfile: apps/composer/Dockerfile.generated',
     '    restart: unless-stopped',
     '    # No host port: reachable through the gateway only (/api/compose/, /open/).',
-    '    networks: [edge]',
+    `    networks: [${['edge', ...(c.management ? [STORE_NETWORK] : [])].join(', ')}]`,
+    ...(c.management ? storeComposerSettings.dependsOn : []),
     '    environment:',
     '      NODE_ENV: production',
     `      PORT: "${COMPOSER_PORT}"`,
@@ -232,6 +246,7 @@ function composerComposeService(g: GatewayModel, c: GatewayComposerModel): strin
     '      # Plain HTTP to the services is allowed on this private network only.',
     '      COMPOSER_TLS_EXEMPT_PRIVATE_NETWORK: "true"',
     ...c.services.map(s => `      ${composerUpstreamVariable(s)}: http://${s}-api:3000`),
+    ...(c.management ? storeComposerSettings.environment : []),
     '    read_only: true',
     '    tmpfs:',
     '      - /tmp',
@@ -255,6 +270,7 @@ export function composerEnvExample(g: GatewayModel): string {
     `OIDC_ISSUER_URL=https://idp.example.com/realms/${g.name}`,
     '# The client secret of composer-service in the realm (at least 32 characters): openssl rand -hex 24',
     'COMPOSER_CLIENT_SECRET=',
+    ...(g.composer?.management ? storeEnvExample : []),
   ));
 }
 
@@ -287,10 +303,12 @@ export function gatewayCompose(g: GatewayModel): string {
     '        limits:',
     '          memory: 128m',
     ...(g.composer ? composerComposeService(g, g.composer) : []),
+    ...(g.composer?.management ? storeComposeServices() : []),
     '',
     'networks:',
     '  edge:',
     `    name: ${g.edgeNetwork}`,
+    ...(g.composer?.management ? [...storeComposeNetwork, '', ...storeComposeVolumes] : []),
   ));
 }
 
@@ -349,7 +367,7 @@ check 'gateway health' 200 "$URL/healthz"
 ${g.services.map(s => `check '${s.name} is reachable through the gateway' 200 "$URL/api/services/${s.name}/health/live"`).join('\n')}
 ${g.services.flatMap(s => s.resources.map(r => `check '${r} is routed to ${s.name}, which requires a token' 401 "$URL/api/${r}"`)).join('\n')}
 check 'unknown paths stop at the gateway' 404 "$URL/api/not-a-resource"
-${composedRoutes(g, false).map(r => `check '${r.name} is routed to the composer, which requires a token' 401 "$URL${r.path}"`).join('\n')}${composedRoutes(g, false).length ? '\n' : ''}${g.composer ? `check 'composed paths that are not declared stop at the composer' 404 "$URL/api/compose/not-a-composition"\n` : ''}check 'service API docs are not exposed' 404 "$URL/api/docs"
+${composedRoutes(g, false).map(r => `check '${r.name} is routed to the composer, which requires a token' 401 "$URL${r.path}"`).join('\n')}${composedRoutes(g, false).length ? '\n' : ''}${g.composer ? `check 'composed paths that are not declared stop at the composer' 404 "$URL/api/compose/not-a-composition"\n` : ''}${g.composer?.management ? `check 'the gateway management API requires a token' 401 "$URL/api/gateway/apis"\n` : ''}check 'service API docs are not exposed' 404 "$URL/api/docs"
 check 'oversized bodies are refused' 413 -X POST -H 'Content-Type: application/json' --data-binary @<(head -c $((${g.bodyLimitBytes} + 1024)) /dev/zero | tr '\\0' 'a') "$URL/api/${first.resources[0] ?? 'x'}"
 headers="$(curl -s -D - -o /dev/null "$URL/healthz")"
 for h in X-Content-Type-Options X-Frame-Options Content-Security-Policy X-Request-Id; do
@@ -373,9 +391,11 @@ export function gatewayPartialFailureTest(g: GatewayModel): string {
   const composerCase = g.composer ? [
     `    ${COMPOSER_NAME})`,
     ...g.composer.routes.map(r => `      check '${r.name} answers 503 quickly while the composer is down' 503 "$URL${r.path}"`),
+    ...(g.composer.management ? [`      check 'the management API answers 503 quickly while the composer is down' 503 "$URL/api/gateway/apis"`] : []),
     ...g.services.map(o => `      check '${o.name} stays healthy through the gateway' 200 "$URL/api/services/${o.name}/health/live"`),
     '      ;;',
   ] : [];
+  const composerProbe = g.composer?.routes[0]?.path ?? (g.composer?.management ? '/api/gateway/apis' : undefined);
   const allCases = [...cases, ...composerCase].join('\n');
   return file(`#!/usr/bin/env bash
 ${GENERATED_HASH}
@@ -400,7 +420,7 @@ ${allCases}
     *) echo "unknown service $DOWN" >&2; exit 64 ;;
 esac
 probe="$URL/api/services/$DOWN/health/live"
-${g.composer?.routes[0] ? `[ "$DOWN" = ${COMPOSER_NAME} ] && probe="$URL${g.composer.routes[0].path}"\n` : ''}body="$(curl -s -D /tmp/partial-failure.headers "$probe" || true)"
+${composerProbe ? `[ "$DOWN" = ${COMPOSER_NAME} ] && probe="$URL${composerProbe}"\n` : ''}body="$(curl -s -D /tmp/partial-failure.headers "$probe" || true)"
 if grep -q '"status":503' <<<"$body" && grep -qi '^Retry-After: 5' /tmp/partial-failure.headers && grep -qi '^Content-Type: application/problem+json' /tmp/partial-failure.headers; then
   echo "ok - the 503 is problem+json with Retry-After"
 else
@@ -421,17 +441,31 @@ function composerDoc(c: GatewayComposerModel): string[] {
     '',
     '| API | Route | Exposure |',
     '|---|---|---|',
-    ...c.routes.map(r => `| ${r.name} | \`${r.path.replace(SAMPLE_ID, '{id}')}\` | ${r.open ? 'open' : 'authenticated'} |`),
+    ...c.routes.map(r => `| ${r.name} | \`${r.path.replaceAll(SAMPLE_ID, '{id}')}\` | ${r.open ? 'open' : 'authenticated'} |`),
     '',
     '### When the composer is down',
     '',
     '- Only composed routes are affected: nginx answers them with 503 problem+json and `Retry-After: 5`; every service',
     '  route keeps working, because the services never depend on the composer.',
-    '- The composer is stateless: restart it (`docker compose ... up -d composer`, or let Kubernetes reschedule it). There',
-    '  is nothing to restore. Its rate limits are per replica and start again from zero.',
+    ...(c.management ? [
+      '- Restart it (`docker compose ... up -d composer`, or let Kubernetes reschedule it). Its state is in the gateway store;',
+      '  if that is lost, follow `disaster-recovery/gateway/runbook.generated.md`. Rate limits are per replica and start again',
+      '  from zero.',
+    ] : [
+      '- The composer is stateless: restart it (`docker compose ... up -d composer`, or let Kubernetes reschedule it). There',
+      '  is nothing to restore. Its rate limits are per replica and start again from zero.',
+    ]),
     '- Check: `bash tests/generated/gateway/partial-failure.generated.sh composer` while it is stopped, then the smoke test.',
     '- A source service down: required steps make the API answer 503; optional steps return null with a',
     '  `Composition-Partial` header (see apps/composer/README.generated.md).',
+    ...(c.management ? [
+      '',
+      '## Managing the gateway (ADR 0059)',
+      '',
+      '`/api/gateway/` makes, copies, opens, closes, blocks and retires APIs while the gateway runs, and gives Keycloak',
+      'clients (id and secret) access to them. It needs a token for `composer-api` with the role `gateway:admin`. The calls are',
+      'in `apps/composer/README.generated.md`; backups and recovery are in `disaster-recovery/gateway/runbook.generated.md`.',
+    ] : []),
   ];
 }
 
@@ -503,11 +537,11 @@ jobs:
           docker build -f apps/gateway/Dockerfile.generated -t ${g.name}-gateway:ci .
           docker run --rm ${g.name}-gateway:ci sh -c '/docker-entrypoint.sh nginx -t'
       - name: Shell scripts
-        run: shellcheck -S warning infrastructure/docker/topology.generated.sh tests/generated/gateway/smoke.generated.sh tests/generated/gateway/partial-failure.generated.sh
+        run: shellcheck -S warning infrastructure/docker/topology.generated.sh tests/generated/gateway/smoke.generated.sh tests/generated/gateway/partial-failure.generated.sh${g.composer?.management ? ' infrastructure/docker/composer-db-init.generated.sh disaster-recovery/gateway/*/*.sh' : ''}
 ${g.composer ? `  composer:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    defaults:
+${g.composer.management ? WORKFLOW_POSTGRES : ''}    defaults:
       run:
         working-directory: apps/composer
     steps:
@@ -527,3 +561,20 @@ ${g.composer ? `  composer:
         run: docker build -f apps/composer/Dockerfile.generated -t ${g.name}-composer:ci .
 ` : ''}`);
 }
+
+/** The management tests make their own throwaway database and role on this server. */
+const WORKFLOW_POSTGRES = `    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+`;

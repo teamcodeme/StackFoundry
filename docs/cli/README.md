@@ -91,8 +91,8 @@ project:
 schema: [domain]                 # default [domain]
 mode: api                        # api (default) | fullstack
 backend:                         # default nodejs/nestjs/native
-  language: golang               # nodejs | golang | java | python | php
-  framework: gin-kratos          # nestjs | gin-kratos | gin | spring-boot | fastapi | laravel
+  language: golang               # nodejs | golang | java | python
+  framework: gin-kratos          # nestjs | gin-kratos | gin | spring-boot | fastapi
   provider: go-duck              # native | go-duck | jhipster
   version: 2.23.x                # external providers only; must be in the capability registry
 frontend:                        # required for fullstack, forbidden for api
@@ -114,6 +114,9 @@ api: { rest: true, graphql: false, grpc: false }   # graphql: read-only POST /ap
 observability: { metrics: true, tracing: false } # metrics (default true): Prometheus on METRICS_PORT + alerts (ADR 0032);
                                                  # tracing (default false): OpenTelemetry over OTLP/HTTP (ADR 0033)
 deployment: { docker: true, kubernetes: false }
+gateway:                         # topologies only
+  management: true               # default false; APIs, copies, clients and blocks at runtime (ADR 0059); needs auth.mode keycloak
+  exclude: [PurchaseOrder]       # entities no API made at runtime may read
 security:                        # high security is the default for every generated app
   level: high                    # high (default) | standard (needs acceptReducedSecurity: true)
   encryptionAtRest: true         # default true; false only with standard + acceptance

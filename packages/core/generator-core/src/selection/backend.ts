@@ -7,7 +7,6 @@ export const BACKEND_PROFILES = Object.freeze([
   { language: 'java', framework: 'spring-boot', provider: 'jhipster' },
   { language: 'java', framework: 'spring-boot', provider: 'native' },
   { language: 'python', framework: 'fastapi', provider: 'native' },
-  { language: 'php', framework: 'laravel', provider: 'native' },
 ] as const);
 for (const profile of BACKEND_PROFILES) Object.freeze(profile);
 
@@ -38,7 +37,6 @@ export function planBackend(selection: unknown = DEFAULT_BACKEND): BackendPlan {
     golang: 'generator-go',
     java: 'generator-java',
     python: 'generator-python',
-    php: 'generator-laravel',
   })[match.language];
   return {
     selection: { ...match },

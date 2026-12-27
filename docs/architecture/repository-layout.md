@@ -44,7 +44,7 @@ StackFoundry/
 │   │   └── templates/             # @teamcodeme/stackfoundry-templates: src/<stack>/<unit>/ (nest/ since P2)
 │   ├── generators/                # native renderers, one per target (reserved until each phase)
 │   │   ├── nest/                                     NestJS (P2): src/{model,render,dependencies}/
-│   │   ├── go/ java/ python/ laravel/                backends (reserved)
+│   │   ├── go/ java/ python/                        backends (reserved)
 │   │   ├── angular/ react/ next/                     frontends
 │   │   └── contracts/ gateway/ infra/ workflow/      cross-cutting outputs
 │   ├── integrations/              # external, version-pinned providers: crudforge/ go-duck/ jhipster/
