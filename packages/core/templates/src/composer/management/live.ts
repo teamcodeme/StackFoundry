@@ -5,7 +5,7 @@ export const liveModule = (): string => GENERATED_JS + String.raw`// The definit
 // are while the store cannot be read.
 import { BlockList, isIP } from 'node:net';
 import { runCopy } from './copies.generated.mjs';
-import { compile, shapeKeys } from './definitions.generated.mjs';
+import { compile, shapeKeys, versionOf } from './definitions.generated.mjs';
 import { router } from './router.generated.mjs';
 
 /** States whose APIs have an address: a blocked one answers 503, a deprecated one works and says so. */
@@ -47,7 +47,13 @@ export async function createLive({ store, catalog, compositions, pollMs, log }) 
       if (!errors.length && (fileNames.has(row.name) || shapeKeys(row.definition).some(k => taken.has(k)))) errors.push('a generated composition now has this name or path');
       if (errors.length) { log.warn({ api: row.name, errors }, 'gateway API is not served'); continue; }
       for (const k of shapeKeys(row.definition)) taken.add(k);
-      served.push(Object.assign(api, { state: row.state, stateChangedAt: new Date(row.state_changed_at) }, api.copy ? { execute: runCopy } : {}));
+      served.push(Object.assign(api, versionOf(row.definition), { state: row.state, stateChangedAt: new Date(row.state_changed_at) }, api.copy ? { execute: runCopy } : {}));
+    }
+    // A deprecated version names the newest published one that came after it.
+    for (const api of served) {
+      if (api.state !== 'deprecated') continue;
+      const newer = served.filter(o => o.state === 'published' && o.family === api.family && o.number > api.number).sort((a, b) => b.number - a.number);
+      if (newer.length) api.successor = newer[0];
     }
     return served;
   }
@@ -57,11 +63,11 @@ export async function createLive({ store, catalog, compositions, pollMs, log }) 
     if (revision === current.revision) return;
     const [apis, clients, blocks] = await Promise.all([
       store.query('SELECT name, definition, state, state_changed_at FROM gateway_api WHERE state = ANY($1) ORDER BY name', [ROUTED]),
-      store.query('SELECT client_id, status, apis FROM gateway_client'),
+      store.query('SELECT client_id, status, apis, per_minute, per_day, per_month, p.name AS plan FROM gateway_client c LEFT JOIN gateway_plan p ON p.name = c.plan'),
       store.query('SELECT kind, value, expires_at FROM gateway_block'),
     ]);
     const served = compileAll(apis);
-    current = { revision, find: router(served), clients: new Map(clients.map(c => [c.client_id, c])), isBlocked: blockCheck(blocks) };
+    current = { revision, find: router(served), clients: new Map(clients.map(c => [c.client_id, { status: c.status, apis: c.apis, plan: c.plan ? { name: c.plan, limits: { minute: c.per_minute, day: c.per_day, month: c.per_month } } : undefined }])), isBlocked: blockCheck(blocks) };
     log.info({ revision, apis: served.length, blocks: blocks.length }, 'gateway definitions loaded');
   }
 
@@ -91,6 +97,19 @@ export async function createLive({ store, catalog, compositions, pollMs, log }) 
     mayCall(claims, api) {
       const known = typeof claims.azp === 'string' ? current.clients.get(claims.azp) : undefined;
       return !known || (known.status === 'active' && known.apis.includes(api.name));
+    },
+    planOf(claims) {
+      const known = typeof claims.azp === 'string' ? current.clients.get(claims.azp) : undefined;
+      return known && known.plan;
+    },
+    /** The same call at the version that follows a deprecated one, when its path needs no parameter this call lacks. */
+    successorUrl(api, given) {
+      const next = api.successor;
+      if (!next) return undefined;
+      const missing = next.params.some(p => given[p] === undefined);
+      const path = next.path.replace(/:([A-Za-z0-9]+)/g, (_, p) => encodeURIComponent(given[p]));
+      const id = api.copy && next.copy && given.id !== undefined ? '/' + encodeURIComponent(given.id) : '';
+      return missing ? undefined : (next.exposure === 'open' ? '/open' : '/api/compose') + path + id;
     },
     /** Reads the store now. Twice: a load that was already running may have started before the change. */
     async refresh() { await poll(); await poll(); },

@@ -58,6 +58,23 @@ describe('the definition check', () => {
     assert.match(problems(composed({ steps: { a: { service, call: 'GET /api/' + resource, as: 'caller' } }, response: { x: 1 } })), /as: service/);
     assert.match(problems(composed({ steps: { a: { service, call: 'DELETE /api/' + resource } }, response: { x: 1 } })), /expected GET/);
   });
+  it('checks what an API says callers may send', () => {
+    const request = r => problems(composed({ request: r }));
+    assert.equal(request({ path: { recordId: { type: 'uuid' } }, query: { state: { values: ['NEW', 'OLD'], default: 'NEW' }, n: { type: 'integer', min: 1, max: 5 } } }), '');
+    assert.match(request({ path: { other: {} } }), /no parameter other/);
+    assert.match(request({ query: { n: { type: 'regex' } } }), /type: expected/);
+    assert.match(request({ query: { n: { type: 'integer', min: 5, max: 1 } } }), /min is above max/);
+    assert.match(request({ query: { n: { type: 'integer', max: 5, default: 6 } } }), /not a value this parameter takes/);
+    assert.match(request({ query: { n: { required: true, default: 'x' } } }), /a required parameter has none/);
+    assert.match(request(JSON.parse('{"query": {"__proto__": {}}}')), /expected a name/);
+    assert.match(problems(composed({ response: { x: '{query.n}' } })), /not declared/);
+  });
+  it('keeps the name and the path of a version in step', () => {
+    assert.equal(problems(copyOf({ name: 'a-v2', versionOf: 'a', version: 'v2', path: '/v2/a' })), '');
+    assert.match(problems(copyOf({ name: 'b', versionOf: 'a', version: 'v2', path: '/v2/a' })), /is named a-v2/);
+    assert.match(problems(copyOf({ name: 'a-v2', versionOf: 'a', version: 'v2', path: '/a' })), /below .v2/);
+    assert.match(problems(copyOf({ version: 'v2' })), /versionOf/);
+  });
   it('prefers exact segments, decodes each segment once and never crosses a slash', () => {
     const find = router([{ name: 'a', path: '/x/:id', params: ['id'], exposure: 'open' }, { name: 'b', path: '/x/y', params: [], exposure: 'open' }]);
     assert.equal(find('/open/x/y').api.name, 'b');
@@ -118,7 +135,7 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
     await owner.query('CREATE DATABASE ' + database);
     await owner.query('CREATE ROLE ' + role + " LOGIN NOSUPERUSER PASSWORD '" + password + "'");
     const url = dbUrl(OWNER, u => { u.pathname = '/' + database; });
-    assert.deepEqual(await migrate({ url, ssl: false }, role), ['0001-gateway-store']);
+    assert.deepEqual(await migrate({ url, ssl: false }, role), ['0001-gateway-store', '0002-plans-and-usage']);
     assert.deepEqual(await migrate({ url, ssl: false }, role), [], 'a second run changes nothing');
 
     keys = await generateKeyPair('ES256');
@@ -148,7 +165,7 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
     issuer = stubUrl + '/realms/test';
     env = {
       NODE_ENV: 'test', OIDC_ISSUER_URL: issuer, OIDC_JWKS_URL: stubUrl + '/jwks', COMPOSER_TOKEN_URL: stubUrl + '/token', COMPOSER_CLIENT_SECRET: secret,
-      COMPOSER_ADMIN_CLIENT_SECRET: adminSecret, TRUST_PROXY: 'true', GATEWAY_POLL_MS: '200', DATABASE_URL: dbUrl(url, u => { u.username = role; u.password = password; }),
+      COMPOSER_ADMIN_CLIENT_SECRET: adminSecret, TRUST_PROXY: 'true', GATEWAY_POLL_MS: '200', GATEWAY_USAGE_SYNC_MS: '100', DATABASE_URL: dbUrl(url, u => { u.username = role; u.password = password; }),
     };
     for (const s of Object.keys(catalog.services)) env[s.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_URL'] = stubUrl;
     app = await buildServer({ config: loadConfig(env), logger: false });
@@ -312,6 +329,109 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
     assert.ok(!clients.has('test-partner'));
   });
 
+  it('holds a client to its plan, counted over both replicas', async () => {
+    assert.equal((await admin('POST', '/plans', { name: 'small' })).status, 400, 'no limit');
+    assert.equal((await admin('POST', '/plans', { name: 'small', perDay: 0 })).status, 400);
+    await must(201, admin('POST', '/plans', { name: 'small', perDay: 6 }));
+    assert.equal((await admin('POST', '/plans', { name: 'small', perDay: 6 })).status, 409);
+    assert.equal((await admin('POST', '/clients', { clientId: 'plan-partner', plan: 'nope' })).status, 422);
+    assert.ok(!clients.has('plan-partner'));
+    const made = await must(201, admin('POST', '/clients', { clientId: 'plan-partner', apis: ['test-copy', 'test-view'], plan: 'small' }));
+    assert.equal(made.plan, 'small');
+    const partner = { azp: 'plan-partner', roles: ['api:test-copy', 'api:test-view'] };
+    const get = at => as(partner, 'GET', '/api/compose/test/copy', undefined, at, '192.0.2.10');
+    await eventually(async () => (await must(200, as({ roles: ['gateway:admin'] }, 'GET', '/api/gateway/clients/plan-partner', undefined, otherBase))).plan === 'small');
+    await new Promise(r => setTimeout(r, 400));
+    for (let i = 0; i < 3; i++) assert.equal((await get(base)).status, 200);
+    await eventually(async () => (await must(200, as({ roles: ['gateway:admin'] }, 'GET', '/api/gateway/clients/plan-partner', undefined, otherBase))).used.day === 3);
+    for (let i = 0; i < 3; i++) assert.equal((await get(otherBase)).status, 200);
+    const over = await get(otherBase);
+    assert.equal(over.status, 429);
+    assert.match(over.body.detail, /small allows 6 calls per day/);
+    assert.ok(Number(over.headers.get('retry-after')) >= 1);
+    await eventually(async () => (await admin('GET', '/clients/plan-partner')).body.used.day === 6);
+    assert.equal((await get(base)).status, 429, 'the first replica knows too');
+    assert.equal((await admin('GET', '/clients/plan-partner')).body.used.day, 6, 'a refused call is not counted');
+    await must(200, admin('PUT', '/plans/small', { perDay: 1000, perMinute: 500 }));
+    assert.equal((await get(base)).status, 200, 'a higher limit holds at once');
+    assert.equal((await admin('DELETE', '/plans/small')).status, 409, 'in use');
+  });
+
+  it('lets a plan replace the default limit per address, and only that one', async () => {
+    const call = (claims, from) => as(claims, 'GET', '/api/compose/test/r1/view', undefined, base, from);
+    const many = async (claims, from) => (await Promise.all(Array.from({ length: 65 }, () => call(claims, from)))).filter(r => r.status === 429).length;
+    assert.equal(await many({ azp: 'some-app', roles: ['api:test-view'] }, '192.0.2.11'), 5, '60 a minute without a plan');
+    assert.equal(await many({ azp: 'plan-partner', roles: ['api:test-view'] }, '192.0.2.12'), 0);
+    await must(200, admin('PUT', '/clients/plan-partner/plan', { plan: null }));
+    assert.equal((await call({ azp: 'plan-partner', roles: ['api:test-view'] }, '192.0.2.12')).status, 429);
+    await must(204, admin('DELETE', '/plans/small'));
+  });
+
+  it('reports who called what', async () => {
+    const usage = async q => (await must(200, admin('GET', '/usage?' + q))).items;
+    // The other replica saves its counts within a sync.
+    await eventually(async () => (await usage('by=client&api=test-copy')).some(i => i.key === 'plan-partner' && i.served === 7 && i.limited === 2));
+    const [api] = await usage('api=test-view&client=plan-partner');
+    assert.equal(api.key, 'test-view');
+    assert.equal(api.served, 65);
+    assert.ok(api.averageMs >= 0 && api.maxMs >= api.averageMs);
+    assert.deepEqual((await usage('by=outcome&client=plan-partner')).map(i => i.key).sort(), ['limited', 'served']);
+    assert.equal((await usage('by=day&client=plan-partner')).reduce((n, i) => n + i.calls, 0), 7 + 2 + 65 + 1);
+    assert.deepEqual(await usage('from=2001-01-01&to=2001-01-02'), []);
+    for (const q of ['by=constructor', 'by=api&by=client', 'from=x', 'from=2001-01-01', 'from=2100-01-01', 'nope=1']) assert.equal((await admin('GET', '/usage?' + q)).status, 400, q);
+    await must(204, admin('DELETE', '/clients/plan-partner'));
+  });
+
+  it('serves two versions side by side; the old one points to the new one', async () => {
+    const roleOld = { roles: ['api:test-copy'] };
+    assert.equal((await admin('POST', '/apis/test-copy/versions', { version: 'v1' })).status, 400);
+    const made = await must(201, admin('POST', '/apis/test-copy/versions', { version: 'v2' }));
+    assert.deepEqual([made.name, made.version, made.versionOf, made.url, made.state, made.role], ['test-copy-v2', 'v2', 'test-copy', '/api/compose/v2/test/copy', 'draft', 'api:test-copy-v2']);
+    assert.equal((await admin('POST', '/apis/test-copy/versions', { version: 'v2' })).status, 409);
+    assert.equal((await admin('POST', '/apis/test-copy/state', { state: 'blocked', deprecateOlder: true })).status, 400);
+    await must(200, admin('POST', '/apis/test-copy-v2/state', { state: 'published', deprecateOlder: true }));
+    assert.equal((await as(roleOld, 'GET', '/api/compose/v2/test/copy')).status, 403, 'a version has its own role');
+    assert.equal((await as({ roles: ['api:test-copy-v2'] }, 'GET', '/api/compose/v2/test/copy')).status, 200);
+    const old = await as(roleOld, 'GET', '/api/compose/test/copy/a%2Fb');
+    assert.equal(old.status, 200, 'the old version keeps working');
+    assert.match(old.headers.get('deprecation'), /^@\d{10}$/);
+    assert.equal(old.headers.get('link'), '</api/compose/v2/test/copy/a%2Fb>; rel="successor-version"');
+    const third = await must(201, admin('POST', '/apis/test-copy-v2/versions', { version: 'v3' }));
+    assert.deepEqual([third.name, third.url], ['test-copy-v3', '/api/compose/v3/test/copy']);
+    await must(204, admin('DELETE', '/apis/test-copy-v3'));
+    await must(200, setState('test-copy-v2', 'draft'));
+    await must(204, admin('DELETE', '/apis/test-copy-v2'));
+    await must(200, setState('test-copy', 'published'));
+    const again = await as(roleOld, 'GET', '/api/compose/test/copy');
+    assert.equal(again.headers.get('deprecation'), null);
+  });
+
+  it('refuses a call that does not fit the declared request before any service is called', async () => {
+    const definition = composed({
+      name: 'test-search', path: '/test/{recordId}/search', response: { id: '{record.id}', n: '{query.n}', flag: '{query.flag}', word: '{query.word}' },
+      request: { path: { recordId: { type: 'uuid' } }, query: { n: { type: 'integer', min: 1, max: 100, default: 20 }, flag: { type: 'boolean' }, word: { values: ['a', 'b'], required: true }, day: { type: 'date' } } },
+      steps: { record: { service, call: 'GET /api/' + resource + '/{path.recordId}' }, all: { service, call: 'GET /api/' + resource, query: { size: 5, page: '{query.n}' } } },
+    });
+    const id = '0190b0a0-0000-7000-8000-000000000001';
+    assert.deepEqual((await must(200, admin('POST', '/preview', { definition, params: { recordId: id }, query: { word: 'b' } }))).data, { id, n: 20, flag: null, word: 'b' });
+    await must(201, admin('POST', '/apis', { definition }));
+    await must(200, setState('test-search', 'published'));
+    const get = (q, at = id) => as({ roles: ['api:test-search'] }, 'GET', '/api/compose/test/' + at + '/search?' + q);
+    seen.length = 0;
+    assert.deepEqual(await must(200, get('word=a&n=7&flag=true&day=2027-02-28')), { id, n: 7, flag: true, word: 'a' });
+    assert.ok(seen.some(x => new URL(x.url, 'http://x').searchParams.get('page') === '7'));
+    seen.length = 0;
+    for (const q of ['', 'word=c', 'word=a&word=b', 'word=a&n=0', 'word=a&n=1.5', 'word=a&n=101', 'word=a&n=', 'word=a&flag=yes', 'word=a&day=2027-02-30', 'word=a&extra=1', 'word=a&__proto__=1']) {
+      const r = await get(q);
+      assert.equal(r.status, 400, q);
+      assert.match(r.body.detail, /arameter/);
+    }
+    assert.equal((await get('word=a', 'not-a-uuid')).status, 400);
+    assert.deepEqual(seen, [], 'no service was called');
+    await must(200, setState('test-search', 'draft'));
+    await must(204, admin('DELETE', '/apis/test-search'));
+  });
+
   it('keeps every revision and brings an earlier one back as a new one', async () => {
     const before = await must(200, admin('GET', '/apis/test-copy'));
     const first = (await must(200, admin('GET', '/apis/test-copy/revisions'))).items;
@@ -382,7 +502,7 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
 
   it('writes every change to a log the composer cannot change', async () => {
     const { items } = await must(200, admin('GET', '/audit?limit=200'));
-    for (const action of ['api.create', 'api.published', 'api.open', 'api.close', 'api.update', 'api.restore', 'api.blocked', 'api.deprecated', 'api.retired', 'api.delete', 'block.create', 'block.delete', 'client.create', 'client.assign', 'client.rotate-secret', 'client.delete']) assert.ok(items.some(i => i.action === action), action);
+    for (const action of ['api.create', 'api.published', 'api.open', 'api.close', 'api.update', 'api.restore', 'api.blocked', 'api.deprecated', 'api.retired', 'api.delete', 'block.create', 'block.delete', 'client.create', 'client.assign', 'client.rotate-secret', 'client.plan', 'client.delete', 'plan.create', 'plan.update', 'plan.delete']) assert.ok(items.some(i => i.action === action), action);
     assert.ok(items.every(i => i.actor === 'tester-id (tester)' && i.requestId));
     assert.ok(!JSON.stringify(items).includes('ecret":'), 'no secret in the audit log');
     const page = await must(200, admin('GET', '/audit?limit=2'));

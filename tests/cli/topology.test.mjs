@@ -296,7 +296,7 @@ test('topology: a composition is checked against the services before anything is
     [s => s.replace('{product.sku}', '{product.secret}'), /product has no field 'secret'/],
     [s => s.replace('{item.quantity}', '{item.password}'), /no field 'password'/],
     [s => s.replace('{path.productId}', '{path.other}'), /\{path\.other\} is not a path parameter/],
-    [s => s.replace('"{product.id}", size', '"{lines.page}", size'), /a step cannot use its own value/],
+    [s => s.replace('"{product.id}", quantity', '"{lines.page}", quantity'), /a step cannot use its own value/],
     [s => s.replace('productId.equals', 'productId.like'), /expected <field>\.<op>/],
     [s => s.replace('exposure: authenticated', 'exposure: open').replace('rateLimit: { perMinute: 60 }\n', ''), /an open API needs rateLimit/],
     [s => s.replace('exposure: authenticated', 'exposure: open').replace('optional: true\n    as: service', 'optional: true\n    as: caller'), /an open API has no caller/],

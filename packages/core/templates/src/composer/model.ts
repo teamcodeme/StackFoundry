@@ -33,6 +33,17 @@ export type CompositionResponseNode =
   | { readonly forEach: string; readonly fields: Readonly<Record<string, CompositionResponseNode>> }
   | { readonly [key: string]: CompositionResponseNode };
 
+/** A value callers may send; the engine reads it before any service is called (ADR 0061). */
+export interface CompositionInputModel {
+  readonly type: 'text' | 'uuid' | 'integer' | 'boolean' | 'date';
+  readonly values?: readonly string[] | undefined;
+  readonly maxLength?: number | undefined;
+  readonly min?: number | undefined;
+  readonly max?: number | undefined;
+  readonly required?: boolean | undefined;
+  readonly default?: string | number | boolean | undefined;
+}
+
 export interface CompositionModel {
   readonly name: string;
   readonly method: 'GET';
@@ -44,9 +55,13 @@ export interface CompositionModel {
   /** The Keycloak role a caller needs: api:<name>. */
   readonly role: string;
   readonly rateLimitPerMinute: number;
+  /** The definition sets the limit: it then also holds for clients on a plan (ADR 0061). */
+  readonly ownRateLimit: boolean;
   readonly timeoutMs: number;
   readonly steps: readonly CompositionStepModel[];
   readonly response: Readonly<Record<string, CompositionResponseNode>>;
+  /** What callers may send, when the definition says so. */
+  readonly request?: { readonly path: Readonly<Record<string, CompositionInputModel>>; readonly query: Readonly<Record<string, CompositionInputModel>> } | undefined;
   /** Machine clients granted the role (client credentials). */
   readonly clients: readonly string[];
   /** Entity fields each step returns (used by the generated tests' stubs). */
