@@ -234,7 +234,8 @@ and blocks made at runtime in the composer, with their own store, audit log and 
 analytics and an admin screen follow.
 
 **Exit criteria.**
-- Each backend profile passes the same API contract test suite generated from the IR.
+- Each backend profile passes the same black-box suite, generated from the IR, for every required feature in
+  [backend-conformance.md](architecture/backend-conformance.md) ([ADR 0063](adr/0063-backend-conformance.md)).
 - External providers run pinned versions with recorded provenance; their output is verified, not trusted.
 - Microservice sample (gateway + 2 services) deploys to a kind/K8s cluster in CI with smoke tests and NetworkPolicies.
 - Federation and cross-store features have explicit consistency and partial-failure tests.

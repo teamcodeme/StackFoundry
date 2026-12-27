@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- One feature contract for every backend language (ADR 0063): [backend-conformance.md](docs/architecture/backend-conformance.md) lists what NestJS, Go, Java and Python must all have, and what NestJS still misses.
 - Managed gateway (ADR 0059): `gateway.management: true` in a Keycloak topology turns the composer into one gateway that is managed while it runs, under `/api/gateway` (role `gateway:admin`). Make read-only copies of existing resources with a field allowlist, compose new APIs, open or close them, publish, block, deprecate and retire them, and bring back an earlier revision. Make API clients in Keycloak (id and secret), give them APIs and take them away, and block a client, a user or an address. Definitions live in their own PostgreSQL database with an append-only audit log, encrypted backups, a restore runbook and a drill. `gateway.exclude` names entities that no such API may read.
 - Fix: the composer trusted no proxy when `TRUST_PROXY` was a number of hops, so behind the gateway all callers shared one address and one rate limit. The hop count now works.
 - Backend plan for v1.0 (ADR 0060): NestJS, then native Go, Java and Python. .NET is first after v1.0. The planned `php`/`laravel` profile, which never generated anything, is removed.

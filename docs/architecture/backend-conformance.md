@@ -1,0 +1,45 @@
+# Backend conformance: the features every language must have
+
+The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a language is not supported in v1.0 without
+it. NestJS is the only backend that exists today, so the last column is its state. Go, Java and Python start at zero.
+
+"Tested" means generated tests cover it in CI today. These tests still start NestJS in process; moving them to the shared
+black-box suite is the first step before Go.
+
+| Area | Contract | Required | NestJS |
+|---|---|---|---|
+| REST | CRUD, paging, sorting, filters, `?include=`, aggregates, bulk create and delete, problem+json, OpenAPI | yes | Tested |
+| REST | Bulk update and status change, export, clone, check-unique, autocomplete, impact, timeline, anonymize, trends, pivot | yes | Planned |
+| Read APIs | GraphQL, gRPC, gRPC-Web, all read-only and with the REST access rules | yes | Tested |
+| Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested |
+| Identity | Access rules changed while the service runs | yes | Planned |
+| Tenancy | Shared, schema, database and hybrid; federated reads | yes | Tested, except restore of one dedicated tenant and Helm for hybrid |
+| Record lifecycle | Audit log, soft delete, drafts, archive, read receipts | yes | Tested |
+| Events | Transactional outbox, NATS and MQTT, publishing, consumers with an inbox, sagas | yes | Tested |
+| Events | SSE and WebSocket with resume | yes | Tested |
+| Background work | Outbox relay, search indexer and consumers with leases | yes | Tested |
+| Background work | Jobs on a schedule, run by one replica, also started by an HTTP call | yes | Planned |
+| Documents | MongoDB next to PostgreSQL, embedded entities | yes | Tested |
+| Search | Elasticsearch through a queue table | yes | Tested |
+| Files | One storage interface over the S3 API: AWS S3 and self-hosted stores | yes | Tested on SeaweedFS |
+| Files | Google Cloud Storage through its S3-compatible API | yes | Not tested on a real bucket |
+| Cache | Redis or Valkey, keys per tenant and service | yes | Tested |
+| Performance | Connection pools, limits on page size, statement timeouts | yes | Tested |
+| Performance | Rate limit for each address or user | yes | Tested; counted in each replica on its own |
+| Performance | Rate limit counted over all replicas when a cache is configured | yes | Planned; client plans in the managed gateway have it (ADR 0061) |
+| Observability | Prometheus metrics, alert rules, OpenTelemetry traces | yes | Tested |
+| Observability | Datadog and StatsD push | yes | Tested against a stand-in agent |
+| Observability | Usage metering per tenant, caller and route | yes | Tested |
+| Observability | Structured logs: one JSON line per request with route, status, time and request id, never a token or a body | yes | Planned: services write plain text today, only the composer writes such lines |
+| Observability | Environment name (such as staging) on metrics, traces and logs | yes | Planned: only `NODE_ENV` exists |
+| Observability | Live system status for administrators, as an API and an event stream | yes | Planned: only through Prometheus today |
+| Delivery | Container image, health routes, Compose, Helm with autoscaling on CPU, secret stores | yes | Tested |
+| Delivery | SonarQube scan, build and deploy scripts | yes | Generated |
+| Delivery | AWS Lambda | no | Tested for NestJS |
+| Delivery | Google Cloud Run | open | Not tested |
+| Delivery | Vercel Functions | open | Missing |
+| Recovery | Encrypted backups, restore, drill, runbooks, standby | yes | Tested |
+
+"Open" rows wait for a decision of the owner: Cloud Run can run the same container image, while Vercel Functions cannot
+keep the outbox relay, event consumers and open sockets running. Service discovery belongs to the gateway, not to a backend language, and is
+planned there.
