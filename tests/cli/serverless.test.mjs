@@ -1,4 +1,4 @@
-// Serverless on AWS Lambda (P5, ADR 0054): the same hardened app behind API Gateway, secrets from Secrets Manager.
+// Serverless: AWS Lambda (ADR 0054, a handler behind API Gateway) and Google Cloud Run (ADR 0067, the container image).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -72,4 +72,51 @@ test('serverless: refused where Lambda does not fit, and high security needs Sec
       assert.match(r.stderr, why);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+test('serverless: Google Cloud Run runs the container image, with pinned versions and a separate migration job', () => {
+  const dir = project('tenant-store');
+  try {
+    const r = cli(dir, 'generate');
+    assert.equal(r.exitCode, 0, r.stderr);
+    const service = read(dir, 'infrastructure/serverless/service.generated.yaml');
+    assert.match(service, /image: __IMAGE__/);
+    assert.match(service, /minScale: '1'/, 'the outbox relay works between requests');
+    assert.match(service, /cpu-throttling: 'false'/);
+    assert.doesNotMatch(service, /owner/i, 'the service does not know the owner of the schema');
+    assert.match(read(dir, 'infrastructure/serverless/migrate-job.generated.yaml'), /tenant-store-database-owner-url/);
+    assert.ok(statSync(at(dir, 'infrastructure/serverless/deploy.generated.sh')).mode & 0o100, 'the deploy script is executable');
+    assert.match(read(dir, 'disaster-recovery/runbooks/serverless-recovery.md'), /## Region loss/);
+    assert.ok(existsSync(at(dir, 'tests/generated/serverless/cloud-run.test.ts')));
+    assert.equal(existsSync(at(dir, 'apps/api/src/serverless')), false, 'no handler');
+    assert.doesNotMatch(read(dir, 'apps/api/package.json'), /aws-lambda|client-secrets-manager/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('serverless: Google Cloud Run goes down to zero when nothing works between requests', () => {
+  const dir = project('schema-store', d => edit(d, s => s.replace('serverless: aws-lambda', 'serverless: google-cloud-run').replace('provider: aws-secrets-manager', 'provider: gcp-secret-manager')));
+  try {
+    const r = cli(dir, 'generate');
+    assert.equal(r.exitCode, 0, r.stderr);
+    const service = read(dir, 'infrastructure/serverless/service.generated.yaml');
+    assert.match(service, /minScale: '0'/);
+    assert.match(service, /cpu-throttling: 'true'/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('serverless: refused where Google Cloud Run does not fit', () => {
+  const cases = [
+    [s => s.replace('serverless: google-cloud-run', 'serverless: google-cloud-run\n  kubernetes: true'), /choose either deployment\.kubernetes or deployment\.serverless/],
+    [s => s.replace('provider: gcp-secret-manager', 'provider: env'), /reads its secrets from Google Secret Manager/],
+  ];
+  for (const [change, why] of cases) {
+    const dir = project('tenant-store', d => edit(d, change));
+    try {
+      const r = cli(dir, 'generate');
+      assert.notEqual(r.exitCode, 0, String(why));
+      assert.match(r.stderr, why);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  const grpc = project('demo-store', d => edit(d, s => s + 'deployment:\n  serverless: google-cloud-run\n'));
+  try { assert.match(cli(grpc, 'generate').stderr, /Cloud Run opens one port/); } finally { rmSync(grpc, { recursive: true, force: true }); }
 });

@@ -24,8 +24,8 @@ export interface ProjectModel {
   readonly docker: boolean;
   /** deployment.kubernetes (or a JDL kubernetes deployment): Helm chart, kind setup and workflow (ADR 0029). */
   readonly kubernetes: boolean;
-  /** deployment.serverless (ADR 0054): AWS Lambda handler, AWS SAM template and packaging script. */
-  readonly serverless?: 'aws-lambda' | undefined;
+  /** deployment.serverless: AWS Lambda (ADR 0054: handler, SAM template, packaging) or Google Cloud Run (ADR 0067: the container image). */
+  readonly serverless?: 'aws-lambda' | 'google-cloud-run' | undefined;
   /** mobile (ADR 0056): packages/sdk-angular for Ionic apps; the Capacitor origins are already in security.corsOrigins. */
   readonly mobile?: 'ionic' | undefined;
   /** integrations.apiManager (ADR 0057): infrastructure/wso2/ apictl project from the contract. */

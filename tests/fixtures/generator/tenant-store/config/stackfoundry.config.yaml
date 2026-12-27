@@ -14,6 +14,8 @@ backend:
 auth:
   mode: keycloak
 security:
+  secrets:
+    provider: gcp-secret-manager
   cors:
     origins:
       - https://shop.example.com
@@ -47,3 +49,6 @@ integrations:
 # Usage metering (ADR 0055): request counts per hour, tenant, caller and route for tenant admins and the platform.
 observability:
   metering: true
+# Google Cloud Run (ADR 0067): service, migration job and deploy script around the same container image.
+deployment:
+  serverless: google-cloud-run

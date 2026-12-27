@@ -1,6 +1,6 @@
 /**
  * Live system status for administrators (P5, ADR 0066): what this instance and the services it depends on are doing, as
- * one answer or as a stream. Not generated for serverless targets, where an instance is frozen between requests.
+ * one answer or as a stream. Not generated for AWS Lambda, where an instance is frozen between requests.
  */
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines } from '../shared/code.js';
@@ -8,7 +8,7 @@ import { GENERATED_TS, file, lines } from '../shared/code.js';
 const multi = (m: ProjectModel): boolean => m.tenancy.mode !== 'single';
 
 /** Whether the project has the status API. */
-export const hasSystemStatus = (m: ProjectModel): boolean => m.serverless === undefined;
+export const hasSystemStatus = (m: ProjectModel): boolean => m.serverless !== 'aws-lambda';
 
 /** Infrastructure is shared by all tenants, so with tenants only the platform role sees it. */
 export function systemStatusRoute(m: ProjectModel): { readonly controller: string; readonly path: string; readonly permission: string; readonly role: string } {

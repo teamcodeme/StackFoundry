@@ -21,7 +21,7 @@ type Level = LogConfig['level'];
 type Fields = Readonly<Record<string, unknown>>;
 
 const RANK: Readonly<Record<Level, number>> = { error: 0, warn: 1, info: 2, debug: 3 };
-const LONGEST = 8192;
+const LONGEST = 8192;${m.serverless === 'google-cloud-run' ? "\nconst SEVERITY: Readonly<Record<Level, string>> = { error: 'ERROR', warn: 'WARNING', info: 'INFO', debug: 'DEBUG' };" : ''}
 
 /** Where lines go. Tests replace write. */
 export const output = { write: (line: string): void => { process.stdout.write(line); } };
@@ -64,7 +64,8 @@ export class JsonLogger implements LoggerService {
 
   write(level: Level, logger: string, message: string, fields: Fields): void {
     if (RANK[level] > RANK[this.config.level]) return;
-    const line = {
+    const line = {${m.serverless === 'google-cloud-run' ? `
+      severity: SEVERITY[level], // The name Cloud Logging reads.` : ''}
       requestId: currentContext()?.requestId,${tracing ? '\n      traceId: currentTraceId(),' : ''}
       ...fields,
       time: new Date().toISOString(), level, service: this.config.service, environment: this.config.environment, logger, message,
