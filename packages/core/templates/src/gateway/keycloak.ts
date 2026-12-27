@@ -7,6 +7,7 @@
  * - every role the services' access policies name.
  * Client secrets are never written: they are placeholders that Keycloak fills from its environment at import.
  */
+import { GATEWAY_ADMIN_ROLE } from '../composer/management/index.js';
 import { file } from '../nest/shared/code.js';
 
 export interface RealmServiceModel {
@@ -28,6 +29,8 @@ export interface RealmModel {
     readonly account?: readonly { readonly service: string; readonly role: string }[] | undefined;
     /** Machine clients granted composed APIs (client credentials). */
     readonly clients?: readonly { readonly clientId: string; readonly roles: readonly string[] }[] | undefined;
+    /** gateway.management (ADR 0059): the admin role and the account that makes API clients. */
+    readonly management?: boolean | undefined;
   } | undefined;
 }
 
@@ -37,6 +40,12 @@ export const serviceClientId = (service: string): string => `${service}-service`
 
 /** <CLIENT>_CLIENT_SECRET: the secret of an API client, in Keycloak's environment at import. */
 export const clientSecretVariable = (clientId: string): string => `${clientId.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_CLIENT_SECRET`;
+
+/** The composer's account for Keycloak's admin API: it may manage clients, not users, roles of the realm or its keys. */
+export const GATEWAY_ADMIN_CLIENT = 'composer-admin';
+const GATEWAY_ADMIN_SECRET = 'COMPOSER_ADMIN_CLIENT_SECRET';
+const REALM_MANAGEMENT = 'realm-management';
+const GATEWAY_ADMIN_RIGHTS = ['manage-clients'];
 
 const audience = (client: string) => ({
   name: `audience ${client}`,
@@ -82,7 +91,7 @@ const noLogin = {
 
 /** infrastructure/keycloak/realm.generated.json */
 export function realmImport(r: RealmModel): string {
-  const roles = [...new Set([...r.services.flatMap(s => s.roles), ...(r.composer?.roles ?? [])])].sort();
+  const roles = [...new Set([...r.services.flatMap(s => s.roles), ...(r.composer?.roles ?? []), ...(r.composer?.management ? [GATEWAY_ADMIN_ROLE] : [])])].sort();
   const realm = {
     realm: r.realm,
     enabled: true,
@@ -99,7 +108,7 @@ export function realmImport(r: RealmModel): string {
     ssoSessionMaxLifespan: 36000,
     revokeRefreshToken: true,
     passwordPolicy: 'length(12) and notUsername and notEmail and passwordHistory(5)',
-    roles: { realm: roles.map(name => ({ name, description: name.startsWith('service:') ? 'Service accounts only: read access for another service (ADR 0046).' : name.startsWith('api:') ? 'Calls the composed API ' + name.slice(4) + ' (ADR 0046).' : 'From the services\' access policies (ADR 0021).' })) },
+    roles: { realm: roles.map(name => ({ name, description: name.startsWith('service:') ? 'Service accounts only: read access for another service (ADR 0046).' : name === GATEWAY_ADMIN_ROLE ? 'Manages the gateway: APIs, clients and blocks (ADR 0059). Give it to few people.' : name.startsWith('api:') ? 'Calls the composed API ' + name.slice(4) + ' (ADR 0046).' : 'From the services\' access policies (ADR 0021).' })) },
     clients: [
       ...r.services.map(s => ({
         clientId: `${s.name}-api`,
@@ -137,12 +146,23 @@ export function realmImport(r: RealmModel): string {
         fullScopeAllowed: false,
         protocolMappers: a.audiences.map(audience),
       })),
+      ...(r.composer?.management ? [{
+        clientId: GATEWAY_ADMIN_CLIENT,
+        name: 'Gateway management account',
+        description: 'The composer makes and changes API clients with this account (ADR 0059).',
+        ...noLogin,
+        serviceAccountsEnabled: true,
+        clientAuthenticatorType: 'client-secret',
+        secret: `\${${GATEWAY_ADMIN_SECRET}}`,
+        fullScopeAllowed: false,
+      }] : []),
     ],
     // fullScopeAllowed is off: a service token carries only the roles mapped here.
     scopeMappings: [
       ...callingServices(r).map(s => ({ client: serviceClientId(s.name), roles: [...new Set(s.calls.flatMap(c => c.roles))].sort() })),
       ...machineAccounts(r).map(a => ({ client: a.clientId, roles: a.roles })),
     ],
+    ...(r.composer?.management ? { clientScopeMappings: { [REALM_MANAGEMENT]: [{ client: GATEWAY_ADMIN_CLIENT, roles: GATEWAY_ADMIN_RIGHTS }] } } : {}),
     users: [
       ...callingServices(r).map(s => ({
         username: `service-account-${serviceClientId(s.name)}`,
@@ -151,6 +171,7 @@ export function realmImport(r: RealmModel): string {
         realmRoles: [...new Set(s.calls.flatMap(c => c.roles))].sort(),
       })),
       ...machineAccounts(r).map(a => ({ username: `service-account-${a.clientId}`, enabled: true, serviceAccountClientId: a.clientId, realmRoles: a.roles })),
+      ...(r.composer?.management ? [{ username: `service-account-${GATEWAY_ADMIN_CLIENT}`, enabled: true, serviceAccountClientId: GATEWAY_ADMIN_CLIENT, clientRoles: { [REALM_MANAGEMENT]: GATEWAY_ADMIN_RIGHTS } }] : []),
     ],
   };
   return file(JSON.stringify(realm, null, 2));
@@ -179,6 +200,10 @@ export function realmDoc(r: RealmModel): string[] {
       '| Machine client | Audience | Roles | Secret (Keycloak environment) |',
       '|---|---|---|---|',
       ...machines.map(a => `| \`${a.clientId}\` | ${a.audiences.join(', ')} | ${a.roles.map(x => `\`${x}\``).join(', ')} | \`${a.secretVariable}\` |`),
+    ] : []),
+    ...(r.composer?.management ? [
+      '',
+      `The managed gateway (ADR 0059) adds the realm role \`${GATEWAY_ADMIN_ROLE}\` (give it to the people who manage APIs) and the client \`${GATEWAY_ADMIN_CLIENT}\` (secret \`${GATEWAY_ADMIN_SECRET}\`). That account holds only the \`${REALM_MANAGEMENT}\` role \`manage-clients\`. Clients made with the gateway carry the attribute \`stackfoundry.managed=true\`; it changes no others.`,
     ] : []),
   ];
 }

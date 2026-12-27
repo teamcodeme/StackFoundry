@@ -41,7 +41,7 @@ test('GO-DUCK and JHipster own their backend trees and do not emit NestJS source
 });
 test('reject unknown, incomplete and incompatible tuples even in API-only mode', () => {
   for (const backend of [null, {}, {language:'java',framework:'spring-boot',provider:'go-duck'},
-    {language:'php',framework:'nestjs',provider:'native'}, {language:'python',framework:'fastapi',provider:'jhipster'},
+    {language:'php',framework:'laravel',provider:'native'}, {language:'python',framework:'fastapi',provider:'jhipster'},
     {language:'rust',framework:'axum',provider:'native'}, {language:'golang',framework:'gin',provider:'go-duck'}]) {
     assert.throws(() => planBackend(backend));
     assert.throws(() => paths({mode:'api',backend}));

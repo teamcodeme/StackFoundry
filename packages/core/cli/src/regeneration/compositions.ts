@@ -4,7 +4,7 @@
  * a path parameter or an earlier step, the fields exist on the entity, steps have no cycle, lists are bounded.
  */
 import { parseComposition, type CompositionFile } from '@teamcodeme/stackfoundry-compiler';
-import { composer, type nest } from '@teamcodeme/stackfoundry-templates';
+import { composer, nest } from '@teamcodeme/stackfoundry-templates';
 import type { ProjectFs } from '../utils/write-files.js';
 
 export const COMPOSITIONS_DIR = 'compositions';
@@ -16,10 +16,54 @@ interface ServiceInfo { readonly name: string; readonly model: nest.ProjectModel
 
 type ComposerNode = composer.CompositionResponseNode;
 
-/** Field names an entity's API returns (and filters on). */
-function entityFields(m: nest.ProjectModel, e: nest.EntityModel): string[] {
-  const refs = (m.topology?.references ?? []).filter(r => r.entity === e.name).map(r => r.property);
-  return [...new Set(['id', ...e.fields.map(f => f.name), ...e.relations.map(r => r.name), ...refs])];
+interface ResourceField {
+  /** Filter operators; empty when it cannot be filtered on. */
+  readonly filters: readonly string[];
+  readonly sortable: boolean;
+  /** The query parameter, when it is not the field's name (relations: categoryId). */
+  readonly parameter?: string | undefined;
+  /** A field policy hides it from some callers (ADR 0021). */
+  readonly restricted: boolean;
+}
+
+/** What an entity's API returns, and how each field is filtered and sorted: the response and query of contracts.ts. */
+function resourceFields(e: nest.EntityModel): Map<string, ResourceField> {
+  const sortable = new Set(nest.sortableOf(e));
+  const out = new Map<string, ResourceField>();
+  const add = (name: string, over: Partial<ResourceField> = {}) => out.set(name, { filters: [], sortable: sortable.has(name), restricted: false, ...over });
+  add('id', { filters: ['equals', 'in'] });
+  for (const f of e.fields) {
+    const restricted = f.access?.read !== undefined;
+    add(f.name, { filters: f.filters, restricted });
+    if (f.kind === 'imageBlob') add(`${f.name}ContentType`, { restricted });
+  }
+  for (const r of e.relations) {
+    if (r.side === 'many-to-one' || r.side === 'one-to-one-owner') add(r.name, { filters: ['equals', 'in', 'specified'], parameter: r.dtoProperty });
+    else if (r.side === 'many-to-many-owner') add(r.name);
+  }
+  for (const f of e.files ?? []) add(f.name, { restricted: f.access?.read !== undefined });
+  for (const [name, filters] of nest.featureFilters(e)) add(name, { filters });
+  return out;
+}
+
+/**
+ * Whether APIs made at runtime may read an entity (ADR 0059). They read with the composer's own account, which would
+ * see every owner's rows, so owner-scoped entities stay out, as do the ones the config excludes.
+ */
+export const managedEntity = (e: nest.EntityModel, exclude: readonly string[]): boolean =>
+  e.actions.includes('read') && e.policy.rows !== 'owner' && !exclude.includes(e.name);
+
+/** catalog.generated.json: the resources and fields the managed gateway offers. Fields with a read policy stay out. */
+function gatewayCatalog(services: readonly ServiceInfo[], exclude: readonly string[]): composer.GatewayCatalog {
+  const resource = (e: nest.EntityModel) => ({
+    entity: e.name,
+    fields: Object.fromEntries([...resourceFields(e)].filter(([, f]) => !f.restricted)
+      .map(([name, f]) => [name, { filters: f.filters, sortable: f.sortable, ...(f.parameter ? { parameter: f.parameter } : {}) }])),
+  });
+  return { services: Object.fromEntries(services
+    .map(s => [s.name, s.model.entities.filter(e => managedEntity(e, exclude))] as const)
+    .filter(([, entities]) => entities.length)
+    .map(([name, entities]) => [name, Object.fromEntries(entities.map(e => [e.resource, resource(e)]))])) };
 }
 
 /** Service name of the composer's own account (client <name>-service). */
@@ -44,9 +88,10 @@ export function composerReads(fs: ProjectFs): { service: string; resource: strin
   return out;
 }
 
-export function loadCompositions(fs: ProjectFs, services: readonly ServiceInfo[], authMode: string, errors: string[]): composer.ComposerModel | undefined {
+/** managed: gateway.management is on (ADR 0059), so there is a composer even without composition files. */
+export function loadCompositions(fs: ProjectFs, services: readonly ServiceInfo[], authMode: string, errors: string[], managed?: { readonly exclude: readonly string[] }): composer.ComposerModel | undefined {
   const files = fs.list(COMPOSITIONS_DIR).filter(f => f.endsWith('.composition.yaml'));
-  if (!files.length) return undefined;
+  if (!files.length && !managed) return undefined;
   if (authMode !== 'keycloak' && authMode !== 'oidc') { errors.push('compositions need auth.mode keycloak or oidc'); return undefined; }
   const byResource = new Map<string, { service: string; model: nest.ProjectModel; entity: nest.EntityModel }>();
   for (const s of services) for (const e of s.model.entities) byResource.set(`${s.name}/${e.resource}`, { service: s.name, model: s.model, entity: e });
@@ -82,12 +127,14 @@ export function loadCompositions(fs: ProjectFs, services: readonly ServiceInfo[]
     const built = buildComposition(c, params, byResource, err);
     if (built) out.push({ ...built, path: routePath });
   }
-  if (!out.length) return undefined;
+  if (!out.length && !managed) return undefined;
+  const catalog = managed ? gatewayCatalog(services, managed.exclude) : undefined;
   return {
     project: services[0]?.model.topology?.project ?? '',
     authMode,
-    services: [...new Set(out.flatMap(c => c.steps.map(s => s.service)))].sort(),
+    services: [...new Set([...out.flatMap(c => c.steps.map(s => s.service)), ...Object.keys(catalog?.services ?? {})])].sort(),
     compositions: out.sort((a, b) => (a.name < b.name ? -1 : 1)),
+    ...(catalog ? { catalog } : {}),
   };
 }
 
@@ -97,13 +144,18 @@ function buildComposition(
   err: (msg: string) => void,
 ): Omit<composer.CompositionModel, 'path'> | undefined {
   const stepNames = Object.keys(c.steps);
-  const info = new Map<string, { kind: 'get' | 'list'; fields: string[] }>();
+  const info = new Map<string, { kind: 'get' | 'list'; fields: string[]; queryable: Map<string, readonly string[]> }>();
   for (const [name, s] of Object.entries(c.steps)) {
     if (name === 'path' || name === 'item') { err(`steps.${name}: '${name}' is reserved`); continue; }
     const m = /^GET \/api\/([a-z0-9-]+)(\/\{[^{}]+\})?$/.exec(s.call)!;
     const target = byResource.get(`${s.service}/${m[1]}`);
     if (!target) { err(`steps.${name}: the ${s.service} service has no resource /api/${m[1]}`); continue; }
-    info.set(name, { kind: m[2] ? 'get' : 'list', fields: entityFields(target.model, target.entity) });
+    const fields = resourceFields(target.entity);
+    info.set(name, {
+      kind: m[2] ? 'get' : 'list',
+      fields: [...fields.keys()],
+      queryable: new Map([...fields].filter(([, x]) => x.filters.length).map(([n, x]) => [x.parameter ?? n, x.filters])),
+    });
   }
   // Expressions: path.<param>, <step>.<field...>, item.<field> inside forEach, count(<list>).
   const deps = new Map<string, Set<string>>(stepNames.map(n => [n, new Set<string>()]));
@@ -141,7 +193,8 @@ function buildComposition(
       const [field, op] = k.split('.');
       if (['page', 'size', 'sort'].includes(k)) { if (k === 'size' && (typeof v !== 'number' || v < 1 || v > 100)) err(`steps.${name}.query.size: 1 to 100`); }
       else if (!op || !FILTER_OPS.has(op)) err(`steps.${name}.query.${k}: expected <field>.<op> with op ${[...FILTER_OPS].join(', ')}`);
-      else if (step && !step.fields.includes(field!)) err(`steps.${name}.query.${k}: no field '${field}'`);
+      else if (step && !step.queryable.has(field!)) err(`steps.${name}.query.${k}: no field '${field}' to filter on`);
+      else if (step && !step.queryable.get(field!)!.includes(op)) err(`steps.${name}.query.${k}: ${field} takes ${step.queryable.get(field!)!.join(', ')}`);
       if (typeof v === 'string') check(v, `steps.${name}.query.${k}`, name, undefined);
     }
   }

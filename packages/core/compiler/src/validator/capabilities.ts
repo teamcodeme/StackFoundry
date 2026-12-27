@@ -126,10 +126,10 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
     // verified: the generated-app CI job builds, lints and tests a generated project against real PostgreSQL.
     versions: [{ version: 'stackfoundry', verified: true, source: 'packages/generators/nest (P2), CI job generated-app', rules: nestRules }],
   },
-  ...([['golang', 'gin', 'Go Gin'], ['java', 'spring-boot', 'Spring Boot'], ['python', 'fastapi', 'FastAPI'], ['php', 'laravel', 'Laravel']] as const).map(([language, framework, title]) => ({
+  ...([['golang', 'gin', 'Go Gin'], ['java', 'spring-boot', 'Spring Boot'], ['python', 'fastapi', 'FastAPI']] as const).map(([language, framework, title]) => ({
     id: `native-${framework}`, kind: 'backend' as const, title: `StackFoundry ${title}`,
     match: { language, framework, provider: 'native' },
-    versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md (ADR 0007)', rules: { '*': planned('P5'), 'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY } }],
+    versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md (ADR 0060)', rules: { '*': planned('P5'), 'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY } }],
   })),
   {
     id: 'go-duck', kind: 'backend', title: 'GO-DUCK (Go, Gin + Kratos)',

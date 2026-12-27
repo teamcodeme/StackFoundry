@@ -300,9 +300,9 @@ export function kindDatabases(k: KubernetesModel): string {
   ));
 }
 
-/** Secret entries the kind script creates for one API component, as shell lines. */
+/** Secret entries the kind script creates for each component with a database, as shell lines. */
 function kindSecrets(k: KubernetesModel): string {
-  return k.components.filter(c => c.role === 'api').map(c => {
+  return k.components.filter(c => c.database).map(c => {
     const db = c.database!;
     const dbName = db.replace(/-/g, '_');
     const pairs = [
@@ -314,6 +314,7 @@ function kindSecrets(k: KubernetesModel): string {
         if (key === 'MESSAGING_URL') return c.messaging === 'mqtt' ? `MESSAGING_URL="mqtt://api:$broker_pw@mqtt-${c.name}:1883"` : `MESSAGING_URL="nats://api:$broker_pw@nats-${c.name}:4222"`;
         if (key === 'MONGO_URL') return `MONGO_URL="mongodb://api:$mongo_pw@documents-${c.name}:27017/${mongoDatabase(k)}?authSource=${mongoDatabase(k)}"`;
         if (key === 'OIDC_ISSUER_URL') return `OIDC_ISSUER_URL="\${OIDC_ISSUER_URL:-https://idp.example.invalid/realms/${k.name}}"`;
+        if (key.startsWith('COMPOSER_')) return `${key}="$(rand 24)"`;
         return `${key}="\${${key}:-}"`;
       }),
     ];
@@ -334,7 +335,7 @@ function kindSecrets(k: KubernetesModel): string {
       ) : undefined,
       `  secret ${c.name}-secrets ${pairs.join(' ')}`,
     );
-  }).concat(k.components.filter(c => c.role === 'composer').map(c => lines(
+  }).concat(k.components.filter(c => c.role === 'composer' && !c.database).map(c => lines(
     `  # ${c.name}: no identity provider in the test cluster, so only routing and token checks run against it.`,
     `  secret ${c.name}-secrets OIDC_ISSUER_URL="\${OIDC_ISSUER_URL:-https://idp.example.invalid/realms/${k.name}}" COMPOSER_CLIENT_SECRET="$(rand 24)"`,
   ))).join('\n');
@@ -391,7 +392,7 @@ ${kindSecrets(k)}
   kubectl -n "$NS" wait --for=condition=available deploy -l stackfoundry.io/test-only=true --timeout=180s
   helm upgrade --install "$RELEASE" deploy/helm/${k.name} -n "$NS" \\
     --set global.imageTag="$TAG" --set global.singleReplica=true \\
-${apis.map(c => `    --set components.${c.name}.env.DATABASE_SSL=false --set components.${c.name}.env.DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true${c.cache ? ` --set components.${c.name}.env.CACHE_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''}${c.messaging ? ` --set components.${c.name}.env.MESSAGING_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''}${c.documents ? ` --set components.${c.name}.env.MONGO_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''} \\`).join('\n')}
+${k.components.filter(c => c.database).map(c => `    --set components.${c.name}.env.DATABASE_SSL=false --set components.${c.name}.env.DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true${c.cache ? ` --set components.${c.name}.env.CACHE_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''}${c.messaging ? ` --set components.${c.name}.env.MESSAGING_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''}${c.documents ? ` --set components.${c.name}.env.MONGO_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''} \\`).join('\n')}
     --wait --timeout 6m
   check
 }

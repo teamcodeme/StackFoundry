@@ -272,7 +272,7 @@ jobs:
           cp -R tests/fixtures/generator/micro-store "$APP_DIR"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
-          shellcheck -S warning "$APP_DIR"/infrastructure/docker/*.sh "$APP_DIR"/tests/generated/gateway/*.sh "$APP_DIR"/services/orders/disaster-recovery/federation/*.sh
+          shellcheck -S warning "$APP_DIR"/infrastructure/docker/*.sh "$APP_DIR"/tests/generated/gateway/*.sh "$APP_DIR"/services/orders/disaster-recovery/federation/*.sh "$APP_DIR"/disaster-recovery/gateway/*/*.sh
       - name: Install, lint, build, migrate and test every service
         run: |
           for s in catalog orders; do
@@ -288,13 +288,19 @@ jobs:
             npm test
             echo "::endgroup::"
           done
-      - name: Composer (composed APIs, ADR 0046)
+      - name: Composer (composed APIs, ADR 0046, and the managed gateway, ADR 0059)
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: |
           cd "$APP_DIR/apps/composer"
           npm install --ignore-scripts --no-audit --no-fund
           npm audit --omit=dev --audit-level=high
           npm run lint
-          npm test
+          npm test | tee /tmp/composer-tests.log
+          grep -q '^# skipped 0$' /tmp/composer-tests.log
+          # The store of the running gateway: the schema by its owner, the composer with the app role.
+          psql "postgres://postgres:postgres@localhost:5432/postgres" -v ON_ERROR_STOP=1 -c "CREATE ROLE app LOGIN PASSWORD 'app'" -c "CREATE DATABASE composer"
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/composer npm run migrate
       - name: Both services behind the generated gateway (smoke test)
         run: |
           port=8081
@@ -313,6 +319,7 @@ jobs:
           # The composer behind the gateway (ADR 0046 build 5): routing and token checks need no identity provider.
           (cd "$APP_DIR/apps/composer" && NODE_ENV=production PORT=8085 HOST=127.0.0.1 TRUST_PROXY=true \
             OIDC_ISSUER_URL=https://issuer.example.com/realms/micro-store COMPOSER_CLIENT_SECRET="$(openssl rand -hex 24)" \
+            DATABASE_URL=postgres://app:app@localhost:5432/composer DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true COMPOSER_ADMIN_CLIENT_SECRET="$(openssl rand -hex 24)" \
             CATALOG_URL=http://127.0.0.1:8081 ORDERS_URL=http://127.0.0.1:8082 COMPOSER_TLS_EXEMPT_PRIVATE_NETWORK=true \
             nohup node src/main.generated.mjs > /tmp/api-composer.log 2>&1 &)
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8085/healthz >/dev/null && break; sleep 1; done
@@ -351,7 +358,7 @@ jobs:
         run: |
           secret=$(openssl rand -hex 24)
           docker run -d --name keycloak -p 8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
-            -e ORDERS_SERVICE_CLIENT_SECRET="$secret" -e COMPOSER_SERVICE_CLIENT_SECRET="$secret-c" -e PARTNER_PORTAL_CLIENT_SECRET="$secret-p" -v "$APP_DIR/infrastructure/keycloak:/opt/keycloak/data/import:ro" \
+            -e ORDERS_SERVICE_CLIENT_SECRET="$secret" -e COMPOSER_SERVICE_CLIENT_SECRET="$secret-c" -e PARTNER_PORTAL_CLIENT_SECRET="$secret-p" -e COMPOSER_ADMIN_CLIENT_SECRET="$secret-a" -v "$APP_DIR/infrastructure/keycloak:/opt/keycloak/data/import:ro" \
             quay.io/keycloak/keycloak:26.4 start-dev --import-realm
           for _ in $(seq 1 60); do curl -sf "$KC" >/dev/null && break; sleep 3; done
           curl -sf "$KC" >/dev/null
@@ -376,10 +383,11 @@ jobs:
           test "$(code http://127.0.0.1:8091/api/categories)" = 403
           test "$(code -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:8091/api/products)" = 403
           echo "orders-service: products 200, categories 403, create 403"
-          # The composer's own account (open APIs) reads products only; the API client gets only its API role.
+          # The composer's own account (open APIs and copies) reads what the catalog of the gateway names and changes nothing; the API client gets only its API role.
           ctoken=$(curl -sf -u "composer-service:$secret-c" -d grant_type=client_credentials "$tokenurl" | jq -r .access_token)
           test "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $ctoken" http://127.0.0.1:8091/api/products)" = 200
-          test "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $ctoken" http://127.0.0.1:8091/api/categories)" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $ctoken" http://127.0.0.1:8091/api/categories)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' -H "authorization: Bearer $ctoken" http://127.0.0.1:8091/api/products)" = 403
           ptoken=$(curl -sf -u "partner-portal:$secret-p" -d grant_type=client_credentials "$tokenurl" | jq -r .access_token)
           TOKEN="$ptoken" node -e '
             const c = JSON.parse(Buffer.from(process.env.TOKEN.split(".")[1], "base64url"));
@@ -387,14 +395,15 @@ jobs:
             if (!aud.includes("composer-api") || aud.includes("catalog-api")) throw new Error("aud: " + JSON.stringify(c.aud));
             if (JSON.stringify(roles) !== JSON.stringify(["api:product-sales"])) throw new Error("roles: " + roles);'
           test "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $ptoken" http://127.0.0.1:8091/api/products)" = 401
-          echo "composer-service: products 200, categories 403; partner-portal: composer-api + api:product-sales only, catalog 401"
+          echo "composer-service: reads 200, create 403; partner-portal: composer-api + api:product-sales only, catalog 401"
           # End to end: orders and the composer trust the same Keycloak; seed a product as an admin machine client.
           (cd "$APP_DIR/services/orders/apps/api" && NODE_ENV=development PORT=8092 HOST=127.0.0.1 \
             DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_orders" REFERENCE_CATALOG_URL=http://127.0.0.1:8091 \
             OIDC_ISSUER_URL="$KC" OIDC_AUDIENCE=orders-api KEYCLOAK_CLIENT_ID=orders-api METRICS_PORT=9192 \
             nohup node dist/main.js > /tmp/api-orders-kc.log 2>&1 &)
           (cd "$APP_DIR/apps/composer" && PORT=8095 HOST=127.0.0.1 OIDC_ISSUER_URL="$KC" CATALOG_URL=http://127.0.0.1:8091 \
-            ORDERS_URL=http://127.0.0.1:8092 COMPOSER_CLIENT_SECRET="$secret-c" nohup node src/main.generated.mjs > /tmp/api-composer.log 2>&1 &)
+            ORDERS_URL=http://127.0.0.1:8092 COMPOSER_CLIENT_SECRET="$secret-c" \
+            DATABASE_URL=postgres://app:app@localhost:5432/composer COMPOSER_ADMIN_CLIENT_SECRET="$secret-a" nohup node src/main.generated.mjs > /tmp/api-composer.log 2>&1 &)
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8092/api/health/live >/dev/null && curl -sf http://127.0.0.1:8095/healthz >/dev/null && break; sleep 1; done
           admin=$(curl -sf -d client_id=admin-cli -d username=admin -d password=admin -d grant_type=password http://localhost:8180/realms/master/protocol/openid-connect/token | jq -r .access_token)
           A="authorization: Bearer $admin"
@@ -427,6 +436,24 @@ jobs:
           test "$(curl -sf -H "authorization: Bearer $ptoken" "http://127.0.0.1:8080/api/compose/products/$pid/sales" | jq -r .product.sku)" = CI-1
           test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8080/api/compose/products/$pid/sales")" = 401
           echo "through the gateway: open card 200, partner sales 200, no token 401"
+          # The gateway managed while it runs: copy an API, make a client, give and take access, block, roll back.
+          GATEWAY_E2E_URL=http://127.0.0.1:8080 GATEWAY_E2E_KEYCLOAK=http://localhost:8180 \
+            node --test --test-reporter=tap "$GITHUB_WORKSPACE/tests/integration/gateway-keycloak.test.mjs" | tee /tmp/gateway-e2e.log
+          grep -q '^# skipped 0$' /tmp/gateway-e2e.log
+      - name: Restore drill of the gateway store (ADR 0059)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          age-keygen -o /tmp/gateway-key.txt
+          cd "$APP_DIR/disaster-recovery/gateway"
+          BACKUP_AGE_RECIPIENT="$(age-keygen -y /tmp/gateway-key.txt)" BACKUP_AGE_IDENTITY=/tmp/gateway-key.txt \
+            PG_DUMP=/usr/lib/postgresql/17/bin/pg_dump PG_RESTORE=/usr/lib/postgresql/17/bin/pg_restore \
+            DATABASE_URL=postgres://postgres:postgres@localhost:5432/composer \
+            DRILL_ADMIN_URL=postgres://postgres:postgres@localhost:5432/postgres \
+            DRILL_FRESH_BACKUP=true bash drills/restore-drill.generated.sh
+          grep -h '"status":"passed"' drills/reports/*
       - name: Logs
         if: failure()
         run: |

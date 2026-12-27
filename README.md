@@ -43,7 +43,7 @@ Design principles:
 
 ### Backend
 
-The following seven design profiles are recognized by the Phase 0 selection contract. Actual application generation is planned for each.
+The following six design profiles are recognized by the Phase 0 selection contract. NestJS is built. Go, Java and Python follow, in that order, as native generators for v1.0 ([ADR 0060](docs/adr/0060-v1-backend-languages.md)).
 
 | Language | Framework | Generation provider |
 |---|---|---|
@@ -53,9 +53,8 @@ The following seven design profiles are recognized by the Phase 0 selection cont
 | Java | Spring Boot | JHipster |
 | Java | Spring Boot | StackFoundry Native |
 | Python | FastAPI | StackFoundry Native |
-| PHP | Laravel | StackFoundry Native |
 
-Additional frameworks can be evaluated after the initial profiles are verified. See [backend targets](docs/architecture/backend-targets.md).
+.NET is the first candidate after v1.0; PHP is not part of v1.0. See [backend targets](docs/architecture/backend-targets.md).
 
 ### Frontend
 
@@ -190,7 +189,7 @@ StackFoundry/
 │   │   ├── generator-core/       # src/{selection,layout}/: selection contracts, project + entity layout planners
 │   │   ├── plugin-sdk/           # Reserved extension interface
 │   │   └── templates/            # Reserved template packs: <stack>/<unit>/
-│   ├── generators/               # Reserved native renderers: nest, go, java, python, laravel, angular, react, next, contracts, gateway, infra, workflow
+│   ├── generators/               # Reserved native renderers: nest, go, java, python, angular, react, next, contracts, gateway, infra, workflow
 │   ├── integrations/             # Reserved external providers: crudforge, go-duck, jhipster
 │   ├── runtime/                  # Reserved runtime modules: core, audit, events, security, tenancy
 │   └── adapters/                 # Reserved persistence adapters: typeorm

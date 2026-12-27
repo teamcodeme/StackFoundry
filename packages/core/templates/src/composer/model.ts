@@ -4,6 +4,8 @@
  * as JSON, so what was checked is exactly what runs.
  */
 
+import type { GatewayCatalog } from './management/definitions.js';
+
 /** A value: a literal, or a string holding `{expression}` (whole value) or text with `{expression}` parts. */
 export type CompositionValue = string | number | boolean | null;
 
@@ -57,6 +59,8 @@ export interface ComposerModel {
   /** Services the compositions call. */
   readonly services: readonly string[];
   readonly compositions: readonly CompositionModel[];
+  /** gateway.management (ADR 0059): what APIs made at runtime may read. */
+  readonly catalog?: GatewayCatalog | undefined;
 }
 
 /** The URL prefix of an API: /api/compose (signed in) or /open (no token). */

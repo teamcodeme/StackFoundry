@@ -34,3 +34,8 @@ security:
 disasterRecovery:
   tier: standard
   restoreDrill: weekly
+gateway:
+  # APIs, copies and Keycloak clients made while the gateway runs (ADR 0059).
+  management: true
+  # Orders stay out of it: no API made at runtime can read them.
+  exclude: [PurchaseOrder]

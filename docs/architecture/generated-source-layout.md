@@ -93,7 +93,6 @@ operate: security runbooks in `security/runbooks/`, recovery runbooks in `disast
 | Go Gin (native) | `cmd/server/main.go`, `internal/{app,security,audit,platform/database}/`, `internal/modules/<domain>/<entity>/`, `migrations/`, `go.mod` | Reserved: no paths until the renderer is designed |
 | Java Spring Boot (native) | `src/main/java/<pkg>/{config,security,audit,modules/<domain>/<entity>}/`, `src/main/resources/db/migration/`, `src/test/java/` | Reserved |
 | Python FastAPI (native) | `app/{main.py,core,security,audit,db,modules/<domain>/<entity>}/`, `migrations/`, `tests/` | Reserved |
-| PHP Laravel (native) | `app/Domain/<Domain>/<Entity>/`, `app/Http/`, `routes/`, `database/migrations/`, `tests/` | Reserved |
 | GO-DUCK, JHipster (external) | The provider's native tree | `apps/api/` as one `external-provider` entry |
 
 Every stack keeps the same project root, `packages/contracts`, `security/`, `disaster-recovery/` and `tests/`

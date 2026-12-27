@@ -51,6 +51,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     env: apiEnv(m),
     secretKeys: apiSecretKeys(m),
     database: over.database ?? m.name,
+    migrateCommand: ['node', 'dist/database/migrate.generated.js'],
     tenantProvisioner: m.tenancy.mode === 'database',
     cache: m.cache?.provider,
     messaging: m.messaging?.provider,
@@ -147,7 +148,8 @@ export function kubernetesForTopology(g: GatewayModel, services: readonly Projec
     memory: '128Mi',
     cpu: '50m',
   };
-  // The composer (ADR 0046): stateless, called by the gateway only, calls the services it composes and the identity provider.
+  const management = g.composer?.management === true;
+  // The composer (ADR 0046): called by the gateway only, calls the services it composes and the identity provider.
   const composer: KubeComponent | undefined = g.composer ? {
     name: COMPOSER_NAME,
     role: 'composer',
@@ -161,11 +163,15 @@ export function kubernetesForTopology(g: GatewayModel, services: readonly Projec
     env: {
       NODE_ENV: 'production',
       PORT: String(COMPOSER_PORT),
-      // One trusted hop: the gateway. Plain HTTP to the services inside the namespace, where NetworkPolicies apply.
-      TRUST_PROXY: 'true',
+      // Ingress controller and gateway: with fewer trusted hops every caller would share the ingress address and its limit.
+      TRUST_PROXY: '2',
+      // Plain HTTP to the services inside the namespace, where NetworkPolicies apply.
       COMPOSER_TLS_EXEMPT_PRIVATE_NETWORK: 'true',
+      ...(management ? { DATABASE_SSL: 'true' } : {}),
     },
-    secretKeys: ['OIDC_ISSUER_URL', 'COMPOSER_CLIENT_SECRET'],
+    secretKeys: ['OIDC_ISSUER_URL', 'COMPOSER_CLIENT_SECRET', ...(management ? ['DATABASE_URL', 'COMPOSER_ADMIN_CLIENT_SECRET'] : [])],
+    // The gateway store (ADR 0059).
+    ...(management ? { database: COMPOSER_NAME, migrateCommand: ['node', 'src/management/migrate.generated.mjs'] } : {}),
     callers: ['gateway'],
     // <SERVICE>_URL for each service it composes (set by the chart from upstreams, with the cluster DNS name).
     upstreams: g.composer.services.map(s => ({ env: composerUpstreamVariable(s), component: `${s}-api`, port: 3000 })),
@@ -186,7 +192,10 @@ export function kubernetesForTopology(g: GatewayModel, services: readonly Projec
     entry: 'gateway',
     smoke: { script: 'tests/generated/gateway/smoke.generated.sh', env: 'GATEWAY_URL' },
     sampleResource: firstResource(first),
-    databases: services.map(m => ({ name: m.name, component: `${m.name}-api`, initScript: `services/${m.name}/infrastructure/docker/postgres-init.generated.sh`, tenancy: m.tenancy.mode })),
+    databases: [
+      ...services.map(m => ({ name: m.name, component: `${m.name}-api`, initScript: `services/${m.name}/infrastructure/docker/postgres-init.generated.sh`, tenancy: m.tenancy.mode })),
+      ...(management ? [{ name: COMPOSER_NAME, component: COMPOSER_NAME, initScript: 'infrastructure/docker/composer-db-init.generated.sh', tenancy: 'single' }] : []),
+    ],
   };
 }
 

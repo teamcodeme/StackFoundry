@@ -14,6 +14,9 @@ const read = (dir, path) => readFileSync(at(dir, path), 'utf8');
 function project() {
   const dir = mkdtempSync(join(tmpdir(), 'stackfoundry-topo-'));
   cpSync(fixture, dir, { recursive: true });
+  // The managed gateway is optional: these tests are about topologies without it (gateway-management.test.mjs has the rest).
+  const config = join(dir, 'config/stackfoundry.config.yaml');
+  writeFileSync(config, readFileSync(config, 'utf8').replace(/^gateway:\n(?: .*\n)+/m, ''));
   return dir;
 }
 
