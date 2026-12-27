@@ -1,5 +1,6 @@
 import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines, yaml } from '../shared/code.js';
+import { hasSystemStatus, systemStatusRoute, systemStatusSchemas } from '../observability/status.js';
 import { dtoType } from '../entity/types.js';
 import { includableRelations } from '../entity/includes.js';
 import { featureFilters } from '../entity/model-files.js';
@@ -82,6 +83,7 @@ function schemas(m: ProjectModel): Record<string, unknown> {
   } };
   const aggValue = { nullable: true, oneOf: [{ type: 'number' }, { type: 'string' }] };
   out['AggregateResult'] = { type: 'object', required: ['fn', 'field', 'groupBy'], properties: { fn: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] }, field: { type: 'string', nullable: true }, groupBy: { type: 'string', nullable: true }, value: aggValue, truncated: { type: 'boolean' }, groups: { type: 'array', items: { type: 'object', required: ['key', 'value'], properties: { key: {}, value: aggValue } } } } };
+  if (hasSystemStatus(m)) Object.assign(out, systemStatusSchemas());
   if (m.observability.metering) {
     out['UsageRow'] = { type: 'object', required: ['key', 'requests', 'clientErrors', 'serverErrors', 'meanMs'], properties: { key: { type: 'string' }, requests: { type: 'integer' }, clientErrors: { type: 'integer' }, serverErrors: { type: 'integer' }, meanMs: { type: 'integer' } } };
     out['UsageReport'] = { type: 'object', required: ['from', 'to', 'groupBy', 'items'], properties: { from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, groupBy: { type: 'string' }, items: { type: 'array', items: { $ref: '#/components/schemas/UsageRow' } } } };
@@ -203,6 +205,13 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
   paths['/api/admin/policies'] = { get: { tags: ['Admin'], operationId: 'listPolicies', parameters: tenantParam, responses: { '200': { description: 'Effective policies', content: json('PolicyMatrix') }, '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
   paths['/api/admin/policies/simulate'] = { post: { tags: ['Admin'], operationId: 'simulatePolicies', parameters: tenantParam, requestBody: { required: true, content: json('SimulatePolicy') }, responses: { '200': { description: 'One decision per permission', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/PolicyDecision' } } } } }, '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
   paths['/api/admin/audit'] = { get: { tags: ['Admin'], operationId: 'listAuditEntries', parameters: [...tenantParam, q('page', { type: 'integer', minimum: 0 }), q('size', { type: 'integer', minimum: 1, maximum: 100 }), ...['action', 'resource', 'resourceId', 'actor'].map(n => q(n, { type: 'string', maxLength: 255 })), q('outcome', { type: 'string', enum: ['success', 'failure'] }), q('from', { type: 'string', format: 'date-time' }), q('to', { type: 'string', format: 'date-time' })], responses: { '200': { description: 'Audit entries, newest first', content: json('AuditPage') }, '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
+  if (hasSystemStatus(m)) {
+    // Live system status (ADR 0066).
+    const status = systemStatusRoute(m);
+    const tags = [m.tenancy.mode === 'single' ? 'Admin' : 'Platform'];
+    paths[status.path] = { get: { tags, operationId: 'systemStatus', responses: { '200': { description: 'Load, requests of the last minute and dependencies of the instance that answers', content: json('SystemStatus') }, '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
+    paths[status.path + '/stream'] = { get: { tags, operationId: 'systemStatusStream', responses: { '200': { description: 'The same every two seconds, as events of type status', content: { 'text/event-stream': { schema: { type: 'string' } } } }, '401': problem('Unauthorized'), '403': problem('Forbidden'), '429': problem('Too many open streams') } } };
+  }
   if (m.observability.metering) {
     // Usage metering (ADR 0055).
     const usage = [q('from', { type: 'string', format: 'date-time' }), q('to', { type: 'string', format: 'date-time' })];

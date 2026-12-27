@@ -1,5 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file, lines, yaml, zone } from '../shared/code.js';
+import { hasSystemStatus, systemStatusRoute } from '../observability/status.js';
 
 /** security/baseline.generated.yaml — the resolved security configuration of this application. */
 export function baseline(m: ProjectModel): string {
@@ -41,6 +42,8 @@ export function accessPolicies(m: ProjectModel): string {
   }
   permissions['admin:policies'] = { public: false, roles: ['ROLE_ADMIN'], endpoints: ['GET /api/admin/policies', 'POST /api/admin/policies/simulate'] };
   permissions['admin:audit'] = { public: false, roles: ['ROLE_ADMIN'], endpoints: ['GET /api/admin/audit'] };
+  const status = systemStatusRoute(m);
+  if (hasSystemStatus(m)) permissions[status.permission] = { public: false, roles: [status.role], endpoints: [`GET ${status.path}`, `GET ${status.path}/stream`] };
   if (m.observability.metering) permissions['admin:usage'] = { public: false, roles: ['ROLE_ADMIN'], endpoints: ['GET /api/admin/usage'] };
   if (shared && m.observability.metering) permissions['platform:usage'] = { public: false, roles: [m.tenancy.platformRole], endpoints: ['GET /api/platform/usage'] };
   if (shared) permissions['platform:tenants'] = { public: false, roles: [m.tenancy.platformRole], endpoints: ['/api/platform/tenants'] };

@@ -25,14 +25,14 @@ black-box suite is the first step before Go.
 | Files | Google Cloud Storage through its S3-compatible API | yes | Not tested on a real bucket |
 | Cache | Redis or Valkey, keys per tenant and service | yes | Tested |
 | Performance | Connection pools, limits on page size, statement timeouts | yes | Tested |
-| Performance | Rate limit for each address or user | yes | Tested; counted in each replica on its own |
-| Performance | Rate limit counted over all replicas when a cache is configured | yes | Planned; client plans in the managed gateway have it (ADR 0061) |
+| Performance | Rate limit for each address or user | yes | Tested |
+| Performance | Rate limit counted over all replicas when a cache is configured | yes | Tested ([ADR 0065](../adr/0065-shared-rate-limits.md)); client plans in the managed gateway have their own count (ADR 0061) |
 | Observability | Prometheus metrics, alert rules, OpenTelemetry traces | yes | Tested |
 | Observability | Datadog and StatsD push | yes | Tested against a stand-in agent |
 | Observability | Usage metering per tenant, caller and route | yes | Tested |
-| Observability | Structured logs: one JSON line per request with route, status, time and request id, never a token or a body | yes | Planned: services write plain text today, only the composer writes such lines |
-| Observability | Environment name (such as staging) on metrics, traces and logs | yes | Planned: only `NODE_ENV` exists |
-| Observability | Live system status for administrators, as an API and an event stream | yes | Planned: only through Prometheus today |
+| Observability | Structured logs: one JSON line per request with route, status, time and request id, never a token or a body | yes | Tested ([ADR 0064](../adr/0064-structured-logs.md)) |
+| Observability | Environment name (such as staging) on metrics, traces and logs | yes | Tested: `APP_ENVIRONMENT` ([ADR 0064](../adr/0064-structured-logs.md)) |
+| Observability | Live system status for administrators, as an API and an event stream | yes | Tested ([ADR 0066](../adr/0066-system-status.md)) |
 | Delivery | Container image, health routes, Compose, Helm with autoscaling on CPU, secret stores | yes | Tested |
 | Delivery | SonarQube scan, build and deploy scripts | yes | Generated |
 | Delivery | AWS Lambda | no | Tested for NestJS |

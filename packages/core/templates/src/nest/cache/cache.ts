@@ -7,6 +7,7 @@
  */
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines } from '../shared/code.js';
+import { hasSystemStatus } from '../observability/status.js';
 import { sharesRateLimits } from './rate-limit.js';
 
 /** apps/api/src/cache/cache.service.generated.ts */
@@ -106,6 +107,13 @@ export function cacheService(m: ProjectModel): string {
     '    }',
     '  }',
     '',
+    ...(hasSystemStatus(m) ? [
+      '  /** Whether the server answers, for the status API (ADR 0066). */',
+      '  async ping(): Promise<boolean> {',
+      "    return this.client?.isReady === true && await this.client.ping() === 'PONG';",
+      '  }',
+      '',
+    ] : []),
     '  async onApplicationShutdown(): Promise<void> {',
     '    if (this.client?.isOpen) await this.client.close().catch(() => undefined);',
     '  }',

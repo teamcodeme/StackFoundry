@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless ? { serverless: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless ? { serverless: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(nest.sharesRateLimits(m) ? { sharedRateLimits: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -146,6 +146,12 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'storage/storage.module.generated.ts', t.storageModule());
     put('disaster-recovery/storage/check-objects.generated.mjs', t.checkObjectsTool(m), true);
     put('disaster-recovery/runbooks/object-storage-recovery.md', t.storageRunbook(m));
+  }
+  if (t.hasSystemStatus(m)) {
+    put(src + 'observability/system-status.generated.ts', t.systemStatusFile(m));
+    put(src + 'observability/system-status.controller.generated.ts', t.systemStatusController(m));
+    put(src + 'observability/system-status.module.generated.ts', t.systemStatusModule());
+    put('tests/generated/security/system-status.test.ts', t.systemStatusTest(m));
   }
   if (m.observability.metering) {
     put(src + 'observability/usage-meter.generated.ts', t.usageMeter(m));

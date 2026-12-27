@@ -8,6 +8,7 @@
 import type { DocumentEntityModel, DocumentFieldModel, EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { DELETED_COLUMN, DRAFT_COLUMNS, OWNER_COLUMN } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { hasSystemStatus } from '../observability/status.js';
 
 const tenantScoped = (m: ProjectModel, e: Pick<EntityModel, 'scope'>): boolean => m.tenancy.mode !== 'single' && e.scope === 'tenant';
 
@@ -195,6 +196,13 @@ export function searchClient(m: ProjectModel): string {
     '    this.ready.delete(token);',
     '  }',
     '',
+    ...(hasSystemStatus(m) ? [
+      '  /** Whether the engine answers, for the status API (ADR 0066). */',
+      '  async ping(): Promise<boolean> {',
+      '    return await this.client?.ping() === true;',
+      '  }',
+      '',
+    ] : []),
     '  async onApplicationShutdown(): Promise<void> {',
     '    await this.client?.close().catch(() => undefined);',
     '  }',
