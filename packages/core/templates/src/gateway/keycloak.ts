@@ -43,6 +43,8 @@ export const clientSecretVariable = (clientId: string): string => `${clientId.to
 
 /** The composer's account for Keycloak's admin API: it may manage clients, not users, roles of the realm or its keys. */
 export const GATEWAY_ADMIN_CLIENT = 'composer-admin';
+/** The admin screen's client (ADR 0062): people sign in with it, so it has no secret. */
+export const GATEWAY_CONSOLE_CLIENT = 'gateway-console';
 const GATEWAY_ADMIN_SECRET = 'COMPOSER_ADMIN_CLIENT_SECRET';
 const REALM_MANAGEMENT = 'realm-management';
 const GATEWAY_ADMIN_RIGHTS = ['manage-clients'];
@@ -155,12 +157,26 @@ export function realmImport(r: RealmModel): string {
         clientAuthenticatorType: 'client-secret',
         secret: `\${${GATEWAY_ADMIN_SECRET}}`,
         fullScopeAllowed: false,
+      }, {
+        clientId: GATEWAY_CONSOLE_CLIENT,
+        name: 'Gateway admin screen',
+        description: 'People with the role gateway:admin sign in to /gateway/ with this client (ADR 0062).',
+        ...noLogin,
+        publicClient: true,
+        standardFlowEnabled: true,
+        serviceAccountsEnabled: false,
+        fullScopeAllowed: false,
+        redirectUris: ['${GATEWAY_PUBLIC_URL:http://localhost:8080}/gateway/'],
+        webOrigins: ['${GATEWAY_PUBLIC_URL:http://localhost:8080}'],
+        attributes: { 'pkce.code.challenge.method': 'S256', 'post.logout.redirect.uris': '+' },
+        protocolMappers: [audience('composer-api')],
       }] : []),
     ],
     // fullScopeAllowed is off: a service token carries only the roles mapped here.
     scopeMappings: [
       ...callingServices(r).map(s => ({ client: serviceClientId(s.name), roles: [...new Set(s.calls.flatMap(c => c.roles))].sort() })),
       ...machineAccounts(r).map(a => ({ client: a.clientId, roles: a.roles })),
+      ...(r.composer?.management ? [{ client: GATEWAY_CONSOLE_CLIENT, roles: [GATEWAY_ADMIN_ROLE] }] : []),
     ],
     ...(r.composer?.management ? { clientScopeMappings: { [REALM_MANAGEMENT]: [{ client: GATEWAY_ADMIN_CLIENT, roles: GATEWAY_ADMIN_RIGHTS }] } } : {}),
     users: [
@@ -204,6 +220,8 @@ export function realmDoc(r: RealmModel): string[] {
     ...(r.composer?.management ? [
       '',
       `The managed gateway (ADR 0059) adds the realm role \`${GATEWAY_ADMIN_ROLE}\` (give it to the people who manage APIs) and the client \`${GATEWAY_ADMIN_CLIENT}\` (secret \`${GATEWAY_ADMIN_SECRET}\`). That account holds only the \`${REALM_MANAGEMENT}\` role \`manage-clients\`. Clients made with the gateway carry the attribute \`stackfoundry.managed=true\`; it changes no others.`,
+      '',
+      `People sign in to the admin screen at \`/gateway/\` with the client \`${GATEWAY_CONSOLE_CLIENT}\` (code flow with PKCE, no secret). Set \`GATEWAY_PUBLIC_URL\` in Keycloak's environment at import to the gateway's address, such as \`https://api.example.com\`; without it, only \`http://localhost:8080\` works. A realm that was imported before keeps its clients: add this one by hand from \`realm.generated.json\`.`,
     ] : []),
   ];
 }
