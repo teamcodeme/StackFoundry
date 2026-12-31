@@ -11,7 +11,6 @@ const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] 
   ['tenancy.federation', m => m.entities.some(e => e.features.federated)],
   ['a gateway topology', m => m.topology !== undefined],
   ['integrations.cache', m => m.cache !== undefined],
-  ['integrations.messaging', m => m.messaging !== undefined],
   ['integrations.search', m => m.search !== undefined],
   ['integrations.storage', m => m.storage !== undefined],
   ['persistence.document', m => m.documents !== undefined],

@@ -64,10 +64,10 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
   assert.deepEqual(Object.keys(own).filter(p => p.startsWith('apps/api/') && p.endsWith('.ts')), [], 'no TypeScript in the service');
 });
 
-for (const [name, tenancy] of [['go-store', 'single'], ['go-tenant-store', 'shared']]) test(`${name} holds exactly the files that the layout plans`, () => {
+for (const [name, tenancy, messaging] of [['go-store', 'single', 'nats'], ['go-tenant-store', 'shared', 'mqtt']]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateGo(ir, cfg, options);
-  const selection = { mode: 'api', tenancy, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
+  const selection = { mode: 'api', tenancy, messaging, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
   const planned = planProjectLayout(selection);
   const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
@@ -86,12 +86,20 @@ test('the runtime arrives complete, with its tests, under the module path of the
   assert.deepEqual(Object.entries(files).filter(([p, text]) => p.startsWith('apps/api/') && text.includes('stackfoundry/api')).map(([p]) => p), []);
 });
 
+test('the tests of the runtime use the tables that the generated migrations make', () => {
+  const tables = text => Object.fromEntries([...text.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\s*\)/g)].map(x => [x[1], x[2].replace(/\s+/g, ' ').trim()]));
+  const own = tables(read('internal/platform/dbtest/schema.sql', runtime));
+  const made = tables(generated('entity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']);
+  assert.deepEqual(Object.keys(own).sort(), ['event_ticket', 'inbox_event', 'outbox_event', 'saga_instance']);
+  for (const [name, columns] of Object.entries(own)) assert.equal(columns, made[name], name);
+});
+
 test('what the Go backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
     ['tenancy: { mode: schema }\n', 'tenancy.mode: schema'],
     ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
     ['integrations: { cache: redis }\n', 'integrations.cache'],
-    ['integrations: { messaging: nats }\n', 'integrations.messaging'],
+    ['api: { grpc: true }\n', 'api.grpc'],
     ['jobs: true\n', 'jobs'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
   ]) {

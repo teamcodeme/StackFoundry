@@ -211,3 +211,36 @@ func TestTheLimitCountsPerClientRouteAndMinute(t *testing.T) {
 		t.Errorf("got %d %v", w.Code, w.Header())
 	}
 }
+
+func TestEventsKeepTheirForm(t *testing.T) {
+	s := start(t, nil)
+	s.engine.GET("/stream", s.handle(web.Route{Open: true, Handle: func(*web.Call) (*web.Answer, error) {
+		return &web.Answer{Events: func(_ context.Context, send web.Send) error {
+			_ = send(web.Event{ID: "1", Name: "made\ndata: forged", Data: map[string]int{"n": 1}})
+			return send(web.Event{Name: "heartbeat"})
+		}}, nil
+	}}))
+	if got, want := ask(s, http.MethodGet, "/stream", "").Body.String(), "id: 1\nevent: madedata: forged\ndata: {\"n\":1}\n\nevent: heartbeat\ndata: \n\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestStoppingWaitsForSockets(t *testing.T) {
+	s := start(t, nil)
+	entered, ended := make(chan struct{}), false
+	s.engine.GET("/socket", s.handle(web.Route{Open: true, Handle: func(*web.Call) (*web.Answer, error) {
+		return &web.Answer{Socket: func(ctx context.Context, _ http.ResponseWriter, _ *http.Request) {
+			close(entered)
+			<-ctx.Done()
+			time.Sleep(20 * time.Millisecond)
+			ended = true
+		}}, nil
+	}}))
+	go ask(s, http.MethodGet, "/socket", "")
+	<-entered
+	s.Close()
+	s.Wait()
+	if !ended {
+		t.Error("the socket was cut off")
+	}
+}

@@ -43,6 +43,7 @@ type Defaults struct {
 	AuditLog       bool
 	// Metrics are offered on a port of their own.
 	Metrics bool
+	Broker  Broker
 }
 
 // RateLimitDefaults come from security.rateLimiting. Without Offered there is no limit, whatever the environment says.
@@ -70,6 +71,7 @@ type Config struct {
 	Auth        Auth
 	AuditLog    bool
 	Metrics     Metrics
+	Messaging   Messaging
 }
 
 // Log says what is logged and how (ADR 0064). Environment names the deployment, such as staging.
@@ -152,6 +154,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Database:    r.database(production),
 		Auth:        r.auth(defaults, production),
 		Metrics:     r.metrics(defaults.Metrics, production),
+		Messaging:   r.messaging(defaults, production),
 	}
 	if production && c.APIDocs {
 		fail("API_DOCS_ENABLED must be false in production")

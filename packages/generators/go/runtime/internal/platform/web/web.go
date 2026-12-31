@@ -101,10 +101,22 @@ type Answer struct {
 	// Events are sent instead of Body, as server-sent events, until it returns or ctx ends. It is called
 	// exactly once, like Write of a File.
 	Events func(ctx context.Context, send Send) error
+	// Socket takes the connection over instead of Body, for a WebSocket. It must end soon after ctx does, which is when
+	// the service stops.
+	Socket func(ctx context.Context, w http.ResponseWriter, r *http.Request)
+}
+
+// Event is one server-sent event.
+type Event struct {
+	// ID may be empty. A browser that connects again sends the last one it got.
+	ID   string
+	Name string
+	// Data is written as JSON; nil leaves it empty.
+	Data any
 }
 
 // Send sends one event. Its error means that the caller has gone.
-type Send func(event string, data any) error
+type Send func(event Event) error
 
 // File is a download that is made while it is sent.
 type File struct {

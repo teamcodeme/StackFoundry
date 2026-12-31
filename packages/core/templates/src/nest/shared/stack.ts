@@ -38,6 +38,9 @@ export interface Stack {
   readonly validation: string;
   readonly policyExtensions: string;
   readonly runtimeMetrics: string;
+  /** Where your event handlers are, and what a step of a saga calls its idempotency key. */
+  readonly eventHandlers: string;
+  readonly idempotencyKey: string;
   /** Lines for AGENTS.md and the architecture page. */
   readonly customFiles: (domain: string) => readonly string[];
   readonly entityFolder: (domain: string, kebab: string) => string;
@@ -71,6 +74,8 @@ const NODE: Stack = {
   validation: 'class-validator from schema constraints; unknown properties rejected',
   policyExtensions: 'apps/api/src/security/policies/policy-extensions.ts',
   runtimeMetrics: '`process_*`, `nodejs_*`',
+  eventHandlers: 'apps/api/src/messaging/event-handlers.ts',
+  idempotencyKey: 'ctx.idempotencyKey',
   customFiles: domain => [
     `- Change behaviour in the custom files next to them: \`apps/api/src/modules/${domain}/entities/<entity>/services/<entity>.service.ts\` (extends the`,
     '  generated service), `<entity>.module.ts`, `security/policies/custom/`, `tests/custom/`.',
@@ -117,6 +122,8 @@ const GO: Stack = {
   validation: 'record descriptors from schema constraints; unknown properties rejected',
   policyExtensions: 'apps/api/internal/security/policy-extensions.go',
   runtimeMetrics: '`process_*`, `go_*`',
+  eventHandlers: 'apps/api/internal/app/event-handlers.go',
+  idempotencyKey: 'work.IdempotencyKey',
   customFiles: domain => [
     `- Change behaviour in the custom files next to them: \`apps/api/internal/modules/${domain}/<entity>/<entity>.go\` (rules that run`,
     '  before a record is saved or deleted, and after the change is stored), `apps/api/internal/app/extensions.go` (your own',

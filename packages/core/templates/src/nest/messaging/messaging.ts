@@ -478,8 +478,9 @@ export function outboxRelay(m: ProjectModel): string {
     '      for (const row of rows) {',
     '        const event = toChangeEvent(row, this.broker.prefix);',
     '        if (!event) {',
-    "          // A resource that is no longer generated (renamed or removed): not publishable, kept for the record.",
-    "          await manager.query('UPDATE outbox_event SET attempts = attempts + 1, last_error = $2 WHERE id = $1', [row.id, 'unknown resource']);",
+    '          // A resource that is no longer generated (renamed or removed) cannot be published. It is finished with, so that',
+    '          // a batch full of them does not hold up the events behind it; last_error says why it was never sent.',
+    "          await manager.query('UPDATE outbox_event SET published_at = now(), attempts = attempts + 1, last_error = $2 WHERE id = $1', [row.id, 'unknown resource']);",
     '          continue;',
     '        }',
     '        const resource = { token: event.data.resource };',
@@ -650,6 +651,58 @@ log "marked; the outbox relay republishes them (watch: SELECT count(*) FROM outb
 `);
 }
 
+/** tests/generated/disaster-recovery/replay-events.test.ts: the drill of the script above, whatever the language of the service. */
+export function replayEventsTest(m: ProjectModel): string {
+  return file(`${GENERATED_TS}
+// After the broker lost events, the replay script marks those since a point in time as pending (ADR 0031). It runs here on
+// an empty copy of the tables of DATABASE_URL (needs CREATEDB, psql, and pg_dump of the version of the server).
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+
+const script = resolve(process.cwd(), '../../disaster-recovery/messaging/replay-events.generated.sh');
+const url = process.env['DATABASE_URL'];
+const psql = process.env['PSQL'] ?? 'psql';
+const pgDump = process.env['PG_DUMP'] ?? 'pg_dump';
+const ready = !!url && [psql, pgDump].every(cmd => spawnSync('bash', ['-c', \`command -v "\${cmd}"\`]).status === 0);
+
+describe('event replay (${m.title})', { skip: ready ? false : 'needs DATABASE_URL (CREATEDB), psql and pg_dump' }, () => {
+  const name = \`replay_\${process.pid}\`;
+  const copy = url ? new URL(url) : new URL('postgres://unused');
+  copy.pathname = \`/\${name}\`;
+  const query = (target: string, sql: string) => execFileSync(psql, [target, '-AtXq', '-v', 'ON_ERROR_STOP=1', '-c', sql], { encoding: 'utf8' }).trim();
+  const events = () => query(copy.href, "SELECT event_id || ' ' || CASE WHEN published_at IS NULL THEN 'waits' ELSE 'published' END FROM outbox_event ORDER BY id").split('\\n');
+  const replay = (since: string, confirm: string) => spawnSync('bash', [script, since], { env: { ...process.env, DATABASE_URL: copy.href, CONFIRM_REPLAY: confirm }, encoding: 'utf8' });
+  const id = (n: number) => \`00000000-0000-4000-8000-00000000000\${n}\`;
+
+  before(() => {
+    query(url!, \`CREATE DATABASE "\${name}"\`);
+    const tables = execFileSync(pgDump, ['--schema-only', '--no-owner', '--no-privileges', url!], { encoding: 'utf8' });
+    execFileSync(psql, [copy.href, '-Xq', '-v', 'ON_ERROR_STOP=1'], { input: tables, stdio: ['pipe', 'ignore', 'inherit'] });
+    const event = (n: number, at: string) => \`('\${id(n)}', '\${at}', 'Thing', 'created', '\${id(n)}', '\${at}')\`;
+    query(copy.href, \`INSERT INTO outbox_event (event_id, occurred_at, resource, action, resource_id, published_at) VALUES \${event(1, '2027-01-05T09:59:59Z')}, \${event(2, '2027-01-05T10:00:00Z')}, \${event(3, '2027-01-05T11:00:00Z')}\`);
+  });
+  after(() => { query(url!, \`DROP DATABASE IF EXISTS "\${name}" WITH (FORCE)\`); });
+
+  it('changes nothing without a confirmation or with a time that it does not understand', () => {
+    for (const [since, confirm] of [['2027-01-05T10:00:00Z', ''], ["2027-01-05'; --", 'yes'], ['', 'yes']] as const) {
+      assert.notEqual(replay(since, confirm).status, 0, since);
+    }
+    assert.deepEqual(events(), [1, 2, 3].map(n => \`\${id(n)} published\`));
+  });
+
+  it('gives the relay the events since then again, with their ids, and leaves a note in the audit log', () => {
+    const run = replay('2027-01-05T10:00:00Z', 'yes');
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stderr, /events to replay since 2027-01-05T10:00:00Z: 2 /);
+    assert.deepEqual(events(), [\`\${id(1)} published\`, \`\${id(2)} waits\`, \`\${id(3)} waits\`]);
+    assert.equal(query(copy.href, "SELECT count(*) FROM audit_log WHERE action = 'dr.events_replay'"), '1');
+  });
+});
+`);
+}
+
 /** disaster-recovery/runbooks/messaging-recovery.md */
 export function messagingRunbook(m: ProjectModel): string {
   const prefix = subjectPrefix(m);
@@ -695,7 +748,7 @@ event ids they saw will not come again). A tenant restore deletes and re-inserts
 \`deleted\` and \`created\` events for them, unless the restore had to run with triggers off (cyclic foreign keys):
 then announce the restore to consumers and let them resynchronise that tenant.
 
-${consumersRunbookSection(m.messaging?.provider === 'mqtt')}\n\n${sagasRunbookSection()}\n\n## Credentials
+${consumersRunbookSection(m)}\n\n${sagasRunbookSection(m)}\n\n## Credentials
 
 ${rights}
 `);
@@ -814,6 +867,12 @@ export function messagingTest(m: ProjectModel): string {
     '    }',
     '    while ((await relay.runOnce()).published > 0) { /* drain */ }',
     "    assert.equal((await t.dataSource.query('SELECT count(*)::int AS n FROM outbox_event WHERE published_at IS NULL'))[0].n, 0);",
+    '  });',
+    '',
+    "  it('is not held up by events of an entity that is no longer in the schema', async () => {",
+    "    const [gone] = await t.dataSource.query(`INSERT INTO outbox_event (resource, action, resource_id) VALUES ('Gone', 'created', gen_random_uuid()) RETURNING resource_id`) as { resource_id: string }[];",
+    '    await relay.runOnce();',
+    '    assert.ok((await rows(gone!.resource_id))[0]!.published_at);',
     '  });',
     '',
     "  it('publishes in commit order on the record\\'s subject, once per event id', async () => {",

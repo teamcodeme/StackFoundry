@@ -22,7 +22,7 @@ CI against real servers; "StackFoundry CI" means a job in this repository's own 
 | Feature (ADR) | Dependency that fails | What happens | Consistency | Proved by |
 |---|---|---|---|---|
 | Change events, outbox (0031) | Broker down | Writes succeed; events wait in `outbox_event`, retried in order with backoff | Every committed change has exactly one event; rolled back ones none | Generated `messaging/outbox.test.ts` ("keeps writes working ... broker is down", "records nothing for a change that rolls back") |
-| Relay (0031) | Broker loses data | `replay-events.generated.sh <since>` republishes; consumers dedupe on the event id | Same ids on replay; JetStream stores each once | Generated `outbox.test.ts` (replay with the same ids) |
+| Relay (0031) | Broker loses data | `replay-events.generated.sh <since>` republishes; consumers dedupe on the event id | Same ids on replay; JetStream stores each once | Generated `outbox.test.ts` (replay with the same ids) and `replay-events.test.ts` (the script) |
 | Live events SSE / WebSocket (0038, 0041) | Client disconnects, or misses events | Reconnect with the last id: missed events replayed from the outbox, else `resync` | No gap and no duplicate across the reconnect | Generated `outbox.test.ts` (Last-Event-ID replay, WebSocket resume) |
 | Live events (0031, 0041) | Broker down | New streams answer 503 / close 1013 | Clients resume when it is back | Generated `outbox.test.ts`; `LiveFeed.admit` |
 | Event consumers, inbox (0039, 0040) | Handler throws, or crash mid-handler | Transaction rolls back; redelivered with backoff; parked as `failed` after the limit | Handled once per (consumer, event id); nothing acknowledged before commit | Generated `messaging/consumers.test.ts` (NATS and MQTT) |

@@ -204,6 +204,7 @@ export function nestFiles(m: nest.ProjectModel, migrations: readonly RenderedFil
     }
     put('packages/contracts/asyncapi/asyncapi.generated.yaml', t.asyncapi(m));
     put('disaster-recovery/messaging/replay-events.generated.sh', t.replayEventsScript(m), true);
+    put('tests/generated/disaster-recovery/replay-events.test.ts', t.replayEventsTest(m));
     put('disaster-recovery/runbooks/messaging-recovery.md', t.messagingRunbook(m));
   }
   put(src + 'database/data-source.generated.ts', t.dataSource(m));

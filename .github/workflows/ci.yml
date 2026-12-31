@@ -178,6 +178,8 @@ jobs:
         working-directory: ${{ env.APP_DIR }}
         env:
           MONGO_URL: ${{ matrix.fixture == 'doc-store' && 'mongodb://ci:ci-only-password@localhost:27017/?authSource=admin' || '' }}
+          # The suite of the live events; projects without messaging do not read it.
+          MESSAGING_URL: ${{ env.TEST_MESSAGING_URL }}
           # File entities need a configured store; the suites upload nothing.
           STORAGE_BUCKET: conformance
           STORAGE_ENDPOINT: http://localhost:8333
@@ -286,7 +288,8 @@ jobs:
     # unit-test, scan and run the shared conformance suites (ADR 0063) and the recovery drills on PostgreSQL 17, build and
     # start the container image, and regenerate with a schema change. The capability registry marks native-gin as verified
     # because of this job. go-tenant-store has the schema of tenant-store: tenants in one database, kept apart by row-level
-    # security (ADR 0079). Its npm test makes the database role that the service needs, and runs the suites with it.
+    # security (ADR 0079). Its npm test makes the database role that the service needs, and runs the suites with it. The one
+    # sends its events over NATS, the other over MQTT (ADR 0080).
     name: Generated Go app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -313,6 +316,10 @@ jobs:
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
       DATABASE_SSL: 'false'
+      # The tests of internal/platform make themselves a schema here, and check the broker of the project.
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test?sslmode=disable
+      TEST_MESSAGING_URL: ${{ matrix.fixture == 'go-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
+      MESSAGING_URL: ${{ matrix.fixture == 'go-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified v4 ref
         with:
@@ -349,12 +356,21 @@ jobs:
           shellcheck -S warning disaster-recovery/*/*.sh infrastructure/docker/*.sh
           npm run lint
           npm run build
+      - name: NATS with JetStream and Mosquitto MQTT 5 (service containers cannot pass server flags)
+        run: |
+          docker run -d --name nats -p 127.0.0.1:4222:4222 nats:2.15-alpine -js --user ci --pass ci-only-password
+          docker run -d --name mqtt --user 1883:1883 -p 127.0.0.1:1883:1883 eclipse-mosquitto:2.0 sh -c 'mosquitto_passwd -b -c /tmp/passwd ci ci-only-password && printf "listener 1883\nallow_anonymous false\npassword_file /tmp/passwd\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
+          for port in 4222 1883; do for i in $(seq 1 30); do (echo > "/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 1; done; done
       - name: Unit tests with the race detector, and known vulnerabilities
         working-directory: ${{ env.APP_DIR }}/apps/api
         run: |
           go mod verify
           test -z "$(go mod tidy -diff)"
-          go test -race ./...
+          go test -race -v ./... 2>&1 | tee /tmp/unit.log
+          # Only the tests of the broker that the project does not use may be skipped: one of MQTT, or three of NATS.
+          skipped="$(grep -c -- '^--- SKIP' /tmp/unit.log || true)"
+          expected="$([ "${{ matrix.fixture }}" = go-store ] && echo 1 || echo 3)"
+          test "$skipped" = "$expected"
           go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Migrate and test
         working-directory: ${{ env.APP_DIR }}
