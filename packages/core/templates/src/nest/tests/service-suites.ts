@@ -70,7 +70,10 @@ export function createServiceDatabase(): ServiceDatabase {
       \`GRANT USAGE ON SCHEMA public TO "\${name}"\`,
       \`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "\${name}"\`,
       \`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "\${name}"\`,
-    ]);
+${m.tenancy.mode === 'schema' ? `      // The owner makes the schemas of tenants; this role only gets rights to their data.
+      \`ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO "\${name}"\`,
+      \`ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "\${name}"\`,
+` : ''}    ]);
     return { url, serviceUrl: at(name), remove };
   } catch (error) {
     remove();
@@ -212,6 +215,57 @@ ${probe ? isolation(probe) : ''}
 `);
 }
 
+/** tests/generated/tenancy/tenant-schemas.test.ts (schema tenancy, ADR 0022) */
+export function serviceTenantSchemasTest(m: ProjectModel): string {
+  const owned = m.entities.filter(e => e.scope === 'tenant');
+  const tables = [...owned.map(e => e.table), ...owned.flatMap(auxiliaryTables)].sort();
+  const probe = leafEntity(m);
+  return file(`${GENERATED_TS}
+// One schema per tenant, checked in PostgreSQL itself through the login role of the service. What callers of the API see of
+// it is up to the suite tests/conformance/suites/tenancy.generated.test.mjs.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after, before, describe, it } from 'node:test';
+${SUPPORT}
+
+const TENANT_TABLES: readonly string[] = ${JSON.stringify(tables)};
+const schemaOf = (tenant: string) => 't_' + tenant.replaceAll('-', '');
+const within = (tenant: string) => \`SELECT set_config('search_path', '"\${schemaOf(tenant)}", public', true)\`;
+
+describe('schemas of tenants', { ${needs('', [])} }, () => {
+  let t: TenantService;
+  before(async () => { t = await startTenantService(); });
+  after(async () => t?.close());
+
+  it('hold exactly the tables of tenants, and the shared schema holds none of them', () => {
+    const tablesIn = (schema: string) => t.sql(\`SELECT tablename FROM pg_tables WHERE schemaname = '\${schema}'\`).sort();
+    for (const tenant of [t.tenant, t.other]) assert.deepEqual(tablesIn(schemaOf(tenant)), TENANT_TABLES);
+    assert.deepEqual(tablesIn('public').filter(table => TENANT_TABLES.includes(table)), []);
+  });
+
+  it('belong to the owner: the service owns nothing and can make no schema', () => {
+    assert.deepEqual(t.asService("SELECT rolsuper, rolbypassrls, has_database_privilege(current_user, current_database(), 'CREATE') FROM pg_roles WHERE rolname = current_user"), ['f|f|f']);
+    assert.deepEqual(t.asService('SELECT nspname FROM pg_namespace WHERE nspowner = current_user::regrole UNION ALL SELECT tablename FROM pg_tables WHERE tableowner = current_user'), []);
+  });
+
+  it('are made once, and for registered tenants only', () => {
+    assert.throws(() => t.asService(\`SELECT provision_tenant_schema('\${randomUUID()}')\`), /unknown tenant/);
+    assert.deepEqual(t.asService(\`SELECT provision_tenant_schema('\${t.tenant}')\`), ['f']);
+  });
+${probe ? `
+  it('are found in the transaction of their tenant only', async () => {
+    const mine = await t.records(${q(probe.name)}, t.tenant).create();
+    const theirs = await t.records(${q(probe.name)}, t.other).create();
+    const select = \`SELECT id FROM "${probe.table}" WHERE id IN ('\${mine.id}', '\${theirs.id}')\`;
+    assert.throws(() => t.asService(select), /does not exist/);
+    assert.deepEqual(t.asService('BEGIN', within(t.tenant), select, 'COMMIT').slice(1), [mine.id]);
+    assert.throws(() => t.asService('BEGIN', within(t.tenant), 'COMMIT', select), /does not exist/);
+  });
+` : ''}
+});
+`);
+}
+
 function isolation(e: EntityModel): string {
   const table = `"${e.table}"`;
   return `
@@ -297,7 +351,7 @@ describe('tenant restore', () => {
     const restored = restore({ RESTORE_CONFIRM: tenant });
     assert.equal(restored.status, 0, restored.stderr);
 
-    const ids = (of: string) => service.sql(\`SELECT id FROM "${e.table}" WHERE tenant_id = '\${of}'\`).sort();
+    const ids = (of: string) => service.sql(\`${m.tenancy.mode === 'schema' ? `SELECT id FROM "t_\${of.replaceAll('-', '')}"."${e.table}"` : `SELECT id FROM "${e.table}" WHERE tenant_id = '\${of}'`}\`).sort();
     assert.deepEqual(ids(tenant), kept.map(r => r.id).sort(), 'the tenant is back to the backup');
     assert.deepEqual(ids(other), [before.id, later.id].sort(), 'the other tenant kept its later changes');
     assert.deepEqual(service.sql("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_restore'"), [tenant]);

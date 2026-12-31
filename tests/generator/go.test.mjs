@@ -11,7 +11,7 @@ import { ok } from '../helpers/compiler.mjs';
 const fixtures = new URL('../fixtures/generator/', import.meta.url);
 const runtime = new URL('../../packages/generators/go/runtime/', import.meta.url);
 const read = (path, root) => readFileSync(new URL(path, root), 'utf8');
-const FIXTURES = ['go-store', 'go-tenant-store'];
+const FIXTURES = ['go-store', 'go-tenant-store', 'go-schema-store'];
 const options = { generatorVersion: '0.0.0' };
 const BACKEND = 'backend: { language: golang, framework: gin, provider: native }\n';
 
@@ -69,6 +69,7 @@ const EVERYTHING = { graphql: true, ask: true, grpc: true, messagePack: true, ac
 for (const [name, selected] of [
   ['go-store', { tenancy: 'single', messaging: 'nats', ...EVERYTHING }],
   ['go-tenant-store', { tenancy: 'shared', messaging: 'mqtt', storage: true, ...EVERYTHING }],
+  ['go-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['go-run-store', { tenancy: 'shared', messaging: 'nats', storage: true, jobs: true, cloudRun: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
@@ -81,6 +82,19 @@ for (const [name, selected] of [
   const entity = planEntityLayout('core', 'product-order', selection, { goPackage: 'productorder' }).map(x => x.path).filter(p => p.startsWith('apps/api/'));
   assert.ok(entity.length > 0 && entity.every(p => files.some(f => f.path === p)), entity.join(', '));
   for (const f of files) assert.ok(!f.path.split('/').includes('..') && !f.path.startsWith('/'), f.path);
+});
+
+test('a migration says which statements run for every tenant with a schema of its own', () => {
+  const step = (id, scope, up, down) => ({ id, kind: 'x', safety: 'safe', summary: id, scope, up, down });
+  const text = go.migrationFile({ seq: 2, slug: 'schema-update' }, [
+    step('one', undefined, ['A1', '/* every tenant schema */ A2'], ['a']),
+    step('two', 'tenant', ['B1', 'B2;'], ['b']),
+    step('three', undefined, ['C'], ['c']),
+  ]);
+  assert.match(text, /^-- \[safe\] \[tenant\] two: two$/m);
+  const [, up, down] = /\n-- up\n([^]*)\n\n-- down\n([^]*)$/.exec(text);
+  assert.equal(up, 'A1;\n\n-- in every tenant schema:\n\nA2;\n\nB1;\n\nB2;\n\n-- once:\n\nC;');
+  assert.equal(down, 'c;\n\n-- in every tenant schema:\n\nb;\n\n-- once:\n\na;\n');
 });
 
 test('the runtime arrives complete, with its tests, under the module path of the project', () => {
@@ -171,7 +185,6 @@ test('the client of the cache is only in the program of a project that has a cac
 
 test('what the Go backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
-    ['tenancy: { mode: schema }\n', 'tenancy.mode: schema'],
     ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
   ]) {
     const errors = errorsOf('entity A { name String }', extra).join('\n');

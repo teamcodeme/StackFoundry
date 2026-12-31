@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -24,8 +25,9 @@ import (
 // DB is the pool of connections. Statements about records go through InTx and Read, which select the tenant.
 type DB struct {
 	Pool *pgxpool.Pool
-	// MultiTenant is set when the tables hold the records of several tenants, kept apart by row-level security.
+	// MultiTenant is set when the records belong to tenants, and Schemas when each of them has tables of its own.
 	MultiTenant bool
+	Schemas     bool
 	// Traced is set when the outbox keeps the trace of each change (ADR 0033).
 	Traced bool
 	// confined is set once row-level security is known to bind the role of this service.
@@ -34,6 +36,18 @@ type DB struct {
 
 // ErrUnconfined means that the service would see and change the records of every tenant, whichever is selected.
 var ErrUnconfined = errors.New("the role in DATABASE_URL gets around row-level security, so tenants would see each other's records: use a role without SUPERUSER and BYPASSRLS")
+
+// Tenancy says where the records of tenants are.
+type Tenancy int
+
+const (
+	// NoTenants: the service has one owner.
+	NoTenants Tenancy = iota
+	// SharedTables hold the rows of all tenants, kept apart by row-level security (ADR 0016).
+	SharedTables
+	// OwnSchemas: every tenant has its tables in a schema of its own (ADR 0022).
+	OwnSchemas
+)
 
 // Scope says whose rows a piece of work is about. It makes no difference in a service without tenants.
 type Scope int
@@ -52,7 +66,7 @@ type Querier interface {
 }
 
 // Open prepares the pool. It connects when the first statement runs.
-func Open(ctx context.Context, c config.Database, multiTenant bool) (*DB, error) {
+func Open(ctx context.Context, c config.Database, tenancy Tenancy) (*DB, error) {
 	pool, err := pgxpool.ParseConfig(c.URL)
 	if err != nil {
 		return nil, errors.New("DATABASE_URL is not a valid PostgreSQL address") // the error of the driver may hold the password
@@ -72,7 +86,7 @@ func Open(ctx context.Context, c config.Database, multiTenant bool) (*DB, error)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
 	}
-	return &DB{Pool: opened, MultiTenant: multiTenant}, nil
+	return &DB{Pool: opened, MultiTenant: tenancy != NoTenants, Schemas: tenancy == OwnSchemas}, nil
 }
 
 // Close waits for the connections in use and closes them all.
@@ -88,9 +102,9 @@ func (db *DB) Answers(ctx context.Context) error {
 }
 
 // Confined returns ErrUnconfined when row-level security does not bind the role of this service. PostgreSQL gives no
-// other sign of it. A role that was found to be bound is not looked at again.
+// other sign of it. A role that was found to be bound is not looked at again. Schemas need no row-level security.
 func (db *DB) Confined(ctx context.Context, q Querier) error {
-	if !db.MultiTenant || db.confined.Load() {
+	if !db.MultiTenant || db.Schemas || db.confined.Load() {
 		return nil
 	}
 	var free bool
@@ -118,6 +132,22 @@ func (db *DB) Read(ctx context.Context, scope Scope, work func(q Querier) error)
 	return db.inTx(ctx, scope, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error { return work(tx) })
 }
 
+// Select makes a transaction see the records of one tenant, until it ends.
+func (db *DB) Select(ctx context.Context, tx pgx.Tx, tenant string) error {
+	sql, value := "SELECT set_config('app.tenant_id', $1, true)", tenant
+	if db.Schemas {
+		sql, value = inSchema, SchemaOf(tenant)
+	}
+	_, err := tx.Exec(ctx, sql, value)
+	return err
+}
+
+// inSchema puts a schema before those where the tables that tenants share are found.
+const inSchema = "SELECT set_config('search_path', quote_ident($1::text) || ', ' || current_setting('search_path'), true)"
+
+// SchemaOf names the schema of a tenant, as the register does.
+func SchemaOf(tenant string) string { return "t_" + strings.ReplaceAll(tenant, "-", "") }
+
 func (db *DB) inTx(ctx context.Context, scope Scope, options pgx.TxOptions, work func(tx pgx.Tx) error) error {
 	tenant := request.TenantID(ctx)
 	if db.MultiTenant && scope == OfTenant && tenant == nil {
@@ -128,7 +158,7 @@ func (db *DB) inTx(ctx context.Context, scope Scope, options pgx.TxOptions, work
 			return err
 		}
 		if db.MultiTenant && tenant != nil {
-			if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", *tenant); err != nil {
+			if err := db.Select(ctx, tx, *tenant); err != nil {
 				return err
 			}
 		}

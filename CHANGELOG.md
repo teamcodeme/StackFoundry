@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 16 (ADR 0093): `tenancy.mode: schema` works for Go services: every tenant has its tables in a PostgreSQL schema of its own, with the migrations, restore and export of NestJS services.
 - Go backend, part 15 (ADR 0092): `offline.entities` works for Go services: `GET /api/sync`, `Idempotency-Key` and `If-Match` on single writes, and `OfflineClient` in the SDK, as for NestJS services. The conformance suite now also checks linked records and another tenant.
 - Conformance runner: it now stops when something else already answers at its port, instead of testing that service.
 - Go backend, part 14 (ADR 0091): `ai.provider` works for Go services: `POST /api/ask` answers questions in plain language through the Claude API or a server with the OpenAI chat completions API, with the instructions, settings and limits of NestJS services.

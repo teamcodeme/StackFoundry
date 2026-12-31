@@ -51,8 +51,8 @@ type Definition struct {
 	Defaults config.Defaults
 	Policies *policy.Policies
 	Entities []*record.Entity
-	// MultiTenant: the records belong to tenants, and row-level security keeps them apart (ADR 0016).
-	MultiTenant bool
+	// Tenancy says whether the records belong to tenants, and what keeps them apart.
+	Tenancy database.Tenancy
 	// Migrations is the folder with the files of the schema.
 	Migrations fs.FS
 	// Contract is the OpenAPI document.
@@ -143,7 +143,7 @@ func migrate(ctx context.Context, definition Definition, args []string, out io.W
 	if err != nil {
 		return err
 	}
-	db, err := database.Open(ctx, settings, definition.MultiTenant)
+	db, err := database.Open(ctx, settings, definition.Tenancy)
 	if err != nil {
 		return err
 	}
@@ -182,7 +182,7 @@ func checkFiles(ctx context.Context, definition Definition, args []string, out i
 	if err != nil {
 		return err
 	}
-	db, err := database.Open(ctx, settings, definition.MultiTenant)
+	db, err := database.Open(ctx, settings, definition.Tenancy)
 	if err != nil {
 		return err
 	}
@@ -249,7 +249,7 @@ func serve(ctx context.Context, definition Definition) error {
 		return err
 	}
 	logger := logging.New(os.Stdout, settings.Log)
-	db, err := database.Open(ctx, settings.Database, definition.MultiTenant)
+	db, err := database.Open(ctx, settings.Database, definition.Tenancy)
 	if err != nil {
 		return err
 	}
@@ -287,7 +287,7 @@ func serve(ctx context.Context, definition Definition) error {
 			return err
 		}
 		defer func() { _ = connection.Close() }()
-		answers = cache.New(connection, settings.Cache, definition.MultiTenant, logger)
+		answers = cache.New(connection, settings.Cache, db.MultiTenant, logger)
 		dependencies = append(dependencies, status.Dependency{Name: "cache", Kind: settings.Cache.Server, Probe: answers.Answers})
 	}
 	var files *storage.Files
@@ -296,7 +296,7 @@ func serve(ctx context.Context, definition Definition) error {
 		if err != nil {
 			return err
 		}
-		files = storage.New(store, definition.MultiTenant, logger)
+		files = storage.New(store, db.MultiTenant, logger)
 		dependencies = append(dependencies, status.Dependency{Name: "storage", Kind: "s3", Probe: files.Answers})
 	}
 	var engine *search.Engine
@@ -323,14 +323,14 @@ func serve(ctx context.Context, definition Definition) error {
 		dependencies = append(dependencies, eventing.dependencies()...)
 	}
 	monitor := status.New(settings.Log, dependencies...)
-	routes = append(routes, admin.New(definition.Policies, trail, monitor, definition.MultiTenant).Routes(settings.AuditLog)...)
+	routes = append(routes, admin.New(definition.Policies, trail, monitor, db.MultiTenant).Routes(settings.AuditLog)...)
 	var accessRules *rules.Store
 	if definition.Policies.ManageRules() != "" {
 		accessRules = rules.New(db, definition.Policies, trail, logger, settings.RulesRefresh)
 		routes = append(routes, accessRules.Routes()...)
 	}
 	var tenants *tenant.Register
-	if definition.MultiTenant {
+	if db.MultiTenant {
 		tenants = tenant.New(db, trail, records.OfTenants())
 		routes = append(routes, tenants.Routes()...)
 	}

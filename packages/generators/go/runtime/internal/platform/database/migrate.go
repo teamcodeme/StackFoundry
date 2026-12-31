@@ -18,7 +18,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Migration is one change of the schema: a file <number>-<name>.generated.sql with a part for each direction.
+// Migration is one change of the schema: a file <number>-<name>.generated.sql with a part for each direction. Within a part,
+// the line "-- in every tenant schema:" begins statements that run once for every tenant with tables of its own (ADR 0022),
+// and "-- once:" ends them.
 type Migration struct {
 	// Name is unique, and is what the table of applied migrations holds.
 	Name string
@@ -30,6 +32,12 @@ type Migration struct {
 
 // lockKey keeps two instances that start together from migrating at the same time.
 const lockKey = 7_303_014_100_000_001
+
+// provisioning keeps new tenants from getting their tables while a migration changes those of all others. The function that
+// makes the tables takes it too.
+const provisioning = "SELECT pg_advisory_xact_lock(hashtext('stackfoundry:tenant-schemas'))"
+
+var section = regexp.MustCompile(`(?m)^-- (in every tenant schema|once):\n`)
 
 var layout = regexp.MustCompile(`(?s)\n-- migration: ([A-Za-z]+(\d{13}))\n.*?\n-- up\n(.*)\n-- down\n(.*)$`)
 
@@ -179,11 +187,60 @@ func appliedNames(ctx context.Context, connection *pgx.Conn) ([]string, error) {
 // step runs the statements of a file and the note about it in one transaction.
 func step(ctx context.Context, connection *pgx.Conn, statements, note string, args ...any) error {
 	return pgx.BeginFunc(ctx, connection, func(tx pgx.Tx) error {
-		// Without arguments the simple protocol runs every statement of the file.
-		if _, err := tx.Conn().PgConn().Exec(ctx, statements).ReadAll(); err != nil {
-			return err
+		from, everywhere := 0, false
+		for _, mark := range append(section.FindAllStringSubmatchIndex(statements, -1), []int{len(statements), len(statements), 0, 0}) {
+			part := statements[from:mark[0]]
+			work := once
+			if everywhere {
+				work = inEverySchema
+			}
+			if err := work(ctx, tx, part); err != nil {
+				return err
+			}
+			from, everywhere = mark[1], statements[mark[2]:mark[3]] == "in every tenant schema"
 		}
 		_, err := tx.Exec(ctx, note, args...)
 		return err
 	})
+}
+
+// once runs every statement of a text: without arguments, the simple protocol does.
+func once(ctx context.Context, tx pgx.Tx, statements string) error {
+	_, err := tx.Conn().PgConn().Exec(ctx, statements).ReadAll()
+	return err
+}
+
+// inEverySchema runs the statements for each tenant that has its tables.
+func inEverySchema(ctx context.Context, tx pgx.Tx, statements string) error {
+	if _, err := tx.Exec(ctx, provisioning); err != nil {
+		return err
+	}
+	var registered bool
+	if err := tx.QueryRow(ctx, "SELECT to_regclass('tenant') IS NOT NULL").Scan(&registered); err != nil || !registered {
+		return err // in the first migration there are no tenants yet
+	}
+	rows, err := tx.Query(ctx, "SELECT t.schema_name FROM tenant t JOIN pg_catalog.pg_namespace n ON n.nspname = t.schema_name ORDER BY t.created_at, t.id")
+	if err != nil {
+		return err
+	}
+	schemas, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	var path string
+	if err := tx.QueryRow(ctx, "SELECT current_setting('search_path')").Scan(&path); err != nil {
+		return err
+	}
+	for _, schema := range schemas {
+		if _, err := tx.Exec(ctx, inSchema, schema); err != nil {
+			return err
+		}
+		if err := once(ctx, tx, statements); err != nil {
+			return fmt.Errorf("schema %s: %w", schema, err)
+		}
+		if _, err := tx.Exec(ctx, "SELECT set_config('search_path', $1, true)", path); err != nil {
+			return err
+		}
+	}
+	return nil
 }

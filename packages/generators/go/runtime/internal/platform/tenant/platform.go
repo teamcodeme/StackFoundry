@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"stackfoundry/api/internal/platform/database"
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/query"
 	"stackfoundry/api/internal/platform/web"
@@ -98,7 +99,15 @@ func (r *Register) create(c *web.Call) (*web.Answer, error) {
 	if err := body.Result(); err != nil {
 		return nil, err
 	}
-	created, err := r.one(c.Context(), "INSERT INTO tenant (slug, name) VALUES ($1, $2) RETURNING "+columns, slug, name)
+	var created *Tenant
+	err = pgx.BeginFunc(c.Context(), r.db.Pool, func(tx pgx.Tx) (err error) {
+		if created, err = one(c.Context(), tx, "INSERT INTO tenant (slug, name) VALUES ($1, $2) RETURNING "+columns, slug, name); err != nil || !r.db.Schemas {
+			return err
+		}
+		// A function of the database makes the tables, so this service needs no right to make any.
+		_, err = tx.Exec(c.Context(), "SELECT provision_tenant_schema($1)", created.ID)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +120,7 @@ func (r *Register) get(c *web.Call) (*web.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	found, err := r.one(c.Context(), "SELECT "+columns+" FROM tenant WHERE id = $1", id)
+	found, err := one(c.Context(), r.db.Pool, "SELECT "+columns+" FROM tenant WHERE id = $1", id)
 	return web.OK(found), err
 }
 
@@ -135,7 +144,7 @@ func (r *Register) update(c *web.Call) (*web.Answer, error) {
 	if err := body.Result(); err != nil {
 		return nil, err
 	}
-	changed, err := r.one(c.Context(), "UPDATE tenant SET name = coalesce($2, name), status = coalesce($3, status) WHERE id = $1 RETURNING "+columns, id, name, status)
+	changed, err := one(c.Context(), r.db.Pool, "UPDATE tenant SET name = coalesce($2, name), status = coalesce($3, status) WHERE id = $1 RETURNING "+columns, id, name, status)
 	if err != nil {
 		return nil, err
 	}
@@ -153,8 +162,8 @@ func nameIn(body *web.Object) string {
 }
 
 // one runs a statement that returns one tenant, or a 404.
-func (r *Register) one(ctx context.Context, sql string, args ...any) (*Tenant, error) {
-	rows, err := r.db.Pool.Query(ctx, sql, args...)
+func one(ctx context.Context, q database.Querier, sql string, args ...any) (*Tenant, error) {
+	rows, err := q.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
