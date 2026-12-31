@@ -262,6 +262,7 @@ Part 3 ([ADR 0102](adr/0102-java-tenant-databases.md)): a database for each tena
 Part 4 ([ADR 0103](adr/0103-java-reads-and-broadcasts-across-tenants.md)): lists over many tenants, and one record saved in many tenants.
 Part 5 ([ADR 0104](adr/0104-java-events-between-services.md)): events between services over NATS or MQTT, live updates and sagas.
 Part 6 ([ADR 0105](adr/0105-java-grpc.md)): the read-only gRPC API and gRPC-Web.
+Part 7 ([ADR 0106](adr/0106-java-messagepack-and-access-rules.md)): MessagePack and access rules.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

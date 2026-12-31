@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import stackfoundry.api.platform.audit.Audit;
+import stackfoundry.api.platform.policy.Caller;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.request.Principal;
@@ -20,11 +21,13 @@ import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Event;
 import stackfoundry.api.platform.web.Fields;
 import stackfoundry.api.platform.web.Route;
+import tools.jackson.databind.JsonNode;
 
 /** What administrators see: the policies in force, the audit log and the live status. */
 public final class Admin {
     private static final int MOST_ROLES = 50;
     private static final int MOST_PERMISSIONS = 200;
+    private static final int LONGEST_SUBJECT = 255;
     private static final Pattern ROLE = Pattern.compile("[A-Za-z][A-Za-z0-9_.:-]{0,63}");
     private static final Pattern PERMISSION = Pattern.compile("[a-z][a-z0-9-]*:[a-z][a-z0-9-]*");
     private static final Duration STREAM_EVERY = Duration.ofSeconds(2);
@@ -66,8 +69,15 @@ public final class Admin {
 
     /** Tells what the API would decide for a caller with certain roles. */
     private Answer simulate(Call call) {
-        String[] allowed = multiTenant ? new String[] {"roles", "tenantRoles", "permissions"} : new String[] {"roles", "permissions"};
-        Fields body = new Fields(call.json(), allowed);
+        boolean ruled = policies.manageRules() != null;
+        List<String> allowed = new ArrayList<>(List.of("roles", "permissions"));
+        if (multiTenant) {
+            allowed.add("tenantRoles");
+        }
+        if (ruled) {
+            allowed.add("subject");
+        }
+        Fields body = new Fields(call.json(), allowed.toArray(String[]::new));
         String aboutRoles = "roles must be an array of at most 50 role names";
         List<String> roles = body.texts("roles", MOST_ROLES, ROLE, aboutRoles);
         if (roles == null) {
@@ -76,10 +86,26 @@ public final class Admin {
         List<String> given = multiTenant ? body.texts("tenantRoles", MOST_ROLES, ROLE, "tenantRoles must be an array of at most 50 role names") : null;
         List<String> tenantRoles = given == null ? List.of() : given;
         List<String> named = body.texts("permissions", MOST_PERMISSIONS, PERMISSION, "permissions must be an array of at most 200 names such as product:read");
+        String subject = ruled ? subject(body) : null;
         body.check();
         List<String> permissions = named == null ? List.copyOf(policies.names()) : named;
         audit.security("policy.simulated", true, Map.of("roles", roles, "permissions", permissions.size()));
-        return Answer.ok(permissions.stream().map(permission -> policies.simulate(permission, roles, tenantRoles)).toList());
+        // The person of the question in the tenant of the one who asks. Without a person only rules about roles count.
+        Caller about = new Caller(subject, Request.tenantId());
+        return Answer.ok(permissions.stream().map(permission -> policies.simulate(permission, roles, tenantRoles, about)).toList());
+    }
+
+    /** The person whom the question is about; null without one. */
+    private static String subject(Fields body) {
+        JsonNode given = body.get("subject");
+        if (given == null) {
+            return null;
+        }
+        String text = given.isString() ? given.stringValue() : "";
+        if (text.isEmpty() || text.codePointCount(0, text.length()) > LONGEST_SUBJECT) {
+            body.refuse("subject must be a text of 1 to 255 characters");
+        }
+        return text;
     }
 
     /**

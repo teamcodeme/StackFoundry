@@ -10,7 +10,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.SortedMap;
 import org.springframework.util.InvalidMimeTypeException;
+import org.springframework.util.MimeType;
 import org.springframework.util.MimeTypeUtils;
+import stackfoundry.api.platform.msgpack.MessagePack;
+import stackfoundry.api.platform.msgpack.UnreadableException;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.TextForm;
 import tools.jackson.core.JacksonException;
@@ -21,12 +24,22 @@ public final class Call {
     private final Sent request;
     private final Map<String, String> segments;
     private final long bodyLimit;
+    private final boolean messagePack;
 
-    /** The segments are those that the path of the route names. */
+    /** A request whose body can only be JSON. */
     public Call(Sent request, Map<String, String> segments, long bodyLimit) {
+        this(request, segments, bodyLimit, false);
+    }
+
+    /**
+     * The segments are those that the path of the route names. With MessagePack the body may be that as well; handlers never
+     * notice.
+     */
+    public Call(Sent request, Map<String, String> segments, long bodyLimit, boolean messagePack) {
         this.request = request;
         this.segments = segments;
         this.bodyLimit = bodyLimit;
+        this.messagePack = messagePack;
     }
 
     /** A header; null when the caller sent none. */
@@ -77,7 +90,11 @@ public final class Call {
         if (body.length == 0) {
             return null;
         }
-        if (!isJson(header("Content-Type"))) {
+        String type = mediaType(header("Content-Type"));
+        if (messagePack && MessagePack.isType(type)) {
+            return unpacked(body);
+        }
+        if (!type.equals(MimeTypeUtils.APPLICATION_JSON_VALUE)) {
             throw Problem.unsupported("The body must be application/json.");
         }
         try {
@@ -87,11 +104,21 @@ public final class Call {
         }
     }
 
-    private static boolean isJson(String type) {
+    private static JsonNode unpacked(byte[] body) {
         try {
-            return type != null && MimeTypeUtils.parseMimeType(type).equalsTypeAndSubtype(MimeTypeUtils.APPLICATION_JSON);
+            return MessagePack.read(body);
+        } catch (UnreadableException wrong) {
+            throw Problem.badRequest("The body is not valid MessagePack: %s.", wrong.getMessage());
+        }
+    }
+
+    /** The type without its parameters, in lower case; empty when there is none that makes sense. */
+    private static String mediaType(String header) {
+        try {
+            MimeType type = MimeTypeUtils.parseMimeType(header);
+            return type.getType() + "/" + type.getSubtype();
         } catch (InvalidMimeTypeException wrong) {
-            return false;
+            return "";
         }
     }
 

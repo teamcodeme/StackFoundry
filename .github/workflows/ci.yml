@@ -521,7 +521,7 @@ jobs:
     # security. java-schema-store has a PostgreSQL schema for each tenant, and the schema change must reach the tables of a tenant
     # that is there already (ADR 0101). java-db-store has a database for each tenant, and java-hybrid-store shared tables with databases
     # for some (ADR 0102). java-store sends its events through NATS JetStream and java-tenant-store through an MQTT 5 broker
-    # (ADR 0104); both offer gRPC (ADR 0105). The npm test of the projects with tenants makes the role that the service needs, and runs the suites with it.
+    # (ADR 0104); both offer gRPC (ADR 0105). All of them offer MessagePack and access rules (ADR 0106). The npm test of the projects with tenants makes the role that the service needs, and runs the suites with it.
     name: Generated Java app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -61,6 +61,16 @@ class ConfigTest {
     }
 
     @Test
+    void accessRulesAreReadAgainAfterAWhile() {
+        assertThat(load(shop().accessRules(true)).rulesRefresh()).isEqualTo(Duration.ofSeconds(5));
+        assertThat(load(shop(), "ACCESS_RULES_REFRESH_MS=1").rulesRefresh()).isNull();
+        for (String setting : List.of("99", "60001", "soon")) {
+            refused("ACCESS_RULES_REFRESH_MS", shop().accessRules(true), "ACCESS_RULES_REFRESH_MS=" + setting);
+        }
+        assertThat(List.of(load(shop()).messagePack(), load(shop().messagePack(true)).messagePack())).containsExactly(false, true);
+    }
+
+    @Test
     void aServiceRunsWithoutABrokerInDevelopment() {
         Messaging messaging = load(shop().messaging(BrokerKind.NATS)).messaging();
         assertThat(messaging.address()).isNull();

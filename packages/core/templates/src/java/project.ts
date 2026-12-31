@@ -3,6 +3,7 @@ import { BROADCAST_PERMISSION, type BroadcastTarget, broadcastTargets, hasBroadc
 import { movableTables } from '../nest/disaster-recovery/scripts.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
+import { accessRulesRoute } from '../nest/security/access-rules.js';
 import { ADMIN_PERMISSIONS, eventReaders, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
 import { GENERATED_JAVA, JavaFile, SCAFFOLD_JAVA, call, indent, str, strings } from './code.js';
@@ -84,6 +85,8 @@ export function definitionFile(m: ProjectModel): string {
     ...(hasBroadcast(m) ? ['broadcast(true)'] : []),
     ...(broker ? [`messaging(${java.use(`${own}.platform.config.BrokerKind`)}.${broker.kind})`] : []),
     ...(m.grpc ? ['grpc(true)'] : []),
+    ...(m.messagePack ? ['messagePack(true)'] : []),
+    ...(m.security.accessRules ? ['accessRules(true)'] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
@@ -225,6 +228,7 @@ export function policiesFile(m: ProjectModel): string {
   const permission = (name: string, open: boolean, roles: readonly string[]) => `.${open ? 'publicPermission' : 'permission'}(${strings([name, ...roles])})`;
   const status = systemStatusRoute(m);
   const platform = platformPermissions(m);
+  const rules = m.security.accessRules ? accessRulesRoute(m) : undefined;
   const lines = [
     ...m.entities.flatMap(e => e.actions.map(a => permission(`${e.kebab}:${a}`, e.publicActions.includes(a), e.policy.roles[a] ?? []))),
     ...ADMIN_PERMISSIONS.map(name => permission(name, false, ['ROLE_ADMIN'])),
@@ -232,7 +236,9 @@ export function policiesFile(m: ProjectModel): string {
     ...(platform.includes('platform:tenants') ? [permission('platform:tenants', false, [m.tenancy.platformRole])] : []),
     ...['platform:federated', BROADCAST_PERMISSION].filter(name => platform.includes(name)).map(name => permission(name, false, [m.tenancy.platformRole])),
     ...(hasSystemStatus(m) ? [permission(status.permission, false, [status.role])] : []),
+    ...(rules ? [permission(rules.permission, false, [rules.role])] : []),
     ...(platform.length ? [`.platform(${strings([m.tenancy.platformRole, ...platform])})`] : []),
+    ...(rules ? [`.manageRules(${str(rules.permission)})`] : []),
     ...m.entities.filter(e => e.policy.rows === 'owner').map(e => `.ownRows(${strings([e.kebab, ...e.policy.rowsBypass])})`),
     ...m.entities.flatMap(e => e.fields.filter(f => f.access).flatMap(f =>
       // The content type of an image travels with it.

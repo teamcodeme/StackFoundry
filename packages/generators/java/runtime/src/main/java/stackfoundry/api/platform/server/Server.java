@@ -20,10 +20,12 @@ import java.util.regex.Pattern;
 import org.apache.catalina.connector.ClientAbortException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import stackfoundry.api.platform.access.AccessRules;
 import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.logging.Logging;
 import stackfoundry.api.platform.metrics.Metrics;
+import stackfoundry.api.platform.msgpack.MessagePack;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.request.Request;
@@ -73,9 +75,10 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
      *
      * @param monitor null in a service without a live status
      * @param tenants null in a service without tenants
+     * @param rules null in a service without access rules
      * @param contract the OpenAPI document that the API docs show
      */
-    public record Parts(Config config, Metrics metrics, Verifier verifier, Policies policies, Audit audit, Monitor monitor, Tenants tenants, byte[] contract) {
+    public record Parts(Config config, Metrics metrics, Verifier verifier, Policies policies, Audit audit, Monitor monitor, Tenants tenants, AccessRules rules, byte[] contract) {
     }
 
     /** Serves these routes, and the API docs where the settings allow them. */
@@ -181,7 +184,7 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
             throw Problem.tooLarge();
         }
         admit(sent, match.route());
-        send(response, change, match.route().handler().handle(new Call(sent, match.segments(), parts.config.bodyLimit())));
+        send(response, change, match.route().handler().handle(new Call(sent, match.segments(), parts.config.bodyLimit(), parts.config.messagePack())), sent.headers("Accept"));
     }
 
     private void limit(Sent sent, Reply response, Router.Match match) {
@@ -206,6 +209,9 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
         if (parts.tenants != null) {
             parts.tenants.select(sent.headers(Tenants.HEADER), route.tenant(), open);
         }
+        if (parts.rules != null && Request.current().principal() != null) {
+            parts.rules.refresh();
+        }
         if (!open && route.permission() != null && !parts.policies.allows(route.permission())) {
             parts.audit.security("authorization.denied", false, Map.of("permission", route.permission()));
             throw Problem.forbidden("You do not have permission to perform this action.");
@@ -226,7 +232,7 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
         }
     }
 
-    private void send(Reply response, Change change, Answer answer) throws IOException {
+    private void send(Reply response, Change change, Answer answer, List<String> accept) throws IOException {
         if (answer.file() != null) {
             response.type(answer.file().type());
             response.header("Content-Disposition", "attachment; filename=\"" + answer.file().name() + "\"");
@@ -244,17 +250,30 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
             return;
         }
         // Written before the status, so that a value without a JSON form becomes an error and not half an answer.
-        byte[] body = switch (answer.body()) {
+        Answer.Raw body = switch (answer.body()) {
             case null -> null;
-            case Answer.Raw raw -> raw.content();
-            default -> Json.bytes(answer.body());
+            case Answer.Raw raw -> raw;
+            default -> inFormat(response, answer.body(), accept);
         };
         response.status(answer.status());
         if (body != null) {
-            response.type(answer.body() instanceof Answer.Raw raw ? raw.type() : "application/json; charset=utf-8");
-            response.length(body.length);
-            response.out().write(body);
+            response.type(body.type());
+            response.length(body.content().length);
+            response.out().write(body.content());
         }
+    }
+
+    /** Writes a value in the format that the caller prefers. */
+    private Answer.Raw inFormat(Reply response, Object value, List<String> accept) {
+        byte[] json = Json.bytes(value);
+        if (parts.config.messagePack()) {
+            response.header("Vary", parts.config.corsOrigins().isEmpty() ? "Accept" : "Origin, Accept");
+            String preferred = MessagePack.preferred(accept);
+            if (preferred != null) {
+                return new Answer.Raw(preferred, MessagePack.write(Json.read(json)));
+            }
+        }
+        return new Answer.Raw("application/json; charset=utf-8", json);
     }
 
     private void sendEvents(Reply response, Answer.Events events) throws IOException {

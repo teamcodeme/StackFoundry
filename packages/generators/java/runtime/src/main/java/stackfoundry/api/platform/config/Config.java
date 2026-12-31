@@ -17,10 +17,12 @@ import java.util.regex.Pattern;
  * @param broadcast null in a service that cannot save records in many tenants at once
  * @param messaging null in a service without events
  * @param grpc null in a service that only speaks HTTP
+ * @param messagePack understands and speaks MessagePack next to JSON (ADR 0075)
+ * @param rulesRefresh how old access rules may be before a request reads them again (ADR 0072); null in a service without them
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
     List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
-    Messaging messaging, Grpc grpc) {
+    Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -106,7 +108,8 @@ public record Config(boolean production, String project, String generator, Log l
             settings.integer("PORT", DEFAULT_PORT, 1, 65_535), proxies(settings), apiDocs, origins(settings, defaults.corsOrigins(), production),
             rateLimit, defaults.bodyLimit(), database(settings, production), auth(settings, defaults, production), defaults.auditLog(),
             metrics(settings, defaults.metrics(), production), defaults.broadcast() ? broadcast(settings) : null,
-            defaults.messaging() == null ? null : Messaging.load(settings, defaults, production), defaults.grpc() ? Grpc.load(settings, production) : null);
+            defaults.messaging() == null ? null : Messaging.load(settings, defaults, production), defaults.grpc() ? Grpc.load(settings, production) : null,
+            defaults.messagePack(), defaults.accessRules() ? settings.milliseconds("ACCESS_RULES_REFRESH_MS", 5000, 100, 60_000) : null);
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */

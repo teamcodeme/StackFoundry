@@ -19,6 +19,8 @@ public final class Defaults {
     private boolean broadcast;
     private BrokerKind messaging;
     private boolean grpc;
+    private boolean messagePack;
+    private boolean accessRules;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -92,6 +94,18 @@ public final class Defaults {
         return this;
     }
 
+    /** Understands and speaks MessagePack next to JSON (ADR 0075). */
+    public Defaults messagePack(boolean offered) {
+        messagePack = offered;
+        return this;
+    }
+
+    /** Lets administrators change who may do what while the service runs (ADR 0072). */
+    public Defaults accessRules(boolean offered) {
+        accessRules = offered;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -148,5 +162,13 @@ public final class Defaults {
 
     boolean grpc() {
         return grpc;
+    }
+
+    boolean messagePack() {
+        return messagePack;
+    }
+
+    boolean accessRules() {
+        return accessRules;
     }
 }

@@ -66,11 +66,11 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 });
 
 for (const [name, selected] of [
-  ['java-store', { tenancy: 'single', messaging: 'nats', grpc: true }],
-  ['java-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt', grpc: true }],
-  ['java-schema-store', { tenancy: 'schema' }],
-  ['java-db-store', { tenancy: 'database' }],
-  ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true }],
+  ['java-store', { tenancy: 'single', messaging: 'nats', grpc: true, messagePack: true, accessRules: true }],
+  ['java-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt', grpc: true, messagePack: true, accessRules: true }],
+  ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true }],
+  ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true }],
+  ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateJava(ir, cfg, options);
@@ -165,6 +165,18 @@ test('what the Java backend does not offer yet is refused by name, never left ou
     const errors = errorsOf('entity A { name String }', extra);
     assert.ok(errors.some(e => e.startsWith(name)), `${name}: ${errors.join('\n')}`);
   }
+});
+
+test('MessagePack and access rules are there only when a project asks for them', () => {
+  const schema = 'entity Order { note String }';
+  const asked = generated(schema, 'api: { messagepack: true }\nsecurity: { accessRules: true }\n');
+  assert.match(asked[`${SHOP}app/ServiceDefinition.java`], /\.messagePack\(true\)\n *\.accessRules\(true\)/);
+  assert.match(asked[`${SHOP}security/AccessPolicies.java`], /\.permission\("admin:access-rules", "ROLE_ADMIN"\)[^]*\.manageRules\("admin:access-rules"\)/);
+  assert.match(generated(schema, 'tenancy: { mode: shared }\nsecurity: { accessRules: true }\n')[`${SHOP}security/AccessPolicies.java`], /\.platform\([^)]*"platform:access-rules"[^)]*\)[^]*\.manageRules\("platform:access-rules"\)/);
+  const plain = generated(schema);
+  assert.doesNotMatch(plain[`${SHOP}app/ServiceDefinition.java`], /messagePack|accessRules/);
+  assert.doesNotMatch(plain[`${SHOP}security/AccessPolicies.java`], /rules/i);
+  assert.equal(plain['disaster-recovery/runbooks/access-rules.md'], undefined);
 });
 
 test('tenants: the platform is out of reach of their administrators, and a service without tenants has none of it', () => {

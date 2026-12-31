@@ -47,7 +47,7 @@ class PoliciesTest {
         "admin, unknown:read, false", "auditor, order:delete, true", "admin, order:delete, false"})
     void accessIsDeniedUnlessGranted(String role, String permission, boolean allowed) {
         assertThat(policies.allowed(roles(role), permission)).isEqualTo(allowed);
-        assertThat(policies.simulate(permission, roles(role), List.of()).allowed()).isEqualTo(allowed);
+        assertThat(policies.simulate(permission, roles(role), List.of(), Caller.NOBODY).allowed()).isEqualTo(allowed);
     }
 
     @Test
@@ -75,11 +75,11 @@ class PoliciesTest {
 
     @Test
     void theSimulationExplainsItself() {
-        Decision own = policies.simulate("order:read", List.of("customer"), List.of());
+        Decision own = policies.simulate("order:read", List.of("customer"), List.of(), Caller.NOBODY);
         assertThat(own).isEqualTo(new Decision("order:read", true, "granted", List.of("admin", "customer"), List.of("customer"), null, "own", List.of("margin"), List.of("status")));
-        assertThat(policies.simulate("news:read", List.of(), List.of()).reason()).isEqualTo("public");
-        assertThat(policies.simulate("order:read", List.of(), List.of()).reason()).isEqualTo("denied");
-        assertThat(policies.simulate("nothing", List.of("admin"), List.of())).isEqualTo(new Decision("nothing", false, "unknown", List.of(), List.of(), null, null, null, null));
+        assertThat(policies.simulate("news:read", List.of(), List.of(), Caller.NOBODY).reason()).isEqualTo("public");
+        assertThat(policies.simulate("order:read", List.of(), List.of(), Caller.NOBODY).reason()).isEqualTo("denied");
+        assertThat(policies.simulate("nothing", List.of("admin"), List.of(), Caller.NOBODY)).isEqualTo(new Decision("nothing", false, "unknown", List.of(), List.of(), null, null, null, null));
     }
 
     @ParameterizedTest
@@ -88,7 +88,7 @@ class PoliciesTest {
     void rolesOfTheTokenAndOfTheMembershipAreKeptApart(String token, String member, String permission, boolean allowed) {
         Tenant tenant = new Tenant("t1", roles(member), Map.of(), false);
         assertThat(as(roles(token), tenant, () -> tenants.allows(permission))).isEqualTo(allowed);
-        assertThat(tenants.simulate(permission, roles(token), roles(member)).allowed()).isEqualTo(allowed);
+        assertThat(tenants.simulate(permission, roles(token), roles(member), Caller.NOBODY).allowed()).isEqualTo(allowed);
         assertThat(as(List.of("admin"), null, () -> tenants.hidden("order"))).containsExactly("margin");
     }
 

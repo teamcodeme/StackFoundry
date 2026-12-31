@@ -91,6 +91,9 @@ class ServiceConfiguration {
         if (config.broadcast() != null) {
             features.broadcasts(definition, config, database, records, tenants, policies, audit);
         }
+        if (config.rulesRefresh() != null) {
+            features.accessRules(config, database, policies, audit);
+        }
         if (config.messaging() != null) {
             features.events(new Events(definition, config, database, policies, metrics, sagas.getObject(), new Events.Own(handlers, ownSagas)));
         }
@@ -119,7 +122,7 @@ class ServiceConfiguration {
         routes.addAll(features.routes);
         own.orderedStream().forEach(more -> routes.addAll(more.routes()));
         byte[] contract = config.apiDocs() ? definition.contract() : null;
-        return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), policies, audit, monitor, database.multiTenant() ? tenants : null, contract), routes);
+        return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), policies, audit, monitor, database.multiTenant() ? tenants : null, features.rules, contract), routes);
     }
 
     @Bean

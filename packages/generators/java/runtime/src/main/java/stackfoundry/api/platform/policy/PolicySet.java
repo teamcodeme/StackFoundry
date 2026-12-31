@@ -17,6 +17,8 @@ public final class PolicySet {
     String platformRole;
     /** Granted by the platform's role alone, whatever a membership or an extension says. */
     Set<String> platformPermissions = Set.of();
+    /** The permission to manage access rules (ADR 0072); null in a service without them. */
+    String manageRules;
 
     /** Who may see and who may set a field. An empty list means everyone who may read or change the record. */
     record FieldPolicy(List<String> read, List<String> write) {
@@ -58,6 +60,12 @@ public final class PolicySet {
     public PolicySet platform(String role, String... onlyForIt) {
         platformRole = role;
         platformPermissions = Set.of(onlyForIt);
+        return this;
+    }
+
+    /** Lets the holders of this permission change the others while the service runs (ADR 0072). */
+    public PolicySet manageRules(String permission) {
+        manageRules = permission;
         return this;
     }
 }

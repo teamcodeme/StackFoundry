@@ -14,6 +14,8 @@ backend:
 auth:
   mode: jwt
 security:
+  # Rules that administrators make while the service runs (ADR 0072, 0106).
+  accessRules: true
   secrets:
     provider: env
   cors:
@@ -29,6 +31,9 @@ security:
     Product:
       fields:
         stock: { read: [ROLE_ADMIN] }
+api:
+  # Bodies and answers as MessagePack next to JSON (ADR 0075, 0106).
+  messagepack: true
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

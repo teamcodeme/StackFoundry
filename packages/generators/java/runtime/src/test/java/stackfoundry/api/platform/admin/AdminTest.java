@@ -17,6 +17,7 @@ import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.policy.Decision;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.policy.PolicySet;
+import stackfoundry.api.platform.policy.Rule;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.status.Monitor;
 import stackfoundry.api.platform.web.Answer;
@@ -66,6 +67,20 @@ class AdminTest {
         assertThat((List<Decision>) simulate(tenants, "{\"roles\":[],\"tenantRoles\":[\"clerk\"]}").body()).extracting(Decision::allowed).containsExactly(true);
         assertThat(tenants.routes(false)).filteredOn(route -> route.path().contains("status")).hasSize(2)
             .allMatch(route -> route.path().startsWith("/platform/status") && route.permission().equals("platform:status") && route.tenant() == TenantNeed.NONE);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void whereThereAreRulesTheSimulationTakesAPerson() throws Exception {
+        Policies policies = new Policies(new PolicySet().permission("order:read", "clerk").manageRules("admin:access-rules"), Map.of());
+        policies.useRules(List.of(new Rule("1", "*", false, null, "ann", null, null)));
+        Admin ruled = new Admin(policies, new Audit(null, new Metrics("shop", "test", "dev"), false), null, false);
+        assertThat((List<Decision>) simulate(ruled, "{\"roles\":[\"clerk\"],\"permissions\":[\"order:read\"],\"subject\":\"ann\"}").body()).extracting(Decision::reason).containsExactly("rule");
+        assertThat((List<Decision>) simulate(ruled, "{\"roles\":[\"clerk\"],\"permissions\":[\"order:read\"]}").body()).extracting(Decision::reason).containsExactly("granted");
+        for (String subject : List.of("\"\"", "1", "\"" + "a".repeat(256) + "\"")) {
+            assertThatExceptionOfType(Problem.class).isThrownBy(() -> simulate(ruled, "{\"roles\":[],\"subject\":" + subject + "}"))
+                .satisfies(refused -> assertThat(refused.getMessage()).isEqualTo("subject must be a text of 1 to 255 characters"));
+        }
     }
 
     @Test

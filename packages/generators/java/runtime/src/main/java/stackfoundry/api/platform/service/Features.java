@@ -4,6 +4,8 @@ package stackfoundry.api.platform.service;
 
 import java.util.ArrayList;
 import java.util.List;
+import stackfoundry.api.platform.access.AccessRuleRoutes;
+import stackfoundry.api.platform.access.AccessRules;
 import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.broadcast.BroadcastRoutes;
 import stackfoundry.api.platform.broadcast.Broadcasts;
@@ -27,6 +29,8 @@ final class Features {
     Events events;
     /** Null in a project without gRPC. */
     Remote remote;
+    /** Null in a project without access rules. */
+    AccessRules rules;
 
     /** Saving records in many tenants at once (ADR 0073). */
     void broadcasts(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit) {
@@ -34,6 +38,12 @@ final class Features {
         Loop loop = new Sender(config.broadcast(), broadcasts, records, definition.broadcasts(), tenants, policies).loop();
         routes.addAll(new BroadcastRoutes(broadcasts, records, definition.broadcasts(), audit, loop::wake).all());
         loops.add(loop);
+    }
+
+    /** Changing who may do what while the service runs (ADR 0072). */
+    void accessRules(Config config, Database database, Policies policies, Audit audit) {
+        rules = new AccessRules(database, policies, config.rulesRefresh());
+        routes.addAll(new AccessRuleRoutes(rules, database, database.multiTenant(), policies, audit).all());
     }
 
     /** Events between services, live updates and sagas (ADR 0031). */

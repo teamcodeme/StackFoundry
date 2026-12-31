@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import stackfoundry.api.platform.access.AccessRules;
 import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.config.AuthMode;
 import stackfoundry.api.platform.config.Config;
@@ -45,9 +46,13 @@ class ServerTest {
     }
 
     private static Server start(Config.RateLimit limit, boolean withTenants, Route... more) {
+        return start(limit, withTenants, false, null, more);
+    }
+
+    private static Server start(Config.RateLimit limit, boolean withTenants, boolean messagePack, AccessRules rules, Route... more) {
         Config.Log log = new Config.Log(true, "error", false, "shop-api", "test", false);
         Config config = new Config(false, "shop", "dev", log, "127.0.0.1", 0, 0, true, List.of("https://shop.example"), limit, 64, null,
-            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null);
+            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null);
         Metrics metrics = new Metrics("shop", "test", "dev");
         List<Route> routes = new java.util.ArrayList<>(List.of(
             Route.get("/open").open().handle(call -> Answer.ok(Map.of("ip", Request.current().address()))),
@@ -74,7 +79,7 @@ class ServerTest {
             }))));
         routes.addAll(List.of(more));
         return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), new Policies(new PolicySet().permission("order:read", "admin"), Map.of()),
-            new Audit(null, metrics, false), new Monitor(log), withTenants ? new Tenants(null, new Audit(null, metrics, false), List.of(), null) : null, "{\"openapi\":\"3.1.0\"}".getBytes(StandardCharsets.UTF_8)), routes);
+            new Audit(null, metrics, false), new Monitor(log), withTenants ? new Tenants(null, new Audit(null, metrics, false), List.of(), null) : null, rules, "{\"openapi\":\"3.1.0\"}".getBytes(StandardCharsets.UTF_8)), routes);
     }
 
     private final Server server = start(new Config.RateLimit(false, 0));
@@ -174,6 +179,53 @@ class ServerTest {
         assertThat(ask(server, "POST", "/api/echo", "\"" + "a".repeat(64) + "\"", json).getStatus()).isEqualTo(413);
         MockHttpServletResponse made = ask(server, "POST", "/api/orders", null);
         assertThat(made.getStatus()).isEqualTo(201);
+    }
+
+    private static MockHttpServletResponse echo(Server server, String body, String... headers) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/echo");
+        request.setContent(body.getBytes(StandardCharsets.ISO_8859_1));
+        for (String header : headers) {
+            request.addHeader(header.substring(0, header.indexOf(": ")), header.substring(header.indexOf(": ") + 2));
+        }
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        server.service(request, response);
+        return response;
+    }
+
+    @Test
+    void messagePackGoesInAndOut() throws Exception {
+        String sent = "\u0081\u00a1a\1";
+        String type = "Content-Type: application/msgpack";
+        String accept = "Accept: application/msgpack";
+        try (Server packing = start(new Config.RateLimit(false, 0), false, true, null)) {
+            MockHttpServletResponse packed = echo(packing, sent, type, accept);
+            assertThat(packed.getStatus()).isEqualTo(200);
+            assertThat(packed.getContentType()).isEqualTo("application/msgpack");
+            assertThat(packed.getContentAsByteArray()).isEqualTo(sent.getBytes(StandardCharsets.ISO_8859_1));
+            MockHttpServletResponse json = echo(packing, sent, "Content-Type: application/vnd.msgpack");
+            assertThat(json.getContentAsString()).isEqualTo("{\"a\":1}");
+            assertThat(json.getContentType()).startsWith("application/json");
+            assertThat(List.of(packed.getHeader("Vary"), json.getHeader("Vary"))).as("a cache keeps the formats apart").containsOnly("Origin, Accept");
+            for (String broken : List.of("", "\u0082\u00a1a", "\u0080\u0080", "\u00c4\1\0")) {
+                MockHttpServletResponse refused = echo(packing, broken, type, accept);
+                assertThat(refused.getStatus()).isEqualTo(400);
+                assertThat(refused.getContentType()).as("problems are always JSON").startsWith("application/problem+json");
+            }
+        }
+        assertThat(echo(server, sent, type).getStatus()).as("a project without it speaks JSON only").isEqualTo(415);
+        MockHttpServletResponse plain = get("/api/open", accept);
+        assertThat(plain.getContentType()).startsWith("application/json");
+        assertThat(plain.getHeader("Vary")).isEqualTo("Origin");
+    }
+
+    @Test
+    void whoeverIsKnownIsCheckedWithTheRulesOfNow() throws Exception {
+        AccessRules unreadable = new AccessRules(null, new Policies(new PolicySet(), Map.of()), Duration.ZERO);
+        try (Server ruled = start(new Config.RateLimit(false, 0), false, false, unreadable)) {
+            assertThat(ask(ruled, "GET", "/api/orders/1", null, bearer("admin")).getStatus()).isEqualTo(503);
+            assertThat(ask(ruled, "GET", "/api/orders/1", null).getStatus()).isEqualTo(401);
+            assertThat(ask(ruled, "GET", "/api/open", null).getStatus()).isEqualTo(200);
+        }
     }
 
     @Test

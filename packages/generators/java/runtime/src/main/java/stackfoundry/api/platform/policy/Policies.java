@@ -18,6 +18,8 @@ import stackfoundry.api.platform.request.Request;
 public final class Policies {
     private final PolicySet generated;
     private final Map<String, Permission> permissions;
+    /** Every request reads them, and they are replaced as a whole. */
+    private volatile List<Rule> rules = List.of();
 
     /** Joins the generated policies with extensions, which replace the entry of the same permission. */
     public Policies(PolicySet generated, Map<String, Permission> extensions) {
@@ -32,15 +34,40 @@ public final class Policies {
         return known != null && known.open();
     }
 
-    /** Tells whether one of the roles grants the permission. Names are compared exactly. */
+    /** Tells whether one of the roles grants the permission in the code. Names are compared exactly. */
     public boolean allowed(Collection<String> roles, String permission) {
         Permission known = permissions.get(permission);
         return known != null && holds(roles, known.roles());
     }
 
-    /** Decides for the caller of the current request. */
+    /** Decides for the caller of the current request, with the access rules in force. */
     public boolean allows(String permission) {
-        return Request.current().principal() != null && allowed(roles(permission), permission);
+        return Request.current().principal() != null && decide(roles(permission), permission, Caller.current()).allowed();
+    }
+
+    /** Puts access rules into force, in place of those before. */
+    public void useRules(List<Rule> active) {
+        rules = List.copyOf(active);
+    }
+
+    /** The permission to manage the access rules, which none of them changes; null in a service without them. */
+    public String manageRules() {
+        return generated.manageRules;
+    }
+
+    /**
+     * Tells whether access rules may change a permission: not what is public, not what belongs to those who run the service, and
+     * not who manages the rules, so that nobody can lock the administrators out.
+     */
+    public boolean ruled(String permission) {
+        return permissions.containsKey(permission) && generated.manageRules != null && !permission.equals(generated.manageRules)
+            && !isPublic(permission) && !generated.platformPermissions.contains(permission);
+    }
+
+    /** The policy of the code, changed by the rules in force. */
+    private Ruling decide(List<String> roles, String permission, Caller caller) {
+        return ruled(permission) ? Ruling.of(rules, permission, permissions.get(permission).roles(), roles, caller)
+            : new Ruling(allowed(roles, permission), List.of());
     }
 
     /** Tells whether the current caller may read an entity, with or without a token. */
@@ -85,23 +112,25 @@ public final class Policies {
 
     /**
      * Decides with the same functions that protect the API, so its answer cannot differ from what happens. The roles of a
-     * membership count in a service with tenants only.
+     * membership count in a service with tenants only, and the caller only where there are access rules.
      */
-    public Decision simulate(String permission, List<String> token, List<String> tenant) {
+    public Decision simulate(String permission, List<String> token, List<String> tenant, Caller caller) {
+        List<String> roles = effective(permission, token, tenant);
+        Ruling ruling = decide(roles, permission, caller);
+        List<String> by = generated.manageRules == null ? null : ruling.by();
         Permission known = permissions.get(permission);
         if (known == null) {
-            return new Decision(permission, false, "unknown", List.of(), List.of(), null, null, null, null);
+            return new Decision(permission, false, "unknown", List.of(), List.of(), by, null, null, null);
         }
-        List<String> roles = effective(permission, token, tenant);
         List<String> required = sorted(known.roles());
-        boolean allowed = isPublic(permission) || allowed(roles, permission);
-        String reason = isPublic(permission) ? "public" : allowed ? "granted" : "denied";
         List<String> grantedBy = required.stream().filter(roles::contains).toList();
+        boolean allowed = isPublic(permission) || ruling.allowed();
+        String reason = isPublic(permission) ? "public" : allowed == grantedBy.isEmpty() ? "rule" : allowed ? "granted" : "denied";
         String entity = permission.substring(0, Math.max(0, permission.indexOf(':')));
         if (!generated.permissions.containsKey(Action.READ.on(entity))) {
-            return new Decision(permission, allowed, reason, required, grantedBy, null, null, null, null);
+            return new Decision(permission, allowed, reason, required, grantedBy, by, null, null, null);
         }
-        return new Decision(permission, allowed, reason, required, grantedBy, null, owner(entity, roles, "caller") == null ? "all" : "own",
+        return new Decision(permission, allowed, reason, required, grantedBy, by, owner(entity, roles, "caller") == null ? "all" : "own",
             withheld(entity, roles, PolicySet.FieldPolicy::read), withheld(entity, roles, PolicySet.FieldPolicy::write));
     }
 

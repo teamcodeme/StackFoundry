@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Java backend, part 7 (ADR 0106): `api.messagepack` and `security.accessRules` work for Java services: bodies and answers as MessagePack next to JSON, and rules that administrators make while the service runs, as in NestJS and Go services.
 - Java backend, part 6 (ADR 0105): `api.grpc` works for Java services: the read-only gRPC API and gRPC-Web, with the contract, rules and settings of NestJS and Go services. A project without it has none of its libraries.
 - Java backend, part 5 (ADR 0104): `integrations.messaging: nats` and `mqtt` work for Java services: the transactional outbox, event handlers with an inbox, sagas, and live events over server-sent events and WebSockets, with the tables, events, settings and replay script of NestJS and Go services. Handlers and sagas are Spring components. A project has the library of its own broker only.
 - Java backend, part 4 (ADR 0103): `tenancy.federation` works for Java services. Platform administrators read the records of many tenants in one list (`GET /api/<resource>/federated`, shared tables), and save one record in many tenants (`POST /api/<resource>/broadcast`, every mode with tenants), with a result for each, as in NestJS and Go services.
