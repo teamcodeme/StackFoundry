@@ -63,6 +63,11 @@ func Conflict(format string, args ...any) *Error {
 	return detailed(http.StatusConflict, format, args)
 }
 
+// TooLarge is a 413.
+func TooLarge(format string, args ...any) *Error {
+	return detailed(http.StatusRequestEntityTooLarge, format, args)
+}
+
 // TooManyRequests is a 429.
 func TooManyRequests(format string, args ...any) *Error {
 	return detailed(http.StatusTooManyRequests, format, args)

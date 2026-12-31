@@ -16,6 +16,7 @@ func (r *Records) Routes() []web.Route {
 		out = append(out, s.plain()...)
 		out = append(out, s.tools()...)
 		out = append(out, s.features()...)
+		out = append(out, s.fileRoutes()...)
 	}
 	return out
 }

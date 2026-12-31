@@ -191,6 +191,7 @@ function descriptor(e: EntityModel, m: ProjectModel): string {
     ['ReadOnly', when(e.readOnly)],
     ['Global', when(m.tenancy.mode !== 'single' && e.scope === 'global')],
     ['Fields', each('record.Field', e.fields.flatMap(x => fieldLiterals(x, m)), x => x)],
+    ['Files', each('record.File', e.files ?? [], f => inline([['Name', str(f.name)], ['Path', str(f.kebab)], ['Column', str(f.column)], ['Image', when(f.image)], ['MaxBytes', String(f.maxBytes)]]))],
     ['References', each('record.Reference', singles, r => reference(r))],
     ['Links', each('record.Links', manys, r => links(r))],
     ['Version', text(e.versionField)],

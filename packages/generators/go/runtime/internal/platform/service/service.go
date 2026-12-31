@@ -36,6 +36,7 @@ import (
 	"stackfoundry/api/internal/platform/saga"
 	"stackfoundry/api/internal/platform/server"
 	"stackfoundry/api/internal/platform/status"
+	"stackfoundry/api/internal/platform/storage"
 	"stackfoundry/api/internal/platform/tenant"
 	"stackfoundry/api/internal/platform/token"
 	"stackfoundry/api/internal/platform/tracing"
@@ -64,6 +65,8 @@ type Definition struct {
 	Tracing func(ctx context.Context, settings config.Tracing, environment string, logger *slog.Logger) (tracing.Exporter, error)
 	// Cache connects to Redis or Valkey; nil in a service without a cache.
 	Cache func(settings config.Cache) (cache.Server, error)
+	// Storage connects to the bucket of file fields; nil in a service without object storage.
+	Storage func(ctx context.Context, settings config.Storage) (storage.Store, error)
 	// GRPC is nil in a service that only speaks HTTP.
 	GRPC func(api *server.Server) (Remote, error)
 }
@@ -94,6 +97,8 @@ const manual = `usage:
   api migrate               apply the pending migrations
   api migrate --status      describe them, and change nothing
   api migrate --revert n    take back the last n migrations
+  api files                 compare the files of the records with the bucket
+  api files --orphans       name the objects that no record points at, too
   api health                ask the running service whether it is alive`
 
 // Main runs the command of the arguments and returns the exit code.
@@ -106,6 +111,8 @@ func Main(definition Definition) int {
 		err = serve(ctx, definition)
 	case args[0] == "migrate":
 		err = migrate(ctx, definition, args[1:], os.Stdout)
+	case args[0] == "files" && definition.Storage != nil:
+		err = checkFiles(ctx, definition, args[1:], os.Stdout)
 	case len(args) == 1 && args[0] == "health":
 		err = alive(ctx, os.LookupEnv)
 	default:
@@ -157,6 +164,36 @@ func migrate(ctx context.Context, definition Definition, args []string, out io.W
 		_, err = fmt.Fprintf(out, "Applied %d migration(s).\n", count)
 		return err
 	}
+}
+
+// checkFiles fails when a file is missing, so that a script stops before callers return.
+func checkFiles(ctx context.Context, definition Definition, args []string, out io.Writer) error {
+	orphans := len(args) == 1 && args[0] == "--orphans"
+	if len(args) > 0 && !orphans {
+		return errors.New(manual)
+	}
+	settings, bucket, err := config.LoadFiles(os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	db, err := database.Open(ctx, settings, definition.MultiTenant)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	store, err := definition.Storage(ctx, bucket)
+	if err != nil {
+		return err
+	}
+	checked, bad, err := record.CheckFiles(ctx, db, store, definition.Entities, orphans, out)
+	if err != nil {
+		return err
+	}
+	if bad > 0 {
+		return fmt.Errorf("%d of %d files are missing or different", bad, checked)
+	}
+	_, err = fmt.Fprintf(out, "All %d files are in the bucket.\n", checked)
+	return err
 }
 
 // alive is the health check of a container whose image has no other program.
@@ -247,7 +284,16 @@ func serve(ctx context.Context, definition Definition) error {
 		answers = cache.New(connection, settings.Cache, definition.MultiTenant, logger)
 		dependencies = append(dependencies, status.Dependency{Name: "cache", Kind: settings.Cache.Server, Probe: answers.Answers})
 	}
-	records, err := record.New(db, definition.Policies, trail, answers, definition.Entities)
+	var files *storage.Files
+	if definition.Storage != nil {
+		store, err := definition.Storage(ctx, settings.Storage)
+		if err != nil {
+			return err
+		}
+		files = storage.New(store, definition.MultiTenant, logger)
+		dependencies = append(dependencies, status.Dependency{Name: "storage", Kind: "s3", Probe: files.Answers})
+	}
+	records, err := record.New(record.Parts{Database: db, Policies: definition.Policies, Audit: trail, Cache: answers, Files: files}, definition.Entities)
 	if err != nil {
 		return err
 	}

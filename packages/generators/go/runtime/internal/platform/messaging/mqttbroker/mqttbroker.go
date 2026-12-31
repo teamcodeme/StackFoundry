@@ -41,7 +41,8 @@ type broker struct {
 	name     string
 	secure   *tls.Config
 	logger   *slog.Logger
-	client   atomic.Pointer[paho.Client]
+	// client publishes; it is nil without a connection.
+	client atomic.Pointer[paho.Client]
 }
 
 // New returns a broker that connects once it runs. The name begins the client id.
@@ -70,7 +71,7 @@ type session struct {
 	receive func(connection net.Conn, payload []byte)
 }
 
-// open connects, and subscribes to the topics of the session.
+// open connects, and subscribes to the topics of the session, if it has any.
 func (b *broker) open(ctx context.Context, s session) (*paho.Client, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectTime+askTime)
 	defer cancel()
@@ -99,6 +100,9 @@ func (b *broker) open(ctx context.Context, s session) (*paho.Client, error) {
 		_ = connection.Close()
 		return nil, err
 	}
+	if len(s.topics) == 0 {
+		return client, nil
+	}
 	wanted := &paho.Subscribe{}
 	for _, topic := range s.topics {
 		wanted.Subscriptions = append(wanted.Subscriptions, paho.SubscribeOptions{Topic: topic, QoS: quality})
@@ -122,35 +126,53 @@ func (b *broker) dial(ctx context.Context) (net.Conn, error) {
 	return packets.NewThreadSafeConn(connection), nil
 }
 
+// Run keeps two connections. Were there one, the broker would send each event back on it before the acknowledgement, and TCP
+// (Nagle's algorithm against delayed acknowledgements) would hold that one up for 40 ms: 25 events a second at most.
 func (b *broker) Run(ctx context.Context, live messaging.Listener) {
 	first := true
 	for {
-		client, err := b.open(ctx, session{
-			id: b.name + "-" + request.NewUUID()[:8], topics: []string{topic(b.settings.Prefix + ".>")},
-			receive: func(_ net.Conn, payload []byte) { live.Hear(payload) },
-		})
-		if err == nil {
-			b.client.Store(client)
+		err := b.connected(ctx, live, func() {
 			if !first {
 				b.logger.InfoContext(ctx, "connected to the message broker again")
 				live.Missed()
 			}
 			first = false
-			select {
-			case <-ctx.Done():
-				b.client.Store(nil)
-				_ = client.Disconnect(&paho.Disconnect{})
-				return
-			case <-client.Done():
-				b.client.Store(nil)
-				err = errClosed
-			}
+		})
+		if ctx.Err() != nil {
+			return
 		}
 		b.logger.WarnContext(ctx, "the message broker cannot be reached; events wait in the outbox", "error", err)
 		if !task.Wait(ctx, messaging.Reconnect) {
 			return
 		}
 	}
+}
+
+// connected listens and lets Publish work, until ctx ends or a connection does. It calls ready once both are there.
+func (b *broker) connected(ctx context.Context, live messaging.Listener, ready func()) error {
+	listener, err := b.open(ctx, session{
+		id: b.name + "-" + request.NewUUID()[:8], topics: []string{topic(b.settings.Prefix + ".>")},
+		receive: func(_ net.Conn, payload []byte) { live.Hear(payload) },
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = listener.Disconnect(&paho.Disconnect{}) }()
+	publisher, err := b.open(ctx, session{id: b.name + "-" + request.NewUUID()[:8]})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = publisher.Disconnect(&paho.Disconnect{}) }()
+	b.client.Store(publisher)
+	defer b.client.Store(nil)
+	ready()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-listener.Done():
+	case <-publisher.Done():
+	}
+	return errClosed
 }
 
 func (b *broker) Publish(ctx context.Context, subject, id string, payload []byte) error {

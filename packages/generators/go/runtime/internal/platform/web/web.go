@@ -107,6 +107,8 @@ func (c *Call) OptionalJSON() (json.RawMessage, error) {
 // Answer is a success.
 type Answer struct {
 	Status int
+	// Location is where the caller finds what it asked for.
+	Location string
 	// Body is written as JSON, or as MessagePack where the caller prefers it.
 	Body any
 	// File is written instead of Body.
@@ -145,6 +147,9 @@ func OK(body any) *Answer { return &Answer{Status: http.StatusOK, Body: body} }
 
 // Created is a 201 with a body.
 func Created(body any) *Answer { return &Answer{Status: http.StatusCreated, Body: body} }
+
+// Found sends the caller to another address.
+func Found(address string) *Answer { return &Answer{Status: http.StatusFound, Location: address} }
 
 // NoContent is a 204.
 func NoContent() *Answer { return &Answer{Status: http.StatusNoContent} }

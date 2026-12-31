@@ -236,6 +236,9 @@ func (s *Service) answer(record *stored, hidden []string, withLinks bool) Object
 	for _, field := range s.entity.Fields {
 		add(field.Name, present(record.values[field.Name]))
 	}
+	for _, file := range s.entity.Files {
+		add(file.Name, shownFile(record.values[file.Name]))
+	}
 	for _, reference := range s.entity.References {
 		if shown := record.references[reference.Name]; shown != nil {
 			add(reference.Name, shown)

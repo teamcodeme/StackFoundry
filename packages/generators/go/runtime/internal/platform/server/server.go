@@ -288,6 +288,9 @@ func (s *Server) answer(c *gin.Context, answer *web.Answer) {
 	case answer.Socket != nil:
 		s.takeOver(c, answer.Socket)
 	case answer.Body == nil:
+		if answer.Location != "" {
+			c.Header("Location", answer.Location)
+		}
 		c.Status(answer.Status)
 		c.Writer.WriteHeaderNow()
 	default:

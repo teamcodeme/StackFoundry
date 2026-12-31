@@ -335,7 +335,12 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
       }
       const fromType = B.type(old); const toType = A.type(c);
       const enumSame = old.type.startsWith('enum:') && old.type === c.type;
-      if (!enumSame && fromType !== toType) {
+      if (fromType !== toType && (fromType === 'bytea' || toType === 'bytea')) {
+        // PostgreSQL casts binary values to nothing else: a blob whose files move to object storage (ADR 0050), for example.
+        const again = (sql: string) => [`ALTER TABLE ${q(now.name)} DROP COLUMN ${q(c.name)}`, `ALTER TABLE ${q(now.name)} ADD COLUMN ${sql}`];
+        tstep(now, 7, { id: `alter-column-type:${where}.${c.key}`, kind: 'alter-column-type', safety: 'destructive', summary: `make ${now.name}.${c.name} again as ${toType} (was ${fromType}): its values are lost, so copy what you need first`,
+          up: again(A.columnSql(c)), down: again(B.columnSql({ ...old, name: c.name })), lossy: `the values of ${now.name}.${c.name} are not restored` });
+      } else if (!enumSame && fromType !== toType) {
         const safety = typeChangeSafety(old.type, c.type);
         tstep(now, 7, { id: `alter-column-type:${where}.${c.key}`, kind: 'alter-column-type', safety, summary: `change ${now.name}.${c.name} from ${fromType} to ${toType}${safety === 'destructive' ? ' (narrowing or reinterpreting: values may not fit)' : ''}`,
           up: [...(old.default !== undefined ? [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} DROP DEFAULT`] : []), `ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} TYPE ${toType} USING ${q(c.name)}::${toType}`, ...(c.default !== undefined ? [`ALTER TABLE ${q(now.name)} ALTER COLUMN ${q(c.name)} SET DEFAULT ${c.default}`] : [])],

@@ -414,8 +414,10 @@ func (s *Service) lock(ctx context.Context, tx pgx.Tx, ids []string) error {
 	return err
 }
 
-// Delete removes records in one transaction: all of them, or none.
+// Delete removes records in one transaction: all of them, or none. Their files go afterwards, unless the records can be
+// restored.
 func (s *Service) Delete(ctx context.Context, ids ...string) error {
+	var files []string
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		if err := s.lock(ctx, tx, ids); err != nil {
 			return err
@@ -428,12 +430,16 @@ func (s *Service) Delete(ctx context.Context, ids ...string) error {
 			if err := s.remove(ctx, tx, record); err != nil {
 				return err
 			}
+			if !s.entity.SoftDelete {
+				files = append(files, s.keys(record)...)
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	s.records.files.Drop(ctx, files...)
 	for _, id := range ids {
 		s.committed(ctx, "delete", id, nil)
 	}

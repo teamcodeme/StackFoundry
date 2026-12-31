@@ -37,6 +37,16 @@ test('schema diff: an unchanged schema plans nothing; the initial migration is t
   assert.equal(sql.down.at(-1), 'DROP FUNCTION IF EXISTS "audit_log_append_only"()');
 });
 
+test('schema diff: binary values have no cast to another type, so the column is made again', () => {
+  const d = nest.diffSchemas(schema(V1.replace('weight Float', 'cover Blob')), schema(V1.replace('weight Float', 'cover String')));
+  assert.ok(ids(d).includes('destructive:alter-column-type:Book.cover'));
+  const { up, down } = nest.migrationSql(d.steps);
+  for (const [sql, type] of [[up, 'varchar(255)'], [down, 'bytea']]) {
+    const made = sql.indexOf(`ALTER TABLE "book" ADD COLUMN "cover" ${type}`);
+    assert.ok(made > sql.indexOf('ALTER TABLE "book" DROP COLUMN "cover"') && !sql.some(line => line.includes('USING "cover"')), sql.join('\n'));
+  }
+});
+
 test('schema diff: safety classes for additions, widening, narrowing and drops', () => {
   const v2 = V1
     .replace('title String required maxlength(100)', 'title String required maxlength(200) subtitle String')

@@ -137,6 +137,7 @@ type Entity struct {
 	// ReadOnly entities have no routes that change them.
 	ReadOnly   bool
 	Fields     []Field
+	Files      []File
 	References []Reference
 	Links      []Links
 	// Version is the Field that counts the changes. A PATCH must name the version it is based on.
@@ -199,6 +200,9 @@ func (e *Entity) columns() []column {
 	var out []column
 	for _, field := range e.Fields {
 		out = append(out, column{field.Name, field.Column, field.Kind})
+	}
+	for _, file := range e.Files {
+		out = append(out, column{file.Name, file.Column, JSON})
 	}
 	for _, reference := range e.References {
 		out = append(out, column{reference.Property, reference.Column, UUID})

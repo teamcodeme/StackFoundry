@@ -160,7 +160,7 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
       TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200` : ''}${m.documents ? `
       # Document entities (ADR 0044) and their recovery drill run against this disposable MongoDB.
       TEST_MONGO_URL: mongodb://ci:ci-only-password@localhost:27017/?authSource=admin` : ''}${m.storage ? `
-      # The object storage suite (tests/generated/storage/object-storage.test.ts) runs against this disposable S3 server.
+      # ${stackOf(m).language === 'golang' ? 'The tests of the files run' : 'The object storage suite (tests/generated/storage/object-storage.test.ts) runs'} against this disposable S3 server.
       TEST_STORAGE_URL: http://ci:ci-only-password@localhost:8333` : ''}
     steps:
       - uses: ${CHECKOUT}
