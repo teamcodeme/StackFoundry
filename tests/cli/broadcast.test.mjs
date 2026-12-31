@@ -1,7 +1,7 @@
 // Broadcasts (P5, ADR 0073): which entities get them, who may send them, and what stays as it was without them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../packages/core/cli/dist/index.js';
@@ -38,6 +38,9 @@ test('broadcast: hybrid tenancy has it without reads across tenants', () => {
     assert.match(read(dir, 'apps/api/src/broadcast/broadcast.service.generated.ts'), /row\.placement === 'dedicated' && row\.schema_version === TENANT_SCHEMA_VERSION/);
     assert.doesNotMatch(read(dir, 'apps/api/src/security/policies/policies.generated.ts'), /platform:federated/);
     assert.doesNotMatch(read(dir, 'packages/contracts/openapi/openapi.generated.yaml'), /\/federated"/);
+    // The policy for reads across tenants has no user here, and dedicated databases never had it.
+    const migrations = join(dir, 'apps/api/src/database/migrations');
+    for (const name of readdirSync(migrations)) assert.doesNotMatch(readFileSync(join(migrations, name), 'utf8'), /federated_read/, name);
   });
 });
 

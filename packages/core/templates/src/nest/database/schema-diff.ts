@@ -313,7 +313,7 @@ export function diffSchemas(before: DbSchema, after: DbSchema, renames: SchemaRe
       const old = oldIdx.get(indexKey(i));
       if (old && old.name !== i.name) tstep(now, 4.2, { id: `rename-index:${display(now.key)}.${i.name}`, safety: 'safe', summary: `rename index ${old.name} to ${i.name}`, up: [`ALTER INDEX ${q(old.name)} RENAME TO ${q(i.name)}`], down: [`ALTER INDEX ${q(i.name)} RENAME TO ${q(old.name)}`] });
     }
-    if (was.federatedPolicy && now.federatedPolicy && was.federatedPolicy !== now.federatedPolicy) tstep(now, 4.2, { id: `rename-federated-policy:${display(now.key)}`, safety: 'safe', summary: `rename policy ${was.federatedPolicy} to ${now.federatedPolicy}`, up: [`ALTER POLICY ${q(was.federatedPolicy)} ON ${q(now.name)} RENAME TO ${q(now.federatedPolicy)}`], down: [`ALTER POLICY ${q(now.federatedPolicy)} ON ${q(now.name)} RENAME TO ${q(was.federatedPolicy)}`] });
+    if (was.federatedPolicy && now.federatedPolicy && was.federatedPolicy !== now.federatedPolicy) step(4.2, { id: `rename-federated-policy:${display(now.key)}`, safety: 'safe', summary: `rename policy ${was.federatedPolicy} to ${now.federatedPolicy}`, up: [`ALTER POLICY ${q(was.federatedPolicy)} ON ${q(now.name)} RENAME TO ${q(now.federatedPolicy)}`], down: [`ALTER POLICY ${q(now.federatedPolicy)} ON ${q(now.name)} RENAME TO ${q(was.federatedPolicy)}`] });
     if (was.rlsPolicy && now.rlsPolicy && was.rlsPolicy !== now.rlsPolicy) tstep(now, 4.2, { id: `rename-policy:${display(now.key)}`, safety: 'safe', summary: `rename policy ${was.rlsPolicy} to ${now.rlsPolicy}`, up: [`ALTER POLICY ${q(was.rlsPolicy)} ON ${q(now.name)} RENAME TO ${q(now.rlsPolicy)}`], down: [`ALTER POLICY ${q(now.rlsPolicy)} ON ${q(now.name)} RENAME TO ${q(was.rlsPolicy)}`] });
   }
 
