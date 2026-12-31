@@ -262,11 +262,10 @@ func LoadFiles(lookup func(string) (string, bool)) (database Database, storage S
 }
 
 // LoadDocuments reads what the commands that copy documents need.
-func LoadDocuments(lookup func(string) (string, bool), project string) (documents Documents, database Database, err error) {
+func LoadDocuments(lookup func(string) (string, bool), project string) (documents Documents, err error) {
 	defer recoverError(&err)
 	r := reader{lookup}
-	production := r.text("NODE_ENV", "development") == "production"
-	return r.documents(true, project, production), r.database(production), nil
+	return r.documents(true, project, r.text("NODE_ENV", "development") == "production"), nil
 }
 
 // reader stops at the first bad setting by panicking with an Error, which Load turns back into an error.

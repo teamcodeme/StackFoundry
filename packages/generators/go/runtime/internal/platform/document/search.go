@@ -38,12 +38,12 @@ func (s *Service) index() search.Index {
 }
 
 // live matches the documents that may be found.
-func (s *Service) live() []bson.D {
+func (e *Entity) live() []bson.D {
 	out := []bson.D{is(leaving, is("$exists", false))}
-	if s.entity.SoftDelete {
+	if e.SoftDelete {
 		out = append(out, is(deletedAt, nil))
 	}
-	if s.entity.Draftable {
+	if e.Draftable {
 		out = append(out, is(isDraft, false))
 	}
 	return out
@@ -51,7 +51,7 @@ func (s *Service) live() []bson.D {
 
 // indexed returns what the engine keeps of these documents; nothing of those that may not be found.
 func (s *Service) indexed(ctx context.Context, tenant string, ids []string) (map[string]json.RawMessage, error) {
-	conditions := append(s.live(), is(idName, is("$in", ids)))
+	conditions := append(s.entity.live(), is(idName, is("$in", ids)))
 	if s.ofTenants() {
 		conditions = append(conditions, is(tenantID, tenant))
 	}

@@ -11,7 +11,6 @@ import (
 	"stackfoundry/api/internal/platform/live"
 	"stackfoundry/api/internal/platform/messaging"
 	"stackfoundry/api/internal/platform/metrics"
-	"stackfoundry/api/internal/platform/record"
 	"stackfoundry/api/internal/platform/saga"
 	"stackfoundry/api/internal/platform/status"
 	"stackfoundry/api/internal/platform/tracing"
@@ -26,6 +25,18 @@ type Messaging struct {
 	Sagas    func(tools Tools) []saga.Definition
 }
 
+// resources are what events can be about.
+func (d Definition) resources() []messaging.Resource {
+	out := make([]messaging.Resource, 0, len(d.Entities))
+	for _, entity := range d.Entities {
+		out = append(out, messaging.Resource{Entity: entity.Name, Token: entity.Key, Shared: entity.Global})
+	}
+	if d.Documents != nil {
+		out = append(out, d.Documents.Resources()...)
+	}
+	return out
+}
+
 // events is everything about events that runs next to the API.
 type events struct {
 	settings config.Messaging
@@ -38,14 +49,10 @@ type events struct {
 }
 
 // newEvents puts the parts together; tools.Sagas is the runner that handlers start sagas with.
-func newEvents(definition *Messaging, settings *config.Config, tools Tools, entities []*record.Entity, measured *metrics.Metrics, tracer *tracing.Tracer) (*events, error) {
+func newEvents(definition *Messaging, settings *config.Config, tools Tools, resources []messaging.Resource, measured *metrics.Metrics, tracer *tracing.Tracer) (*events, error) {
 	e := &events{settings: settings.Messaging, sagas: tools.Sagas}
 	if err := e.sagas.Define(definition.Sagas(tools)...); err != nil {
 		return nil, err
-	}
-	resources := make([]messaging.Resource, 0, len(entities))
-	for _, entity := range entities {
-		resources = append(resources, messaging.Resource{Entity: entity.Name, Token: entity.Key, Shared: entity.Global})
 	}
 	catalogue := messaging.NewCatalogue(settings.Project, e.settings.Prefix, resources)
 	e.feed = live.New(live.Parts{

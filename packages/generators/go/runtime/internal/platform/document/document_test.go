@@ -108,7 +108,7 @@ type clinic struct {
 }
 
 // open returns a clinic with two tenants, whose databases are its own.
-func open(t *testing.T) *clinic {
+func open(t *testing.T, change ...func(*Parts, []*Entity)) *clinic {
 	t.Helper()
 	address := os.Getenv("TEST_MONGO_URL")
 	if address == "" {
@@ -141,7 +141,11 @@ func open(t *testing.T) *clinic {
 	if err != nil {
 		t.Fatal(err)
 	}
-	documents, err := New(Parts{Store: store, Database: db, Policies: policies, Audit: trail, Records: records, Events: true, Logger: logger}, entities())
+	parts, described := Parts{Store: store, Database: db, Policies: policies, Audit: trail, Records: records, Events: true, Logger: logger}, entities()
+	for _, apply := range change {
+		apply(&parts, described)
+	}
+	documents, err := New(parts, described)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,5 +620,26 @@ func TestReadersFollowTheRulesOfTheirCaller(t *testing.T) {
 	}
 	if c.Of("Clinic") != nil || c.Of("Patient") == nil {
 		t.Error("Of names the documents")
+	}
+}
+
+func TestOnlyOneOfManyChangesToTheSameVersionWins(t *testing.T) {
+	c := open(t)
+	id := c.must(201, c.doctor(), "POST", "/patients", "", `{"name":"Ann","mrn":"1"}`)["id"].(string)
+	answers := make(chan int, 8)
+	for range cap(answers) {
+		go func() {
+			_, err := c.Of("Patient").Patch(c.doctor(), id, json.RawMessage(`{"name":"Bea","revision":1}`))
+			answers <- problem.From(err).Status
+		}()
+	}
+	won := 0
+	for range cap(answers) {
+		if status := <-answers; status != http.StatusConflict {
+			won++
+		}
+	}
+	if stored := c.must(200, c.doctor(), "GET", "/patients/:id", id, ""); won != 1 || stored["revision"] != 2.0 {
+		t.Errorf("%d changes won, and the document is %v", won, stored)
 	}
 }
