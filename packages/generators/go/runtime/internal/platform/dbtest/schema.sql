@@ -76,3 +76,45 @@ CREATE TABLE "access_rule" (
   CONSTRAINT "ck_access_rule_effect" CHECK ("effect" IN ('allow', 'deny')),
   CONSTRAINT "ck_access_rule_who" CHECK (("role" IS NULL) <> ("subject" IS NULL))
 );
+
+CREATE TABLE "scheduled_job" (
+  "name" varchar(64) NOT NULL,
+  "schedule" varchar(255) NOT NULL,
+  "time_zone" varchar(64) NOT NULL,
+  "next_run_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "pk_scheduled_job" PRIMARY KEY ("name")
+);
+
+CREATE TABLE "job_run" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "job" varchar(64) NOT NULL,
+  "tenant_id" uuid,
+  "trigger" varchar(16) NOT NULL,
+  "status" varchar(16) NOT NULL DEFAULT 'queued',
+  "due_at" timestamptz NOT NULL,
+  "attempts" integer NOT NULL DEFAULT 0,
+  "run_after" timestamptz NOT NULL DEFAULT now(),
+  "lock_token" uuid,
+  "locked_until" timestamptz,
+  "started_at" timestamptz,
+  "finished_at" timestamptz,
+  "last_error" varchar(500),
+  "requested_by" varchar(255),
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "pk_job_run" PRIMARY KEY ("id"),
+  CONSTRAINT "ck_job_run_status" CHECK ("status" IN ('queued', 'running', 'succeeded', 'failed', 'skipped'))
+);
+
+CREATE TABLE "tenant" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "slug" varchar(63) NOT NULL,
+  "name" varchar(200) NOT NULL,
+  "status" varchar(16) NOT NULL DEFAULT 'active',
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "quotas" jsonb NOT NULL DEFAULT '{}'::jsonb,
+  CONSTRAINT "pk_tenant" PRIMARY KEY ("id"),
+  CONSTRAINT "uq_tenant_slug" UNIQUE ("slug"),
+  CONSTRAINT "ck_tenant_slug" CHECK ("slug" ~ '^[a-z0-9][a-z0-9-]{1,62}$'),
+  CONSTRAINT "ck_tenant_status" CHECK ("status" IN ('active', 'suspended'))
+);

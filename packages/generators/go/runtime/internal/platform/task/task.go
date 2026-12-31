@@ -5,6 +5,7 @@ package task
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -40,4 +41,12 @@ func Backoff(base time.Duration, attempt int, most time.Duration) time.Duration 
 		base *= 2
 	}
 	return min(base, most)
+}
+
+const longestFailure = 500
+
+// Failure is the text of an error as it is kept in the database: short, and without what a column of text refuses.
+func Failure(err error) string {
+	text := []rune(strings.ReplaceAll(err.Error(), "\x00", ""))
+	return string(text[:min(len(text), longestFailure)])
 }

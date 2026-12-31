@@ -3,7 +3,7 @@
 The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a language is not supported in v1.0 without
 it. Go has its first four parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
 [ADR 0080](../adr/0080-go-events-between-services.md), [ADR 0081](../adr/0081-go-grpc.md),
-[ADR 0082](../adr/0082-go-messagepack-and-access-rules.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
+[ADR 0082](../adr/0082-go-messagepack-and-access-rules.md), [ADR 0083](../adr/0083-go-scheduled-jobs.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
 
 "Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
 `npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects and two Go projects; ADR 0063 lists its
@@ -31,7 +31,7 @@ for every language too.
 | Events | Transactional outbox, NATS and MQTT, publishing, consumers with an inbox, sagas | yes | Tested | Tested ([ADR 0080](../adr/0080-go-events-between-services.md)) |
 | Events | SSE and WebSocket with resume | yes | Tested | Tested ([ADR 0080](../adr/0080-go-events-between-services.md)) |
 | Background work | Outbox relay, search indexer and consumers with leases | yes | Tested | Relay and consumers tested; search not yet |
-| Background work | Jobs on a schedule, run by one replica, also started by an HTTP call | yes | Tested ([ADR 0071](../adr/0071-scheduled-jobs.md)) | Not yet |
+| Background work | Jobs on a schedule, run by one replica, also started by an HTTP call | yes | Tested ([ADR 0071](../adr/0071-scheduled-jobs.md)) | Tested ([ADR 0083](../adr/0083-go-scheduled-jobs.md)) |
 | Documents | MongoDB next to PostgreSQL, embedded entities | yes | Tested | Not yet |
 | Search | Elasticsearch through a queue table | yes | Tested | Not yet |
 | Files | One storage interface over the S3 API: AWS S3 and self-hosted stores | yes | Tested on SeaweedFS | Not yet |

@@ -1,14 +1,16 @@
 import type { ProjectModel } from '../model.js';
 import { file } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
 import { JOBS_TRIGGER_PATH, jobsRoute } from './model.js';
 
 /** disaster-recovery/runbooks/scheduled-jobs.md */
 export function jobsRunbook(m: ProjectModel): string {
   const multi = m.tenancy.mode !== 'single';
   const r = jobsRoute(m);
+  const { jobs } = stackOf(m);
   return file(`# Scheduled jobs (${m.title})
 
-Jobs are defined in \`apps/api/src/jobs/jobs.ts\`. Their schedules are in the table \`scheduled_job\` and their runs in
+Jobs are defined in \`${jobs.file}\`. Their schedules are in the table \`scheduled_job\` and their runs in
 \`job_run\` (ADR 0071). Both are part of every database backup.
 
 ## Look at the jobs
@@ -24,11 +26,11 @@ Jobs are defined in \`apps/api/src/jobs/jobs.ts\`. Their schedules are in the ta
 ## A run seems stuck
 
 A run is \`running\` while its lease is renewed. If the process died, the lease ends after JOBS_LEASE_MS (one minute) and
-another replica tries the run again. A job that ignores its \`signal\` can go on after its time limit; restart the replica.
+another replica tries the run again. A job that ignores ${jobs.end} can go on after its time limit; restart the replica.
 
 ## After a restore
 
-- Runs that were waiting or running at the restore point start again. Jobs that call other services must send \`ctx.runId\`
+- Runs that were waiting or running at the restore point start again. Jobs that call other services must send \`${jobs.runId}\`
   as the idempotency key, or their effects have to be compared by hand.
 - A time that passed while the database was away gives **one** run for each job, with the first missed time as \`dueAt\`.
 - **Restoring a copy for a test or a drill:** start the API with \`JOBS_SCHEDULER=false\` and without

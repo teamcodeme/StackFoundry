@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"stackfoundry/api/internal/platform/msgpack"
 	"stackfoundry/api/internal/platform/problem"
@@ -53,6 +54,8 @@ type Call struct {
 	Param func(name string) string
 	// MessagePack lets the body be MessagePack as well. Handlers never notice: they get JSON.
 	MessagePack bool
+	// Patience gives the caller more than the usual minute to wait for the answer. It is nil where nothing limits that.
+	Patience func(most time.Duration)
 }
 
 // ID is the record of the path.

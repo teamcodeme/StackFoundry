@@ -164,7 +164,7 @@ export function envExample(m: ProjectModel): string {
     m.ask ? askEnvExample(m) : undefined,
     m.offline ? syncEnvExample() : undefined,
     m.jobs ? lines(
-      '# Scheduled jobs (ADR 0071), written in apps/api/src/jobs/jobs.ts. false: this process starts none.',
+      `# Scheduled jobs (ADR 0071), written in ${stackOf(m).jobs.file}. false: this process starts none.`,
       'JOBS_SCHEDULER=true',
       '# For a scheduler outside the application (POST /api/jobs/run-due), at least 32 characters. Unset = off.',
       '# JOBS_TRIGGER_TOKEN=',
@@ -375,7 +375,7 @@ export function agentsMd(m: ProjectModel): string {
     '  weaker setting must go through the config, where `stackfoundry plan` shows it and it needs approval.',
     '- No secrets in code, config, fixtures or logs. Secrets come from the environment (`.env.example` lists them).',
     m.security.accessRules ? '- Access rules (`access_rule`) are for exceptions made while the application runs. What should always hold goes in\n  `security.policies` in the config.' : undefined,
-    m.jobs ? '- Work on a schedule goes in `apps/api/src/jobs/jobs.ts`, never in a timer: every replica would run a timer. A job may run\n  twice, so make it repeatable, and give it only the `roles` it needs.' : undefined,
+    m.jobs ? `- Work on a schedule goes in \`${stackOf(m).jobs.file}\`, never in a timer: every replica would run a timer. A job may run\n  twice, so make it repeatable, and give it only the \`roles\` it needs.` : undefined,
     stack.codeRule,
     `- See [security/SECURITY.md](security/SECURITY.md) and [security/threat-model.md](security/threat-model.md).`,
     '',

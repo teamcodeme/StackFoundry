@@ -5,9 +5,11 @@ package task
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 )
 
 func TestWaitEndsWithTheService(t *testing.T) {
@@ -46,5 +48,12 @@ func TestBackoffDoublesUpToALimit(t *testing.T) {
 		if got := Backoff(time.Second, attempt, 30*time.Second); got != want {
 			t.Errorf("attempt %d: got %v, want %v", attempt, got, want)
 		}
+	}
+}
+
+func TestAFailureFitsIntoItsColumn(t *testing.T) {
+	text := Failure(errors.New("bad\x00 \xff" + strings.Repeat("é", 600)))
+	if !strings.HasPrefix(text, "bad ") || !utf8.ValidString(text) || utf8.RuneCountInString(text) != 500 {
+		t.Errorf("got %q", text)
 	}
 }

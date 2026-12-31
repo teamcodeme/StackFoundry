@@ -41,6 +41,8 @@ export interface Stack {
   /** Where your event handlers are, and what a step of a saga calls its idempotency key. */
   readonly eventHandlers: string;
   readonly idempotencyKey: string;
+  /** Where your scheduled jobs are, what a job calls the id of its run, and how it hears that it must stop. */
+  readonly jobs: { readonly file: string; readonly runId: string; readonly end: string };
   /** Lines for AGENTS.md and the architecture page. */
   readonly customFiles: (domain: string) => readonly string[];
   readonly entityFolder: (domain: string, kebab: string) => string;
@@ -76,6 +78,7 @@ const NODE: Stack = {
   runtimeMetrics: '`process_*`, `nodejs_*`',
   eventHandlers: 'apps/api/src/messaging/event-handlers.ts',
   idempotencyKey: 'ctx.idempotencyKey',
+  jobs: { file: 'apps/api/src/jobs/jobs.ts', runId: 'ctx.runId', end: 'its `signal`' },
   customFiles: domain => [
     `- Change behaviour in the custom files next to them: \`apps/api/src/modules/${domain}/entities/<entity>/services/<entity>.service.ts\` (extends the`,
     '  generated service), `<entity>.module.ts`, `security/policies/custom/`, `tests/custom/`.',
@@ -124,6 +127,7 @@ const GO: Stack = {
   runtimeMetrics: '`process_*`, `go_*`',
   eventHandlers: 'apps/api/internal/app/event-handlers.go',
   idempotencyKey: 'work.IdempotencyKey',
+  jobs: { file: 'apps/api/internal/app/jobs.go', runId: 'run.ID', end: 'the end of its `ctx`' },
   customFiles: domain => [
     `- Change behaviour in the custom files next to them: \`apps/api/internal/modules/${domain}/<entity>/<entity>.go\` (rules that run`,
     '  before a record is saved or deleted, and after the change is stored), `apps/api/internal/app/extensions.go` (your own',

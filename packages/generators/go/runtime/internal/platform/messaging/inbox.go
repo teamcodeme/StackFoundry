@@ -135,7 +135,7 @@ func (i *Inbox) deliver(ctx context.Context, handler Handler, payload []byte, at
 	}
 	if _, parked := i.db.Pool.Exec(work, `INSERT INTO inbox_event (consumer, event_id, type, status, attempts, last_error, payload) VALUES ($1, $2, $3, 'failed', $4, $5, $6)
 		ON CONFLICT (consumer, event_id) DO UPDATE SET status = 'failed', attempts = EXCLUDED.attempts, last_error = EXCLUDED.last_error, payload = EXCLUDED.payload
-		WHERE inbox_event.status <> 'handled'`, handler.Name, event.ID, kindOf(&event), attempt, short(err), string(payload)); parked != nil {
+		WHERE inbox_event.status <> 'handled'`, handler.Name, event.ID, kindOf(&event), attempt, task.Failure(err), string(payload)); parked != nil {
 		log.ErrorContext(work, "an event handler failed, and the event could not be parked", "cause", parked)
 		return Postponed
 	}

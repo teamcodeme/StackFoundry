@@ -39,6 +39,13 @@ func (p patient) Write(piece []byte) (int, error) {
 	return p.Writer.Write(piece)
 }
 
+// allow gives a caller who waits for a slow answer more time than the others.
+func allow(w http.ResponseWriter, most time.Duration) {
+	control, until := http.NewResponseController(w), time.Now().Add(most)
+	_ = control.SetReadDeadline(until) // the end of this one would look as if the caller had gone
+	_ = control.SetWriteDeadline(until)
+}
+
 func (s *Server) sendFile(c *gin.Context, file *web.File) {
 	c.Header("Content-Type", file.Type)
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, file.Name))

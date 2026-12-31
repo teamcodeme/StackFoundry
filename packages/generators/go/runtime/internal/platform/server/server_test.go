@@ -213,6 +213,30 @@ func TestTheLimitCountsPerClientRouteAndMinute(t *testing.T) {
 	}
 }
 
+func TestARouteCanAskForPatience(t *testing.T) {
+	s := start(t, nil)
+	for path, patience := range map[string]time.Duration{"/slow": time.Minute, "/late": time.Millisecond} {
+		s.engine.GET(path, s.handle(web.Route{Open: true, Handle: func(call *web.Call) (*web.Answer, error) {
+			call.Patience(patience)
+			time.Sleep(200 * time.Millisecond)
+			return web.NoContent(), call.Context().Err()
+		}}))
+	}
+	service := httptest.NewUnstartedServer(s)
+	service.Config.ReadTimeout, service.Config.WriteTimeout = 100*time.Millisecond, 100*time.Millisecond
+	service.Start()
+	defer service.Close()
+	for path, answers := range map[string]bool{"/slow": true, "/late": false} {
+		answer, err := service.Client().Get(service.URL + path) //nolint:noctx // a test
+		if err == nil {
+			_ = answer.Body.Close()
+		}
+		if got := err == nil && answer.StatusCode == http.StatusNoContent; got != answers {
+			t.Errorf("%s: got %+v, %v", path, answer, err)
+		}
+	}
+}
+
 func TestEventsKeepTheirForm(t *testing.T) {
 	s := start(t, nil)
 	s.engine.GET("/stream", s.handle(web.Route{Open: true, Handle: func(*web.Call) (*web.Answer, error) {

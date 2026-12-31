@@ -50,6 +50,8 @@ type Defaults struct {
 	MessagePack bool
 	// AccessRules can be made while the service runs (ADR 0072).
 	AccessRules bool
+	// Jobs run on a schedule (ADR 0071).
+	Jobs bool
 }
 
 // RateLimitDefaults come from security.rateLimiting. Without Offered there is no limit, whatever the environment says.
@@ -82,6 +84,7 @@ type Config struct {
 	MessagePack bool
 	// RulesRefresh is how old the access rules may be that a request is decided with; 0 in a service without them.
 	RulesRefresh time.Duration
+	Jobs         Jobs
 }
 
 // Log says what is logged and how (ADR 0064). Environment names the deployment, such as staging.
@@ -167,6 +170,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Messaging:   r.messaging(defaults, production),
 		GRPC:        r.grpc(defaults.GRPC, production),
 		MessagePack: defaults.MessagePack,
+		Jobs:        r.jobs(defaults.Jobs),
 	}
 	if defaults.AccessRules {
 		c.RulesRefresh = time.Duration(r.integer("ACCESS_RULES_REFRESH_MS", 5000, 100, 60000)) * time.Millisecond
