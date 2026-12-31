@@ -2,6 +2,7 @@ import { hasBroadcast } from '../broadcast/model.js';
 import { entityClasses, type EnumModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, jsdoc, lines, q } from '../shared/code.js';
 import { hasSystemStatus } from '../observability/status.js';
+import { repeatableRoutes } from '../offline/model.js';
 import { fileRoutePattern } from '../storage/storage.js';
 
 const entityImport = (m: ProjectModel, name: string, kebab: string, what: string, from = './') =>
@@ -38,6 +39,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     hasSystemStatus(m) && "import { SystemStatusModule } from './observability/system-status.module.generated.js';",
     m.documents ? "import { DocumentsModule } from './documents/documents.module.generated.js';" : undefined,
     m.graphql ? "import { GraphqlModule } from './graphql/graphql.module.generated.js';" : undefined,
+    m.offline ? "import { SyncModule } from './sync/sync.module.generated.js';" : undefined,
     m.ask ? "import { AskModule } from './ask/ask.module.generated.js';" : undefined,
     m.grpc ? "import { GrpcModule } from './grpc/grpc.module.generated.js';" : undefined,
     m.topology?.references?.length ? "import { FederationModule } from './federation/federation.module.generated.js';" : undefined,
@@ -64,6 +66,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.topology?.references?.length ? '    FederationModule,' : undefined,
     m.graphql ? '    GraphqlModule,' : undefined,
     m.ask ? '    AskModule,' : undefined,
+    m.offline ? '    SyncModule,' : undefined,
     m.grpc ? '    GrpcModule,' : undefined,
     '    SecurityModule,',
     '    HealthModule,',
@@ -118,6 +121,7 @@ export const VALIDATION: ValidationPipeOptions = {
 
 /** bootstrap/bootstrap.generated.ts — HTTP hardening lives here so it is upgraded by regeneration. */
 export function bootstrapFile(m: ProjectModel): string {
+  const write = m.offline ? ', write: writeHeaders(request)' : '';
   return file(`${GENERATED_TS}
 // Fastify + NestJS with the security baseline (ADR 0013): security headers, strict CORS, body limits, strict input
 // validation, problem+json errors, request ids, no-store caching and API docs only outside production.
@@ -130,7 +134,7 @@ import { loadConfig } from '../config/configuration.generated.js';
 import { ProblemFilter } from '../common/errors/problem.filter.generated.js';
 import { VALIDATION } from '../common/validation/validation-options.generated.js';
 import { appLogger, logRequests } from '../observability/logging.generated.js';${m.messagePack ? "\nimport { useMessagePack } from '../common/messagepack/negotiation.generated.js';" : ''}${hasSystemStatus(m) ? "\nimport { SystemStatusService } from '../observability/system-status.generated.js';" : ''}
-import { requestIdFrom, runWithContext${m.observability.metering ? ', type RequestContext' : ''} } from '../common/request-context/request-context.generated.js';${m.observability.metering ? "\nimport { UsageMeter } from '../observability/usage-meter.generated.js';" : ''}${m.observability.metrics ? "\nimport { labelEnvironment, observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
+import { requestIdFrom, runWithContext${m.observability.metering || m.offline ? ', type RequestContext' : ''} } from '../common/request-context/request-context.generated.js';${m.observability.metering ? "\nimport { UsageMeter } from '../observability/usage-meter.generated.js';" : ''}${m.observability.metrics ? "\nimport { labelEnvironment, observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
 
 export async function createApp(module: Type<unknown>): Promise<NestFastifyApplication> {
   const config = loadConfig();
@@ -153,14 +157,22 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
   });` : ''}${m.messagePack ? `
   // MessagePack next to JSON (ADR 0075).
   useMessagePack(fastify${m.storage ? ', isFile' : ''});` : ''}
-  fastify.addHook('onRequest', (request, reply, done) => {
+${m.offline ? `  // Writes of one record that offline clients may send again (ADR 0077). Elsewhere the headers mean nothing: one request
+  // there can write many records.
+  const REPEATABLE = ${repeatableRoutes(m)};
+  const writeHeaders = (request: { method: string; url: string; headers: Readonly<Record<string, unknown>> }): RequestContext['write'] => {
+    if (request.method === 'GET' || !REPEATABLE.test(request.url.split('?')[0]!)) return undefined;
+    const header = (name: string): string | undefined => { const value = request.headers[name]; return typeof value === 'string' ? value : undefined; };
+    return { key: header('idempotency-key'), ifMatch: header('if-match') };
+  };
+` : ''}  fastify.addHook('onRequest', (request, reply, done) => {
     const requestId = requestIdFrom(request.headers['x-request-id']);
     void reply.header('x-request-id', requestId);
     void reply.header('cache-control', 'no-store');
-${m.observability.metering ? `    const context: RequestContext = { requestId, ip: request.ip };
+${m.observability.metering ? `    const context: RequestContext = { requestId, ip: request.ip${write} };
     // Usage metering (ADR 0055) reads what the guards verified from the same context once the response is sent.
     (request as unknown as { usageContext?: RequestContext }).usageContext = context;
-    runWithContext(context, done);` : '    runWithContext({ requestId, ip: request.ip }, done);'}
+    runWithContext(context, done);` : '    runWithContext({ requestId, ip: request.ip' + write + ' }, done);'}
   });${m.observability.tracing ? `
   // A server span per request (ADR 0033), active for the handler and the transactions it opens.
   traceRequests(fastify, config.tracing);` : ''}${m.observability.metrics ? `
@@ -186,7 +198,7 @@ ${m.observability.metering ? `    const context: RequestContext = { requestId, i
     crossOriginOpenerPolicy: { policy: 'same-origin' },
   });
   app.enableCors(config.corsOrigins.length
-    ? { origin: [...config.corsOrigins], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ${JSON.stringify(['authorization', 'content-type', 'x-request-id', ...(m.tenancy.mode !== 'single' ? [m.tenancy.header.toLowerCase()] : []), ...(m.grpc ? ['x-grpc-web', 'x-user-agent'] : [])]).replace(/"/g, "'").replace(/,/g, ', ')}, exposedHeaders: ['x-request-id'], credentials: false, maxAge: 600 }
+    ? { origin: [...config.corsOrigins], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ${JSON.stringify(['authorization', 'content-type', 'x-request-id', ...(m.tenancy.mode !== 'single' ? [m.tenancy.header.toLowerCase()] : []), ...(m.grpc ? ['x-grpc-web', 'x-user-agent'] : []), ...(m.offline ? ['idempotency-key', 'if-match'] : [])]).replace(/"/g, "'").replace(/,/g, ', ')}, exposedHeaders: ['x-request-id'], credentials: false, maxAge: 600 }
     : { origin: false });
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new ValidationPipe(VALIDATION));

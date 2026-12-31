@@ -158,6 +158,11 @@ export const ProjectConfigSchema = z.strictObject({
    * completions API and JSON schemas (OpenAI, Ollama, vLLM and others).
    */
   ai: z.strictObject({ provider: z.enum(['anthropic', 'openai-compatible']) }).optional(),
+  /**
+   * Clients that keep records on the device and work without a connection (ADR 0077): GET /api/sync, writes that can be
+   * repeated, and the offline client of the SDK. `all`, or the names of the entities a device may keep.
+   */
+  offline: z.strictObject({ entities: z.union([z.literal('all'), z.array(z.string().regex(/^[A-Z][A-Za-z0-9_]{0,63}$/, 'expected an entity name')).min(1)]) }).optional(),
   // Prometheus metrics on a separate port, with alert rules for the API and its recovery signals (ADR 0032).
   observability: z.strictObject({
     metrics: z.boolean().default(true),

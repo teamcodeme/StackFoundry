@@ -3,6 +3,7 @@ import { LAYOUT_VERSION, PROJECT_LAYOUT_VERSION } from '@teamcodeme/stackfoundry
 import { nest } from '@teamcodeme/stackfoundry-templates';
 import { FieldError, mapField } from './fields.js';
 import { buildDocumentEntity } from './documents.js';
+import { offlineEntities } from './offline.js';
 import { checkPolicyReferences, entityPolicy } from './policies.js';
 import { ENTITY_CLASS_SUFFIXES, RESERVED_FIELD_NAMES, RESERVED_TABLE_NAMES, RESERVED_TYPE_NAMES, camel, kebab, plural, singular, snake } from './naming.js';
 
@@ -43,6 +44,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     errors.push(`api.graphql supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the GraphQL endpoint yet`);
   }
   if (config.api.grpc && (config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid')) errors.push(`api.grpc supports tenancy single and shared for now; tenancy ${config.tenancy.mode} is not wired into the gRPC listener yet`);
+  if (config.offline && config.tenancy.mode !== 'single' && config.tenancy.mode !== 'shared') errors.push(`offline supports tenancy single and shared for now; tenancy ${config.tenancy.mode} keeps the tables of tenants outside one list of changes`);
   if (config.api.graphql) {
     const taken = new Set(['Query', 'Mutation', 'Subscription', 'Reference', 'String', 'Int', 'Float', 'Boolean', 'ID']);
     for (const e of ir.entities) if (taken.has(e.name) || ir.entities.some(o => o.name + 'Page' === e.name)) errors.push(`${e.name}: the name is taken in the GraphQL schema (api.graphql); rename the entity`);
@@ -333,6 +335,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     return reason;
   };
   const finalEntities = entities.map(e => ({ ...e, exampleBlocker: blocker(e.name) }));
+  const offlineNames = config.offline ? offlineEntities(config.offline.entities, finalEntities, documentEntities.map(d => d.name), errors) : [];
   checkPolicyReferences(finalEntities, config.security.policies, errors, documentEntities.map(d => d.name));
 
   const largest = Math.max(0, ...finalEntities.flatMap(e => e.fields.map(f => (f.kind === 'blob' || f.kind === 'imageBlob' ? Math.ceil((f.maxBytes ?? 1_048_576) / 3) * 4 : f.kind === 'json' ? (f.maxBytes ?? 65_536) : 0))), ...finalEntities.flatMap(e => (e.files ?? []).map(f => f.maxBytes)));
@@ -396,6 +399,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     storage: config.integrations.storage && finalEntities.some(e => e.files?.length) ? { provider: config.integrations.storage } : undefined,
     ...(config.api.graphql ? { graphql: true } : {}),
     ...(config.api.grpc ? { grpc: true } : {}),
+    ...(config.offline ? { offline: { entities: offlineNames } } : {}),
     ...(config.ai ? { ask: { provider: config.ai.provider } } : {}),
     ...(config.api.messagepack ? { messagePack: true } : {}),
     ...(config.deployment.serverless ? { serverless: config.deployment.serverless } : {}),

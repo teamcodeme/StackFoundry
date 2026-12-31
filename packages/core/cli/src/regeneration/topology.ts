@@ -152,6 +152,8 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   if (config.tenancy.mode !== 'single') errors.push(`a gateway topology supports tenancy.mode single for now; '${config.tenancy.mode}' across services comes with federation later in Phase 5`);
   if (config.integrations.apiManager) errors.push('integrations.apiManager (ADR 0057) publishes one API; a gateway topology already has its own gateway');
   if (config.mobile) errors.push('mobile (ADR 0056) adds app origins to one API; a gateway topology sets CORS at the gateway, which does not support it yet');
+  if (config.offline) errors.push('offline (ADR 0077) adds GET /api/sync to one API; a gateway topology does not route it yet');
+  if (config.ai) errors.push('ai (ADR 0076) adds POST /api/ask to one API; a gateway topology does not route it yet');
   if (config.deployment.serverless) errors.push('deployment.serverless (ADR 0054) deploys one API; a gateway topology runs on Docker Compose or Kubernetes');
   if (!topo.services.length) errors.push('the topology has no service that owns entities');
   if (errors.length) throw new GenerationError(errors);

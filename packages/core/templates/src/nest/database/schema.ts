@@ -8,6 +8,7 @@
  * RENAME, not a drop and an add.
  */
 import { hasBroadcast } from '../broadcast/model.js';
+import { syncRoutines } from '../offline/database.js';
 import { createHash } from 'node:crypto';
 import { AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS, OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
 
@@ -476,6 +477,35 @@ $fn$` });
       const trigger = pgName(`search_${e.table}`);
       routines.push({ key: `search:${e.name}`, phase: 'post', drop: `DROP TRIGGER IF EXISTS "${trigger}" ON "${pgName(e.table)}"`, create: `CREATE TRIGGER "${trigger}" AFTER INSERT OR UPDATE OR DELETE ON "${pgName(e.table)}" FOR EACH ROW EXECUTE FUNCTION "search_enqueue"('${e.name}')` });
     }
+  }
+  if (m.offline) {
+    // Offline clients (ADR 0077): the last change of each record, and the name of this database.
+    tables.push({
+      key: '@sync_change', name: 'sync_change', kind: 'platform',
+      columns: [
+        col('resource', 'resource', 'varchar(128)', true),
+        col('resource_id', 'resource_id', 'uuid', true),
+        ...(multi ? [col('tenant_id', 'tenant_id', 'uuid', false)] : []),
+        col('xid', 'xid', 'xid8', true),
+        col('revision', 'revision', 'uuid', true),
+        col('deleted', 'deleted', 'boolean', true, 'false'),
+        col('changed_at', 'changed_at', 'timestamptz', true, 'now()'),
+      ],
+      constraints: [{ kind: 'pk', name: 'pk_sync_change', columns: ['resource', 'resource_id'], inline: true }],
+      indexes: [
+        { name: 'ix_sync_change_order', columns: [...(multi ? ['tenant_id'] : []), 'xid', 'resource', 'resource_id'] },
+        { name: 'ix_sync_change_deleted', columns: ['changed_at'], where: '"deleted"' },
+      ],
+    }, {
+      key: '@sync_state', name: 'sync_state', kind: 'platform',
+      columns: [col('id', 'id', 'boolean', true, 'true'), col('epoch', 'epoch', 'uuid', true, 'gen_random_uuid()')],
+      constraints: [
+        { kind: 'pk', name: 'pk_sync_state', columns: ['id'], inline: true },
+        { kind: 'check', name: 'ck_sync_state_id', columns: ['id'], suffix: 'one', check: '{0}', inline: true },
+      ],
+      indexes: [],
+    });
+    routines.push(...syncRoutines(m, pgName));
   }
   if (m.security.accessRules) {
     // Access rules (ADR 0072): changes to who may do what, made while the application runs.

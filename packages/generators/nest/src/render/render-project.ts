@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless === 'aws-lambda' ? { serverless: true } : m.serverless ? { cloudRun: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.jobs ? { jobs: true } : {}), ...(m.messagePack ? { messagePack: true } : {}), ...(m.ask ? { ask: true } : {}), ...(m.security.accessRules ? { accessRules: true } : {}), ...(nest.hasBroadcast(m) ? { broadcast: true } : {}), ...(nest.sharesRateLimits(m) ? { sharedRateLimits: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless === 'aws-lambda' ? { serverless: true } : m.serverless ? { cloudRun: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.jobs ? { jobs: true } : {}), ...(m.messagePack ? { messagePack: true } : {}), ...(m.ask ? { ask: true } : {}), ...(m.offline ? { offline: true } : {}), ...(m.security.accessRules ? { accessRules: true } : {}), ...(nest.hasBroadcast(m) ? { broadcast: true } : {}), ...(nest.sharesRateLimits(m) ? { sharedRateLimits: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -78,7 +78,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'config/configuration.generated.ts', t.configuration(m));
   put(src + 'common/errors/problem.filter.generated.ts', t.problemFilter());
   put(src + 'common/query/list-query.generated.ts', t.listQuery());
-  put(src + 'common/request-context/request-context.generated.ts', t.requestContext(t.remoteReferences(m).length > 0, m.tenancy.mode === 'hybrid'));
+  put(src + 'common/request-context/request-context.generated.ts', t.requestContext(t.remoteReferences(m).length > 0, m.tenancy.mode === 'hybrid', m.offline !== undefined));
   put(src + 'security/security.module.generated.ts', t.securityModule(m));
   put(src + 'security/decorators.generated.ts', t.decorators(m));
   put(src + 'security/auth/token-verifier.generated.ts', t.tokenVerifier(m));
@@ -192,6 +192,17 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'ask/ask.controller.generated.ts', t.askController(m));
     put(src + 'ask/ask.module.generated.ts', t.askModule());
     put('tests/generated/contract/ask.test.ts', t.askTest(m));
+  }
+  if (m.offline) {
+    put(src + 'sync/record-writes.generated.ts', t.recordWrites(m));
+    put(src + 'sync/sync.resources.generated.ts', t.syncResources(m));
+    put(src + 'sync/sync.service.generated.ts', t.syncService(m));
+    put(src + 'sync/sync.controller.generated.ts', t.syncController());
+    put(src + 'sync/sync.module.generated.ts', t.syncModule());
+    put('packages/contracts/src/sdk/offline.generated.ts', t.offlineClient(m));
+    put('packages/contracts/src/sdk/offline-store.generated.ts', t.offlineStore());
+    put('tests/generated/contract/offline.test.ts', t.offlineTest(m));
+    put('disaster-recovery/runbooks/offline-clients.md', t.offlineRunbook(m));
   }
   if (m.messagePack) {
     put(src + 'common/messagepack/codec.generated.ts', t.messagePackCodec());

@@ -8,6 +8,7 @@ import { tenancyContract } from '../tenancy/contract.js';
 import { documentsContract } from '../documents/contract.js';
 import { addMessagePack } from '../messagepack/contract.js';
 import { askContract } from '../ask/contract.js';
+import { addWriteHeaders, offlineContract } from '../offline/contract.js';
 import { graphqlContract } from '../graphql/contract.js';
 import { liveEventsContract } from '../messaging/contract.js';
 import type { ContractPart } from './openapi-parts.js';
@@ -140,7 +141,7 @@ function schemas(m: ProjectModel): Record<string, unknown> {
 }
 
 /** Features that describe their own routes. */
-const contractParts = (m: ProjectModel): ContractPart[] => [tenancyContract(m), documentsContract(m), graphqlContract(m), askContract(m), liveEventsContract(m)];
+const contractParts = (m: ProjectModel): ContractPart[] => [tenancyContract(m), documentsContract(m), graphqlContract(m), askContract(m), offlineContract(m), liveEventsContract(m)];
 
 /** packages/contracts/openapi/openapi.generated.yaml — the API contract, derived from the same model as the code. */
 export function openapi(m: ProjectModel): string {
@@ -176,6 +177,7 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
     }
     if (e.actions.includes('update')) item['patch'] = { tags: [e.name], operationId: `update${e.name}`, ...sec('update'), parameters: [idParam], requestBody: { required: true, content: json(`Update${e.name}`) }, responses: { '200': { description: 'OK', content: json(e.name) }, '404': problem('Not found'), '409': problem('Conflict'), ...errs('update') } };
     if (e.actions.includes('delete')) item['delete'] = { tags: [e.name], operationId: `delete${e.name}`, ...sec('delete'), parameters: [idParam], responses: { '204': { description: 'Deleted' }, '404': problem('Not found'), '409': problem('Still referenced'), ...errs('delete') } };
+    addWriteHeaders(m, e, col, item);
     // ?include= (ADR 0049), aggregates (ADR 0047) and bulk writes (ADR 0048).
     const includes = includableRelations(e, m);
     if (includes.length) {

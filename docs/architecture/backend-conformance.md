@@ -14,6 +14,7 @@ black-box suite is the first step before Go. The Postman run of ADR 0074 is the 
 | REST | The API contract names every route; a Postman collection made from it runs against the service without an unknown answer | yes | Tested with Newman ([ADR 0074](../adr/0074-complete-contract-and-postman.md)) |
 | REST | MessagePack next to JSON for bodies and answers, chosen by the caller, with the data model of JSON | yes | Tested ([ADR 0075](../adr/0075-messagepack.md)) |
 | REST | Questions in plain language: a model picks one read request, which runs with the caller's permissions; no record goes to the provider | yes | Tested with a stand-in provider ([ADR 0076](../adr/0076-questions-in-plain-language.md)), not yet for MongoDB records |
+| REST | Offline clients: `GET /api/sync` gives each record and change once and none too few; `Idempotency-Key` and `If-Match` on single writes | yes | Tested ([ADR 0077](../adr/0077-offline-clients.md)), tenancy single and shared, not yet for MongoDB records |
 | Read APIs | GraphQL, gRPC, gRPC-Web, all read-only and with the REST access rules | yes | Tested |
 | Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested |
 | Identity | Access rules changed while the service runs | yes | Tested ([ADR 0072](../adr/0072-access-rules-at-runtime.md)) |

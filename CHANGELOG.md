@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Offline clients (ADR 0077): with `offline: { entities: all }` (or a list) applications keep records on the device and change them without a connection. `GET /api/sync` gives what changed, exactly as the caller may see it; `Idempotency-Key` makes a write safe to send twice and `If-Match` refuses it when somebody else was first. `OfflineClient` in the SDK keeps records in IndexedDB, sends changes in order, and keeps a conflict until the application decides. Tenancy single and shared.
+- `offline` and `ai` are refused in gateway topologies, which do not route `/api/sync` and `/api/ask` yet.
 - Questions in plain language (ADR 0076): with `ai.provider` (`anthropic` or `openai-compatible`) `POST /api/ask` turns a question into one list or report of the API and runs it with the permissions of the caller. The model writes no SQL and never sees a record. The answer names the request that gives the same result.
 - Fix: a filter with `in` was refused above 1,000 characters, so it could not take the 100 ids it allows.
 - MessagePack (ADR 0075): with `api.messagepack: true` every route that speaks JSON also takes and answers `application/msgpack` when the caller asks for it, with the same data, validation and permissions. The contract names both formats, and the SDK has the option `messagePack: true`.

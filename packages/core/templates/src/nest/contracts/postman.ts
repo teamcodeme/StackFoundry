@@ -160,7 +160,7 @@ function request(m: ProjectModel, all: readonly Resource[], document: Record<str
   const described = (p: Parameter) => (p.description === undefined ? {} : { description: p.description });
   const about = [operation.summary, operation.description].filter(Boolean);
 
-  const header: Record<string, unknown>[] = parameters.filter(p => p.in === 'header').map(p => ({ key: p.name, value: HEADERS[p.name] ?? (p.name === m.tenancy.header ? '{{tenantId}}' : text(p)), ...described(p) }));
+  const header: Record<string, unknown>[] = parameters.filter(p => p.in === 'header').map(p => ({ key: p.name, value: HEADERS[p.name] ?? (p.name === m.tenancy.header ? '{{tenantId}}' : text(p)), ...described(p), ...(p.required || p.name in HEADERS || p.name === m.tenancy.header ? {} : { disabled: true }) }));
 
   const segments = path.slice(1).split('/').map(s => s.replace(/^\{(.+)\}$/, ':$1'));
   // Optional parameters are listed but switched off.

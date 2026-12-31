@@ -1,6 +1,7 @@
 import { referenceChecks } from '../federation/references.js';
 import { bulkServiceMethods } from '../records/bulk-changes.js';
 import { recordToolsOf } from '../records/model.js';
+import { isSynced } from '../offline/model.js';
 import { OWNER_PROPERTY, entityClasses, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
 import { SRC, isBinary, isDateTime, ownerMany, ownerSingle } from './types.js';
@@ -121,7 +122,7 @@ export function repositoryFile(e: EntityModel, m: ProjectModel): string {
     `    const count = await manager.getRepository(target).count({ where: { id: In(unique), ...(owner !== undefined ? { ${OWNER_PROPERTY}: owner } : {}) } });`,
     '    return count === unique.length;',
     '  }',
-    e.actions.includes('update') ? lines(
+    e.actions.includes('update') || (isSynced(m, e) && e.actions.includes('delete')) ? lines(
       '',
       '  /** Locks records in the order of their ids: bulk changes wait for each other instead of deadlocking, and what they checked still holds when they commit. */',
       '  async lock(manager: EntityManager, ids: readonly string[]): Promise<void> {',
@@ -202,6 +203,13 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   // Cross-service references (ADR 0035): checked through the other services' APIs before the transaction.
   const remote = referenceChecks(m, e);
   const tools = recordToolsOf(e, m);
+  // Offline clients (ADR 0077): single writes can be repeated and notice other people's changes.
+  const synced = isSynced(m, e);
+  const [repeatableCreate, repeatable] = [synced && writes, synced && (e.actions.includes('update') || e.actions.includes('delete'))];
+  const lockFor = (action: 'update' | 'delete') => `async () => { await this.load(id, manager${owned ? `, ${q(action)}` : ''}); await this.repository.lock(manager, [id]); }`;
+  const written = (work: string): string => (synced
+    ? lines('    const repeated = await this.uow.run(async manager => {', `      if (await alreadyWritten(manager, RESOURCE, id, ${lockFor('update')})) return true;`, `      await ${work};`, '      return false;', `    }${scopeArg});`, '    if (repeated) return this.findOne(id);')
+    : `    await this.uow.run(manager => ${work}${scopeArg});`);
   const source = file(lines(
     GENERATED_TS,
     `import { ${[(refChecks.length && writes) || f.draftable || files || tools.transitions.length ? 'BadRequestException' : '', (ver && e.actions.includes('update')) || tools.transitions.length ? 'ConflictException' : '', (files && filePolicy) || (fieldPolicy && tools.transitions.length) ? 'ForbiddenException' : '', 'Injectable', 'NotFoundException', files ? 'PayloadTooLargeException' : '', searched ? 'ServiceUnavailableException' : '', files ? 'UnsupportedMediaTypeException' : ''].filter(Boolean).join(', ')} } from '@nestjs/common';`,
@@ -210,6 +218,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     `import type { EntityManager${singles.length && writes ? ', EntityTarget, ObjectLiteral' : ''} } from 'typeorm';`,
     `import { UnitOfWork } from '${SRC}database/unit-of-work.generated.js';`,
     `import { AuditService } from '${SRC}audit/audit.service.generated.js';`,
+    repeatableCreate || repeatable ? `import { ${[repeatableCreate ? 'alreadyCreated' : '', repeatable ? 'alreadyWritten' : '', repeatableCreate ? 'writeKey' : ''].filter(Boolean).join(', ')} } from '${SRC}sync/record-writes.generated.js';` : undefined,
     cached ? `import { CacheService, type CacheDependency } from '${SRC}cache/cache.service.generated.js';` : undefined,
     searched ? `import { SearchClient } from '${SRC}search/search-client.generated.js';` : undefined,
     remote.method ? `import { RemoteReferences } from '${SRC}federation/remote-references.generated.js';` : undefined,
@@ -347,16 +356,20 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       fieldPolicy ? "    const dto = await this.writable(body, 'create');" : undefined,
       `    validate${e.name}(dto, 'create');`,
       remote.call,
+      synced ? '    const key = writeKey();\n    let repeated = false;' : undefined,
       '    const id = await this.uow.run(async manager => {',
+      synced ? `      if (key !== undefined && (repeated = await alreadyCreated(manager, ${e.name}, key))) return key;` : undefined,
       `      const entity = apply${e.name}Dto(manager.create(${e.name}${hasDefaults ? `, { ...${UP(e)}_DEFAULTS }` : ''}), dto);`,
       owned ? `      entity.${OWNER_PROPERTY} = currentContext()?.principal?.subject ?? null;` : undefined,
       f.activeStatus ? '      entity.isActive = true; // @ActiveStatus: new records are always active' : undefined,
       f.audited ? '      Object.assign(entity, this.stamp(true));' : undefined,
       '      await this.resolveReferences(manager, entity, dto);',
       quota ? `      await enforceQuota(manager, RESOURCE, ${e.name});` : undefined,
+      synced ? '      if (key !== undefined) entity.id = key;' : undefined,
       `      const saved = await manager.save(${e.name}, entity);`,
       '      return saved.id;',
       `    }${scopeArg});`,
+      synced ? '    if (repeated) return this.findOne(id);' : undefined,
       "    await this.audit.change('create', RESOURCE, id);",
       '    return this.findOne(id);',
       '  }',
@@ -395,7 +408,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       fieldPolicy ? "    const dto = await this.writable(body, 'update');" : undefined,
       `    validate${e.name}(dto, 'create');`,
       remote.call,
-      `    await this.uow.run(manager => this.overwrite(manager, id, dto)${scopeArg});`,
+      written('this.overwrite(manager, id, dto)'),
       "    await this.audit.change('update', RESOURCE, id);",
       '    return this.findOne(id);',
       '  }',
@@ -418,7 +431,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       fieldPolicy ? "    const dto = await this.writable(body, 'update');" : undefined,
       `    validate${e.name}(dto, 'update');`,
       remote.call,
-      `    await this.uow.run(manager => this.change(manager, id, dto)${scopeArg});`,
+      written('this.change(manager, id, dto)'),
       "    await this.audit.change('update', RESOURCE, id);",
       '    return this.findOne(id);',
       '  }',
@@ -438,6 +451,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       '',
       '  async remove(id: string): Promise<void> {',
       dropsFiles ? '    const files = await this.uow.run(async manager => {' : '    await this.uow.run(async manager => {',
+      synced ? `      await alreadyWritten(manager, RESOURCE, id, ${lockFor('delete')});` : undefined,
       `      const entity = await this.load(id, manager${owned ? ", 'delete'" : ''});`,
       f.softDelete
         // @SoftDelete: the row stays (deleted_at is set) and every query leaves it out; restore() brings it back.
