@@ -194,6 +194,7 @@ ${shared ? `  // Owner connection: run migrations, create the RLS-bound login ro
   // Hybrid tenancy: dedicated tenant databases are created by the migrator (owner) with CONNECT and data rights for
   // this role; dedicated tenants left by an earlier run on this database are brought to the current version first.
   process.env['TENANT_APP_ROLE'] = '${testRole}';
+  process.env['TENANT_MOVE_GRACE_MS'] ??= '50';
   const { TenantMigrator } = await import('${API}database/tenant-migrator.generated.js');
   const { TENANT_ENTITIES, tenantDataSourceOptions } = await import('${API}database/tenant-databases.generated.js');
   const { loadDatabaseConfig } = await import('${API}config/configuration.generated.js');

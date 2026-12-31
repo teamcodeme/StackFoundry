@@ -55,6 +55,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     database: over.database ?? m.name,
     migrateCommand: ['node', 'dist/database/migrate.generated.js'],
     tenantProvisioner: m.tenancy.mode === 'database',
+    ...(m.tenancy.mode === 'hybrid' ? { tenantMoves: true } : {}),
     cache: m.cache?.provider,
     messaging: m.messaging?.provider,
     ...(m.observability.metrics ? { metricsPort: 9464 } : {}),

@@ -7,7 +7,7 @@ Status: implementation contract. `single` and `shared` are implemented by the Ne
 - shared: PostgreSQL tenant_id + RLS; suggested initial SaaS profile. Application filtering alone is insufficient.
 - schema: schema per tenant, validated registry mapping and transaction-scoped search_path or fully qualified identifiers; no user input in SQL identifiers.
 - database: database per tenant, bounded connection cache, per-tenant migrations and credentials.
-- hybrid: registry assigns placement per tenant; later profile, supports controlled moves and no silent downgrade.
+- hybrid: registry assigns placement per tenant; controlled moves in both directions, never by itself ([ADR 0058](../adr/0058-hybrid-tenancy.md)).
 - federated: optional per-entity behavior across explicitly authorized silos; orthogonal to isolation mode, not a default fan-out.
 
 Opaque tenant IDs, verified identity/membership and private physical placement are separate. Tenant ID is a selector, never proof of authorization. Roles/users may be members of multiple tenants; tenant-specific role and permissions are verified server-side. No raw database/schema names in client responses, logs or metrics. Management plane authorization is separate, privileged ops audited and optionally require step-up/approval.

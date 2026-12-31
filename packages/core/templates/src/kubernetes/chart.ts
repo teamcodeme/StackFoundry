@@ -46,6 +46,7 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     migrate: c.database !== undefined,
     ...(c.migrateCommand ? { migrateCommand: c.migrateCommand } : {}),
     tenantProvisioner: c.tenantProvisioner === true,
+    ...(c.tenantMoves ? { tenantMoves: true } : {}),
     cachePeers: c.cache ? [{ podSelector: { matchLabels: { 'stackfoundry.io/cache': c.name } } }] : [],
     cachePort: 6379,
     messagingPeers: c.messaging ? [{ podSelector: { matchLabels: { 'stackfoundry.io/messaging': c.name } } }] : [],
@@ -77,7 +78,7 @@ export function valuesYaml(k: KubernetesModel): string {
   const external = k.secretsProvider !== 'kubernetes' && k.secretsProvider !== 'env';
   const secretDocs = k.components.filter(c => c.secretKeys.length).map(c => lines(
     `#   ${c.name}-secrets: ${c.secretKeys.join(', ')}`,
-    c.database ? `#   ${c.name}-migrate-secrets: DATABASE_URL (schema owner role, used only by the migration Job${c.tenantProvisioner ? ' and the tenant provisioner' : ''})` : undefined,
+    c.database ? `#   ${c.name}-migrate-secrets: DATABASE_URL (schema owner role, used only by the migration Job${c.tenantProvisioner ? ' and the tenant provisioner' : c.tenantMoves ? ' and tenant moves' : ''})` : undefined,
   ));
   return file(lines(
     GENERATED_HASH,
@@ -535,6 +536,68 @@ spec:
           emptyDir:
             sizeLimit: 64Mi
 {{- end }}
+{{- if $c.tenantMoves }}
+{{- $ctx := dict "root" $ "name" $name "c" $c }}
+---
+# Hybrid tenancy (ADR 0058): the template of the Jobs that move one tenant between the pool and its own database.
+# Suspended, so it never runs by itself; deploy/kubernetes/move-tenant.generated.sh makes a Job of it.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}-tenant-move
+  labels:
+    {{- include "sf.labels" $ctx | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}-tenant-move
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      # A failed move puts the tenant back by itself; whether to try again is a person's decision.
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "sf.labels" $ctx | nindent 12 }}
+            app.kubernetes.io/component: {{ $name }}-tenant-move
+            stackfoundry.io/database-client: {{ $c.database }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            {{- include "sf.podSecurity" $c | nindent 12 }}
+          containers:
+            - name: tenant-move
+              image: {{ include "sf.image" $ctx }}
+              imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+              command: [node, dist/database/tenants.generated.js, move, $(MOVE_TENANT), $(MOVE_TO)]
+              env:
+                {{- include "sf.env" $ctx | nindent 16 }}
+                - name: TENANT_APP_ROLE
+                  value: app
+                - name: MOVE_TENANT
+                  value: ""
+                - name: MOVE_TO
+                  value: ""
+              envFrom:
+                - secretRef:
+                    name: {{ $c.migrateSecretName }}
+              securityContext:
+                {{- include "sf.containerSecurity" $c | nindent 16 }}
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 512Mi }
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+{{- end }}
 {{- end }}
 `);
 }
@@ -742,7 +805,7 @@ spec:
         values: [{{ $root.Release.Name }}]
       - key: app.kubernetes.io/component
         operator: In
-        values: [{{ $name }}-migrate, {{ $name }}-tenant-provisioner]
+        values: [{{ $name }}-migrate, {{ $name }}-tenant-provisioner{{ if $c.tenantMoves }}, {{ $name }}-tenant-move{{ end }}]
   policyTypes: [Ingress, Egress]
   egress:
     - to:

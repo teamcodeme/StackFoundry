@@ -61,6 +61,7 @@ export function drPlan(m: ProjectModel): string {
     '| Ransomware or malicious change | [ransomware runbook](runbooks/ransomware-response.md) |',
     '| A schema migration went wrong | [rollback-migration](migrations/rollback-migration.generated.sh) + [migration rollback runbook](runbooks/migration-rollback.md) |',
     m.tenancy.mode !== 'single' ? '| One tenant\'s data damaged | [restore-tenant](restore/restore-tenant.generated.sh) + [tenant restore runbook](runbooks/tenant-restore.md); other tenants are untouched |' : undefined,
+    m.tenancy.mode === 'hybrid' ? '| A tenant should get its own database, or a move was interrupted | [tenant move runbook](runbooks/tenant-move.md) |' : undefined,
     '',
     '## Drills',
     '',
@@ -164,11 +165,37 @@ export function tenantRestoreRunbook(m: ProjectModel): string {
       ? '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <control-database-url>`. The URL needs the schema owner with CREATEDB. The tenant\'s database dump is restored into a staging database and checked; then the tenant is held (the API answers 503 for it), its database is replaced, and the registry records the restored migration version. If the backup is older than the running code, run `npm run tenants:migrate -w apps/api` (as the owner) to bring it forward. Other tenants and the control database are not changed.'
       : m.tenancy.mode === 'schema'
       ? '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs the schema owner (the role that runs migrations) with CREATEDB: the tenant\'s schema is copied out of a scratch restore under a staging name and swapped in for the current one in one transaction, so the API role gets access through the same default privileges as a new tenant. Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.'
+      : m.tenancy.mode === 'hybrid'
+      ? '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <pool-database-url>`. The URL is always the pool\'s, with the schema owner (CREATEDB). It works whether the tenant is in the pool or has its own database, also when it moved since the backup: the rows are read from where they were in the backup and written to where the tenant is now. The script refuses while a tenant is being moved or tenant databases are being migrated; finish an interrupted move first by running the same `npm run tenants:move` again, or call it off by naming the old placement. Other tenants and the shared reference data are not changed.'
       : '4. Restore only that tenant: `RESTORE_CONFIRM=<id> BACKUP_AGE_IDENTITY=key.txt bash disaster-recovery/restore/restore-tenant.generated.sh <backup.age> <id> <database-url>`. The URL needs a role that can create a scratch database and bypass row-level security (the owner). Other tenants and the shared reference data are not changed; if the tenant\'s rows point at reference data that was deleted since, nothing is changed and the script stops.',
     '5. Verify with the tenant: row counts the script printed, the newest records, and a `dr.tenant_restore` entry in `audit_log`.',
     m.cache ? '   Response cache: flush that tenant\'s entries before reactivating it: `redis-cli -u "$CACHE_URL" --scan --pattern "$CACHE_KEY_PREFIX:t:<id>:*" | xargs -r redis-cli -u "$CACHE_URL" del`.' : undefined,
     '6. Reactivate the tenant (`{"status":"active"}`), then record what was lost between the backup and the incident.',
   ].filter((s): s is string => s !== undefined), 'tenant-restore-notes');
+}
+
+/** disaster-recovery/runbooks/tenant-move.md (hybrid tenancy) */
+export function tenantMoveRunbook(m: ProjectModel): string {
+  return runbook('moving a tenant between the pool and its own database', m, [
+    'New tenants share the pool. A tenant gets its own database when its contract, its size or its load asks for it. Nothing moves by itself.',
+    '',
+    '1. Agree a time with the tenant: the API answers 503 for this tenant (only) while it moves. Copying takes longer the more rows there are; try it on a restored copy of the backup to know how long.',
+    '2. Take a logical backup, so there is one from just before the move: `bash disaster-recovery/backup/backup.generated.sh`.',
+    '3. Move it, as the schema owner:',
+    '   - from a checkout: `npm run tenants:move -w apps/api -- <tenant-id> dedicated`',
+    '   - Docker Compose: `docker compose -f infrastructure/docker/compose.generated.yaml --env-file .env run --rm migrate node dist/database/tenants.generated.js move <tenant-id> dedicated`',
+    m.kubernetes ? '   - Kubernetes: `bash deploy/kubernetes/move-tenant.generated.sh <tenant-id> dedicated`' : undefined,
+    '   It holds the tenant, waits until open transactions are done, copies every row, compares the count of every table, and only then switches. It prints the rows per table; the audit log has `tenant.move.start` and `tenant.move`.',
+    '4. Check with the tenant that they see their data and can save. `npm run tenants:status -w apps/api` lists every tenant database with its version.',
+    '',
+    'Back to the pool: the same with `shared`. The tenant then has less isolation than before, so get their agreement in writing. The empty database stays; dropping it is a separate, reviewed step.',
+    '',
+    'When something goes wrong:',
+    '',
+    '- The move fails: the tenant is served from where it was, nothing is lost. The message says why (often a transaction that stayed open longer than a minute). Fix it and move again.',
+    '- The process died and the tenant keeps getting 503: its placement is `moving` and every row is still where it was. Run the same command again to finish, or name the old placement to call it off.',
+    '- The data is wrong after the move: `restore-tenant.generated.sh` works for both placements, also with a backup from before the move ([tenant restore](tenant-restore.md)).',
+  ].filter((x): x is string => x !== undefined), 'tenant-move-notes');
 }
 
 /** disaster-recovery/runbooks/tenant-export.md (multi-tenant) */

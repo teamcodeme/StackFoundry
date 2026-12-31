@@ -422,6 +422,13 @@ ${k.gatewayAccess?.includes(k.name) && k.components.some(c => c.discover?.includ
     3) echo "ok - # SKIP ${entry.name} has no nc to probe with" ;;
     *) echo "ok - ${entry.name} cannot reach the database" ;;
   esac
+` : ''}${firstApi.tenantMoves ? `  # Hybrid tenancy (ADR 0058): a tenant moves to its own database and back, with the release's image and owner role.
+  local tenant; tenant="$(cat /proc/sys/kernel/random/uuid)"
+  local db='${firstApi.database!.replace(/-/g, '_')}'
+  kubectl -n "$NS" exec -i deploy/postgres-${firstApi.database} -- psql -U postgres -d "$db" -qAtX -v ON_ERROR_STOP=1 -c "INSERT INTO tenant (id, slug, name) VALUES ('$tenant', 'kind-check-${'${tenant%%-*}'}', 'Kind check')"
+  for to in dedicated shared; do
+    if NAMESPACE="$NS" MOVE_WAIT_SECONDS=180 bash deploy/kubernetes/move-tenant.generated.sh "$tenant" "$to" >/dev/null; then echo "ok - a tenant moves to its $to placement"; else echo "not ok - moving a tenant to its $to placement"; fail=1; fi
+  done
 ` : ''}  kill "$PORT_FORWARD_PID" 2>/dev/null || true
   return $fail
 }
@@ -570,6 +577,20 @@ export function kubernetesDoc(k: KubernetesModel): string {
     'Point `components.<api>.databasePeers` at it (for example an `ipBlock`). The kind setup in `deploy/kind/` starts',
     'throwaway databases for tests only.',
     '',
+    ...(k.components.some(c => c.tenantMoves) ? [
+      '### Tenants with their own database',
+      '',
+      'New tenants share the pool. To give one its own database, or to bring it back:',
+      '',
+      '```sh',
+      'bash deploy/kubernetes/move-tenant.generated.sh <tenant-id> dedicated   # or: shared',
+      '```',
+      '',
+      'It makes a Job of the suspended CronJob `<api>-tenant-move`, with the owner role that otherwise only the migration',
+      'Job has, waits for it and prints the row counts. The API answers 503 for that tenant while it moves. The runbook',
+      '`disaster-recovery/runbooks/tenant-move.md` says what to check before and after, and what to do when it is interrupted.',
+      '',
+    ] : []),
     '## Disaster recovery',
     '',
     `Tier ${k.tier} (RPO ${k.rpo}, RTO ${k.rto}). Database backups and restores work as in \`disaster-recovery/\`: run the`,
@@ -678,8 +699,8 @@ for entry in $DATABASES; do
   IFS=: read -r name db tenancy <<<"$entry"
   mark_and_dump "$name" "$db"
   : > "$WORK/$name.tenants"
-  if [ "$tenancy" = database ]; then
-    # Database tenancy: every tenant has its own database, dumped with --create so it is recreated with its grants.
+  if [ "$tenancy" = database ] || [ "$tenancy" = hybrid ]; then
+    # Tenants with their own database (all, or the dedicated ones in hybrid tenancy): dumped with --create so it is recreated with its grants.
     for tenant in $(psql_in "$name" "$db" -c "SELECT datname FROM pg_database WHERE datname ~ '^t_[0-9a-f]{32}$'"); do
       mark_and_dump "$name" "$tenant" --create
       echo "$tenant" >> "$WORK/$name.tenants"
@@ -723,5 +744,40 @@ rpo=$(( lost_at - backup_at ))
 printf '{"drill":"cluster-loss","tier":"${k.tier}","rtoSeconds":%s,"rtoTargetSeconds":%s,"dataLossWindowSeconds":%s,"rpoTargetSeconds":%s}\\n' "$rto" "$RTO_SECONDS" "$rpo" "${k.rpoMinutes * 60}"
 if [ "$rto" -gt "$RTO_SECONDS" ]; then echo "not ok - recovery took \${rto}s, above the RTO (${k.rto})"; fail=1; else echo "ok - recovered within the RTO (${k.rto})"; fi
 exit $fail
+`);
+}
+
+/**
+ * deploy/kubernetes/move-tenant.generated.sh (hybrid tenancy) — runs the move tool in the cluster: a Job made of the
+ * chart's suspended CronJob, so image, role, secrets and network rules are those of the release.
+ */
+export function moveTenantScript(k: KubernetesModel): string {
+  const api = k.components.find(c => c.tenantMoves)!.name;
+  return file(`#!/usr/bin/env bash
+${GENERATED_HASH}
+# Moves one tenant of ${k.title} between the pool and its own database, inside the cluster (ADR 0058).
+# Usage: move-tenant.generated.sh <tenant-id> dedicated|shared
+# Env:   NAMESPACE (default ${k.name}), MOVE_WAIT_SECONDS (default 1800; the Job goes on when the wait ends)
+# Needs kubectl with the right to create Jobs in the namespace. Read disaster-recovery/runbooks/tenant-move.md first.
+set -euo pipefail
+NAMESPACE="\${NAMESPACE:-${k.name}}"
+[ $# -eq 2 ] || { echo "usage: $0 <tenant-id> dedicated|shared" >&2; exit 2; }
+[[ "$1" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "tenant id must be a lowercase uuid" >&2; exit 2; }
+case "$2" in dedicated|shared) ;; *) echo "the target must be dedicated or shared" >&2; exit 2 ;; esac
+job="${api}-tenant-move-$(date -u +%Y%m%d%H%M%S)"
+kubectl -n "$NAMESPACE" create job "$job" --from=cronjob/${api}-tenant-move --dry-run=client -o yaml \\
+  | kubectl set env --local -f - "MOVE_TENANT=$1" "MOVE_TO=$2" -o yaml \\
+  | kubectl -n "$NAMESPACE" apply -f - >/dev/null
+echo "job/$job started"
+deadline=$(( $(date +%s) + \${MOVE_WAIT_SECONDS:-1800} ))
+while :; do
+  state="$(kubectl -n "$NAMESPACE" get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}')"
+  case "$state" in
+    1/*) kubectl -n "$NAMESPACE" logs "job/$job"; exit 0 ;;
+    */1) kubectl -n "$NAMESPACE" logs "job/$job" >&2; echo "the move failed; the tenant is served from where it was" >&2; exit 1 ;;
+  esac
+  [ "$(date +%s)" -lt "$deadline" ] || { echo "still running: kubectl -n $NAMESPACE logs -f job/$job" >&2; exit 3; }
+  sleep 2
+done
 `);
 }

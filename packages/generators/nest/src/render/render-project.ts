@@ -338,10 +338,11 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('disaster-recovery/restore/restore-full.generated.sh', t.restoreFullScript(m), true);
   put('disaster-recovery/restore/restore-database.generated.sh', t.restoreDatabaseScript(m), true);
   if (m.tenancy.mode !== 'single') {
-    put('disaster-recovery/restore/restore-tenant.generated.sh', m.tenancy.mode === 'schema' ? t.restoreTenantSchemaScript(m) : m.tenancy.mode === 'database' ? t.restoreTenantDatabaseScript(m) : t.restoreTenantScript(m), true);
+    put('disaster-recovery/restore/restore-tenant.generated.sh', m.tenancy.mode === 'schema' ? t.restoreTenantSchemaScript(m) : m.tenancy.mode === 'database' ? t.restoreTenantDatabaseScript(m) : m.tenancy.mode === 'hybrid' ? t.restoreTenantHybridScript(m) : t.restoreTenantScript(m), true);
     put('disaster-recovery/runbooks/tenant-restore.md', t.tenantRestoreRunbook(m));
     put('disaster-recovery/export/export-tenant.generated.sh', t.exportTenantScript(m), true);
     put('disaster-recovery/runbooks/tenant-export.md', t.tenantExportRunbook(m));
+    if (m.tenancy.mode === 'hybrid') put('disaster-recovery/runbooks/tenant-move.md', t.tenantMoveRunbook(m));
   }
   put('disaster-recovery/drills/restore-drill.generated.sh', t.restoreDrillScript(m), true);
   put('disaster-recovery/migrations/safe-migrate.generated.sh', t.safeMigrateScript(m), true);

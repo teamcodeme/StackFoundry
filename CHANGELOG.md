@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Hybrid tenancy is complete (ADR 0058): `restore-tenant` brings back a tenant in the pool or with its own database, also when it moved since the backup. The Helm chart moves tenants in the cluster (`deploy/kubernetes/move-tenant.generated.sh`), and `disaster-recovery/runbooks/tenant-move.md` says how.
+- Fix: a write that began just before a tenant move could be left behind. A move now waits for open transactions first (`TENANT_MOVE_GRACE_MS`). A move that fails puts the tenant back; an interrupted one can be finished or called off.
+- Fix: after an interrupted move to `dedicated`, asking for `shared` deleted the tenant's rows. It now calls the move off.
+- Fix: the export of a tenant with its own database was empty in hybrid tenancy, and a backup taken during a move back to the pool left the tenant's rows out.
 - Offline clients (ADR 0077): with `offline: { entities: all }` (or a list) applications keep records on the device and change them without a connection. `GET /api/sync` gives what changed, exactly as the caller may see it; `Idempotency-Key` makes a write safe to send twice and `If-Match` refuses it when somebody else was first. `OfflineClient` in the SDK keeps records in IndexedDB, sends changes in order, and keeps a conflict until the application decides. Tenancy single and shared.
 - `offline` and `ai` are refused in gateway topologies, which do not route `/api/sync` and `/api/ask` yet.
 - Questions in plain language (ADR 0076): with `ai.provider` (`anthropic` or `openai-compatible`) `POST /api/ask` turns a question into one list or report of the API and runs it with the permissions of the caller. The model writes no SQL and never sees a record. The answer names the request that gives the same result.
