@@ -154,7 +154,7 @@
   "apps/api/internal/platform/record/write.go": "generated 84c8fd097ac29b39c19d517c116ae3dab4e9fb7f0fc764013a4996c8ff3f539e",
   "apps/api/internal/platform/request/request_test.go": "generated 2bd09efb298e08a5ef7178136a4937b94a99b4a7cfbc2a3477ba96bb719f3efa",
   "apps/api/internal/platform/request/request.go": "generated 7830b1b1af05003a62c5190e9908bd527feff3251c7bf34e1e1855a062cdbddf",
-  "apps/api/internal/platform/rpc/listener.go": "generated f5034e49b99d36769d1d34f2627c2e1b9ae93717894d050af1b602540b04cb1e",
+  "apps/api/internal/platform/rpc/listener.go": "generated c7a32b2d509076cf5630dc8f16c24f50cd46b00332000797ae28dcdc493fd76d",
   "apps/api/internal/platform/rpc/message.go": "generated fdcbbcc912c8a1a28266fd24e3ff2968acc49829fe5a77f1d854e8538290aad3",
   "apps/api/internal/platform/rpc/rpc_test.go": "generated 82ebb88eca61c0888dd596981c156bc72cf01c03b904985de099baf4f8a22567",
   "apps/api/internal/platform/rpc/rpc.go": "generated 1839ef96aab376fb255d65ffe973c21b3e4b1e1e99e2659739dd4662bf01b7e8",
