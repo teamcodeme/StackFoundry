@@ -63,6 +63,8 @@ type Server struct {
 	Parts
 	engine  *gin.Engine
 	limiter *limiter
+	// limits are those of routes that have one of their own.
+	limits  map[string]int
 	closing context.Context
 	Close   context.CancelFunc
 	sockets sync.WaitGroup
@@ -77,7 +79,7 @@ func New(parts Parts, routes []web.Route) *Server {
 	if parts.Cache != nil {
 		shared = parts.Cache
 	}
-	s := &Server{Parts: parts, engine: gin.New(), limiter: newLimiter(parts.Config.RateLimit, shared)}
+	s := &Server{Parts: parts, engine: gin.New(), limiter: newLimiter(parts.Config.RateLimit, shared), limits: map[string]int{}}
 	s.closing, s.Close = context.WithCancel(context.Background())
 	s.engine.RedirectTrailingSlash = false
 	s.engine.Use(s.observe, s.protect, s.crossOrigin, s.limit)
@@ -86,6 +88,9 @@ func New(parts Parts, routes []web.Route) *Server {
 		s.docs()
 	}
 	for _, route := range routes {
+		if route.PerMinute > 0 {
+			s.limits[route.Method+" "+prefix+route.Path] = route.PerMinute
+		}
 		s.engine.Handle(route.Method, prefix+route.Path, s.handle(route))
 	}
 	return s
@@ -193,7 +198,12 @@ func (s *Server) crossOrigin(c *gin.Context) {
 }
 
 func (s *Server) limit(c *gin.Context) {
-	if wait, refused := s.limiter.refuse(c.Request.Context(), c.Request.Method+" "+c.FullPath(), request.From(c.Request.Context()).IP, time.Now()); refused {
+	route := c.Request.Method + " " + c.FullPath()
+	limit, own := s.limits[route]
+	if !own {
+		limit = s.Config.RateLimit.PerMinute
+	}
+	if wait, refused := s.limiter.refuse(c.Request.Context(), route, request.From(c.Request.Context()).IP, limit, time.Now()); refused {
 		c.Header("Retry-After", wait)
 		s.fail(c, problem.TooManyRequests("Too many requests. Try again later."))
 	}

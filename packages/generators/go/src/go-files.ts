@@ -43,6 +43,11 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
     put('docs/api/graphql.generated.md', nest.graphqlDoc(m));
   }
 
+  if (m.ask) {
+    put(`${api}internal/app/ask.generated.go`, go.askFile(m));
+    put(`${api}internal/contract/ask.generated.go`, go.askContractFile());
+  }
+
   if (m.grpc) {
     put(`${api}internal/app/grpc.generated.go`, go.grpcFile(m));
     put(`${api}internal/contract/grpc.generated.go`, go.grpcContractFile());

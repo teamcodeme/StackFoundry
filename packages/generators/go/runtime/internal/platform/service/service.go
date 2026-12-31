@@ -70,6 +70,8 @@ type Definition struct {
 	Storage func(ctx context.Context, settings config.Storage) (storage.Store, error)
 	// GraphQL is nil in a service without it.
 	GraphQL func(settings config.GraphQL, records *record.Records, logger *slog.Logger) (web.Route, error)
+	// Ask answers questions in plain language; nil in a service without them.
+	Ask func(settings config.Ask, records *record.Records, logger *slog.Logger) web.Route
 	// GRPC is nil in a service that only speaks HTTP.
 	GRPC func(api *server.Server) (Remote, error)
 }
@@ -353,6 +355,9 @@ func serve(ctx context.Context, definition Definition) error {
 			return err
 		}
 		routes = append(routes, questions)
+	}
+	if definition.Ask != nil {
+		routes = append(routes, definition.Ask(settings.Ask, records, logger))
 	}
 	if definition.Routes != nil {
 		routes = append(routes, definition.Routes(tools)...)

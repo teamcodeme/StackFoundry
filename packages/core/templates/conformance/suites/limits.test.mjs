@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { randomInt } from 'node:crypto';
 import { describe, it } from 'node:test';
-import { model } from '../lib/api.mjs';
+import { Api, model } from '../lib/api.mjs';
 import { Channel, STATUS } from '../lib/grpc.mjs';
 
 const address = () => `10.${randomInt(256)}.${randomInt(256)}.${randomInt(1, 255)}`;
@@ -27,5 +27,14 @@ describe('rate limit', { skip: model.rateLimiting ? false : 'the project has no 
     for (let i = 0; i < 6; i += 1) statuses.push((await channel.call(`/${model.grpc.service}/${model.grpc.methods[0].name}`)).status);
     channel.close();
     assert.deepEqual(statuses, [...Array(5).fill(STATUS.UNAUTHENTICATED), STATUS.RESOURCE_EXHAUSTED]);
+  });
+
+  it('counts questions in plain language apart, because each costs money', { skip: model.ask ? false : 'the project has no questions' }, async () => {
+    const api = await Api.connect();
+    const token = await api.admin();
+    const headers = { 'x-forwarded-for': address() };
+    const statuses = [];
+    for (let i = 0; i < 3; i += 1) statuses.push((await api.request('POST', '/api/ask', { token, headers, body: { question: 'How many are there?' } })).status);
+    assert.deepEqual(statuses, [503, 503, 429], 'this service has no provider, and still counts');
   });
 });

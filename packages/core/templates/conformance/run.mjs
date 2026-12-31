@@ -5,7 +5,8 @@
 // The database must be migrated, and must be one you can throw away. Every other variable of the environment goes to the
 // service as it is, so CACHE_URL, MESSAGING_URL and the others work as in production. Variables of the suites:
 //   CONFORMANCE_COMMAND             how to start the service (default: "service.start" of model.generated.json)
-//   CONFORMANCE_PORT                its port (default 3997); the next three serve the signing key, the metrics and gRPC
+//   CONFORMANCE_PORT                its port (default 3997); the next four serve the signing key, the metrics, gRPC and a stand-in for
+//                                   the provider of a language model
 //   CONFORMANCE_OWNER_DATABASE_URL  the owner of the database, where tenants get their own schema or database
 //   TEST_STORAGE_URL                an S3-compatible server for the files (http://key:secret@host:port); each run makes a bucket
 //   TEST_SEARCH_URL                 an Elasticsearch server (http://user:password@host:port); each run has indexes of its own
@@ -25,7 +26,7 @@ const suiteName = file => basename(file).replace(/\..*$/, '');
 
 const ROOMY = { API_DOCS_ENABLED: 'false', RATE_LIMIT_PER_MINUTE: '100000', RATE_LIMIT_LOGIN_PER_MINUTE: '10000', ACCESS_RULES_REFRESH_MS: '100', JOBS_POLL_MS: '200', BROADCAST_POLL_MS: '200' };
 // In a cache the requests of the other suites still count, unless this service has keys of its own.
-const TIGHT = { RATE_LIMIT_PER_MINUTE: '5', TRUST_PROXY: 'true', CACHE_KEY_PREFIX: `conformance:limits:${randomUUID()}` };
+const TIGHT = { RATE_LIMIT_PER_MINUTE: '5', AI_REQUESTS_PER_MINUTE: '2', AI_API_KEY: '', AI_BASE_URL: '', TRUST_PROXY: 'true', CACHE_KEY_PREFIX: `conformance:limits:${randomUUID()}` };
 
 async function runRound(files, settings, secrets) {
   const service = await startProject(ROOT, model, secrets, settings);

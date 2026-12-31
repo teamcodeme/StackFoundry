@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 14 (ADR 0091): `ai.provider` works for Go services: `POST /api/ask` answers questions in plain language through the Claude API or a server with the OpenAI chat completions API, with the instructions, settings and limits of NestJS services.
+- Conformance suite for questions in plain language, for every language, with a stand-in for the provider.
+- Fix: in NestJS services with `ai.provider: anthropic`, an answer of the provider that was JSON but no message gave 500; it is now 503, as for every other failure of the provider.
 - Go backend, part 13 (ADR 0090): `deployment.serverless: google-cloud-run` works for Go services, with the service, migration job, deploy script and runbook of NestJS services. Log lines carry the severity that Google Cloud Logging reads.
 - Go backend, part 12 (ADR 0089): `deployment.kubernetes: true` and the secret stores work for Go services, with the Helm chart, network rules, kind setup and cluster-loss drill of NestJS services. Pods run as the user of the Go image (65532).
 - Go backend, part 11 (ADR 0088): `api.graphql: true` works for Go services: read-only GraphQL at `POST /api/graphql`, with the schema, permissions, settings, limits and error codes of NestJS services.

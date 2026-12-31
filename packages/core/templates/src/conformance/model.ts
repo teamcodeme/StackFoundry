@@ -141,6 +141,7 @@ export function conformanceModel(m: ProjectModel, service: ServiceCommands) {
       cache: m.cache !== undefined, storage: m.storage !== undefined, search: m.search !== undefined,
     },
     ...(m.grpc ? { grpc: grpcModel(m) } : {}),
+    ...(m.ask ? { ask: { provider: m.ask.provider } } : {}),
     entities: [...m.entities.map(e => recordEntity(e, m)), ...(m.documents?.entities ?? []).map(d => documentEntity(d, m))],
   };
 }

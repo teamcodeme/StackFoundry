@@ -74,13 +74,13 @@ func newLimiter(c config.RateLimit, shared counter) *limiter {
 	return &limiter{config: c, shared: shared, seen: map[visitor]*visits{}}
 }
 
-// refuse counts a request, and tells how many seconds to wait when it is one too many.
-func (l *limiter) refuse(ctx context.Context, route, address string, now time.Time) (wait string, refused bool) {
+// refuse counts a request to a route that takes limit of them, and tells how many seconds to wait when it is one too many.
+func (l *limiter) refuse(ctx context.Context, route, address string, limit int, now time.Time) (wait string, refused bool) {
 	if !l.config.Enabled {
 		return "", false
 	}
 	if l.shared != nil {
-		if left, err := l.shared.Count(ctx, client(address)+" "+route, window, l.config.PerMinute); err == nil {
+		if left, err := l.shared.Count(ctx, client(address)+" "+route, window, limit); err == nil {
 			return seconds(left), left > 0
 		}
 	}
@@ -101,7 +101,7 @@ func (l *limiter) refuse(ctx context.Context, route, address string, now time.Ti
 		l.seen[who] = v
 	}
 	v.count++
-	if v.count <= l.config.PerMinute {
+	if v.count <= limit {
 		return "", false
 	}
 	return seconds(v.ends.Sub(now)), true

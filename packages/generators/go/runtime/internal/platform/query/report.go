@@ -146,12 +146,11 @@ func ParseAggregate(raw url.Values, spec *Spec, hidden []string) (Aggregate, err
 
 var zoneName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+/-]{1,63}$`)
 
-// zone accepts names only: PostgreSQL reads the sign of a bare offset such as +05:30 the other way round.
-func zone(name string) (*string, error) {
+// Zone accepts names only: PostgreSQL reads the sign of a bare offset such as +05:30 the other way round.
+func Zone(name string) (*time.Location, error) {
 	if zoneName.MatchString(name) && name != "Local" {
 		if location, err := time.LoadLocation(name); err == nil {
-			known := location.String()
-			return &known, nil
+			return location, nil
 		}
 	}
 	return nil, problem.BadRequest("Parameter 'timeZone' must be a time zone name such as Asia/Colombo.")
@@ -182,9 +181,12 @@ func ParseTrend(raw url.Values, spec *Spec, hidden []string) (Trend, error) {
 		if !given {
 			name = "UTC"
 		}
-		if q.TimeZone, err = zone(name); err != nil {
+		location, err := Zone(name)
+		if err != nil {
 			return Trend{}, err
 		}
+		known := location.String()
+		q.TimeZone = &known
 	}
 	if q.Measure, err = measure(own, spec, hidden); err != nil {
 		return Trend{}, err
