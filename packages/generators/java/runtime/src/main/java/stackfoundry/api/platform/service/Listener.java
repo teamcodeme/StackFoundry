@@ -22,6 +22,7 @@ import org.springframework.boot.web.server.Shutdown;
 import org.springframework.boot.web.server.WebServer;
 import org.springframework.context.SmartLifecycle;
 import stackfoundry.api.platform.config.Config;
+import stackfoundry.api.platform.jobs.Runner;
 import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.metrics.MetricsServer;
 import stackfoundry.api.platform.metrics.StatsD;
@@ -51,6 +52,8 @@ final class Listener implements SmartLifecycle {
     private final Events events;
     /** Null in a project without gRPC. */
     private final Remote remote;
+    /** Null in a project without scheduled jobs. */
+    private final Runner jobs;
     private WebServer api;
     private Remote.Port remotePort;
     private Thread watching;
@@ -66,6 +69,7 @@ final class Listener implements SmartLifecycle {
         loops = features.loops;
         events = features.events;
         remote = features.remote;
+        jobs = features.jobs;
     }
 
     @Override
@@ -100,6 +104,9 @@ final class Listener implements SmartLifecycle {
     @Override
     public void stop() {
         loops.forEach(Loop::stop);
+        if (jobs != null) {
+            jobs.stop(); // also for the call of an outside scheduler that waits for them
+        }
         server.close();
         if (events != null) {
             events.endStreams();
@@ -122,6 +129,9 @@ final class Listener implements SmartLifecycle {
             Thread.currentThread().interrupt();
         }
         loops.forEach(Loop::close);
+        if (jobs != null) {
+            jobs.close();
+        }
         if (events != null) {
             events.close();
         }

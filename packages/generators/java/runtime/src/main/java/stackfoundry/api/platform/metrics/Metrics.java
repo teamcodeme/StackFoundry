@@ -58,6 +58,11 @@ public final class Metrics {
         return new Outbox(registry, labels);
     }
 
+    /** Adds the metrics of scheduled jobs. Call it once. */
+    public JobRuns jobs() {
+        return new JobRuns(registry, labels);
+    }
+
     /** The values of this moment. */
     MetricSnapshots snapshots() {
         return registry.scrape();

@@ -53,6 +53,8 @@ api:
 integrations:
   # Events between services (ADR 0031, 0104): outbox, event handlers, sagas and live events over MQTT 5.
   messaging: mqtt
+# Work on a schedule (ADR 0071, 0107).
+jobs: true
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

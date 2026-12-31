@@ -2,6 +2,7 @@ import type { ProjectModel } from '../nest/model.js';
 import { BROADCAST_PERMISSION, type BroadcastTarget, broadcastTargets, hasBroadcast } from '../nest/broadcast/model.js';
 import { movableTables } from '../nest/disaster-recovery/scripts.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
+import { jobsRoute } from '../nest/jobs/model.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
 import { accessRulesRoute } from '../nest/security/access-rules.js';
 import { ADMIN_PERMISSIONS, eventReaders, platformPermissions } from '../nest/security/security.js';
@@ -87,6 +88,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.grpc ? ['grpc(true)'] : []),
     ...(m.messagePack ? ['messagePack(true)'] : []),
     ...(m.security.accessRules ? ['accessRules(true)'] : []),
+    ...(m.jobs ? ['jobs(true)'] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
@@ -220,6 +222,41 @@ class OwnSagas {
 }`);
 }
 
+/** <package>/app/OwnJobs.java, yours. */
+export function jobsFile(m: ProjectModel): string {
+  const own = basePackage(m);
+  const java = new JavaFile(`${own}.app`, ['OwnJobs']);
+  const configuration = java.use('org.springframework.context.annotation.Configuration');
+  const each = m.tenancy.mode === 'single' ? '' : ` *     public boolean forEachTenant() { return true; }
+ *
+`;
+  return java.text(SCAFFOLD_JAVA, `/**
+ * Work on a schedule (ADR 0071). A time runs once over all replicas, but a run can start again after a crash or an error, so
+ * doing it twice must do no harm. For example:
+ *
+ * <pre>
+ * &#64;Component
+ * class CloseOldOrders implements Job {
+ *     public String name() { return "close-old-orders"; }
+ *
+ *     public String schedule() { return "30 2 * * *"; }
+ *
+ *     public String timeZone() { return "Asia/Colombo"; }
+ *
+${each} *     public void run(JobRun run) {
+ *         run.inTx(tx -&gt; tx.update(new Sql("UPDATE ... WHERE placed_at &lt; ?", run.dueAt())));
+ *     }
+ * }
+ * </pre>
+ *
+ * Every component of the type Job takes part, also those in other packages. To read and change records with the rules that hold
+ * for the roles() of the job, ask for Records in the constructor.
+ */
+@${configuration}(proxyBeanMethods = false)
+class OwnJobs {
+}`);
+}
+
 /** <package>/security/AccessPolicies.java: the same policies as security/policies/access-policies.generated.yaml. */
 export function policiesFile(m: ProjectModel): string {
   const own = basePackage(m);
@@ -229,6 +266,7 @@ export function policiesFile(m: ProjectModel): string {
   const status = systemStatusRoute(m);
   const platform = platformPermissions(m);
   const rules = m.security.accessRules ? accessRulesRoute(m) : undefined;
+  const jobs = jobsRoute(m);
   const lines = [
     ...m.entities.flatMap(e => e.actions.map(a => permission(`${e.kebab}:${a}`, e.publicActions.includes(a), e.policy.roles[a] ?? []))),
     ...ADMIN_PERMISSIONS.map(name => permission(name, false, ['ROLE_ADMIN'])),
@@ -237,6 +275,7 @@ export function policiesFile(m: ProjectModel): string {
     ...['platform:federated', BROADCAST_PERMISSION].filter(name => platform.includes(name)).map(name => permission(name, false, [m.tenancy.platformRole])),
     ...(hasSystemStatus(m) ? [permission(status.permission, false, [status.role])] : []),
     ...(rules ? [permission(rules.permission, false, [rules.role])] : []),
+    ...(m.jobs ? [permission(jobs.permission, false, [jobs.role])] : []),
     ...(platform.length ? [`.platform(${strings([m.tenancy.platformRole, ...platform])})`] : []),
     ...(rules ? [`.manageRules(${str(rules.permission)})`] : []),
     ...m.entities.filter(e => e.policy.rows === 'owner').map(e => `.ownRows(${strings([e.kebab, ...e.policy.rowsBypass])})`),

@@ -66,11 +66,11 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 });
 
 for (const [name, selected] of [
-  ['java-store', { tenancy: 'single', messaging: 'nats', grpc: true, messagePack: true, accessRules: true }],
-  ['java-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt', grpc: true, messagePack: true, accessRules: true }],
-  ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true }],
-  ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true }],
-  ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true }],
+  ['java-store', { tenancy: 'single', messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true }],
+  ['java-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt', grpc: true, messagePack: true, accessRules: true, jobs: true }],
+  ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true }],
+  ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true }],
+  ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateJava(ir, cfg, options);
@@ -158,7 +158,7 @@ test('what the Java backend does not offer yet is refused by name, never left ou
   for (const [extra, name] of [
     ['integrations: { cache: redis }\n', 'integrations.cache'],
     ['api: { graphql: true }\n', 'api.graphql'],
-    ['jobs: true\n', 'jobs'],
+    ['observability: { metering: true }\n', 'observability.metering'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
     ['mode: fullstack\nfrontend: { framework: react }\n', 'mode: fullstack'],
   ]) {
@@ -177,6 +177,22 @@ test('MessagePack and access rules are there only when a project asks for them',
   assert.doesNotMatch(plain[`${SHOP}app/ServiceDefinition.java`], /messagePack|accessRules/);
   assert.doesNotMatch(plain[`${SHOP}security/AccessPolicies.java`], /rules/i);
   assert.equal(plain['disaster-recovery/runbooks/access-rules.md'], undefined);
+});
+
+test('scheduled jobs: a place for your own, and a permission for those who run the service', () => {
+  const schema = 'entity Order { note String }';
+  const asked = generated(schema, 'jobs: true\n');
+  assert.match(asked[`${SHOP}app/ServiceDefinition.java`], /\.jobs\(true\)/);
+  assert.match(asked[`${SHOP}app/OwnJobs.java`], /class OwnJobs \{/);
+  assert.doesNotMatch(asked[`${SHOP}app/OwnJobs.java`], /enant/);
+  assert.match(asked[`${SHOP}security/AccessPolicies.java`], /\.permission\("admin:jobs", "ROLE_ADMIN"\)/);
+  assert.match(asked['disaster-recovery/runbooks/scheduled-jobs.md'], /OwnJobs\.java/);
+  const tenants = generated(schema, 'tenancy: { mode: shared }\njobs: true\n');
+  assert.match(tenants[`${SHOP}app/OwnJobs.java`], /forEachTenant/);
+  assert.match(tenants[`${SHOP}security/AccessPolicies.java`], /\.permission\("platform:jobs", "ROLE_PLATFORM_ADMIN"\)[^]*\.platform\([^)]*"platform:jobs"/);
+  const plain = generated(schema);
+  assert.doesNotMatch(plain[`${SHOP}app/ServiceDefinition.java`] + plain[`${SHOP}security/AccessPolicies.java`], /jobs/);
+  assert.equal(plain[`${SHOP}app/OwnJobs.java`], undefined);
 });
 
 test('tenants: the platform is out of reach of their administrators, and a service without tenants has none of it', () => {

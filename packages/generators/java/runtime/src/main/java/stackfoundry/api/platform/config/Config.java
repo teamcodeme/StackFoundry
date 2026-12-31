@@ -19,10 +19,11 @@ import java.util.regex.Pattern;
  * @param grpc null in a service that only speaks HTTP
  * @param messagePack understands and speaks MessagePack next to JSON (ADR 0075)
  * @param rulesRefresh how old access rules may be before a request reads them again (ADR 0072); null in a service without them
+ * @param jobs null in a service without scheduled jobs
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
     List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
-    Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh) {
+    Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh, Jobs jobs) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -91,6 +92,17 @@ public record Config(boolean production, String project, String generator, Log l
     public record Broadcast(boolean worker, Duration poll, Duration retry, int concurrency, Duration retention) {
     }
 
+    /**
+     * Work on a schedule (ADR 0071).
+     *
+     * @param scheduler false in a replica that never looks for due jobs by itself
+     * @param triggerToken lets an outside scheduler run what is due; null without one
+     * @param lease how long a run belongs to a replica that has died
+     * @param concurrency the number of runs at the same time
+     */
+    public record Jobs(boolean scheduler, String triggerToken, Duration poll, Duration lease, Duration retry, int concurrency, Duration retention) {
+    }
+
     /** Reads every setting. lookup is System::getenv, or a stand-in for tests. */
     public static Config load(UnaryOperator<String> lookup, Defaults defaults) {
         Settings settings = new Settings(lookup);
@@ -109,7 +121,8 @@ public record Config(boolean production, String project, String generator, Log l
             rateLimit, defaults.bodyLimit(), database(settings, production), auth(settings, defaults, production), defaults.auditLog(),
             metrics(settings, defaults.metrics(), production), defaults.broadcast() ? broadcast(settings) : null,
             defaults.messaging() == null ? null : Messaging.load(settings, defaults, production), defaults.grpc() ? Grpc.load(settings, production) : null,
-            defaults.messagePack(), defaults.accessRules() ? settings.milliseconds("ACCESS_RULES_REFRESH_MS", 5000, 100, 60_000) : null);
+            defaults.messagePack(), defaults.accessRules() ? settings.milliseconds("ACCESS_RULES_REFRESH_MS", 5000, 100, 60_000) : null,
+            defaults.jobs() ? jobs(settings) : null);
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */
@@ -233,6 +246,16 @@ public record Config(boolean production, String project, String generator, Log l
         return new Broadcast(settings.flag("BROADCAST_WORKER", true), settings.milliseconds("BROADCAST_POLL_MS", 2000, 100, 60_000),
             settings.milliseconds("BROADCAST_RETRY_MS", 10_000, 10, 3_600_000), settings.integer("BROADCAST_CONCURRENCY", 5, 1, 50),
             Duration.ofDays(settings.integer("BROADCAST_RETENTION_DAYS", 30, 1, 3650)));
+    }
+
+    private static Jobs jobs(Settings settings) {
+        String token = settings.text("JOBS_TRIGGER_TOKEN", null);
+        if (token != null && token.length() < 32) {
+            throw new ConfigException("JOBS_TRIGGER_TOKEN must be at least 32 characters");
+        }
+        return new Jobs(settings.flag("JOBS_SCHEDULER", true), token, settings.milliseconds("JOBS_POLL_MS", 5000, 100, 60_000),
+            settings.milliseconds("JOBS_LEASE_MS", 60_000, 1000, 3_600_000), settings.milliseconds("JOBS_RETRY_MS", 30_000, 10, 3_600_000),
+            settings.integer("JOBS_CONCURRENCY", 5, 1, 100), Duration.ofDays(settings.integer("JOBS_RETENTION_DAYS", 30, 1, 3650)));
     }
 
     private static StatsD statsD(Settings settings) {

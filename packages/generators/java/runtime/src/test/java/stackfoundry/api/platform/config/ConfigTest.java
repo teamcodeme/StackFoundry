@@ -71,6 +71,14 @@ class ConfigTest {
     }
 
     @Test
+    void jobsHaveLimitsAndASecretForAnOutsideScheduler() {
+        assertThat(load(shop().jobs(true)).jobs()).isEqualTo(
+            new Config.Jobs(true, null, Duration.ofSeconds(5), Duration.ofMinutes(1), Duration.ofSeconds(30), 5, Duration.ofDays(30)));
+        refused("JOBS_TRIGGER_TOKEN must be at least 32", shop().jobs(true), "JOBS_TRIGGER_TOKEN=short-secret");
+        assertThat(load(shop(), "JOBS_TRIGGER_TOKEN=short-secret").jobs()).as("a project without jobs").isNull();
+    }
+
+    @Test
     void aServiceRunsWithoutABrokerInDevelopment() {
         Messaging messaging = load(shop().messaging(BrokerKind.NATS)).messaging();
         assertThat(messaging.address()).isNull();

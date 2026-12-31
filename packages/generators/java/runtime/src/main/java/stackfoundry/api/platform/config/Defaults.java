@@ -21,6 +21,7 @@ public final class Defaults {
     private boolean grpc;
     private boolean messagePack;
     private boolean accessRules;
+    private boolean jobs;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -106,6 +107,12 @@ public final class Defaults {
         return this;
     }
 
+    /** Runs work on a schedule (ADR 0071). */
+    public Defaults jobs(boolean offered) {
+        jobs = offered;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -170,5 +177,9 @@ public final class Defaults {
 
     boolean accessRules() {
         return accessRules;
+    }
+
+    boolean jobs() {
+        return jobs;
     }
 }

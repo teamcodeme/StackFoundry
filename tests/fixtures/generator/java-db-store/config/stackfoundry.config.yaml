@@ -34,6 +34,8 @@ security:
 api:
   # Bodies and answers as MessagePack next to JSON (ADR 0075, 0106).
   messagepack: true
+# Work on a schedule (ADR 0071, 0107).
+jobs: true
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

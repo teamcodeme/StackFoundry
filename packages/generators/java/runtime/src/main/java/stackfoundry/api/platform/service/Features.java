@@ -12,6 +12,8 @@ import stackfoundry.api.platform.broadcast.Broadcasts;
 import stackfoundry.api.platform.broadcast.Sender;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
+import stackfoundry.api.platform.jobs.JobRoutes;
+import stackfoundry.api.platform.jobs.Runner;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.record.Records;
 import stackfoundry.api.platform.status.Dependency;
@@ -31,6 +33,8 @@ final class Features {
     Remote remote;
     /** Null in a project without access rules. */
     AccessRules rules;
+    /** Null in a project without scheduled jobs. */
+    Runner jobs;
 
     /** Saving records in many tenants at once (ADR 0073). */
     void broadcasts(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit) {
@@ -44,6 +48,13 @@ final class Features {
     void accessRules(Config config, Database database, Policies policies, Audit audit) {
         rules = new AccessRules(database, policies, config.rulesRefresh());
         routes.addAll(new AccessRuleRoutes(rules, database, database.multiTenant(), policies, audit).all());
+    }
+
+    /** Work on a schedule (ADR 0071). */
+    void jobs(Runner runner, Audit audit) {
+        jobs = runner;
+        routes.addAll(new JobRoutes(runner, audit).all());
+        loops.add(runner.loop());
     }
 
     /** Events between services, live updates and sagas (ADR 0031). */

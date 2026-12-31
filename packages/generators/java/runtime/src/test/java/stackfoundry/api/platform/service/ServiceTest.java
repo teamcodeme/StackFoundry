@@ -42,6 +42,8 @@ import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.Migration;
 import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.database.TestDatabase;
+import stackfoundry.api.platform.jobs.Job;
+import stackfoundry.api.platform.jobs.JobRun;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.query.Sql;
 import stackfoundry.api.platform.web.Answer;
@@ -181,6 +183,51 @@ class ServiceTest {
             assertThat(slow.get().body()).isEqualTo("\"done\"");
             assertThat(new String(events.readAllBytes(), StandardCharsets.UTF_8)).doesNotContain("again");
         }
+    }
+
+    /** A project with a job that waits for its interrupt. */
+    @Configuration(proxyBeanMethods = false)
+    static class Working {
+        @Bean
+        Job tidy() {
+            return new Job() {
+                @Override
+                public String name() {
+                    return "tidy";
+                }
+
+                @Override
+                public String schedule() {
+                    return "* * * * *";
+                }
+
+                @Override
+                public void run(JobRun run) throws InterruptedException {
+                    Thread.sleep(Duration.ofMinutes(1));
+                }
+            };
+        }
+    }
+
+    @Test
+    void aServiceThatStopsHandsItsJobsOver() throws Exception {
+        String table = "CREATE TABLE scheduled_job (name varchar(64) PRIMARY KEY, schedule varchar(255), time_zone varchar(64), next_run_at timestamptz, updated_at timestamptz);"
+            + "CREATE TABLE job_run (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), job varchar(64), trigger varchar(16), status varchar(16) DEFAULT 'queued', due_at timestamptz, "
+            + "attempts integer DEFAULT 0, run_after timestamptz DEFAULT now(), lock_token uuid, locked_until timestamptz, started_at timestamptz, finished_at timestamptz, "
+            + "last_error varchar(500), requested_by varchar(255), created_at timestamptz DEFAULT now())";
+        Definition definition = new Definition(new Defaults("shop").jobs(true)).policies(new PolicySet().permission("admin:jobs", "clerk"))
+            .migrations(List.of(new Migration("Jobs1700000000001", 1_700_000_000_001L, table, "DROP TABLE job_run")));
+        settings.put("JOBS_POLL_MS", "100");
+        try (ConfigurableApplicationContext running = Service.start(Working.class, definition, settings::get, new PrintStream(out, true, StandardCharsets.UTF_8))) {
+            assertThat(running.isRunning()).isTrue();
+            assertThat(get("/api/admin/jobs").body()).contains("\"name\":\"tidy\"");
+            test.script("UPDATE scheduled_job SET next_run_at = now()");
+            Instant latest = Instant.now().plusSeconds(20);
+            while (!"running".equals(test.one("SELECT status FROM job_run")) && Instant.now().isBefore(latest)) {
+                Thread.sleep(20);
+            }
+        }
+        assertThat(test.one("SELECT status || ' ' || attempts || ' ' || last_error FROM job_run")).isEqualTo("queued 0 the service is stopping");
     }
 
     /** Stands in for the gRPC API: it shows what it was asked to do. */

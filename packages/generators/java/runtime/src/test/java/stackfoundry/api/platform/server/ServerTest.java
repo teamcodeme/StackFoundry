@@ -52,7 +52,7 @@ class ServerTest {
     private static Server start(Config.RateLimit limit, boolean withTenants, boolean messagePack, AccessRules rules, Route... more) {
         Config.Log log = new Config.Log(true, "error", false, "shop-api", "test", false);
         Config config = new Config(false, "shop", "dev", log, "127.0.0.1", 0, 0, true, List.of("https://shop.example"), limit, 64, null,
-            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null);
+            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null, null);
         Metrics metrics = new Metrics("shop", "test", "dev");
         List<Route> routes = new java.util.ArrayList<>(List.of(
             Route.get("/open").open().handle(call -> Answer.ok(Map.of("ip", Request.current().address()))),

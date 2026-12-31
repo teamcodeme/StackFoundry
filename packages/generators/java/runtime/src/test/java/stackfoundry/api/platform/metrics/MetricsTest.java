@@ -53,6 +53,16 @@ class MetricsTest {
     }
 
     @Test
+    void attemptsOfJobsAreMeasured() {
+        JobRuns runs = metrics.jobs();
+        runs.attempt("report", "retry", Duration.ofSeconds(2));
+        assertThat(StatsD.lines(metrics.snapshots(), "", new HashMap<>())).noneMatch(line -> line.contains("last_success"));
+        runs.attempt("report", "succeeded", Duration.ofSeconds(2));
+        assertThat(StatsD.lines(metrics.snapshots(), "", new HashMap<>())).anyMatch(line -> line.contains("stackfoundry_job_last_success_timestamp_seconds"))
+            .anyMatch(line -> line.contains("stackfoundry_job_run_duration_seconds"));
+    }
+
+    @Test
     void anEventWithAStrangeNameIsNotCounted() {
         metrics.securityEvent("Someone wrote this", false);
         assertThat(StatsD.lines(metrics.snapshots(), "", new HashMap<>())).noneMatch(line -> line.contains("security_events"));

@@ -20,6 +20,8 @@ import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.Provisioner;
+import stackfoundry.api.platform.jobs.Job;
+import stackfoundry.api.platform.jobs.Runner;
 import stackfoundry.api.platform.messaging.EventHandler;
 import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.policy.Permission;
@@ -86,13 +88,16 @@ class ServiceConfiguration {
 
     @Bean
     Features features(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit, Metrics metrics,
-        ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas, ObjectProvider<Server> server) {
+        ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas, ObjectProvider<Job> jobs, ObjectProvider<Server> server) {
         Features features = new Features();
         if (config.broadcast() != null) {
             features.broadcasts(definition, config, database, records, tenants, policies, audit);
         }
         if (config.rulesRefresh() != null) {
             features.accessRules(config, database, policies, audit);
+        }
+        if (config.jobs() != null) {
+            features.jobs(new Runner(config.jobs(), database, tenants, metrics.jobs(), jobs.orderedStream().toList()), audit);
         }
         if (config.messaging() != null) {
             features.events(new Events(definition, config, database, policies, metrics, sagas.getObject(), new Events.Own(handlers, ownSagas)));

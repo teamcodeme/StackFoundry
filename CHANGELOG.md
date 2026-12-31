@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Java backend, part 8 (ADR 0107): `jobs: true` works for Java services: components that implement `Job` run on a schedule, once over all replicas and for each tenant if you want, with the tables, API, settings and metrics of NestJS and Go services.
 - Java backend, part 7 (ADR 0106): `api.messagepack` and `security.accessRules` work for Java services: bodies and answers as MessagePack next to JSON, and rules that administrators make while the service runs, as in NestJS and Go services.
 - Java backend, part 6 (ADR 0105): `api.grpc` works for Java services: the read-only gRPC API and gRPC-Web, with the contract, rules and settings of NestJS and Go services. A project without it has none of its libraries.
 - Java backend, part 5 (ADR 0104): `integrations.messaging: nats` and `mqtt` work for Java services: the transactional outbox, event handlers with an inbox, sagas, and live events over server-sent events and WebSockets, with the tables, events, settings and replay script of NestJS and Go services. Handlers and sagas are Spring components. A project has the library of its own broker only.
