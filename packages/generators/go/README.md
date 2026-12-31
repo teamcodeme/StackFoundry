@@ -1,3 +1,21 @@
-# Native Go/Gin generator
+# Native Go generator
 
-Reserved for future implementation. No generator or npm package exists here. See ../../docs/architecture/backend-targets.md.
+Generates a Go (Gin) service: `backend: { language: golang, framework: gin, provider: native }`.
+The design is [ADR 0078](../../../docs/adr/0078-native-go-backend.md).
+
+- `src/`: the `Backend` of Go for the shared generator core (`packages/generators/nest/src/generate.ts`): commands, files,
+  and `check.ts`, which refuses by name what Go does not offer yet.
+- `runtime/`: a Go module with the behaviour that all services share, and its tests. It is copied into each project as
+  `apps/api/internal/platform/`. Change it here, never in a generated project.
+- The templates for entities, enums, migrations and the start of the program are in `packages/core/templates/src/go/`.
+
+Work on the runtime: `cd runtime && gofmt -l . && go vet ./... && go test -race ./...`. Building the templates package puts
+its files into the CLI (`packages/core/templates/embed-runtime.mjs`).
+
+Then generate the fixture and test it as a whole:
+
+```sh
+npm run build
+cp -R tests/fixtures/generator/go-store /tmp/go-store
+node packages/core/cli/bin/stackfoundry.mjs generate --config /tmp/go-store/config/stackfoundry.config.yaml
+```

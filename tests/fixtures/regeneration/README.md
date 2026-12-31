@@ -6,6 +6,7 @@ with `safe-migrate.generated.sh` (verified backup first) and runs the generated 
 migration rollback test.
 
 - `demo-store`: add a column, widen a column, add an enum value, drop a column (approved).
+- `go-store`: the same change on the Go backend, in the `generated-go` CI job.
 - `tenant-store`: rename an entity, a field and a relation (`--rename`), add a tenant-owned entity with row-level
   security, remove an enum value (approved).
 - `schema-store`: the same renames and new entity with schema tenancy, so every step runs in every tenant schema

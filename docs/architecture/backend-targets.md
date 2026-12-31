@@ -1,6 +1,6 @@
 # Multi-backend generation and interoperability
 
-Status: accepted architecture direction; Phase 0 typed backend profiles, selection validation and ownership planning only. No backend renderer, external tool execution, migration or runtime compatibility is implemented.
+Status: NestJS is built, and the first part of native Go ([ADR 0078](../adr/0078-native-go-backend.md)). The other profiles are typed, validated and planned only: no renderer or external tool runs for them.
 
 For v1.0 ([ADR 0060](../adr/0060-v1-backend-languages.md)): NestJS (built), then native Go, Java and Python, in that order. .NET is the first candidate after v1.0. PHP is not part of v1.0.
 

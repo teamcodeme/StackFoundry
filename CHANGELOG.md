@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 1 (ADR 0078): `backend: { language: golang, framework: gin, provider: native }` generates a Go service with the API contract, tables, settings, security and recovery of the NestJS service. It has REST with all record tools and reports, one tenant, sign-in with a shared secret, Keycloak or OIDC, access policies, metrics, logs and system status, in an image of about 12 MB. It passes the same conformance suites. What Go does not have yet (such as tenancy, messaging and Kubernetes) is refused by name.
+- Fix: the API contract and the SDK offered the display text of an enum value in `bulk-transition` (`extraLarge` for `XL (extraLarge)`), which the service refuses. They now name the value itself.
 - Conformance suites (ADR 0063): every generated project has `tests/conformance`, tests that start the service and check it over HTTP only, against the API contract. A backend in another language must pass the same files. `npm run test:conformance` runs them; CI does on nine projects.
 - The API contract now describes the fields that `?include=` adds.
 - Fix: lists of MongoDB records ignored `sort=id,desc`.

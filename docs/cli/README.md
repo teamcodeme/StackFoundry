@@ -27,7 +27,7 @@ overwrites: a folder that already has a config, or has other files, is refused w
 
 ## generate
 
-Writes a NestJS API project ([how it works](../architecture/nest-generator.md)). Needs a project config; the project
+Writes a NestJS or Go API project ([how it works](../architecture/nest-generator.md), [the Go backend](../adr/0078-native-go-backend.md)). Needs a project config; the project
 root is the folder above `config/` when the config lives there, otherwise the config's folder, or `--out dir`.
 Generation runs only when every capability the schema and config need is supported (see `validate`).
 
