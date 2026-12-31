@@ -118,7 +118,7 @@ export function envExample(m: ProjectModel): string {
     '',
     m.identity ? lines(
       '# Built-in sign-in (full-stack jwt): the API issues access tokens signed with JWT_SECRET (JWT_JWKS_URL is not used).',
-      '# Create users with: npm run user:create -w apps/api -- <username> ROLE_USER (password from STACKFOUNDRY_USER_PASSWORD or stdin).',
+      `# Create users with: ${stackOf(m).users('create', '<username>', 'ROLE_USER')} (password from STACKFOUNDRY_USER_PASSWORD or stdin).`,
       'AUTH_ACCESS_TOKEN_SECONDS=600',
       'AUTH_SESSION_HOURS=12',
       'RATE_LIMIT_LOGIN_PER_MINUTE=10',
@@ -305,7 +305,7 @@ export function readme(m: ProjectModel): string {
       `http://localhost:4200 and proxies \`/api\` to the API on port 3000. In containers, ${m.frontend.framework === 'nextjs' ? 'the Next.js server' : 'nginx'} serves it on port 8080 with a`,
       'strict Content-Security-Policy and forwards `/api` (`docker compose -f infrastructure/docker/compose.generated.yaml up -d`).',
       m.identity
-        ? 'Sign-in is built in: create a user with `STACKFOUNDRY_USER_PASSWORD=... npm run user:create -w apps/api -- alice ROLE_USER`.'
+        ? `Sign-in is built in: create a user with \`STACKFOUNDRY_USER_PASSWORD=... ${stackOf(m).users('create', 'alice', 'ROLE_USER')}\`.`
         : `Sign-in uses ${m.auth.mode === 'keycloak' ? 'Keycloak' : 'your OIDC provider'} (authorization code with PKCE); register a public client and set \`WEB_OIDC_*\` in .env.`,
       m.tenancy.mode !== 'single' ? 'Users work in the tenants they are members of (platform API); the toolbar switches between them.' : undefined,
       '',

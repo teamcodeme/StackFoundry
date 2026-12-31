@@ -29,6 +29,17 @@ describe('rate limit', { skip: model.rateLimiting ? false : 'the project has no 
     assert.deepEqual(statuses, [...Array(5).fill(STATUS.UNAUTHENTICATED), STATUS.RESOURCE_EXHAUSTED]);
   });
 
+  it('allows few attempts to sign in, and three times as many to go on with a session', { skip: model.features.identity ? false : 'the project has no users of its own' }, async () => {
+    const attempts = async (action, count, body) => {
+      const headers = { 'x-forwarded-for': address(), 'content-type': 'application/json' };
+      const statuses = [];
+      for (let i = 0; i < count; i += 1) statuses.push((await fetch(`${process.env.CONFORMANCE_URL}/api/auth/${action}`, { method: 'POST', headers, body: JSON.stringify(body) })).status);
+      return statuses;
+    };
+    assert.deepEqual(await attempts('login', 3, { username: 'nobody', password: 'wrong password!!' }), [401, 401, 429]);
+    assert.deepEqual(await attempts('refresh', 7, {}), [...Array(6).fill(403), 429]);
+  });
+
   it('counts questions in plain language apart, because each costs money', { skip: model.ask ? false : 'the project has no questions' }, async () => {
     const api = await Api.connect();
     const token = await api.admin();

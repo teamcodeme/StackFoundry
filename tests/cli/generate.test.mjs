@@ -37,6 +37,18 @@ test('generate: writes the project in place, then regenerating changes nothing',
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('generate: the summary names the language of the service and the web framework', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'stackfoundry-go-web-'));
+  try {
+    cpSync(new URL('../fixtures/generator/go-fullstack-store/', import.meta.url), dir, { recursive: true });
+    const r = cli(dir, 'generate');
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(r.stdout, /^Generated \. \(Go \+ Angular, stackfoundry-project-v1\)/);
+    assert.ok(!existsSync(at(dir, 'apps/api/package.json')));
+    for (const f of ['apps/web/Dockerfile.generated', '.github/workflows/ci.generated.yml']) assert.doesNotMatch(read(dir, f), /apps\/api\/package\.json/, f);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('generate: your files and merge zones survive; edits to generated files are conflicts', () => {
   const dir = project();
   try {

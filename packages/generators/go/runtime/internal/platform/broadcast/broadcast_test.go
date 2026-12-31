@@ -350,16 +350,18 @@ func TestTheServiceDeliversByItselfAndForgetsOldBroadcasts(t *testing.T) {
 	ended := make(chan struct{})
 	go func() { s.Run(ctx); close(ended) }()
 	sent := send(t, s, `{"match":"title","record":{"title":"tea"}}`)
-	for limit := time.Now().Add(20 * time.Second); results(t, s, sent.ID) != "a succeeded, b succeeded, c succeeded"; time.Sleep(10 * time.Millisecond) {
+	delivered := func() bool { return results(t, s, sent.ID) == "a succeeded, b succeeded, c succeeded" }
+	forgotten := func() bool {
+		status, _ := call(t, s, http.MethodGet, path+"/:id", tenantA, "", "")
+		return status == http.StatusNotFound
+	}
+	for limit := time.Now().Add(20 * time.Second); !delivered() || !forgotten(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(limit) {
-			t.Fatalf("got %s", results(t, s, sent.ID))
+			t.Fatalf("got %s, the old broadcast is gone: %t", results(t, s, sent.ID), forgotten())
 		}
 	}
 	stop()
 	<-ended
-	if status, _ := call(t, s, http.MethodGet, path+"/:id", tenantA, "", ""); status != http.StatusNotFound {
-		t.Error("an old broadcast is still there")
-	}
 	// This version of the service does not know the resource of the other one.
 	if got := results(t, s, tenantB); got != "b failed" {
 		t.Errorf("got %s", got)

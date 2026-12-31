@@ -59,6 +59,8 @@ type Call struct {
 	MessagePack bool
 	// Patience gives the caller more than the usual minute to wait for the answer. It is nil where nothing limits that.
 	Patience func(most time.Duration)
+	// SetCookie adds a cookie to the answer, also when that is an error. It is nil where the caller is no browser.
+	SetCookie func(cookie *http.Cookie)
 }
 
 // ID is the record of the path.

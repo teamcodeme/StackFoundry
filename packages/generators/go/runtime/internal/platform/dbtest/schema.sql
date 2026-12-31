@@ -241,3 +241,34 @@ ALTER TABLE "note" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "tenant" ON "note" USING ("tenant_id" = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 CREATE POLICY "federated" ON "note" FOR SELECT USING (current_setting('app.federated', true) = 'on' AND "tenant_id" = ANY (string_to_array(NULLIF(current_setting('app.federated_tenants', true), ''), ',')::uuid[]));
 CREATE TRIGGER "sync_note" AFTER INSERT OR UPDATE OR DELETE ON "note" FOR EACH ROW EXECUTE FUNCTION "sync_record"('notes', 'id');
+
+CREATE TABLE "app_user" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "username" varchar(64) NOT NULL,
+  "password_hash" varchar(255) NOT NULL,
+  "roles" text[] NOT NULL DEFAULT '{}',
+  "status" varchar(16) NOT NULL DEFAULT 'active',
+  "failed_logins" integer NOT NULL DEFAULT 0,
+  "locked_until" timestamptz,
+  "last_login_at" timestamptz,
+  "password_changed_at" timestamptz NOT NULL DEFAULT now(),
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "pk_app_user" PRIMARY KEY ("id"),
+  CONSTRAINT "uq_app_user_username" UNIQUE ("username"),
+  CONSTRAINT "ck_app_user_username" CHECK ("username" ~ '^[a-z0-9][a-z0-9._@-]{2,63}$'),
+  CONSTRAINT "ck_app_user_status" CHECK ("status" IN ('active', 'disabled')),
+  CONSTRAINT "ck_app_user_password_hash" CHECK ("password_hash" LIKE 'scrypt$%')
+);
+
+CREATE TABLE "app_session" (
+  "id" uuid NOT NULL,
+  "user_id" uuid NOT NULL,
+  "family_id" uuid NOT NULL,
+  "token_hash" char(64) NOT NULL,
+  "expires_at" timestamptz NOT NULL,
+  "revoked_at" timestamptz,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "pk_app_session" PRIMARY KEY ("id"),
+  CONSTRAINT "uq_app_session_token_hash" UNIQUE ("token_hash"),
+  CONSTRAINT "fk_app_session_user_id" FOREIGN KEY ("user_id") REFERENCES "app_user" ("id") ON DELETE CASCADE
+);

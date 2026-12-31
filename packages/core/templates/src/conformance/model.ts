@@ -21,6 +21,8 @@ export interface ServiceCommands {
   readonly start: readonly string[];
   /** Gives a new tenant, whose id is added, its own database, as the owner of the database. Only where the service may not. */
   readonly provision?: readonly string[] | undefined;
+  /** Manages the users that the service keeps itself: `create <name> ROLE_A,ROLE_B`, `password`, `disable`, `enable`. */
+  readonly users?: readonly string[] | undefined;
   /** Compares the files of the records with the bucket (ADR 0050); `--orphans` names the objects of no record, too. */
   readonly files?: readonly string[] | undefined;
 }
@@ -141,7 +143,7 @@ export function conformanceModel(m: ProjectModel, service: ServiceCommands) {
     features: {
       accessRules: m.security.accessRules === true, graphql: m.graphql === true, messagePack: m.messagePack === true, jobs: m.jobs === true,
       offline: m.offline?.entities ?? [], metrics: m.observability.metrics, metering: m.observability.metering === true, tracing: m.observability.tracing,
-      cache: m.cache !== undefined, storage: m.storage !== undefined, search: m.search !== undefined,
+      cache: m.cache !== undefined, storage: m.storage !== undefined, search: m.search !== undefined, account: m.frontend !== undefined, identity: m.identity,
     },
     ...(m.grpc ? { grpc: grpcModel(m) } : {}),
     ...(m.topology?.references?.length ? { remote: {

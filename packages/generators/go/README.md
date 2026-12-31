@@ -19,7 +19,8 @@ gRPC [ADR 0081](../../../docs/adr/0081-go-grpc.md), MessagePack and access rules
 [ADR 0094](../../../docs/adr/0094-go-tenant-databases.md),
 reads and broadcasts across tenants [ADR 0095](../../../docs/adr/0095-go-reads-and-broadcasts-across-tenants.md), documents in MongoDB
 [ADR 0096](../../../docs/adr/0096-go-mongodb-documents.md), several services behind the gateway
-[ADR 0097](../../../docs/adr/0097-go-several-services.md).
+[ADR 0097](../../../docs/adr/0097-go-several-services.md), full-stack projects
+[ADR 0098](../../../docs/adr/0098-go-full-stack.md).
 
 - `src/`: the `Backend` of Go for the shared generator core (`packages/generators/nest/src/generate.ts`): commands, files,
   and `check.ts`, which refuses by name what Go does not offer yet.

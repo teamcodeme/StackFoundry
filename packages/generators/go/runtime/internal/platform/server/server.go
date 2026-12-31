@@ -224,7 +224,7 @@ func (s *Server) handle(route web.Route) gin.HandlerFunc {
 			s.fail(c, err)
 			return
 		}
-		call := &web.Call{Request: c.Request, Param: c.Param, MessagePack: s.Config.MessagePack, Patience: func(most time.Duration) { allow(c.Writer, most) }}
+		call := &web.Call{Request: c.Request, Param: c.Param, MessagePack: s.Config.MessagePack, Patience: func(most time.Duration) { allow(c.Writer, most) }, SetCookie: func(cookie *http.Cookie) { http.SetCookie(c.Writer, cookie) }}
 		answer, err := route.Handle(call)
 		if err != nil {
 			s.fail(c, err)

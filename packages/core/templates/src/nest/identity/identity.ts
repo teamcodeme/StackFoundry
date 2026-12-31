@@ -139,7 +139,8 @@ export class IdentityService {
 
   async login(username: string, password: string): Promise<IssuedSession> {
     const name = normaliseUsername(username);
-    const rows: UserRow[] = await this.dataSource.query(
+    // PostgreSQL has no text with a NUL character, so no user has such a name.
+    const rows: UserRow[] = name.includes('\\0') ? [] : await this.dataSource.query(
       'SELECT id, username, password_hash, roles, status, (locked_until IS NOT NULL AND locked_until > now()) AS locked FROM app_user WHERE username = $1',
       [name],
     );
