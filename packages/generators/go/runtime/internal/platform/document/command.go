@@ -170,7 +170,7 @@ func requeue(ctx context.Context, store *Store, db *database.DB, entity *Entity)
 	if db.MultiTenant {
 		columns = append(columns, "tenant_id")
 	}
-	err = db.InTx(ctx, database.OfAll, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error { // as the owner, who may name every tenant
 		err := inBatches(ctx, found, func(batch []bson.Raw) error {
 			n += len(batch)
 			_, err := tx.CopyFrom(ctx, pgx.Identifier{"search_queue"}, columns, pgx.CopyFromSlice(len(batch), func(i int) ([]any, error) {

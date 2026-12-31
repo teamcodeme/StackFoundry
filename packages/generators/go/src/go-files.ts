@@ -27,6 +27,18 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
     put(`${folder}${e.kebab}.go`, go.entityRules(e, m));
   }
 
+  if (m.documents) {
+    put(`${api}internal/contract/documents.generated.go`, go.documentsContractFile());
+    put(`${api}internal/contract/documents.generated.json`, go.documentsDocument(m));
+    for (const d of m.documents.entities) put(`${go.documentFolder(d, m)}${d.kebab}.generated.go`, go.documentFile(d, m));
+    put('infrastructure/docker/mongo-init.generated.js', nest.mongoInit(m));
+    put('disaster-recovery/mongodb/backup-mongodb.generated.sh', nest.mongoBackupScript(m), true);
+    put('disaster-recovery/mongodb/restore-mongodb.generated.sh', nest.mongoRestoreScript(m), true);
+    if (nest.tenantCollections(m).length) put('disaster-recovery/mongodb/restore-tenant-documents.generated.sh', nest.restoreTenantDocumentsScript(m), true);
+    put('disaster-recovery/runbooks/mongodb-recovery.md', nest.mongoRunbook(m));
+    put('tests/generated/disaster-recovery/documents-restore.test.ts', nest.serviceDocumentsRestoreTest(m));
+  }
+
   if (m.messaging) {
     put(`${api}internal/app/event-handlers.go`, go.eventHandlersFile(m));
     put(`${api}internal/app/sagas.go`, go.sagasFile(m));
@@ -76,7 +88,7 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
     put('disaster-recovery/runbooks/serverless-recovery.md', nest.cloudRunRunbook(m));
   }
 
-  if (m.tenancy.mode !== 'single' || m.serverless === 'google-cloud-run') put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));
+  if (m.tenancy.mode !== 'single' || m.serverless === 'google-cloud-run' || m.documents) put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
   if (m.tenancy.mode !== 'single') {
     put('tests/generated/support/tenant-service.ts', nest.tenantServiceSupport(m));

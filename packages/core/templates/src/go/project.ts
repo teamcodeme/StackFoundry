@@ -1,4 +1,4 @@
-import type { EntityModel, ProjectModel } from '../nest/model.js';
+import type { DocumentEntityModel, EntityModel, ProjectModel } from '../nest/model.js';
 import { ASK_PERMISSION, askEntities, askRoles } from '../nest/ask/model.js';
 import { INSTRUCTIONS } from '../nest/ask/instructions.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
@@ -53,6 +53,7 @@ const BROKERS = { nats: { setting: 'NATS', name: 'natsbroker' }, mqtt: { setting
 export function appFile(m: ProjectModel): string {
   const own = modulePath(m);
   const packages = m.entities.map(e => goPackage(e.kebab));
+  const documents = (m.documents?.entities ?? []).map(d => goPackage(d.kebab));
   const broker = m.messaging && BROKERS[m.messaging.provider];
   const definition = block('service.Definition{', pairs([
     ['Defaults', block('config.Defaults{', pairs([
@@ -77,6 +78,7 @@ export function appFile(m: ProjectModel): string {
       ['Cache', m.cache && `config.CacheDefaults{Server: ${str(m.cache.provider)}${m.security.encryptionAtRest ? ', Encrypted: true' : ''}}`],
       ['Storage', when(m.storage !== undefined)],
       ['Search', when(m.search !== undefined)],
+      ['Documents', when(m.documents !== undefined)],
       ['Offline', when(m.offline !== undefined)],
       ['CloudLogging', when(m.serverless === 'google-cloud-run')],
     ]))],
@@ -84,6 +86,10 @@ export function appFile(m: ProjectModel): string {
     ['TenantTables', m.tenancy.mode === 'hybrid' ? whenAny(movableTables(m), strings) : undefined],
     ['Policies', 'security.Policies()'],
     ['Entities', block('[]*record.Entity{', packages.map(name => `${name}.Descriptor(),`))],
+    ['Documents', m.documents && block('document.Definition{', pairs([
+      ['Contract', 'contract.Documents'],
+      ['Entities', block('[]*document.Entity{', documents.map(name => `${name}.Descriptor(),`))],
+    ]))],
     ['Migrations', 'migrations.Files'],
     ['Contract', 'contract.OpenAPI'],
     ['Routes', 'Routes'],
@@ -107,6 +113,8 @@ ${imports(own, [
     ...['contract', 'database/migrations', 'platform/config', 'platform/record', 'platform/service', 'security'].map(name => `${own}/internal/${name}`),
     ...(m.tenancy.mode === 'single' ? [] : [`${own}/internal/platform/database`]),
     ...(hasBroadcast(m) ? [`${own}/internal/platform/broadcast`] : []),
+    ...(m.documents ? [`${own}/internal/platform/document`] : []),
+    ...documents.map(name => `${own}/internal/modules/${m.domain}/documents/${name}`),
     ...(m.cache ? [`${own}/internal/platform/cache/redis`] : []),
     ...(m.storage ? [`${own}/internal/platform/storage/s3`] : []),
     ...(broker ? [`${own}/internal/platform/messaging/${broker.name}`] : []),
@@ -148,10 +156,10 @@ export function graphqlFile(m: ProjectModel): string {
 
 package app
 
-${imports(own, ['log/slog', ...['contract', 'platform/config', 'platform/graphql', 'platform/record', 'platform/web'].map(name => `${own}/internal/${name}`)])}
+${imports(own, ['log/slog', ...['contract', 'platform/config', 'platform/graphql', 'platform/service', 'platform/web'].map(name => `${own}/internal/${name}`)])}
 
 // questions is the read-only GraphQL API (ADR 0036): every root field is a read of the REST API.
-func questions(settings config.GraphQL, records *record.Records, logger *slog.Logger) (web.Route, error) {
+func questions(settings config.GraphQL, records service.Reader, logger *slog.Logger) (web.Route, error) {
 	return graphql.Route(contract.GraphQL, settings, records, logger)
 }
 `;
@@ -306,7 +314,7 @@ func Jobs(_ service.Tools) []jobs.Job {
 }
 
 /** Fields and files that not everybody may see or change. */
-const policed = (e: EntityModel) => [...e.fields, ...(e.files ?? [])].filter(f => f.access);
+const policed = (e: EntityModel | DocumentEntityModel) => [...e.fields, ...('files' in e ? e.files ?? [] : [])].filter(f => f.access);
 
 /** internal/security/policies.generated.go: the same policies as security/policies/access-policies.generated.yaml. */
 export function policiesFile(m: ProjectModel): string {
@@ -315,8 +323,9 @@ export function policiesFile(m: ProjectModel): string {
   const platform = platformPermissions(m);
   const rules = m.security.accessRules ? accessRulesRoute(m) : undefined;
   const jobs = jobsRoute(m);
+  const all = [...m.entities, ...(m.documents?.entities ?? [])];
   const permissions: Pair[] = [
-    ...m.entities.flatMap(e => e.actions.map((a): Pair => [str(`${e.kebab}:${a}`), permission(e.publicActions.includes(a), e.policy.roles[a] ?? [])])),
+    ...all.flatMap(e => e.actions.map((a): Pair => [str(`${e.kebab}:${a}`), permission(e.publicActions.includes(a), e.policy.roles[a] ?? [])])),
     ...ADMIN_PERMISSIONS.map((name): Pair => [str(name), permission(false, ['ROLE_ADMIN'])]),
     ...(platform.includes('platform:tenants') ? [[str('platform:tenants'), permission(false, [m.tenancy.platformRole])] as const] : []),
     ...(m.messaging ? [[str('events:read'), permission(false, eventReaders(m))] as const] : []),
@@ -330,8 +339,8 @@ export function policiesFile(m: ProjectModel): string {
     ...(platform.includes('platform:usage') ? [[str('platform:usage'), permission(false, [m.tenancy.platformRole])] as const] : []),
     ...(rules ? [[str(rules.permission), permission(false, [rules.role])] as const] : []),
   ];
-  const owned = m.entities.filter(e => e.policy.rows === 'owner').map((e): Pair => [str(e.kebab), `{${e.policy.rowsBypass.length ? `Bypass: ${strings(e.policy.rowsBypass)}` : ''}}`]);
-  const guarded = m.entities.filter(e => policed(e).length).map((e): Pair => [str(e.kebab), block('{', pairs(policed(e).flatMap(f => {
+  const owned = all.filter(e => e.policy.rows === 'owner').map((e): Pair => [str(e.kebab), `{${e.policy.rowsBypass.length ? `Bypass: ${strings(e.policy.rowsBypass)}` : ''}}`]);
+  const guarded = all.filter(e => policed(e).length).map((e): Pair => [str(e.kebab), block('{', pairs(policed(e).flatMap(f => {
     const rule = `{${[f.access!.read ? `Read: ${strings(f.access!.read)}` : '', f.access!.write ? `Write: ${strings(f.access!.write)}` : ''].filter(Boolean).join(', ')}}`;
     // The content type of an image travels with it.
     return [f.name, ...('kind' in f && f.kind === 'imageBlob' ? [`${f.name}ContentType`] : [])].map((name): Pair => [str(name), rule]);

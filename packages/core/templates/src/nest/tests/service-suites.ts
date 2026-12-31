@@ -1,6 +1,7 @@
 import { auxiliaryTables, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, file, q } from '../shared/code.js';
 import { stackOf } from '../shared/stack.js';
+import { tenantCollections, tenantScoped, testedDocument } from '../documents/documents.js';
 import { leafEntity } from './dr-suites.js';
 import { SUPPORT, needs } from './service-parts.js';
 
@@ -468,7 +469,7 @@ describe('tenant export', () => {
     assert.equal(exported.status, 0, exported.stderr);
 
     const archive = exported.stdout.trim().split('\\n').pop()!;
-    const manifest = JSON.parse(readFileSync(archive.replace(/\\.tar\\.age$/, '.json'), 'utf8')) as { tenant: string; sha256: string; rowCounts: Record<string, number> };
+    const manifest = JSON.parse(readFileSync(archive.replace(/\\.tar\\.age$/, '.json'), 'utf8')) as { tenant: string; sha256: string; rowCounts: Record<string, number>${tenantCollections(m).length ? '; documentCounts: Record<string, number>' : ''} };
     assert.equal(manifest.tenant, tenant);
     assert.equal(manifest.sha256, execFileSync('sha256sum', [archive], { encoding: 'utf8' }).split(' ')[0]);
     assert.equal(manifest.rowCounts[${q(e.table)}], mine.length);
@@ -480,7 +481,9 @@ describe('tenant export', () => {
     assert.deepEqual(lines(${q(`${e.table}.jsonl`)}).map(row => row['id']).sort(), mine.map(r => r.id).sort());
     assert.equal(lines('tenant.json')[0]?.['id'], tenant);
     assert.ok(lines('members.jsonl').length > 0);
-    assert.deepEqual(service.sql("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_export'"), [tenant]);${m.tenancy.mode === 'hybrid' ? `
+${tenantCollections(m).length ? `    // Document entities (ADR 0044): the tenant's documents travel in the same archive.
+    for (const name of ${JSON.stringify(tenantCollections(m))}) assert.equal(lines(\`documents/\${name}.jsonl\`).length, manifest.documentCounts[name], name);
+` : ''}    assert.deepEqual(service.sql("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_export'"), [tenant]);${m.tenancy.mode === 'hybrid' ? `
 
     // The same records when the tenant has a database of its own (ADR 0058).
     const moved = service.tenants('move', tenant, 'dedicated');
@@ -490,5 +493,118 @@ describe('tenant export', () => {
     assert.deepEqual(JSON.parse(readFileSync(own.stdout.trim().split('\\n').pop()!.replace(/\\.tar\\.age$/, '.json'), 'utf8')).rowCounts, manifest.rowCounts);` : ''}
   });
 });
+`);
+}
+
+/** tests/generated/disaster-recovery/documents-restore.test.ts: the documents in MongoDB, for a service in any language. */
+export function serviceDocumentsRestoreTest(m: ProjectModel): string {
+  const d = testedDocument(m);
+  if (!d) return empty('document store recovery');
+  const tenants = tenantScoped(m, d);
+  return file(`${GENERATED_TS}
+// Document store recovery (ADR 0044): an encrypted archive brings back documents that were lost, and a damaged one is
+// refused before anything is touched.${tenants ? ' One tenant can go back to a backup without the others.' : ''} Everything runs against the built service.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { capable, createServiceDatabase, root, type ServiceDatabase } from '../support/service-database.ts';
+
+interface Documents {
+  create(): Promise<{ readonly id: string }>;
+  call(method: string, path: string): Promise<{ readonly status: number }>;
+}
+
+const mongo = process.env['TEST_MONGO_URL'] ?? '';
+const ready = mongo !== '' && capable('mongodump', 'mongorestore', 'age', 'age-keygen', 'sha256sum');
+
+describe('document store recovery', { skip: ready ? false : 'needs DATABASE_URL (CREATEDB, CREATEROLE), TEST_MONGO_URL, mongodump, mongorestore, age and a built API (npm run build)' }, () => {
+  const work = mkdtempSync(join(tmpdir(), 'documents-'));
+  const identity = join(work, 'key.txt');
+  let database: ServiceDatabase | undefined;
+  let stop = async (): Promise<void> => undefined;
+  let env: NodeJS.ProcessEnv;
+  let mine: Documents;
+${tenants ? `  let others: Documents;
+  let tenant: string;
+` : ''}  let archive: string;
+  const ids: string[] = [];
+
+  const script = (path: string, args: readonly string[] = [], more: Record<string, string> = {}) => spawnSync('bash', [join(root, 'disaster-recovery', path), ...args], { env: { ...env, ...more }, encoding: 'utf8' });
+  const backUp = (): string => {
+    const made = script('mongodb/backup-mongodb.generated.sh');
+    assert.equal(made.status, 0, made.stderr);
+    return made.stdout.trim().split('\\n').pop()!;
+  };
+  const status = async (documents: Documents, id: string) => (await documents.call('GET', \`/\${id}\`)).status;
+
+  before(async () => {
+    database = createServiceDatabase();
+    const suites = join(root, 'tests/conformance');
+    const { createSecrets, startProject } = await import(join(suites, 'lib/service.generated.mjs'));
+    const model = JSON.parse(readFileSync(join(suites, 'model.generated.json'), 'utf8'));
+    const service = await startProject(root, model, createSecrets(model.auth === 'jwt'), { DATABASE_URL: database.serviceUrl, RATE_LIMIT_PER_MINUTE: '100000' });
+    stop = service.stop;
+    Object.assign(process.env, service.suites);
+    const { Api } = await import(join(suites, 'lib/api.generated.mjs'));
+    const api = await Api.connect();
+${tenants ? `    tenant = api.tenant;
+    mine = api.records(${q(d.name)}, tenant);
+    others = api.records(${q(d.name)}, await api.createTenant());` : `    mine = api.records(${q(d.name)});`}
+    for (let i = 0; i < 3; i++) ids.push((await mine.create()).id);
+    execFileSync('age-keygen', ['-o', identity], { stdio: 'ignore' });
+    env = {
+      ...process.env, MONGO_BACKUP_URL: mongo, MONGO_RESTORE_URL: mongo,
+      BACKUP_DIR: join(work, 'backups'), BACKUP_AGE_IDENTITY: identity, BACKUP_AGE_RECIPIENT: /^# public key: (\\S+)$/m.exec(readFileSync(identity, 'utf8'))![1]!,
+    };
+  });
+
+  after(async () => {
+    await stop();
+    database?.remove();
+    rmSync(work, { recursive: true, force: true });
+  });
+
+  it('backs up into an encrypted archive with a checksum', () => {
+    archive = backUp();
+    assert.ok(readFileSync(archive, 'latin1').startsWith('age-encryption.org/'), 'the archive must be encrypted');
+    assert.match(readFileSync(\`\${archive}.sha256\`, 'utf8'), /^[0-9a-f]{64} /);
+  });
+
+  it('refuses a damaged archive before it touches the documents', async () => {
+    const damaged = join(work, 'damaged.archive.gz.age');
+    const bytes = readFileSync(archive);
+    bytes[bytes.length - 1]! ^= 0xff;
+    writeFileSync(damaged, bytes);
+    writeFileSync(\`\${damaged}.sha256\`, readFileSync(\`\${archive}.sha256\`, 'utf8').replace(archive, damaged));
+    assert.equal(script('mongodb/restore-mongodb.generated.sh', [damaged]).status, 3);
+    for (const id of ids) assert.equal(await status(mine, id), 200);
+  });
+
+  it('brings back documents that were deleted', async () => {
+    for (const id of ids) assert.equal((await mine.call('DELETE', \`/\${id}\`)).status, 204);
+    for (const id of ids) assert.equal(await status(mine, id), 404);
+    const restored = script('mongodb/restore-mongodb.generated.sh', [archive]);
+    assert.equal(restored.status, 0, restored.stderr);
+    for (const id of ids) assert.equal(await status(mine, id), 200);
+  });
+${tenants ? `
+  it('takes one tenant back to a backup, and leaves the others alone', async () => {
+    const theirs = [(await others.create()).id];
+    const snapshot = backUp();
+    assert.equal((await mine.call('DELETE', \`/\${ids[0]}\`)).status, 204);
+    const added = (await mine.create()).id;
+    theirs.push((await others.create()).id);
+
+    assert.equal(script('mongodb/restore-tenant-documents.generated.sh', [tenant, snapshot]).status, 2, 'it needs RESTORE_CONFIRM');
+    const restored = script('mongodb/restore-tenant-documents.generated.sh', [tenant, snapshot], { RESTORE_CONFIRM: tenant });
+    assert.equal(restored.status, 0, restored.stderr);
+    for (const id of ids) assert.equal(await status(mine, id), 200);
+    assert.equal(await status(mine, added), 404, 'it came after the backup');
+    for (const id of theirs) assert.equal(await status(others, id), 200, 'other tenants keep their newer documents');
+  });
+` : ''}});
 `);
 }

@@ -70,18 +70,20 @@ export function createSecrets(shared) {
     metrics: randomBytes(32).toString('hex'), jobs: randomBytes(32).toString('hex'),
     cache: { url: process.env.CACHE_URL || process.env.TEST_CACHE_URL, prefix: `conformance:${randomBytes(8).toString('hex')}`, key: randomBytes(32).toString('base64') },
     ...(process.env.TEST_STORAGE_URL ? { storage: storageAt(process.env.TEST_STORAGE_URL, `conformance-${randomBytes(6).toString('hex')}`) } : {}),
+    ...(process.env.TEST_MONGO_URL ? { documents: { url: process.env.TEST_MONGO_URL, database: `conformance_${randomBytes(6).toString('hex')}` } } : {}),
     ...(process.env.TEST_SEARCH_URL ? { search: searchAt(process.env.TEST_SEARCH_URL, `conformance-${randomBytes(6).toString('hex')}`) } : {}),
   };
 }
 
 /**
  * Starts the built service of the project in `root` on CONFORMANCE_PORT, with its signing key, its metrics, gRPC and the
- * stand-in for a model provider on the next four ports. `suites` are the variables that lib/api reads.
+ * stand-in for a model provider on the next four ports. `suites` are the variables that lib/api and the scripts of the recovery read.
  */
 export async function startProject(root, model, secrets, settings = {}) {
   const port = Number(process.env.CONFORMANCE_PORT || 3997);
   const url = `http://127.0.0.1:${port}`;
   const own = process.env.CONFORMANCE_COMMAND?.split(' ');
+  const documents = secrets.documents && model.entities.some(e => e.store === 'document') ? { MONGO_URL: secrets.documents.url, MONGO_DATABASE: secrets.documents.database } : {};
   const keys = await publishKey(secrets.key, port + 1);
   try {
     const stop = await startService(own ?? model.service.start, url, {
@@ -93,13 +95,14 @@ export async function startProject(root, model, secrets, settings = {}) {
         ...(model.features.cache && secrets.cache.url ? { CACHE_URL: secrets.cache.url, CACHE_KEY_PREFIX: secrets.cache.prefix, CACHE_ENCRYPTION_KEY: secrets.cache.key } : {}),
         ...(model.features.storage && secrets.storage ? storageSettings(secrets.storage) : {}),
         ...(model.features.search && secrets.search ? searchSettings(secrets.search) : {}),
+        ...documents,
         ...(model.ask ? providerSettings(model.ask.provider, port + 4) : {}),
         GRPC_ENABLED: 'true', GRPC_WEB_ENABLED: 'true', GRPC_HOST: '127.0.0.1', GRPC_PORT: String(port + 3),
         ...keys.env, JWT_ISSUER: secrets.issuer, JWT_AUDIENCE: secrets.audience, OIDC_ISSUER_URL: secrets.issuer, OIDC_AUDIENCE: secrets.audience, ...settings,
       },
     });
     return {
-      suites: { CONFORMANCE_URL: url, CONFORMANCE_METRICS_URL: `http://127.0.0.1:${port + 2}/metrics`, CONFORMANCE_GRPC_URL: `http://127.0.0.1:${port + 3}`, CONFORMANCE_PROVIDER_PORT: String(port + 4), CONFORMANCE_SECRETS: JSON.stringify(secrets) },
+      suites: { CONFORMANCE_URL: url, CONFORMANCE_METRICS_URL: `http://127.0.0.1:${port + 2}/metrics`, CONFORMANCE_GRPC_URL: `http://127.0.0.1:${port + 3}`, CONFORMANCE_PROVIDER_PORT: String(port + 4), CONFORMANCE_SECRETS: JSON.stringify(secrets), ...documents },
       stop: () => stop().finally(keys.close),
     };
   } catch (error) {

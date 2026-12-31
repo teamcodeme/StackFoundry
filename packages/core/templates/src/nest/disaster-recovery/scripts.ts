@@ -846,8 +846,8 @@ ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\
 done
 ${tenantCollections(m).length ? `# Document entities (ADR 0044): the tenant's MongoDB documents, as canonical Extended JSON, one file per collection.
 : "\${MONGO_URL:?MONGO_URL is required: tenant documents are part of the export}"
-need node
-documents="$(node "$DR_DIR/mongodb/tenant-documents.generated.mjs" export "$tenant" "$work/export/documents")"
+need ${stackOf(m).documents.needs}
+documents="$(${stackOf(m).documents.tenants} export "$tenant" "$work/export/documents")"
 ` : ''}tar -C "$work/export" -cf "$work/payload" .
 age --encrypt --recipient "$EXPORT_AGE_RECIPIENT" --output "$EXPORT_DIR/$name.tar.age" "$work/payload"
 sum="$(sha256sum "$EXPORT_DIR/$name.tar.age" | cut -d' ' -f1)"

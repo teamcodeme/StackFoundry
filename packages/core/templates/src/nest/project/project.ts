@@ -38,7 +38,7 @@ export function rootPackageJson(m: ProjectModel): string {
       ...(cloudRun ? { 'test:serverless': 'cd apps/api && node --test ../../tests/generated/serverless/cloud-run.test.ts' } : {}),
       ...(m.messaging ? { 'test:messaging': node ? 'npm run test:messaging -w apps/api' : 'npm run test:conformance events' } : {}),
       ...(m.search ? { 'test:search': node ? 'npm run test:search -w apps/api' : 'npm run test:conformance search' } : {}),
-      ...(m.documents ? { 'test:documents': 'npm run test:documents -w apps/api' } : {}),
+      ...(m.documents ? { 'test:documents': node ? 'npm run test:documents -w apps/api' : 'npm run test:conformance documents' } : {}),
       ...(node && m.auth.mode === 'keycloak' ? { 'test:keycloak': 'npm run test:keycloak -w apps/api' } : {}),
       'dr:backup': 'bash disaster-recovery/backup/backup.generated.sh',
       'dr:drill': 'bash disaster-recovery/drills/restore-drill.generated.sh',

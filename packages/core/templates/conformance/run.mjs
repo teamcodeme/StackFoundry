@@ -10,6 +10,7 @@
 //   CONFORMANCE_OWNER_DATABASE_URL  the owner of the database, where tenants get their own schema or database
 //   TEST_STORAGE_URL                an S3-compatible server for the files (http://key:secret@host:port); each run makes a bucket
 //   TEST_SEARCH_URL                 an Elasticsearch server (http://user:password@host:port); each run has indexes of its own
+//   TEST_MONGO_URL                  a disposable MongoDB; each run leaves a database conformance_... behind
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
