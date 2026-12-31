@@ -139,6 +139,11 @@ export function envExample(m: ProjectModel): string {
       `MESSAGING_SUBJECT_PREFIX=${subjectPrefix(m)}`,
       '',
     ) : undefined,
+    m.security.accessRules ? lines(
+      '# Access rules (ADR 0072): a change made on another replica counts here after at most this many milliseconds.',
+      '# ACCESS_RULES_REFRESH_MS=5000',
+      '',
+    ) : undefined,
     m.jobs ? lines(
       '# Scheduled jobs (ADR 0071), written in apps/api/src/jobs/jobs.ts. false: this process starts none.',
       'JOBS_SCHEDULER=true',
@@ -350,6 +355,7 @@ export function agentsMd(m: ProjectModel): string {
     '- Never turn off authentication, rate limits, CORS restrictions, audit logging or row/field policies in code. A',
     '  weaker setting must go through the config, where `stackfoundry plan` shows it and it needs approval.',
     '- No secrets in code, config, fixtures or logs. Secrets come from the environment (`.env.example` lists them).',
+    m.security.accessRules ? '- Access rules (`access_rule`) are for exceptions made while the application runs. What should always hold goes in\n  `security.policies` in the config.' : undefined,
     m.jobs ? '- Work on a schedule goes in `apps/api/src/jobs/jobs.ts`, never in a timer: every replica would run a timer. A job may run\n  twice, so make it repeatable, and give it only the `roles` it needs.' : undefined,
     '- Validate all input through the DTOs; use the repositories (bound parameters), never string-built SQL.',
     `- See [security/SECURITY.md](security/SECURITY.md) and [security/threat-model.md](security/threat-model.md).`,

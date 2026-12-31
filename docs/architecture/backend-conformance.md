@@ -13,7 +13,7 @@ black-box suite is the first step before Go.
 | REST | Bulk change, replace and status transition, trends, pivot | yes | Tested ([ADR 0070](../adr/0070-reports-and-bulk-changes.md)), not yet for MongoDB records |
 | Read APIs | GraphQL, gRPC, gRPC-Web, all read-only and with the REST access rules | yes | Tested |
 | Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested |
-| Identity | Access rules changed while the service runs | yes | Planned |
+| Identity | Access rules changed while the service runs | yes | Tested ([ADR 0072](../adr/0072-access-rules-at-runtime.md)) |
 | Tenancy | Shared, schema, database and hybrid; federated reads | yes | Tested, except restore of one dedicated tenant and Helm for hybrid |
 | Record lifecycle | Audit log, soft delete, drafts, archive, read receipts | yes | Tested |
 | Events | Transactional outbox, NATS and MQTT, publishing, consumers with an inbox, sagas | yes | Tested |

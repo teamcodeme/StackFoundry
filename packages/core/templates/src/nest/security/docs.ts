@@ -1,6 +1,7 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file, lines, yaml, zone } from '../shared/code.js';
 import { jobsRoute } from '../jobs/model.js';
+import { accessRulesRoute } from './access-rules.js';
 import { hasSystemStatus, systemStatusRoute } from '../observability/status.js';
 
 /** security/baseline.generated.yaml — the resolved security configuration of this application. */
@@ -47,6 +48,8 @@ export function accessPolicies(m: ProjectModel): string {
   if (hasSystemStatus(m)) permissions[status.permission] = { public: false, roles: [status.role], endpoints: [`GET ${status.path}`, `GET ${status.path}/stream`] };
   const jobs = jobsRoute(m);
   if (m.jobs) permissions[jobs.permission] = { public: false, roles: [jobs.role], endpoints: [`GET ${jobs.path}`, `GET ${jobs.path}/{name}/runs`, `POST ${jobs.path}/{name}/run`] };
+  const rules = accessRulesRoute(m);
+  if (m.security.accessRules) permissions[rules.permission] = { public: false, roles: [rules.role], endpoints: [`GET ${rules.path}`, `POST ${rules.path}`, `PUT ${rules.path}/{id}`, `DELETE ${rules.path}/{id}`] };
   if (m.observability.metering) permissions['admin:usage'] = { public: false, roles: ['ROLE_ADMIN'], endpoints: ['GET /api/admin/usage'] };
   if (shared && m.observability.metering) permissions['platform:usage'] = { public: false, roles: [m.tenancy.platformRole], endpoints: ['GET /api/platform/usage'] };
   if (shared) permissions['platform:tenants'] = { public: false, roles: [m.tenancy.platformRole], endpoints: ['/api/platform/tenants'] };
@@ -94,6 +97,7 @@ export function securityMd(m: ProjectModel): string {
     `- Every endpoint needs a valid bearer token (${m.auth.mode}) unless the schema marks the action \`open\`; authorization is deny by default.`,
     '- Role grants per action, owner-only rows and field visibility come from the schema and `security.policies` (ADR 0021);',
     '  administrators can read the matrix, simulate a role set and search the audit history under `/api/admin`.',
+    m.security.accessRules ? `- Access rules (ADR 0072) change who may do what while the application runs: \`${accessRulesRoute(m).path}\`, ${accessRulesRoute(m).role} only,\n  every change audited. They cannot open public access, platform permissions, other tenants, rows or fields.` : undefined,
     '- Input is validated from the schema; unknown properties and query parameters are rejected; list sizes are capped.',
     '- Security headers (CSP, HSTS, no-referrer), strict CORS, body size limits' + (m.security.rateLimiting ? ', rate limiting' : '') + '.',
     m.security.auditLog ? '- Append-only audit log of data changes and security events.' : '- Audit logging is off (accepted reduction).',

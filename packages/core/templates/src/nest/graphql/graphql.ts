@@ -334,6 +334,8 @@ export function graphqlTest(m: ProjectModel): string {
   if (!e) return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', "describe('graphql', () => {", "  it.skip('needs a readable entity with fixtures', () => {});", '});'));
   const r = rootFields(e);
   const field = graphqlFields(e).find(f => !f.access?.read && f.kind !== 'boolean') ?? graphqlFields(e).find(f => !f.access?.read);
+  // Access rules (ADR 0072) do not apply to public reads.
+  const ruled = m.security.accessRules ? graphqlEntities(m).find(x => x.actions.includes('read') && !x.publicActions.includes('read')) : undefined;
   const sel = field ? `id ${field.name}` : 'id';
   // A field policy (ADR 0021): a role that may read the entity but not the field gets null for it.
   const hidden = graphqlEntities(m).flatMap(x => x.exampleBlocker === undefined ? graphqlFields(x).filter(f => f.access?.read).map(f => {
@@ -354,7 +356,7 @@ export function graphqlTest(m: ProjectModel): string {
     "  const gql = (query: string, token?: string, variables?: Record<string, unknown>) => t.request('POST', '/api/graphql', { token, body: { query, ...(variables ? { variables } : {}) } });",
     '',
     '  before(async () => {',
-    '    t = await startTestApp();',
+    m.security.accessRules ? "    t = await startTestApp({ ACCESS_RULES_REFRESH_MS: '100' });" : '    t = await startTestApp();',
     '    await t.reset();',
     '    admin = await t.admin();',
     '  });',
@@ -387,6 +389,22 @@ export function graphqlTest(m: ProjectModel): string {
     `    assert.equal((await gql('{ ${r.many} { total } }', nobody)).status, 403);`,
     '  });',
     '',
+    ruled ? lines(
+      "  it('follows access rules made at runtime (ADR 0072), for one field and for the endpoint', async () => {",
+      "    const denied = async (permission: string) => {",
+      "      await t.dataSource.query(\"INSERT INTO access_rule (permission, effect, role, reason) VALUES ($1, 'deny', '*', 'test')\", [permission]);",
+      '      try {',
+      '        await new Promise(resolve => setTimeout(resolve, 150));',
+      `        return await gql('{ ${rootFields(ruled).many} { total } }', admin);`,
+      "      } finally { await t.dataSource.query('DELETE FROM access_rule'); }",
+      '    };',
+      `    const field = await denied('${ruled.kebab}:read');`,
+      "    assert.equal(field.body.errors?.[0]?.extensions?.code, 'FORBIDDEN', JSON.stringify(field.body));",
+      "    assert.equal((await denied('graphql:query')).status, 403);",
+      '    await new Promise(resolve => setTimeout(resolve, 150));',
+      '  });',
+      '',
+    ) : undefined,
     "  it('refuses mutations, several operations, and bad input', async () => {",
     "    assert.equal((await gql('mutation { x }', admin)).status, 400);",
     `    assert.equal((await gql('query A { ${r.many} { total } } query B { ${r.many} { total } }', admin)).status, 400);`,

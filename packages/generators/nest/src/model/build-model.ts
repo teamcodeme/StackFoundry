@@ -364,6 +364,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       encryptionAtRest: sec.encryptionAtRest,
       auditLog: sec.auditLog,
       rateLimiting: sec.rateLimiting,
+      ...(sec.accessRules ? { accessRules: true } : {}),
       secretsProvider: sec.secrets.provider,
       // Ionic apps run in a Capacitor webview: capacitor://localhost on iOS, https://localhost on Android (ADR 0056).
       corsOrigins: [...new Set([...sec.cors.origins, ...(config.mobile ? MOBILE_ORIGINS : [])])],

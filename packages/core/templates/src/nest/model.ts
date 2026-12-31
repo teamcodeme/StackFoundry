@@ -209,6 +209,8 @@ export interface SecurityModel {
   readonly encryptionAtRest: boolean;
   readonly auditLog: boolean;
   readonly rateLimiting: boolean;
+  /** Access rules made while the application runs (ADR 0072). */
+  readonly accessRules?: boolean | undefined;
   readonly secretsProvider: string;
   readonly corsOrigins: readonly string[];
   /** Requests per minute per client before 429 (when rate limiting is on). */

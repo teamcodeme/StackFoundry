@@ -476,6 +476,34 @@ $fn$` });
       routines.push({ key: `search:${e.name}`, phase: 'post', drop: `DROP TRIGGER IF EXISTS "${trigger}" ON "${pgName(e.table)}"`, create: `CREATE TRIGGER "${trigger}" AFTER INSERT OR UPDATE OR DELETE ON "${pgName(e.table)}" FOR EACH ROW EXECUTE FUNCTION "search_enqueue"('${e.name}')` });
     }
   }
+  if (m.security.accessRules) {
+    // Access rules (ADR 0072): changes to who may do what, made while the application runs.
+    tables.push({
+      key: '@access_rule', name: 'access_rule', kind: 'platform',
+      columns: [
+        col('id', 'id', 'uuid', true, 'gen_random_uuid()'),
+        col('permission', 'permission', 'varchar(128)', true),
+        col('effect', 'effect', 'varchar(8)', true),
+        col('role', 'role', 'varchar(64)', false),
+        col('subject', 'subject', 'varchar(255)', false),
+        ...(multi ? [col('tenant_id', 'tenant_id', 'uuid', false)] : []),
+        col('reason', 'reason', 'varchar(500)', true),
+        col('active', 'active', 'boolean', true, 'true'),
+        col('expires_at', 'expires_at', 'timestamptz', false),
+        col('version', 'version', 'integer', true, '1'),
+        col('created_at', 'created_at', 'timestamptz', true, 'now()'),
+        col('created_by', 'created_by', 'varchar(255)', false),
+        col('updated_at', 'updated_at', 'timestamptz', true, 'now()'),
+        col('updated_by', 'updated_by', 'varchar(255)', false),
+      ],
+      constraints: [
+        { kind: 'pk', name: 'pk_access_rule', columns: ['id'], inline: true },
+        { kind: 'check', name: 'ck_access_rule_effect', columns: ['effect'], suffix: 'values', check: "{0} IN ('allow', 'deny')", inline: true },
+        { kind: 'check', name: 'ck_access_rule_who', columns: ['role', 'subject'], suffix: 'one', check: '({0} IS NULL) <> ({1} IS NULL)', inline: true },
+      ],
+      indexes: [],
+    });
+  }
   if (m.jobs) {
     // Scheduled jobs (ADR 0071): the next time of each job, and its runs. Their row locks and leases keep replicas apart.
     tables.push({
