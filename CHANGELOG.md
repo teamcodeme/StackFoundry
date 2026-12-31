@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 10 (ADR 0087): `integrations.search: elasticsearch` works for Go services. Records of `@Searchable` entities are found by their text at `GET /api/<resource>/search`, with the route, settings, queue and indexes of NestJS services.
+- Conformance suite for search, for every language. It needs `TEST_SEARCH_URL`, a disposable Elasticsearch server.
+- Fix: with several replicas of a NestJS service, the search index could keep an older state of a record. One replica now updates it at a time.
+- Fix: when the search engine lost an index while a NestJS service ran, the next change made the engine guess the fields of a new one, and searches of tenants and owners found nothing. The service now makes the index itself again.
 - Go backend, part 9 (ADR 0086): `integrations.storage: s3` works for Go services. `Blob` and `ImageBlob` fields are files in a private bucket, with the routes, checks, settings and keys of NestJS services. `api files [--orphans]` compares rows and bucket after a restore.
 - Conformance suite for files, for every language. It needs `TEST_STORAGE_URL`, a disposable S3-compatible server.
 - Security fix for NestJS services with `integrations.storage: s3`: on SeaweedFS, the server of the generated Compose file, an uploaded HTML file opened in the browser instead of being saved. `Content-Disposition` and `Cache-Control` are now stored with the object. Files that were uploaded before keep the old behaviour until they are uploaded again.

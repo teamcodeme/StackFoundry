@@ -49,6 +49,10 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
   }
 
   if (m.storage) put('disaster-recovery/runbooks/object-storage-recovery.md', nest.storageRunbook(m));
+  if (m.search) {
+    put('disaster-recovery/search/reindex.generated.sh', nest.reindexScript(m), true);
+    put('disaster-recovery/runbooks/search-recovery.md', nest.searchRunbook(m));
+  }
   if (m.security.accessRules) put('disaster-recovery/runbooks/access-rules.md', nest.accessRulesRunbook(m));
 
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));

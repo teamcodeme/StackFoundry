@@ -8,12 +8,14 @@
 //   CONFORMANCE_PORT                its port (default 3997); the next three serve the signing key, the metrics and gRPC
 //   CONFORMANCE_OWNER_DATABASE_URL  the owner of the database, where tenants get their own schema or database
 //   TEST_STORAGE_URL                an S3-compatible server for the files (http://key:secret@host:port); each run makes a bucket
+//   TEST_SEARCH_URL                 an Elasticsearch server (http://user:password@host:port); each run has indexes of its own
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBucket, deleteBucket } from './lib/s3.mjs';
+import { dropIndex } from './lib/search.mjs';
 import { createSecrets, startProject } from './lib/service.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -51,4 +53,5 @@ for (const [chosen, settings] of [[files.filter(file => !limited.includes(file))
 }
 // Some servers keep a bucket that still holds objects; it only takes a little space.
 if (bucket) await deleteBucket(bucket).catch(() => {});
+if (model.features.search && secrets.search) for (const entity of model.entities.filter(e => e.search.length)) await dropIndex(secrets.search, entity);
 process.exitCode = passed ? 0 : 1;

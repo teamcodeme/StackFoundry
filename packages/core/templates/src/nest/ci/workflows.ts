@@ -156,7 +156,7 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
       # The messaging tests run against this disposable ${m.messaging.provider === 'mqtt' ? 'MQTT' : 'NATS'} server.
       TEST_MESSAGING_URL: ${ciBroker(m)}${stackOf(m).language === 'golang' ? `
       MESSAGING_URL: ${ciBroker(m)}` : ''}` : ''}${m.search ? `
-      # The search suite (tests/generated/search/search.test.ts) runs against this disposable Elasticsearch.
+      # ${stackOf(m).language === 'golang' ? 'The tests of the search run' : 'The search suite (tests/generated/search/search.test.ts) runs'} against this disposable Elasticsearch.
       TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200` : ''}${m.documents ? `
       # Document entities (ADR 0044) and their recovery drill run against this disposable MongoDB.
       TEST_MONGO_URL: mongodb://ci:ci-only-password@localhost:27017/?authSource=admin` : ''}${m.storage ? `

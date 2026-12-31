@@ -4,6 +4,7 @@ import { createHmac, generateKeyPairSync, randomBytes, sign as signBytes } from 
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { searchAt, searchSettings } from './search.mjs';
 import { storageAt, storageSettings } from './s3.mjs';
 
 const START_LIMIT_MS = 120_000;
@@ -66,6 +67,7 @@ export function createSecrets(shared) {
     metrics: randomBytes(32).toString('hex'), jobs: randomBytes(32).toString('hex'),
     cache: { url: process.env.CACHE_URL || process.env.TEST_CACHE_URL, prefix: `conformance:${randomBytes(8).toString('hex')}`, key: randomBytes(32).toString('base64') },
     ...(process.env.TEST_STORAGE_URL ? { storage: storageAt(process.env.TEST_STORAGE_URL, `conformance-${randomBytes(6).toString('hex')}`) } : {}),
+    ...(process.env.TEST_SEARCH_URL ? { search: searchAt(process.env.TEST_SEARCH_URL, `conformance-${randomBytes(6).toString('hex')}`) } : {}),
   };
 }
 
@@ -87,6 +89,7 @@ export async function startProject(root, model, secrets, settings = {}) {
         TRACING_TRUST_PARENT: 'true',
         ...(model.features.cache && secrets.cache.url ? { CACHE_URL: secrets.cache.url, CACHE_KEY_PREFIX: secrets.cache.prefix, CACHE_ENCRYPTION_KEY: secrets.cache.key } : {}),
         ...(model.features.storage && secrets.storage ? storageSettings(secrets.storage) : {}),
+        ...(model.features.search && secrets.search ? searchSettings(secrets.search) : {}),
         GRPC_ENABLED: 'true', GRPC_WEB_ENABLED: 'true', GRPC_HOST: '127.0.0.1', GRPC_PORT: String(port + 3),
         ...keys.env, JWT_ISSUER: secrets.issuer, JWT_AUDIENCE: secrets.audience, OIDC_ISSUER_URL: secrets.issuer, OIDC_AUDIENCE: secrets.audience, ...settings,
       },

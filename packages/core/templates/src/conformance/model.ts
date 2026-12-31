@@ -10,6 +10,7 @@ import { graphqlDocumentFields, graphqlFields, rootFields } from '../nest/graphq
 import { grpcContract, grpcPackage, grpcService } from '../nest/grpc/grpc.js';
 import { documentIncludes } from '../nest/documents/documents.js';
 import { recordToolsOf } from '../nest/records/model.js';
+import { documentSearchFields, searchFields } from '../nest/search/search.js';
 import { exampleValue } from '../nest/shared/code.js';
 import { adminRoles } from '../nest/tests/support.js';
 
@@ -78,6 +79,7 @@ function recordEntity(e: EntityModel, m: ProjectModel) {
       ...remote.map((r): Reference => ({ name: r.property, property: r.property, required: r.required, many: false, single: false, include: false })),
     ],
     features: { ...e.features, searchable: e.features.searchable && m.search !== undefined },
+    search: m.search && e.features.searchable ? searchFields(e).map(f => f.name) : [],
     tools: {
       ...tools, columns: tools.columns.map(c => c.name), copied: tools.copied.map(([property]) => property),
       dependents: tools.dependents.map(({ resource, relation, effect }) => ({ resource, relation, effect })),
@@ -106,6 +108,7 @@ function documentEntity(d: DocumentEntityModel, m: ProjectModel) {
       name: nameOf(f.name), property: f.name, target: f.reference!.entity, required: f.required, many: false, single: false, include: includes.includes(nameOf(f.name)),
     })),
     features: { audited: d.audited, softDelete: d.softDelete === true, draftable: d.draftable === true, searchable: d.searchable === true && m.search !== undefined },
+    search: m.search && d.searchable ? documentSearchFields(d).map(f => f.name) : [],
     graphql: { ...rootFields(d), fields: graphqlDocumentFields(d).filter(f => !f.reference).map(f => f.name) },
     operations: crudOperations(d) as readonly EntityOperation[],
   };
@@ -135,7 +138,7 @@ export function conformanceModel(m: ProjectModel, service: ServiceCommands) {
     features: {
       accessRules: m.security.accessRules === true, graphql: m.graphql === true, messagePack: m.messagePack === true, jobs: m.jobs === true,
       offline: m.offline?.entities ?? [], metrics: m.observability.metrics, metering: m.observability.metering === true, tracing: m.observability.tracing,
-      cache: m.cache !== undefined, storage: m.storage !== undefined,
+      cache: m.cache !== undefined, storage: m.storage !== undefined, search: m.search !== undefined,
     },
     ...(m.grpc ? { grpc: grpcModel(m) } : {}),
     entities: [...m.entities.map(e => recordEntity(e, m)), ...(m.documents?.entities ?? []).map(d => documentEntity(d, m))],

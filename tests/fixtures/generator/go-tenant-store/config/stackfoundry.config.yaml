@@ -50,6 +50,8 @@ integrations:
   cache: valkey
   # File fields in a private bucket, read through links that soon end (ADR 0050, 0086).
   storage: s3
+  # Full-text search (ADR 0034) of @Searchable entities: tenants and owners find only their own records.
+  search: elasticsearch
 # Read-only gRPC, and gRPC-Web for browsers (ADR 0037, 0081).
 api:
   grpc: true

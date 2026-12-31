@@ -50,6 +50,9 @@ func (s *Service) plain() []web.Route {
 			s.route(http.MethodPost, "/bulk-delete", policy.Delete, s.deleteBulk),
 		)
 	}
+	if len(s.entity.Search) > 0 {
+		routes = append(routes, s.route(http.MethodGet, "/search", policy.Read, func(c *web.Call) (*web.Answer, error) { return answered(s.search(c.Context(), c.Query())) }))
+	}
 	for i := range routes {
 		routes[i].Open = s.records.policies.Public(routes[i].Permission)
 	}

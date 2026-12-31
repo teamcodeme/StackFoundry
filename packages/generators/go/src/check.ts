@@ -10,7 +10,6 @@ const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] 
   ['tenancy.mode: hybrid', m => m.tenancy.mode === 'hybrid'],
   ['tenancy.federation', m => m.entities.some(e => e.features.federated)],
   ['a gateway topology', m => m.topology !== undefined],
-  ['integrations.search', m => m.search !== undefined],
   ['persistence.document', m => m.documents !== undefined],
   ['api.graphql', m => m.graphql === true],
   ['ai', m => m.ask !== undefined],

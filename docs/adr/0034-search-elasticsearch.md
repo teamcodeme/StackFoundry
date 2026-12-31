@@ -42,6 +42,11 @@ Every write to a searchable table pays one extra insert. Search results lag writ
 default). Total counts come from the engine, which is scoped like the read path except for drafts and deletions
 already removed. Highlighting, facets, per-field queries, OpenSearch and the Helm wiring are follow-ups.
 
+## Addendum (2026-12-31): one indexer, and an index that is checked
+[ADR 0087](0087-go-search.md) brings search to Go services and corrects two points here. The indexer now holds an advisory lock,
+so one process at a time takes a batch: with `SKIP LOCKED` alone, an older state of a record could be indexed last. The index
+is checked before every batch and not once per process, so an engine that lost it never makes one with guessed fields.
+
 ## Addendum (2026-12-25): Kubernetes
 The Helm chart now wires search: an API with `@Searchable` entities gets `SEARCH_URL` and `SEARCH_API_KEY` in its
 Secret (empty = no engine: changes wait in `search_queue` and search answers 503) and one more egress rule, to

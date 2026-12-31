@@ -61,6 +61,7 @@ export function appFile(m: ProjectModel): string {
       ['Tracing', when(m.observability.tracing)],
       ['Cache', m.cache && `config.CacheDefaults{Server: ${str(m.cache.provider)}${m.security.encryptionAtRest ? ', Encrypted: true' : ''}}`],
       ['Storage', when(m.storage !== undefined)],
+      ['Search', when(m.search !== undefined)],
     ]))],
     ['MultiTenant', when(m.tenancy.mode !== 'single')],
     ['Policies', 'security.Policies()'],

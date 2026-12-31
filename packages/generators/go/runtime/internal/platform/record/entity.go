@@ -152,6 +152,8 @@ type Entity struct {
 	Receipts string
 	List     query.Spec
 	Includes []string
+	// Search names the texts that GET /search looks through (ADR 0034). Every reader of the entity may see them.
+	Search []string
 	// The tools (ADR 0069).
 	Suggest    []string
 	Unique     []string
