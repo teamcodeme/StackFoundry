@@ -130,10 +130,12 @@ func (c *fileCheck) rows(ctx context.Context, entity *Entity, field File, tenant
 		statement.Add("SELECT id::text, ", query.Quote(field.Column), "::text FROM ", query.Quote(entity.Table))
 		conditions := []string{query.Quote(field.Column) + " IS NOT NULL", "id > " + statement.Bind(after) + "::uuid"}
 		if tenant != nil {
-			if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", *tenant); err != nil {
+			if err := c.db.Select(ctx, tx, *tenant); err != nil {
 				return err
 			}
-			conditions = append(conditions, "tenant_id = "+statement.Bind(*tenant)+"::uuid")
+			if !c.db.Schemas {
+				conditions = append(conditions, "tenant_id = "+statement.Bind(*tenant)+"::uuid")
+			}
 		}
 		rows, err := tx.Query(ctx, statement.Where(conditions).Add(" ORDER BY id LIMIT ", statement.Bind(checkedRows)).String(), statement.Args...)
 		if err != nil {

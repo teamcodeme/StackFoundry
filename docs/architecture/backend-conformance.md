@@ -1,10 +1,10 @@
 # Backend conformance: the features every language must have
 
 The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a language is not supported in v1.0 without
-it. Go has its first fifteen parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
+it. Go has its first sixteen parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
 [ADR 0080](../adr/0080-go-events-between-services.md), [ADR 0081](../adr/0081-go-grpc.md),
 [ADR 0082](../adr/0082-go-messagepack-and-access-rules.md), [ADR 0083](../adr/0083-go-scheduled-jobs.md),
-[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md), [ADR 0086](../adr/0086-go-file-storage.md), [ADR 0087](../adr/0087-go-search.md), [ADR 0088](../adr/0088-go-graphql.md), [ADR 0089](../adr/0089-go-kubernetes.md), [ADR 0090](../adr/0090-go-cloud-run.md), [ADR 0091](../adr/0091-go-questions-in-plain-language.md), [ADR 0092](../adr/0092-go-offline-clients.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
+[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md), [ADR 0086](../adr/0086-go-file-storage.md), [ADR 0087](../adr/0087-go-search.md), [ADR 0088](../adr/0088-go-graphql.md), [ADR 0089](../adr/0089-go-kubernetes.md), [ADR 0090](../adr/0090-go-cloud-run.md), [ADR 0091](../adr/0091-go-questions-in-plain-language.md), [ADR 0092](../adr/0092-go-offline-clients.md), [ADR 0093](../adr/0093-go-schema-per-tenant.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
 
 "Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
 `npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects and two Go projects; ADR 0063 lists its
@@ -27,7 +27,8 @@ for every language too.
 | Tenancy | Save one record in many tenants, with a result for each | yes | Tested ([ADR 0073](../adr/0073-broadcasts.md)) | Not yet |
 | Tenancy | Shared database with row-level security: tenant administration, members, quotas, restore and export of one tenant | yes | Tested | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) |
 | Tenancy | The service refuses to run as a database role that gets around row-level security | yes | Tested | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) |
-| Tenancy | Schema, database and hybrid; federated reads | yes | Tested; Helm for hybrid is deployed in CI | Not yet |
+| Tenancy | A schema for each tenant | yes | Tested ([ADR 0022](../adr/0022-schema-per-tenant.md)) | Tested ([ADR 0093](../adr/0093-go-schema-per-tenant.md)) |
+| Tenancy | Database for each tenant, and hybrid; federated reads | yes | Tested; Helm for hybrid is deployed in CI | Not yet |
 | Record lifecycle | Audit log, soft delete, drafts, archive, read receipts | yes | Tested | Tested |
 | Events | Transactional outbox, NATS and MQTT, publishing, consumers with an inbox, sagas | yes | Tested | Tested ([ADR 0080](../adr/0080-go-events-between-services.md)) |
 | Events | SSE and WebSocket with resume | yes | Tested | Tested ([ADR 0080](../adr/0080-go-events-between-services.md)) |

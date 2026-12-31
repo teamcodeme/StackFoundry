@@ -71,7 +71,7 @@ export function appFile(m: ProjectModel): string {
       ['Offline', when(m.offline !== undefined)],
       ['CloudLogging', when(m.serverless === 'google-cloud-run')],
     ]))],
-    ['MultiTenant', when(m.tenancy.mode !== 'single')],
+    ['Tenancy', m.tenancy.mode === 'schema' ? 'database.OwnSchemas' : m.tenancy.mode === 'single' ? undefined : 'database.SharedTables'],
     ['Policies', 'security.Policies()'],
     ['Entities', block('[]*record.Entity{', packages.map(name => `${name}.Descriptor(),`))],
     ['Migrations', 'migrations.Files'],
@@ -93,6 +93,7 @@ package app
 
 ${imports(own, [
     ...['contract', 'database/migrations', 'platform/config', 'platform/record', 'platform/service', 'security'].map(name => `${own}/internal/${name}`),
+    ...(m.tenancy.mode === 'single' ? [] : [`${own}/internal/platform/database`]),
     ...(m.cache ? [`${own}/internal/platform/cache/redis`] : []),
     ...(m.storage ? [`${own}/internal/platform/storage/s3`] : []),
     ...(broker ? [`${own}/internal/platform/messaging/${broker.name}`] : []),

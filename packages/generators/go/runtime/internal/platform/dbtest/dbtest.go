@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"stackfoundry/api/internal/platform/config"
 	"stackfoundry/api/internal/platform/database"
@@ -31,6 +32,33 @@ const bound = "stackfoundry_test"
 // Open returns a database with the empty tables of the platform. They are gone after the test.
 func Open(t *testing.T, multiTenant bool) *database.DB {
 	t.Helper()
+	if multiTenant {
+		return open(t, database.SharedTables)
+	}
+	return open(t, database.NoTenants)
+}
+
+// OpenWithSchemas is Open for a service whose tenants have tables of their own.
+func OpenWithSchemas(t *testing.T) *database.DB {
+	t.Helper()
+	return open(t, database.OwnSchemas)
+}
+
+// Owner returns the same database as the role that owns the tables.
+func Owner(t *testing.T, db *database.DB) *database.DB {
+	t.Helper()
+	settings := db.Pool.Config()
+	delete(settings.ConnConfig.RuntimeParams, "role")
+	pool, err := pgxpool.NewWithConfig(context.Background(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return &database.DB{Pool: pool, MultiTenant: db.MultiTenant, Schemas: db.Schemas}
+}
+
+func open(t *testing.T, tenancy database.Tenancy) *database.DB {
+	t.Helper()
 	address := os.Getenv("TEST_DATABASE_URL")
 	if address == "" {
 		t.Skip("set TEST_DATABASE_URL to a disposable PostgreSQL database")
@@ -46,7 +74,7 @@ func Open(t *testing.T, multiTenant bool) *database.DB {
 		_ = owner.Close(ctx)
 	})
 	tables := schema
-	if !multiTenant { // the outbox, the queue of the search and the usage of a project without tenants know none
+	if tenancy == database.NoTenants { // the outbox, the queue of the search and the usage of a project without tenants know none
 		tables = strings.Replace(schema, "  \"tenant_id\" uuid,\n", "", 2)
 		tables = strings.NewReplacer("  \"tenant_id\" uuid NOT NULL,\n", "", `("period_start", "tenant_id", `, `("period_start", `, `("tenant_id", "period_start")`, `("period_start")`).Replace(tables)
 	}
@@ -70,7 +98,7 @@ func Open(t *testing.T, multiTenant bool) *database.DB {
 	settings.Set("search_path", name)
 	settings.Set("role", bound)
 	parsed.RawQuery = settings.Encode()
-	db, err := database.Open(ctx, config.Database{URL: parsed.String(), PoolSize: 8, StatementTimeout: 10 * time.Second}, multiTenant)
+	db, err := database.Open(ctx, config.Database{URL: parsed.String(), PoolSize: 8, StatementTimeout: 10 * time.Second}, tenancy)
 	if err != nil {
 		t.Fatal(err)
 	}

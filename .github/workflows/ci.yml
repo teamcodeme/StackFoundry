@@ -284,14 +284,15 @@ jobs:
     # start the container image, and regenerate with a schema change. The capability registry marks native-gin as verified
     # because of this job. go-tenant-store has the schema of tenant-store: tenants in one database, kept apart by row-level
     # security (ADR 0079). Its npm test makes the database role that the service needs, and runs the suites with it. The one
-    # sends its events over NATS, the other over MQTT (ADR 0080).
+    # sends its events over NATS, the other over MQTT (ADR 0080). go-schema-store has a PostgreSQL schema for each tenant
+    # (ADR 0093); the schema change must reach the tables of a tenant that is there already.
     name: Generated Go app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        fixture: [go-store, go-tenant-store]
+        fixture: [go-store, go-tenant-store, go-schema-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -387,7 +388,7 @@ jobs:
           go test -race -v ./... 2>&1 | tee /tmp/unit.log
           # Only the tests of the broker that the project does not use may be skipped: one of MQTT, or three of NATS.
           skipped="$(grep -c -- '^--- SKIP' /tmp/unit.log || true)"
-          expected="$([ "${{ matrix.fixture }}" = go-store ] && echo 1 || echo 3)"
+          expected="$([ "${{ matrix.fixture }}" = go-tenant-store ] && echo 3 || echo 1)"
           test "$skipped" = "$expected"
           go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Migrate and test
@@ -430,6 +431,10 @@ jobs:
         run: |
           npm run test:dr 2>&1 | tee /tmp/dr.log
           grep -q '^# skipped 0' /tmp/dr.log
+      - name: A tenant with tables of its own, which the schema change must reach
+        if: matrix.fixture == 'go-schema-store'
+        run: |
+          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO tenant (slug, name) VALUES ('before', 'Before the change')" -c "SELECT provision_tenant_schema(id) FROM tenant WHERE slug = 'before'"
       - name: Regenerate with a schema change (P3), migrate behind a verified backup and test again
         run: |
           cp tests/fixtures/regeneration/${{ matrix.fixture }}/store.jdl "$APP_DIR/jdl/store.jdl"
@@ -446,6 +451,9 @@ jobs:
             MIGRATION_VERIFY_DATABASE_URL="postgres://postgres:postgres@localhost:5432/migrate_verify" \
             bash disaster-recovery/migrations/safe-migrate.generated.sh 2>&1 | tee /tmp/migrate.log
           grep -q 'backup verified by restore' /tmp/migrate.log && grep -q 'Applied 1 migration' /tmp/migrate.log
+          if [ "${{ matrix.fixture }}" = go-schema-store ]; then
+            test "$("$PSQL" "$DATABASE_URL" -AtXq -c "SELECT count(*) FROM pg_tables p JOIN tenant t ON p.schemaname = t.schema_name WHERE t.slug = 'before' AND p.tablename = 'review'")" = 1
+          fi
           npm test
           npm run test:dr 2>&1 | tee /tmp/dr2.log
           grep -q '^# skipped 0' /tmp/dr2.log

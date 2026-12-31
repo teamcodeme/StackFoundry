@@ -14,7 +14,8 @@ gRPC [ADR 0081](../../../docs/adr/0081-go-grpc.md), MessagePack and access rules
 [ADR 0089](../../../docs/adr/0089-go-kubernetes.md), Google Cloud Run
 [ADR 0090](../../../docs/adr/0090-go-cloud-run.md), questions in plain language
 [ADR 0091](../../../docs/adr/0091-go-questions-in-plain-language.md), offline clients
-[ADR 0092](../../../docs/adr/0092-go-offline-clients.md).
+[ADR 0092](../../../docs/adr/0092-go-offline-clients.md), a schema for each tenant
+[ADR 0093](../../../docs/adr/0093-go-schema-per-tenant.md).
 
 - `src/`: the `Backend` of Go for the shared generator core (`packages/generators/nest/src/generate.ts`): commands, files,
   and `check.ts`, which refuses by name what Go does not offer yet.
@@ -28,7 +29,7 @@ server are skipped without `TEST_DATABASE_URL` (PostgreSQL), `TEST_MESSAGING_URL
 Elasticsearch). Building the templates package puts
 its files into the CLI (`packages/core/templates/embed-runtime.mjs`).
 
-Then generate a fixture (`go-store`, or `go-tenant-store` with tenants) and test it as a whole:
+Then generate a fixture (`go-store`, or with tenants `go-tenant-store` and `go-schema-store`) and test it as a whole:
 
 ```sh
 npm run build

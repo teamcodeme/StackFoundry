@@ -248,6 +248,7 @@ Part 12 ([ADR 0089](adr/0089-go-kubernetes.md)): Kubernetes with the Helm chart 
 Part 13 ([ADR 0090](adr/0090-go-cloud-run.md)): Google Cloud Run (fixture `go-run-store`).
 Part 14 ([ADR 0091](adr/0091-go-questions-in-plain-language.md)): questions in plain language.
 Part 15 ([ADR 0092](adr/0092-go-offline-clients.md)): offline clients, with the client of the SDK for every language.
+Part 16 ([ADR 0093](adr/0093-go-schema-per-tenant.md)): a schema for each tenant (fixture `go-schema-store`).
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

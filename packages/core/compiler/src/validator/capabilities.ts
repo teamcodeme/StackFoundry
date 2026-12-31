@@ -119,7 +119,7 @@ const goRules: Record<string, CapabilityRule> = {
   'feature.skipClient': notApplicable('API-only generation has no client'), 'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
   'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P5', 'server sessions'),
   // Tenants in one database, kept apart by row-level security (ADR 0079). The other modes and federation come later.
-  'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'entity.tenancy': SUPPORTED,
+  'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'tenancy.schema': SUPPORTED, 'entity.tenancy': SUPPORTED,
   'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED, 'api.graphql': SUPPORTED, 'api.grpc': SUPPORTED, 'api.messagepack': SUPPORTED,
   'ai.anthropic': SUPPORTED, 'ai.openai-compatible': SUPPORTED, 'offline': SUPPORTED,
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED, 'integration.storage.s3': SUPPORTED,
