@@ -68,7 +68,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
 for (const [name, tenancy, messaging] of [['go-store', 'single', 'nats'], ['go-tenant-store', 'shared', 'mqtt']]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateGo(ir, cfg, options);
-  const selection = { mode: 'api', tenancy, messaging, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, search: true, ...(name === 'go-tenant-store' ? { storage: true } : {}), backend: { language: 'golang', framework: 'gin', provider: 'native' } };
+  const selection = { mode: 'api', tenancy, messaging, graphql: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, search: true, ...(name === 'go-tenant-store' ? { storage: true } : {}), backend: { language: 'golang', framework: 'gin', provider: 'native' } };
   const planned = planProjectLayout(selection);
   const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
@@ -108,6 +108,19 @@ test('the service loads the gRPC contract that its .proto file shows', () => {
   assert.equal(generated('entity A { name String }')['apps/api/internal/app/grpc.generated.go'], undefined);
 });
 
+test('the service answers GraphQL with the schema that its documentation shows, and only where a project asks for it', () => {
+  const files = generated('/** Written "by" people. */ entity Item { name String, count Integer }', 'api: { graphql: true }\n');
+  const schema = files['apps/api/internal/contract/graphql.generated.graphql'];
+  assert.match(schema, /^ {2}item\(id: ID!\): Item\n {2}items\(page: Int, size: Int, sort: String\): ItemPage!$/m);
+  assert.ok(files['docs/api/graphql.generated.md'].includes(schema.slice(schema.indexOf('"""')).trim()));
+  assert.match(files['apps/api/internal/app/app.generated.go'], /GraphQL: +true,[^]*GraphQL: +questions,/);
+  assert.match(files['apps/api/internal/security/policies.generated.go'], /"graphql:query"/);
+  assert.match(errorsOf('entity Reference { name String }', 'api: { graphql: true }\n').join('\n'), /Reference: the name is taken in the GraphQL schema/);
+  const without = generated('entity Item { name String }');
+  assert.deepEqual(Object.keys(without).filter(p => /graphql/.test(p) && !/internal\/platform|conformance/.test(p)), []);
+  assert.doesNotMatch(without['apps/api/internal/app/app.generated.go'], /GraphQL/);
+});
+
 test('the client of the cache is only in the program of a project that has a cache', () => {
   const app = extra => generated('entity A { name String }', extra)['apps/api/internal/app/app.generated.go'];
   assert.match(app('integrations: { cache: valkey }\n'), /config\.CacheDefaults\{Server: "valkey", Encrypted: true\}[^]*Cache: +redis\.New/);
@@ -118,7 +131,7 @@ test('what the Go backend does not offer yet is refused by name, never left out 
   for (const [extra, name] of [
     ['tenancy: { mode: schema }\n', 'tenancy.mode: schema'],
     ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
-    ['api: { graphql: true }\n', 'api.graphql'],
+    ['ai: { provider: anthropic }\n', 'ai'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
   ]) {
     const errors = errorsOf('entity A { name String }', extra).join('\n');

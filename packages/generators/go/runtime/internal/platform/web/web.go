@@ -59,8 +59,10 @@ type Call struct {
 }
 
 // ID is the record of the path.
-func (c *Call) ID() (string, error) {
-	id := c.Param("id")
+func (c *Call) ID() (string, error) { return RecordID(c.Param("id")) }
+
+// RecordID checks the id that a caller gave a record.
+func RecordID(id string) (string, error) {
 	if !query.IsUUID(id) {
 		return "", problem.BadRequest("The id must be a UUID.")
 	}

@@ -27,13 +27,13 @@ test('graphql: queries go through the entity services with their read permission
     assert.doesNotMatch(schema, /type Mutation/);
     assert.match(schema, /articles: async \(args[^\n]*\n {6}requireRead\('article:read'\);/);
     assert.match(schema, /articleService\.findAll\(parseListQuery\(raw, ARTICLE_LIST_SPEC\)\)/, 'lists use the REST parser and limits');
-    assert.match(schema, /articleService\.findOne\(id\)/);
     // Binary and JSON fields stay on REST.
     assert.doesNotMatch(schema, /^ {2}(image|attributes): /m);
     const controller = read(dir, 'apps/api/src/graphql/graphql.controller.generated.ts');
     assert.match(controller, /@RequirePermission\('graphql:query'\)/);
     assert.match(controller, /NoSchemaIntrospectionCustomRule/);
     assert.match(controller, /Only queries are supported/);
+    assert.match(schema, /articleService\.findOne\(await recordId\(id\)\)/, 'an id is checked as in REST');
     assert.match(read(dir, 'apps/api/src/security/policies/policies.generated.ts'), /'graphql:query': \{ public: false, roles: \[/);
     assert.match(read(dir, 'apps/api/src/config/configuration.generated.ts'), /introspection: bool\(env, 'GRAPHQL_INTROSPECTION', !production\)/);
     assert.ok(existsSync(at(dir, 'tests/generated/graphql/graphql.test.ts')));
@@ -43,7 +43,7 @@ test('graphql: queries go through the entity services with their read permission
 });
 
 test('graphql: off by default, refused with schema tenancy, and entity names may not clash with the schema', () => {
-  const off = project('tenant-store');
+  const off = project('db-store');
   try {
     assert.equal(cli(off, 'generate').exitCode, 0);
     assert.equal(existsSync(at(off, 'apps/api/src/graphql')), false);
@@ -60,4 +60,13 @@ test('graphql: off by default, refused with schema tenancy, and entity names may
     assert.notEqual(r.exitCode, 0);
     assert.match(r.stderr, /Reference: the name is taken in the GraphQL schema/);
   } finally { rmSync(clash, { recursive: true, force: true }); }
+});
+
+test('graphql: a role that may only read documents may ask, too', () => {
+  const dir = project('doc-store', d => writeFileSync(config(d), readFileSync(config(d), 'utf8').replace('    Visit:\n', '    Visit:\n      read: [ROLE_NURSE, ROLE_ADMIN]\n')));
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.match(read(dir, 'apps/api/src/security/policies/policies.generated.ts'), /'graphql:query': \{ public: false, roles: \[[^\]]*'ROLE_NURSE'/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

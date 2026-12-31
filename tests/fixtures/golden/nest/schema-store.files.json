@@ -267,7 +267,7 @@
   "tests/conformance/suites/cache.generated.test.mjs": "generated 32ed795861bdb310c8aac1fe668996aaec7074695abb7d547569cde612be7d47",
   "tests/conformance/suites/events.generated.test.mjs": "generated a57a92024ea984ddcc5957ffee02dfe77e77151fbf546e970d8a625140b7467b",
   "tests/conformance/suites/files.generated.test.mjs": "generated d060cc816f2a4fad8846d85ecf7bae8446bf24cb5397cfcac678d0649be025a6",
-  "tests/conformance/suites/graphql.generated.test.mjs": "generated d888ca6b17c31efbdeb99b8e091385d2f6e79517b030c5a70a8061384f6f4241",
+  "tests/conformance/suites/graphql.generated.test.mjs": "generated 11be2703675576c8263ece6412059c8a7fec001928c02142a45ba74611fefeca",
   "tests/conformance/suites/grpc.generated.test.mjs": "generated c5cc0e3edd3f5e18faeeb84403092857d5f574a10e67bd419e20e2a9790edb6f",
   "tests/conformance/suites/http.generated.test.mjs": "generated e766a7e7682628a8ab6a9e1c9e6f33f4497a2fb6fea944d2281eebec3cb8ec38",
   "tests/conformance/suites/lifecycle.generated.test.mjs": "generated 024ad684b34ba5d91a4703147ba672d36f357e58c77312bfb90a67fc1297e7d3",

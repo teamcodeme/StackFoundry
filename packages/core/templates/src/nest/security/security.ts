@@ -176,6 +176,10 @@ export class AuthorizationGuard implements CanActivate {
 /** Who may open the stream of live events: every role that may read some resource. The stream shows each only its own. */
 export const eventReaders = (m: ProjectModel): string[] => [...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort();
 
+/** Who may ask GraphQL: every role that may read some record or document. Each root field asks for its own permission, too. */
+export const graphqlReaders = (m: ProjectModel): string[] =>
+  [...new Set([...m.entities, ...(m.documents?.entities ?? [])].flatMap(e => e.policy.roles['read'] ?? []))].sort();
+
 /** Admin permissions: the policy and audit APIs under /api/admin (ADR 0021). Never public. */
 export const ADMIN_PERMISSIONS = ['admin:audit', 'admin:policies'] as const;
 
@@ -210,7 +214,7 @@ export function policies(m: ProjectModel): string {
   if (m.messaging) rows.push(`  'events:read': { public: false, roles: [${eventReaders(m).map(q).join(', ')}] },`);
   // Read-only GraphQL (ADR 0036): the endpoint is open to every role that may read some resource; each root field
   // checks its own <entity>:read.
-  if (m.graphql) rows.push(`  'graphql:query': { public: false, roles: [${[...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort().map(q).join(', ')}] },`);
+  if (m.graphql) rows.push(`  'graphql:query': { public: false, roles: [${graphqlReaders(m).map(q).join(', ')}] },`);
   // Questions (ADR 0076): open to every role that may read something; the plan may only use what the caller may read.
   if (m.ask) rows.push(`  ${q(ASK_PERMISSION)}: { public: false, roles: [${askRoles(m).map(q).join(', ')}] },`);
   // Offline clients (ADR 0077): open to every role that may read a synced entity; the answer holds what the caller may read.

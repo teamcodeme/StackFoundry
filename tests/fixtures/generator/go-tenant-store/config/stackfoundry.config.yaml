@@ -52,8 +52,10 @@ integrations:
   storage: s3
   # Full-text search (ADR 0034) of @Searchable entities: tenants and owners find only their own records.
   search: elasticsearch
-# Read-only gRPC, and gRPC-Web for browsers (ADR 0037, 0081).
 api:
+  # Read-only GraphQL (ADR 0036, 0088).
+  graphql: true
+  # Read-only gRPC, and gRPC-Web for browsers (ADR 0037, 0081).
   grpc: true
   # MessagePack next to JSON (ADR 0075).
   messagepack: true

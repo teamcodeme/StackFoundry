@@ -68,6 +68,8 @@ type Definition struct {
 	Cache func(settings config.Cache) (cache.Server, error)
 	// Storage connects to the bucket of file fields; nil in a service without object storage.
 	Storage func(ctx context.Context, settings config.Storage) (storage.Store, error)
+	// GraphQL is nil in a service without it.
+	GraphQL func(settings config.GraphQL, records *record.Records, logger *slog.Logger) (web.Route, error)
 	// GRPC is nil in a service that only speaks HTTP.
 	GRPC func(api *server.Server) (Remote, error)
 }
@@ -344,6 +346,13 @@ func serve(ctx context.Context, definition Definition) error {
 	if definition.Defaults.Metering {
 		meter = usage.NewMeter(db, settings.Metering, logger)
 		routes = append(routes, meter.Routes(trail)...)
+	}
+	if definition.GraphQL != nil {
+		questions, err := definition.GraphQL(settings.GraphQL, records, logger)
+		if err != nil {
+			return err
+		}
+		routes = append(routes, questions)
 	}
 	if definition.Routes != nil {
 		routes = append(routes, definition.Routes(tools)...)
