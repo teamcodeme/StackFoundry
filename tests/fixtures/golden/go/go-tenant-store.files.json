@@ -89,7 +89,7 @@
   "apps/api/internal/platform/graphql/introspect.go": "generated 168c865125d478309f8f58da44e4ed600f27e646b85a59a2b24275b49ff0399b",
   "apps/api/internal/platform/graphql/limits.go": "generated 2402c4634d2698e427d2709a96fbc498528be40fb4bae1003f9a79b1bdb4ba66",
   "apps/api/internal/platform/jobs/job.go": "generated 39963c5cb027e87bc1dbf20535b6e4cead1dcacee2be3a83839a39790b723934",
-  "apps/api/internal/platform/jobs/jobs_test.go": "generated 51486e0bc340b9d2652c979a5ffa9ba9640ee7ca2e40f3928752977bea02afb7",
+  "apps/api/internal/platform/jobs/jobs_test.go": "generated 59a1d1e4fa15bc7450a85bf107aa6d3d68073abbf86c7f58aa286555952336e0",
   "apps/api/internal/platform/jobs/routes.go": "generated cfc1b9add9f7be6b190f259fbc7d0aed7ba13a309d35e2e3524674f59fdb519f",
   "apps/api/internal/platform/jobs/runner.go": "generated 9df7fd1ff56c1641a4fb519277a8d42f76c3e5d1bab515a16d27b798dfd3f6b5",
   "apps/api/internal/platform/jobs/schedule_test.go": "generated cccec6798f5d674b9782828f16e58db97017fc1b3539b3c0e5a036ed6dcbfef0",
