@@ -34,7 +34,7 @@ export function rootPackageJson(m: ProjectModel): string {
       'test:dr': scripts.recovery,
       ...(m.tenancy.mode !== 'single' ? { 'test:tenancy': scripts.tenancy } : {}),
       ...(m.messaging ? { 'test:messaging': node ? 'npm run test:messaging -w apps/api' : 'npm run test:conformance events' } : {}),
-      ...(m.search ? { 'test:search': 'npm run test:search -w apps/api' } : {}),
+      ...(m.search ? { 'test:search': node ? 'npm run test:search -w apps/api' : 'npm run test:conformance search' } : {}),
       ...(m.documents ? { 'test:documents': 'npm run test:documents -w apps/api' } : {}),
       ...(node && m.auth.mode === 'keycloak' ? { 'test:keycloak': 'npm run test:keycloak -w apps/api' } : {}),
       'dr:backup': 'bash disaster-recovery/backup/backup.generated.sh',

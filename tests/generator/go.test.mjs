@@ -68,7 +68,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
 for (const [name, tenancy, messaging] of [['go-store', 'single', 'nats'], ['go-tenant-store', 'shared', 'mqtt']]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateGo(ir, cfg, options);
-  const selection = { mode: 'api', tenancy, messaging, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, ...(name === 'go-tenant-store' ? { storage: true } : {}), backend: { language: 'golang', framework: 'gin', provider: 'native' } };
+  const selection = { mode: 'api', tenancy, messaging, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, search: true, ...(name === 'go-tenant-store' ? { storage: true } : {}), backend: { language: 'golang', framework: 'gin', provider: 'native' } };
   const planned = planProjectLayout(selection);
   const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
@@ -90,8 +90,8 @@ test('the runtime arrives complete, with its tests, under the module path of the
 test('the tests of the runtime use the tables that the generated migrations make', () => {
   const tables = text => Object.fromEntries([...text.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\s*\)/g)].map(x => [x[1], x[2].replace(/\s+/g, ' ').trim()]));
   const own = tables(read('internal/platform/dbtest/schema.sql', runtime));
-  const made = tables(generated('entity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats }\nsecurity: { accessRules: true }\njobs: true\nobservability: { metering: true, tracing: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']);
-  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'tenant', 'usage_counter']);
+  const made = tables(generated('@Searchable\nentity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats, search: elasticsearch }\nsecurity: { accessRules: true }\njobs: true\nobservability: { metering: true, tracing: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']);
+  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'search_queue', 'tenant', 'usage_counter']);
   for (const [name, columns] of Object.entries(own)) assert.equal(columns, made[name], name);
 });
 
@@ -176,6 +176,16 @@ test('Go: files are described apart from fields, and only their projects get the
   assert.match(shop(kept), /Files: \[\]record\.File\{[^]*Path: "logo"[^]*Image: true, MaxBytes: 1000[^]*Path: "price-list"[^]*MaxBytes: 10485760/);
   assert.doesNotMatch(shop(inline), /record\.File\{/);
   assert.ok(kept['disaster-recovery/runbooks/object-storage-recovery.md'].includes('api files'));
+});
+
+test('Go: a search looks through the texts that every reader may see, in the entities that ask for it', () => {
+  const schema = '@Searchable\nentity Person { name String required, notes TextBlob, secret String, age Integer }\nentity Place { name String }';
+  const files = generated(schema, 'integrations: { search: elasticsearch }\nsecurity: { policies: { Person: { fields: { secret: { read: [ROLE_ADMIN] } } } } }\n');
+  const own = name => Object.entries(files).find(([path]) => path.endsWith(`/${name}.generated.go`) && path.includes('modules'))[1];
+  assert.match(own('person'), /Search: +\[\]string\{"name", "notes"\}/);
+  assert.doesNotMatch(own('place'), /Search:/);
+  assert.match(files['disaster-recovery/search/reindex.generated.sh'], /^all=\(Person\)$/m);
+  assert.doesNotMatch(files['package.json'], /-w apps\/api/, 'a Go service is no npm workspace');
 });
 
 test('tenants: the platform is out of reach of their administrators, and a service without tenants has none of it', () => {

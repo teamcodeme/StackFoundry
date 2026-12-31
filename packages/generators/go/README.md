@@ -8,7 +8,8 @@ gRPC [ADR 0081](../../../docs/adr/0081-go-grpc.md), MessagePack and access rules
 [ADR 0083](../../../docs/adr/0083-go-scheduled-jobs.md), usage metering and tracing
 [ADR 0084](../../../docs/adr/0084-go-metering-and-tracing.md), cache and shared rate limits
 [ADR 0085](../../../docs/adr/0085-go-cache-and-shared-rate-limits.md), files
-[ADR 0086](../../../docs/adr/0086-go-file-storage.md).
+[ADR 0086](../../../docs/adr/0086-go-file-storage.md), search
+[ADR 0087](../../../docs/adr/0087-go-search.md).
 
 - `src/`: the `Backend` of Go for the shared generator core (`packages/generators/nest/src/generate.ts`): commands, files,
   and `check.ts`, which refuses by name what Go does not offer yet.
@@ -18,7 +19,8 @@ gRPC [ADR 0081](../../../docs/adr/0081-go-grpc.md), MessagePack and access rules
 
 Work on the runtime: `cd runtime && gofmt -l . && go vet ./... && go test -race ./...`. Tests that need a
 server are skipped without `TEST_DATABASE_URL` (PostgreSQL), `TEST_MESSAGING_URL` (`nats://` or `mqtt://`), `TEST_CACHE_URL`
-(`redis://`) and `TEST_STORAGE_URL` (`http://key:secret@host:port`). Building the templates package puts
+(`redis://`), `TEST_STORAGE_URL` (`http://key:secret@host:port`) and `TEST_SEARCH_URL` (`http://user:password@host:port`,
+Elasticsearch). Building the templates package puts
 its files into the CLI (`packages/core/templates/embed-runtime.mjs`).
 
 Then generate a fixture (`go-store`, or `go-tenant-store` with tenants) and test it as a whole:

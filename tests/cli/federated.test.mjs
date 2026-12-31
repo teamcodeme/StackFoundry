@@ -49,7 +49,7 @@ test('federated: refused where it does nothing and with owner rows', () => {
   const cases = [
     ['tenant-store', d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  federation: true\n', '')), /@Federated entities need `tenancy\.federation: true`/],
     ['tenant-store', d => editFile(d, 'jdl/store.jdl', s => s.replace('entity Customer {', '@Federated\nentity Customer {')), /Customer: @Federated cannot be combined with rows: owner/],
-    ['tenant-store', d => editFile(d, 'jdl/store.jdl', s => s.replace('@tenancy(global)\nentity Tag', '@Federated @tenancy(global)\nentity Tag')), /Tag: @Federated has no effect on shared reference data/],
+    ['tenant-store', d => editFile(d, 'jdl/store.jdl', s => s.replace('@tenancy(global)\n', '@Federated @tenancy(global)\n')), /Tag: @Federated has no effect on shared reference data/],
     ['schema-store', d => { editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: schema', 'mode: schema\n  federation: true')); editFile(d, 'jdl/store.jdl', s => s.replace('entity Product (', '@Federated\nentity Product (')); }, /Product: @Federated has no effect with tenancy schema: .*AWS Lambda does no work between requests/],
   ];
   for (const [name, edit, message] of cases) {

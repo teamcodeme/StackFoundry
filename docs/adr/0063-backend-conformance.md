@@ -52,9 +52,10 @@ command in `model.generated.json`, or with `CONFORMANCE_COMMAND`, and talks to i
 | http, limits | headers, problem+json, CORS, body size, health, rate limits |
 | cache | answers that show every change at once, belong to one tenant and caller, and are encrypted in the server |
 | files | what may be uploaded, who may read it and through which links, and that nothing is left behind or missing |
+| search | that a record is found soon after a change, never by those who may not see it, and again after the index is lost |
 | graphql, messagepack, offline, operations | the read API, the second format, sync and safe writes, metrics, jobs, status, usage |
 
-**Not in it yet:** event consumers and sagas, search, file uploads, questions in plain
+**Not in it yet:** event consumers and sagas, questions in plain
 language, and services that refer to another service. Their tests still start NestJS in process. Each moves here before the
 first other backend claims the feature. That a job runs once over several replicas cannot be seen from outside with one
 service; each backend tests it itself.

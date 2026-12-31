@@ -28,6 +28,7 @@ entity Category {
   description String
 }
 
+@Searchable
 entity Customer {
   firstName String required
   lastName String required
@@ -51,6 +52,7 @@ enum OrderStatus {
 
 /** Shared reference data: one list of tags for every tenant, managed by the platform. */
 @tenancy(global)
+@Searchable
 entity Tag {
   label String required unique maxlength(40)
 }

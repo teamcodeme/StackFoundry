@@ -60,6 +60,8 @@ integrations:
   messaging: mqtt
   # Object storage (ADR 0050): Product.image lives in an S3-compatible bucket (MinIO locally), downloads are presigned.
   storage: s3
+  # Full-text search (ADR 0034) of @Searchable entities: tenants and owners find only their own records.
+  search: elasticsearch
 # Usage metering (ADR 0055): request counts per hour, tenant, caller and route for tenant admins and the platform.
 observability:
   metering: true

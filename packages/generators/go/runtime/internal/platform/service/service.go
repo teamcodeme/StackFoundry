@@ -34,6 +34,7 @@ import (
 	"stackfoundry/api/internal/platform/record"
 	"stackfoundry/api/internal/platform/rules"
 	"stackfoundry/api/internal/platform/saga"
+	"stackfoundry/api/internal/platform/search"
 	"stackfoundry/api/internal/platform/server"
 	"stackfoundry/api/internal/platform/status"
 	"stackfoundry/api/internal/platform/storage"
@@ -293,7 +294,15 @@ func serve(ctx context.Context, definition Definition) error {
 		files = storage.New(store, definition.MultiTenant, logger)
 		dependencies = append(dependencies, status.Dependency{Name: "storage", Kind: "s3", Probe: files.Answers})
 	}
-	records, err := record.New(record.Parts{Database: db, Policies: definition.Policies, Audit: trail, Cache: answers, Files: files}, definition.Entities)
+	var engine *search.Engine
+	if settings.Search.URL != "" {
+		if engine, err = search.New(settings.Search, logger); err != nil {
+			return err
+		}
+		defer engine.Close()
+		dependencies = append(dependencies, status.Dependency{Name: "search", Kind: "elasticsearch", Probe: engine.Answers})
+	}
+	records, err := record.New(record.Parts{Database: db, Policies: definition.Policies, Audit: trail, Cache: answers, Files: files, Engine: engine}, definition.Entities)
 	if err != nil {
 		return err
 	}
@@ -369,6 +378,10 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	if scheduled != nil {
 		group.Go(func() error { scheduled.Run(ctx); return nil })
+	}
+	if engine != nil && settings.Search.Indexer {
+		indexer := search.NewIndexer(db, engine, records.Indexes(), settings.Search, settings.Project, logger)
+		group.Go(func() error { indexer.Run(ctx); return nil })
 	}
 	if meter != nil {
 		group.Go(func() error { meter.Run(ctx); return nil })

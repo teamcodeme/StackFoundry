@@ -59,6 +59,8 @@ type Defaults struct {
 	Cache   CacheDefaults
 	// Storage keeps the content of file fields in a bucket (ADR 0050).
 	Storage bool
+	// Search finds records by their text (ADR 0034).
+	Search bool
 }
 
 // RateLimitDefaults come from security.rateLimiting. Without Offered there is no limit, whatever the environment says.
@@ -96,6 +98,7 @@ type Config struct {
 	Tracing      Tracing
 	Cache        Cache
 	Storage      Storage
+	Search       Search
 }
 
 // Log says what is logged and how (ADR 0064). Environment names the deployment, such as staging.
@@ -186,6 +189,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Tracing:     r.tracing(defaults.Tracing, defaults.Project, production),
 		Cache:       r.cache(defaults.Cache, defaults.Project, production),
 		Storage:     r.storage(defaults.Storage, production),
+		Search:      r.search(defaults.Search, defaults.Project, production),
 	}
 	if defaults.AccessRules {
 		c.RulesRefresh = time.Duration(r.integer("ACCESS_RULES_REFRESH_MS", 5000, 100, 60000)) * time.Millisecond

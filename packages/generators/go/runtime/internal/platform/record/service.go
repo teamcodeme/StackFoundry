@@ -18,6 +18,7 @@ import (
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/query"
+	"stackfoundry/api/internal/platform/search"
 	"stackfoundry/api/internal/platform/storage"
 )
 
@@ -29,7 +30,9 @@ type Records struct {
 	// cache is nil in a service without one.
 	cache *cache.Cache
 	// files is nil in a service without object storage.
-	files    *storage.Files
+	files *storage.Files
+	// engine is nil in a service that cannot search, and in one that knows no engine.
+	engine   *search.Engine
 	services map[string]*Service
 	order    []*Service
 	// exports limits how many exports run at the same time: each holds a database connection now and then.
@@ -38,18 +41,19 @@ type Records struct {
 
 const mostExports = 4
 
-// Parts are what the records work with. Cache and Files are nil in a service without them.
+// Parts are what the records work with. Cache, Files and Engine are nil in a service without them.
 type Parts struct {
 	Database *database.DB
 	Policies *policy.Policies
 	Audit    *audit.Log
 	Cache    *cache.Cache
 	Files    *storage.Files
+	Engine   *search.Engine
 }
 
 // New prepares the services of the entities.
 func New(parts Parts, entities []*Entity) (*Records, error) {
-	r := &Records{db: parts.Database, policies: parts.Policies, audit: parts.Audit, cache: parts.Cache, files: parts.Files, services: map[string]*Service{}, exports: make(chan struct{}, mostExports)}
+	r := &Records{db: parts.Database, policies: parts.Policies, audit: parts.Audit, cache: parts.Cache, files: parts.Files, engine: parts.Engine, services: map[string]*Service{}, exports: make(chan struct{}, mostExports)}
 	for _, entity := range entities {
 		compiled, err := patterns(entity)
 		if err != nil {

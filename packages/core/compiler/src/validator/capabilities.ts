@@ -122,6 +122,7 @@ const goRules: Record<string, CapabilityRule> = {
   'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'entity.tenancy': SUPPORTED,
   'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED, 'api.grpc': SUPPORTED, 'api.messagepack': SUPPORTED,
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED, 'integration.storage.s3': SUPPORTED,
+  'feature.searchable': SUPPORTED, 'integration.search.elasticsearch': SUPPORTED,
   'deployment.docker': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,

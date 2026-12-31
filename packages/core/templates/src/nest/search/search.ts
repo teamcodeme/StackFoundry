@@ -108,7 +108,6 @@ export function searchClient(m: ProjectModel): string {
     'export class SearchClient implements OnApplicationShutdown {',
     '  private readonly config = loadConfig().search;',
     '  private readonly client: Client | undefined;',
-    '  private readonly ready = new Set<string>();',
     '',
     '  constructor() {',
     '    const c = this.config;',
@@ -129,10 +128,12 @@ export function searchClient(m: ProjectModel): string {
     '    return `${this.config.indexPrefix}-${token}`;',
     '  }',
     '',
-    '  /** Creates the index with its mapping when it does not exist (idempotent). */',
+    '  /**',
+    '   * Creates the index with its mapping when it does not exist. It is asked before every change: an engine that lost',
+    '   * the index would make one with a guess at its fields, and tenants could no longer be told apart.',
+    '   */',
     '  async ensure(token: string): Promise<void> {',
     '    const client = this.require();',
-    '    if (this.ready.has(token)) return;',
     '    const resource = Object.values(SEARCH_RESOURCES).find(r => r.token === token)!;',
     '    const index = this.index(token);',
     '    if (!(await client.indices.exists({ index }))) {',
@@ -152,7 +153,6 @@ export function searchClient(m: ProjectModel): string {
     "        if (!String((err as { message?: string }).message).includes('resource_already_exists')) throw err;",
     '      });',
     '    }',
-    '    this.ready.add(token);',
     '  }',
     '',
     '  /** Indexes or removes documents in one bulk request; throws when any operation failed. */',
@@ -173,7 +173,6 @@ export function searchClient(m: ProjectModel): string {
     '  async find(token: string, text: string, scope: SearchScope, page: number, size: number): Promise<SearchHits> {',
     '    const client = this.require();',
     '    const resource = Object.values(SEARCH_RESOURCES).find(r => r.token === token)!;',
-    '    await this.ensure(token);',
     '    const filter: Record<string, unknown>[] = [];',
     '    if (resource.tenant) filter.push({ term: { tenant_id: scope.tenant ?? \'none\' } });',
     '    if (resource.owner && scope.owner !== undefined) filter.push({ term: { owner_subject: scope.owner } });',
@@ -185,7 +184,11 @@ export function searchClient(m: ProjectModel): string {
     '      track_total_hits: 10_000,',
     '      timeout: `${this.config.requestTimeoutMs}ms`,',
     "      query: { bool: { must: [{ simple_query_string: { query: text, fields: Object.keys(resource.fields), default_operator: 'and', flags: 'AND|OR|NOT|PHRASE|PREFIX|WHITESPACE' } }], filter } },",
+    '    }).catch((err: unknown) => {',
+    "      if ((err as { statusCode?: number }).statusCode !== 404) throw err;",
+    '      return undefined; // nothing was indexed yet',
     '    });',
+    '    if (!res) return { ids: [], total: 0 };',
     "    const total = typeof res.hits.total === 'number' ? res.hits.total : res.hits.total?.value ?? 0;",
     '    return { ids: res.hits.hits.map(h => h._id!).filter(Boolean), total };',
     '  }',
@@ -193,7 +196,6 @@ export function searchClient(m: ProjectModel): string {
     '  /** Drops an index (tests, and the reindex script\'s full rebuild). */',
     '  async drop(token: string): Promise<void> {',
     '    await this.require().indices.delete({ index: this.index(token) }, { ignore: [404] });',
-    '    this.ready.delete(token);',
     '  }',
     '',
     ...(hasSystemStatus(m) ? [
@@ -221,8 +223,8 @@ export function searchIndexer(m: ProjectModel): string {
   const docs = searchableDocuments(m).length > 0;
   return file(lines(
     GENERATED_TS,
-    '// Search indexer (ADR 0034). Takes queued changes in order (SKIP LOCKED, so several API processes can share the',
-    '// work), reads each record\'s current row and indexes it, or removes it when it is gone, deleted or a draft. A',
+    '// Search indexer (ADR 0034). Takes queued changes in order, one API process at a time (two could tell the engine an',
+    '// older state of a record last), reads each record\'s current row and indexes it, or removes it when it is gone, deleted or a draft. A',
     '// failed batch stays queued and is retried with backoff (attempts and last_error say why). Reading the current',
     '// row, not the change, makes replays and duplicates harmless.',
     "import { Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';",
@@ -233,6 +235,8 @@ export function searchIndexer(m: ProjectModel): string {
     "import { SEARCH_RESOURCES, SearchClient, type IndexOperation } from './search-client.generated.js';",
     '',
     `interface QueueRow { readonly id: string; readonly resource: string; readonly resource_id: string${multi ? '; readonly tenant_id: string | null' : ''} }`,
+    '',
+    `const INDEXER_LOCK = ${q(`${m.name}:search-indexer`)};`,
     '',
     'export interface IndexResult {',
     '  readonly indexed: number;',
@@ -285,6 +289,8 @@ export function searchIndexer(m: ProjectModel): string {
     '',
     '  private async batch(): Promise<IndexResult> {',
     '    return this.dataSource.transaction(async manager => {',
+    "      const [lock] = await manager.query('SELECT pg_try_advisory_xact_lock(hashtext($1)) AS alone', [INDEXER_LOCK]) as { alone: boolean }[];",
+    '      if (!lock?.alone) return { indexed: 0, failed: false };',
     '      const rows = await manager.query(',
     `        'SELECT id, resource, resource_id${multi ? ', tenant_id' : ''} FROM search_queue ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED',`,
     '        [this.config.indexerBatchSize],',
@@ -460,7 +466,7 @@ Nothing to do for the data: changes wait in the queue. Fix the engine or SEARCH_
 
 ## Index lost, corrupted, or the mapping changed
 
-1. Bring the engine up (the API recreates missing indexes with their mapping).
+1. Bring the engine up (the API makes a missing index again, with its mapping, at the next change).
 2. \`DATABASE_URL=<owner role> CONFIRM_REINDEX=yes disaster-recovery/search/reindex.generated.sh\` queues every record.
 3. Check: the queue drains to 0 and searches find recent records.
 

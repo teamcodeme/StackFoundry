@@ -15,6 +15,17 @@ CREATE TABLE "outbox_event" (
   CONSTRAINT "ck_outbox_event_action" CHECK ("action" IN ('created', 'updated', 'deleted'))
 );
 
+CREATE TABLE "search_queue" (
+  "id" bigint GENERATED ALWAYS AS IDENTITY,
+  "resource" varchar(128) NOT NULL,
+  "resource_id" uuid NOT NULL,
+  "tenant_id" uuid,
+  "enqueued_at" timestamptz NOT NULL DEFAULT now(),
+  "attempts" integer NOT NULL DEFAULT 0,
+  "last_error" varchar(500),
+  CONSTRAINT "pk_search_queue" PRIMARY KEY ("id")
+);
+
 CREATE TABLE "inbox_event" (
   "consumer" varchar(64) NOT NULL,
   "event_id" uuid NOT NULL,

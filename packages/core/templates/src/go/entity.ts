@@ -1,6 +1,7 @@
 import { AUDIT_COLUMNS, DRAFT_COLUMNS, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel, type RelationModel } from '../nest/model.js';
 import { pgName } from '../nest/database/schema.js';
 import { includableRelations } from '../nest/entity/includes.js';
+import { searchFields } from '../nest/search/search.js';
 import { featureFilters, filterKind, sortableOf } from '../nest/entity/model-files.js';
 import { isBinary, ownerMany, ownerSingle } from '../nest/entity/types.js';
 import { recordToolsOf, type DependentModel, type RecordToolsModel } from '../nest/records/model.js';
@@ -203,6 +204,7 @@ function descriptor(e: EntityModel, m: ProjectModel): string {
     ['Receipts', e.receiptTable ? str(pgName(e.receiptTable)) : undefined],
     ['List', listSpec(e, m)],
     ['Includes', whenAny(includableRelations(e, m).map(r => r.name), strings)],
+    ['Search', m.search && f.searchable ? whenAny(searchFields(e).map(x => x.name), strings) : undefined],
     ['Suggest', whenAny(tools.suggest, strings)],
     ['Unique', whenAny(tools.unique, strings)],
     ['MustChange', whenAny(tools.mustChange, strings)],
