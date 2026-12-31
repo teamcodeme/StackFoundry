@@ -180,7 +180,9 @@ test('model errors are reported, not thrown', () => {
   assert.deepEqual(errorsOf('@tenancy(global)\nentity G { name String }\nentity T { name String }\nrelationship ManyToOne { T{g} to G }', 'tenancy: { mode: shared }\n'), []);
   assert.match(errorsOf('enum E { A, B }\n@tenancy(global)\nentity G { e E }\nentity T { e E }', 'tenancy: { mode: database }\n').join('\n'), /enum E: .*different databases/);
   assert.deepEqual(errorsOf('entity A { name String }', 'tenancy: { mode: shared, federation: true }\n'), [], 'federation is supported in shared tenancy (ADR 0053)');
-  assert.match(errorsOf('entity A { name String }', 'tenancy: { mode: schema, federation: true }\n').join('\n'), /federation .*supports tenancy.mode shared/);
+  assert.deepEqual(errorsOf('@Federated\nentity A { code String unique }', 'tenancy: { mode: schema, federation: true }\n'), [], 'broadcasts work in every tenancy (ADR 0073)');
+  assert.match(errorsOf('@Federated\nentity A { name String }', 'tenancy: { mode: schema, federation: true }\n').join('\n'), /A: @Federated has no effect with tenancy schema: .*no unique field/);
+  assert.match(errorsOf('entity JobRun { name String }', 'jobs: true\n').join('\n'), /JobRun: table 'job_run' is reserved/);
   assert.deepEqual(errorsOf('entity A { name String }', 'tenancy: { mode: shared }\n'), []);
   assert.match(errorsOf('@tenancy(global)\nentity G { name String }\nentity T { name String }\nrelationship ManyToOne { G{t} to T }', 'tenancy: { mode: shared }\n').join('\n'), /global .*tenant/i);
   assert.match(errorsOf('entity A { tenantId String }', 'tenancy: { mode: shared }\n').join('\n'), /reserved/);

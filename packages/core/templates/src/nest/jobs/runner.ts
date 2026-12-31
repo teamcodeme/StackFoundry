@@ -4,25 +4,7 @@
  */
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, file } from '../shared/code.js';
-
-/** How a run finds its tenant: the columns of the registry that decide whether the tenant can be served now. */
-function tenantLookup(m: ProjectModel): string {
-  const { mode } = m.tenancy;
-  if (mode === 'single') return '';
-  const versioned = mode === 'database' || mode === 'hybrid';
-  const ready = mode === 'hybrid' ? "row.placement === 'shared' || (row.placement === 'dedicated' && row.schema_version === TENANT_SCHEMA_VERSION)" : 'row.schema_version === TENANT_SCHEMA_VERSION';
-  return `
-  /** The tenant of a run as the tenant guard would select it; undefined when the tenant is gone or suspended. */
-  private async tenant(id: string, roles: readonly string[]): Promise<TenantSelection | undefined> {
-    const [row] = await this.dataSource.query(
-      'SELECT status, quotas${versioned ? ', schema_version' : ''}${mode === 'hybrid' ? ', placement' : ''} FROM tenant WHERE id = $1', [id],
-    ) as { status: string; quotas: Record<string, number>${versioned ? '; schema_version: number' : ''}${mode === 'hybrid' ? "; placement: 'shared' | 'dedicated' | 'moving'" : ''} }[];
-    if (row?.status !== 'active') return undefined;${versioned ? `
-    if (!(${ready})) throw new Error('The tenant is being ${mode === 'hybrid' ? 'moved or ' : ''}upgraded.');` : ''}
-    return { id, roles, quotas: { ...row.quotas }${mode === 'hybrid' ? ", placement: row.placement === 'dedicated' ? 'dedicated' : 'shared'" : ''} };
-  }
-`;
-}
+import { tenantLookup } from '../tenancy/tenant-lookup.js';
 
 /** apps/api/src/jobs/job-runner.generated.ts */
 export function jobRunner(m: ProjectModel): string {

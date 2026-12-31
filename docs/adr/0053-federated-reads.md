@@ -45,7 +45,8 @@ GET /api/<resource>/federated?tenants=<id>,<id>&page=&size=&sort=&<filters>
 
 - Platform operators can list, filter and page a resource across tenants without switching tenant or
   impersonating anyone.
-- Not covered: federated writes or broadcasts, schema/database tenancy fan-out, GraphQL/gRPC federated reads,
+- Broadcasts to many tenants came with [ADR 0073](0073-broadcasts.md).
+- Not covered: schema/database tenancy fan-out, GraphQL/gRPC federated reads,
   and a per-tenant consent flag (any active tenant can be read by the platform role).
 
 ## Security (STRIDE)

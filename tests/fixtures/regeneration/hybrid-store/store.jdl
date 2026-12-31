@@ -1,5 +1,6 @@
 /** A product in the catalogue. */
 @paginate(infinite-scroll)
+@Federated
 entity Product (store_product) {
   /** Display name */
   name String required minlength(2) maxlength(100)

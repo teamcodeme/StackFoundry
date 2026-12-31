@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless === 'aws-lambda' ? { serverless: true } : m.serverless ? { cloudRun: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.jobs ? { jobs: true } : {}), ...(m.security.accessRules ? { accessRules: true } : {}), ...(nest.sharesRateLimits(m) ? { sharedRateLimits: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless === 'aws-lambda' ? { serverless: true } : m.serverless ? { cloudRun: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.jobs ? { jobs: true } : {}), ...(m.security.accessRules ? { accessRules: true } : {}), ...(nest.hasBroadcast(m) ? { broadcast: true } : {}), ...(nest.sharesRateLimits(m) ? { sharedRateLimits: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -173,6 +173,14 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'security/policies/access-rules.controller.generated.ts', t.accessRulesController(m));
     put('tests/generated/security/access-rules.test.ts', t.accessRulesTest(m));
     put('disaster-recovery/runbooks/access-rules.md', t.accessRulesRunbook(m));
+  }
+  if (t.hasBroadcast(m)) {
+    put(src + 'broadcast/broadcast-targets.generated.ts', t.broadcastTargetsFile(m));
+    put(src + 'broadcast/broadcast.service.generated.ts', t.broadcastService(m));
+    put(src + 'broadcast/broadcast.controller.generated.ts', t.broadcastController(m));
+    put(src + 'broadcast/broadcast.module.generated.ts', t.broadcastModule());
+    put('tests/generated/tenancy/broadcast.test.ts', t.broadcastTest(m));
+    put('disaster-recovery/runbooks/broadcasts.md', t.broadcastRunbook(m));
   }
   if (m.jobs) {
     put(src + 'jobs/job.types.generated.ts', t.jobTypes(m));

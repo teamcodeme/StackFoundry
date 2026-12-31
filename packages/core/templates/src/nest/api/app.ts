@@ -1,3 +1,4 @@
+import { hasBroadcast } from '../broadcast/model.js';
 import { entityClasses, type EnumModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, jsdoc, lines, q } from '../shared/code.js';
 import { hasSystemStatus } from '../observability/status.js';
@@ -32,6 +33,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.search ? "import { SearchModule } from './search/search.module.generated.js';" : undefined,
     m.storage ? "import { StorageModule } from './storage/storage.module.generated.js';" : undefined,
     m.observability.metering ? "import { UsageModule } from './observability/usage.module.generated.js';" : undefined,
+    hasBroadcast(m) ? "import { BroadcastModule } from './broadcast/broadcast.module.generated.js';" : undefined,
     m.jobs ? "import { JobsModule } from './jobs/jobs.module.generated.js';" : undefined,
     hasSystemStatus(m) && "import { SystemStatusModule } from './observability/system-status.module.generated.js';",
     m.documents ? "import { DocumentsModule } from './documents/documents.module.generated.js';" : undefined,
@@ -54,6 +56,7 @@ export function appModuleGenerated(m: ProjectModel): string {
     m.search ? '    SearchModule,' : undefined,
     m.storage ? '    StorageModule,' : undefined,
     m.observability.metering ? '    UsageModule,' : undefined,
+    hasBroadcast(m) ? '    BroadcastModule,' : undefined,
     m.jobs ? '    JobsModule,' : undefined,
     hasSystemStatus(m) && '    SystemStatusModule,',
     m.documents ? '    DocumentsModule,' : undefined,

@@ -52,7 +52,6 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
   if (frontend && frontend.framework !== 'angular' && frontend.framework !== 'react' && frontend.framework !== 'nextjs') errors.push(`frontend.framework ${frontend.framework} is not supported; use angular, react or nextjs, or mode: api`);
   if (frontend && frontend.provider === 'crudforge') errors.push('frontend.provider crudforge is not available yet: CRUDForge 1.0.4 needs numeric ids (issue #51); use provider: native');
   if (config.auth.mode === 'local') errors.push('auth.mode local (server sessions) is planned for P4; use jwt, keycloak or oidc');
-  if (config.tenancy.federation && config.tenancy.mode !== 'shared') errors.push(`tenancy.federation (@Federated reads, ADR 0053) supports tenancy.mode shared for now, not ${config.tenancy.mode}`);
   if ((ir.deployments ?? []).some(d => d.type === 'kubernetes') && !config.deployment.kubernetes) errors.push(KUBERNETES_IN_CONFIG);
   /** Multi-tenant (shared or schema): tenant registry, membership, global entities, platform role. */
   const shared = config.tenancy.mode === 'shared' || config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid';
@@ -214,8 +213,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       federated: e.features.federated === true,
     };
     if (features.federated) {
-      if (config.tenancy.mode !== 'shared') errors.push(`${e.name}: @Federated reads support tenancy shared for now (tenancy ${config.tenancy.mode} keeps each tenant in its own schema or database)`);
-      else if (scopeOf(e.name) === 'global') errors.push(`${e.name}: @Federated has no effect on shared reference data (@tenancy(${e.tenancy})); remove it`);
+      if (scopeOf(e.name) === 'global') errors.push(`${e.name}: @Federated has no effect on shared reference data (@tenancy(${e.tenancy})); remove it`);
     }
     // @ArchiveStatus / @ActiveStatus add a boolean field unless the schema declares it already (as go-duck does).
     const statusFields: Field[] = [];
@@ -408,6 +406,15 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     ...(options.topology ? { topology: options.topology } : {}),
     ...(documentEntities.length ? { documents: { provider: 'mongodb' as const, entities: documentEntities } } : {}),
   };
+  // Features bring tables of their own (jobs, broadcasts, messaging, ...), which an entity must not claim.
+  const platformTables = new Set(nest.baseSchemaOf(model).tables.filter(t => t.kind === 'platform').map(t => t.name));
+  const clashes = finalEntities.filter(e => platformTables.has(nest.pgName(e.table))).map(e => `${e.name}: table '${e.table}' is reserved for generated platform tables; rename the entity or set a table name`);
+  // Outside shared tenancy there are no federated reads (ADR 0053), so a @Federated entity must at least be able to be broadcast.
+  const idle = config.tenancy.mode === 'shared' ? [] : finalEntities.filter(e => e.features.federated).flatMap(e => {
+    const why = nest.broadcastBlocker(e, model);
+    return why === undefined ? [] : [`${e.name}: @Federated has no effect with tenancy ${config.tenancy.mode}: it cannot be broadcast because ${why} (ADR 0073), and reads across tenants (ADR 0053) need tenancy shared`];
+  });
+  if (clashes.length || idle.length) return { errors: [...clashes, ...idle] };
   if (model.grpc) {
     // Stable gRPC field numbers come from field names (ADR 0037); two names that hash alike must be renamed.
     const grpcErrors = nest.grpcContract(model).errors;

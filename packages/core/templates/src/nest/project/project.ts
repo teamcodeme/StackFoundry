@@ -1,3 +1,4 @@
+import { hasBroadcast } from '../broadcast/model.js';
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, SCAFFOLD_HASH, file, lines, zone } from '../shared/code.js';
 import { referenceGrpcVariable, referenceUrlVariable } from '../federation/references.js';
@@ -142,6 +143,16 @@ export function envExample(m: ProjectModel): string {
     m.security.accessRules ? lines(
       '# Access rules (ADR 0072): a change made on another replica counts here after at most this many milliseconds.',
       '# ACCESS_RULES_REFRESH_MS=5000',
+      '',
+    ) : undefined,
+    hasBroadcast(m) ? lines(
+      '# Broadcasts to many tenants (ADR 0073). false: this process stores them but delivers none.',
+      'BROADCAST_WORKER=true',
+      '# Tenants at the same time in one process; each uses a connection of DATABASE_POOL_SIZE.',
+      '# BROADCAST_CONCURRENCY=5',
+      '# BROADCAST_POLL_MS=2000',
+      '# BROADCAST_RETRY_MS=10000',
+      '# BROADCAST_RETENTION_DAYS=30',
       '',
     ) : undefined,
     m.jobs ? lines(
