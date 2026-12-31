@@ -19,7 +19,7 @@ black-box suite is the first step before Go.
 | Events | Transactional outbox, NATS and MQTT, publishing, consumers with an inbox, sagas | yes | Tested |
 | Events | SSE and WebSocket with resume | yes | Tested |
 | Background work | Outbox relay, search indexer and consumers with leases | yes | Tested |
-| Background work | Jobs on a schedule, run by one replica, also started by an HTTP call | yes | Planned |
+| Background work | Jobs on a schedule, run by one replica, also started by an HTTP call | yes | Tested ([ADR 0071](../adr/0071-scheduled-jobs.md)) |
 | Documents | MongoDB next to PostgreSQL, embedded entities | yes | Tested |
 | Search | Elasticsearch through a queue table | yes | Tested |
 | Files | One storage interface over the S3 API: AWS S3 and self-hosted stores | yes | Tested on SeaweedFS |

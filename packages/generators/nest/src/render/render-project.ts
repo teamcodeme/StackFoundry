@@ -10,7 +10,7 @@ export type MigrationFiles = readonly GeneratedFile[];
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless === 'aws-lambda' ? { serverless: true } : m.serverless ? { cloudRun: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(nest.sharesRateLimits(m) ? { sharedRateLimits: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
+  const cache = { ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless === 'aws-lambda' ? { serverless: true } : m.serverless ? { cloudRun: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.jobs ? { jobs: true } : {}), ...(nest.sharesRateLimits(m) ? { sharedRateLimits: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
     : { mode: 'api', auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache };
@@ -165,6 +165,17 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(src + 'observability/usage.controller.generated.ts', t.usageController(m));
     put(src + 'observability/usage.module.generated.ts', t.usageModule(m));
     put('tests/generated/usage/usage.test.ts', t.usageTest(m));
+  }
+  if (m.jobs) {
+    put(src + 'jobs/job.types.generated.ts', t.jobTypes(m));
+    put(src + 'jobs/schedule.generated.ts', t.jobSchedule());
+    put(src + 'jobs/schedule.generated.spec.ts', t.jobScheduleSpec());
+    put(src + 'jobs/job-runner.generated.ts', t.jobRunner(m));
+    put(src + 'jobs/jobs.controller.generated.ts', t.jobsController(m));
+    put(src + 'jobs/jobs.module.generated.ts', t.jobsModule());
+    put(src + 'jobs/jobs.ts', t.jobsScaffold(m));
+    put('tests/generated/contract/jobs.test.ts', t.jobsTest(m));
+    put('disaster-recovery/runbooks/scheduled-jobs.md', t.jobsRunbook(m));
   }
   if (m.serverless === 'google-cloud-run') {
     put('infrastructure/serverless/service.generated.yaml', t.cloudRunService(m));

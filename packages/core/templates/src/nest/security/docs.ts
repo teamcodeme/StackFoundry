@@ -1,5 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file, lines, yaml, zone } from '../shared/code.js';
+import { jobsRoute } from '../jobs/model.js';
 import { hasSystemStatus, systemStatusRoute } from '../observability/status.js';
 
 /** security/baseline.generated.yaml — the resolved security configuration of this application. */
@@ -44,6 +45,8 @@ export function accessPolicies(m: ProjectModel): string {
   permissions['admin:audit'] = { public: false, roles: ['ROLE_ADMIN'], endpoints: ['GET /api/admin/audit'] };
   const status = systemStatusRoute(m);
   if (hasSystemStatus(m)) permissions[status.permission] = { public: false, roles: [status.role], endpoints: [`GET ${status.path}`, `GET ${status.path}/stream`] };
+  const jobs = jobsRoute(m);
+  if (m.jobs) permissions[jobs.permission] = { public: false, roles: [jobs.role], endpoints: [`GET ${jobs.path}`, `GET ${jobs.path}/{name}/runs`, `POST ${jobs.path}/{name}/run`] };
   if (m.observability.metering) permissions['admin:usage'] = { public: false, roles: ['ROLE_ADMIN'], endpoints: ['GET /api/admin/usage'] };
   if (shared && m.observability.metering) permissions['platform:usage'] = { public: false, roles: [m.tenancy.platformRole], endpoints: ['GET /api/platform/usage'] };
   if (shared) permissions['platform:tenants'] = { public: false, roles: [m.tenancy.platformRole], endpoints: ['/api/platform/tenants'] };

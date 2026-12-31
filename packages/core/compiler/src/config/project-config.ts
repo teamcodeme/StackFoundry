@@ -156,6 +156,8 @@ export const ProjectConfigSchema = z.strictObject({
     // Usage metering (ADR 0055): request counts per hour, tenant, caller and route, readable by administrators.
     metering: z.boolean().default(false),
   }).default({ metrics: true, tracing: false, metering: false }),
+  /** Scheduled jobs (ADR 0071): written in apps/api/src/jobs/jobs.ts, each time runs once over all replicas. */
+  jobs: z.boolean().default(false),
   /**
    * Gateway topologies: management (ADR 0059) adds an API to make, copy, open, close and version APIs and their
    * Keycloak clients while the gateway runs. exclude: entities those APIs may never read.
@@ -234,6 +236,7 @@ export const ProjectConfigSchema = z.strictObject({
     if (c.integrations.search) why(['integrations', 'search'], 'the search indexer needs a long-running process');
     if (c.integrations.cache) why(['integrations', 'cache'], 'the response cache is not wired for Lambda yet');
     if (c.observability.metering) why(['observability', 'metering'], 'usage counts are batched in memory and would be lost when an instance is frozen');
+    if (c.jobs) why(['jobs'], 'a job may run longer than a request to Lambda; use Amazon EventBridge with a function of its own');
     if (c.api.grpc) why(['api', 'grpc'], 'API Gateway HTTP APIs carry HTTP/1.1 and HTTP/2 requests to Lambda, not gRPC listeners');
     if (c.persistence.document) why(['persistence', 'document'], 'document entities are not wired for Lambda yet');
     if (c.tenancy.mode === 'database' || c.tenancy.mode === 'hybrid') why(['tenancy', 'mode'], 'one connection pool per tenant database does not fit short-lived instances');
