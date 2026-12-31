@@ -1,3 +1,4 @@
+import { hasBroadcast } from '../broadcast/model.js';
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 import { referencesConfigLoader } from '../federation/references.js';
@@ -76,6 +77,7 @@ export function configuration(m: ProjectModel): string {
       '  };',
     ) : undefined,
     m.security.accessRules ? '  /** Access rules (ADR 0072): a change made on another replica counts here after at most refreshMs. */\n  readonly accessRules: { readonly refreshMs: number };' : undefined,
+    hasBroadcast(m) ? '  /** Broadcasts (ADR 0073). worker: false = this process stores them but delivers none. */\n  readonly broadcast: { readonly worker: boolean; readonly pollMs: number; readonly retryMs: number; readonly concurrency: number; readonly retentionDays: number };' : undefined,
     m.jobs ? lines(
       '  /** Scheduled jobs (ADR 0071). scheduler: false = nothing starts here, only through the external trigger (triggerToken). */',
       '  readonly jobs: { readonly scheduler: boolean; readonly triggerToken: string | undefined; readonly pollMs: number; readonly leaseMs: number; readonly retryMs: number; readonly concurrency: number; readonly retentionDays: number };',
@@ -425,6 +427,7 @@ export function configuration(m: ProjectModel): string {
     m.cache ? `    cache: loadCacheConfig(env, production),` : undefined,
     m.messaging ? `    messaging: loadMessagingConfig(env, production),` : undefined,
     m.security.accessRules ? "    accessRules: { refreshMs: int(env, 'ACCESS_RULES_REFRESH_MS', 5000, 100, 60000) }," : undefined,
+    hasBroadcast(m) ? "    broadcast: { worker: bool(env, 'BROADCAST_WORKER', true), pollMs: int(env, 'BROADCAST_POLL_MS', 2000, 100, 60000), retryMs: int(env, 'BROADCAST_RETRY_MS', 10000, 10, 3600000), concurrency: int(env, 'BROADCAST_CONCURRENCY', 5, 1, 50), retentionDays: int(env, 'BROADCAST_RETENTION_DAYS', 30, 1, 3650) }," : undefined,
     m.jobs ? '    jobs: loadJobsConfig(env),' : undefined,
     m.observability.metering ? "    metering: { enabled: bool(env, 'METERING_ENABLED', true), flushMs: int(env, 'METERING_FLUSH_MS', 10000, 100, 300000), retentionDays: int(env, 'METERING_RETENTION_DAYS', 400, 1, 3650) }," : undefined,
     m.observability.metrics ? `    metrics: loadMetricsConfig(env, production),` : undefined,

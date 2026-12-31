@@ -1,5 +1,6 @@
 import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines, yaml } from '../shared/code.js';
+import { BROADCASTS_PATH, DELIVERY_STATUSES, broadcastSchemas, broadcastTargets, hasBroadcast } from '../broadcast/model.js';
 import { accessRuleSchemas, accessRulesRoute } from '../security/access-rules.js';
 import { JOBS_TRIGGER_PATH, JOB_STATUSES, jobSchemas, jobsRoute } from '../jobs/model.js';
 import { hasSystemStatus, systemStatusRoute, systemStatusSchemas } from '../observability/status.js';
@@ -94,6 +95,7 @@ function schemas(m: ProjectModel): Record<string, unknown> {
   out['AggregateResult'] = { type: 'object', required: ['fn', 'field', 'groupBy'], properties: { fn: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] }, field: { type: 'string', nullable: true }, groupBy: { type: 'string', nullable: true }, value: aggValue, truncated: { type: 'boolean' }, groups: { type: 'array', items: { type: 'object', required: ['key', 'value'], properties: { key: {}, value: aggValue } } } } };
   if (hasSystemStatus(m)) Object.assign(out, systemStatusSchemas());
   if (m.jobs) Object.assign(out, jobSchemas(m));
+  if (hasBroadcast(m)) Object.assign(out, broadcastSchemas(m));
   if (m.security.accessRules) Object.assign(out, accessRuleSchemas(m));
   if (m.observability.metering) {
     out['UsageRow'] = { type: 'object', required: ['key', 'requests', 'clientErrors', 'serverErrors', 'meanMs'], properties: { key: { type: 'string' }, requests: { type: 'integer' }, clientErrors: { type: 'integer' }, serverErrors: { type: 'integer' }, meanMs: { type: 'integer' } } };
@@ -264,6 +266,19 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
       put: { tags, operationId: 'replaceAccessRule', parameters: [id], requestBody: body('ReplaceAccessRule'), responses: { '200': { description: 'The changed rule', content: json('AccessRule') }, ...errors, '404': problem('Not found'), '409': problem('Somebody else changed it') } },
       delete: { tags, operationId: 'deleteAccessRule', parameters: [id], responses: { '204': { description: 'Deleted' }, ...errors, '404': problem('Not found') } },
     };
+  }
+  if (hasBroadcast(m)) {
+    // Broadcasts (ADR 0073).
+    const id = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } };
+    const errors = { '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') };
+    const missing = { ...errors, '404': problem('Not found') };
+    const list = (schema: string) => ({ 'application/json': { schema: { type: 'array', items: { $ref: `#/components/schemas/${schema}` } } } });
+    const tags = ['Platform'];
+    for (const { entity: e } of broadcastTargets(m)) paths[`/api/${e.resource}/broadcast`] = { post: { tags: [e.name], operationId: `broadcast${e.name}`, description: 'Saves one record in many tenants (platform role).', requestBody: { required: true, content: json(`Broadcast${e.name}`) }, responses: { '202': { description: 'Stored; each tenant gets the record within seconds', content: json('Broadcast') }, ...errors } } };
+    paths[BROADCASTS_PATH] = { get: { tags, operationId: 'listBroadcasts', parameters: [q('limit', { type: 'integer', minimum: 1, maximum: 100, default: 20 })], responses: { '200': { description: 'Broadcasts, newest first', content: list('Broadcast') }, ...errors } } };
+    paths[`${BROADCASTS_PATH}/{id}`] = { get: { tags, operationId: 'getBroadcast', parameters: [id], responses: { '200': { description: 'One broadcast', content: json('Broadcast') }, ...missing } } };
+    paths[`${BROADCASTS_PATH}/{id}/deliveries`] = { get: { tags, operationId: 'listBroadcastDeliveries', parameters: [id, q('limit', { type: 'integer', minimum: 1, maximum: 1000, default: 100 }), q('after', { type: 'string', format: 'uuid' }), q('status', { type: 'string', enum: DELIVERY_STATUSES })], responses: { '200': { description: 'The result for each tenant, in the order of their ids', content: list('BroadcastDelivery') }, ...missing } } };
+    paths[`${BROADCASTS_PATH}/{id}/retry`] = { post: { tags, operationId: 'retryBroadcast', parameters: [id], responses: { '202': { description: 'The tenants that failed or were skipped wait again', content: json('Broadcast') }, ...missing } } };
   }
   if (m.jobs) {
     // Scheduled jobs (ADR 0071).

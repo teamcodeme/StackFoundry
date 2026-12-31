@@ -62,7 +62,7 @@ const nestRules: Record<string, CapabilityRule> = {
   'entity.embedded': SUPPORTED,
   // Hybrid tenancy: a shared pool plus dedicated databases for chosen tenants (P5, ADR 0058).
   'tenancy.hybrid': SUPPORTED,
-  // @Federated: read-only cross-tenant reads for the platform role, shared tenancy (P5, ADR 0053).
+  // @Federated: reads across tenants in shared tenancy (P5, ADR 0053), broadcasts to many tenants in every tenancy (ADR 0073).
   'tenancy.federation': SUPPORTED, 'feature.federated': SUPPORTED,
   'integration.*': planned('P5'),
   // Full-text search through Elasticsearch, kept in sync by a queue table (P5, ADR 0034).

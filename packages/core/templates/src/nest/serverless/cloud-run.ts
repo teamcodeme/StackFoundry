@@ -3,11 +3,12 @@
  * project already builds, a service, a migration job, a deploy script, a runbook, and a test that runs the same process
  * with the service's own settings. The API has no code for Cloud Run.
  */
+import { hasBroadcast } from '../broadcast/model.js';
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines } from '../shared/code.js';
 
-/** Work between requests: events, the search index, usage counts and scheduled jobs need an instance that is always running. */
-const worksBetweenRequests = (m: ProjectModel): boolean => Boolean(m.messaging || m.search || m.observability.metering || m.jobs);
+/** Work between requests: events, the search index, usage counts, scheduled jobs and broadcasts need an instance that is always running. */
+const worksBetweenRequests = (m: ProjectModel): boolean => Boolean(m.messaging || m.search || m.observability.metering || m.jobs || hasBroadcast(m));
 
 /** Settings kept in Secret Manager, one secret for each. */
 export function cloudRunSecrets(m: ProjectModel): readonly string[] {
@@ -72,7 +73,7 @@ export function cloudRunService(m: ProjectModel): string {
     '  template:',
     '    metadata:',
     '      annotations:',
-    steady ? '        # Events, the search index, usage counts or jobs are handled between requests: one instance always runs, with its processor.' : '        # Nothing runs between requests, so there may be no instance and nothing to pay.',
+    steady ? '        # Events, the search index, usage counts, jobs or broadcasts are handled between requests: one instance always runs, with its processor.' : '        # Nothing runs between requests, so there may be no instance and nothing to pay.',
     `        autoscaling.knative.dev/minScale: '${steady ? 1 : 0}'`,
     '        # Instances times DATABASE_POOL_SIZE has to stay below the connection limit of the database.',
     "        autoscaling.knative.dev/maxScale: '__MAX_INSTANCES__'",

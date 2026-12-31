@@ -35,21 +35,22 @@ test('federated: platform-only route, read-only transaction, and a policy that c
     assert.match(uow, /SET TRANSACTION READ ONLY/);
     assert.match(uow, /status = 'active'/);
     assert.match(read(dir, 'apps/api/src/security/policies/policies.generated.ts'), /'platform:federated': \{ public: false, roles: \['ROLE_PLATFORM_ADMIN'\] \}/);
-    // Removing the annotation drops the policy in the next migration.
+    // Removing the annotation drops the policy in the next migration. The broadcasts go with it, which needs approval (ADR 0073).
     editFile(dir, 'jdl/store.jdl', s => s.replace('@Federated\n', ''));
-    assert.equal(cli(dir, 'generate').exitCode, 0);
+    assert.match(cli(dir, 'generate').stderr, /--approve drop-table:broadcast_delivery --approve drop-table:broadcast/);
+    assert.equal(cli(dir, 'generate', '--approve', 'drop-table:broadcast_delivery', '--approve', 'drop-table:broadcast').exitCode, 0);
     const next = readdirSync(at(dir, MIGRATIONS)).filter(f => f.startsWith('0002-')).map(f => read(dir, `${MIGRATIONS}/${f}`)).join('\n');
     assert.match(next, /DROP POLICY IF EXISTS "federated_read_store_product" ON "store_product"/);
     assert.doesNotMatch(read(dir, `${PRODUCT}/controllers/product.controller.generated.ts`), /federated/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('federated: refused outside shared tenancy and with owner rows', () => {
+test('federated: refused where it does nothing and with owner rows', () => {
   const cases = [
     ['tenant-store', d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('  federation: true\n', '')), /@Federated entities need `tenancy\.federation: true`/],
     ['tenant-store', d => editFile(d, 'jdl/store.jdl', s => s.replace('entity Customer {', '@Federated\nentity Customer {')), /Customer: @Federated cannot be combined with rows: owner/],
     ['tenant-store', d => editFile(d, 'jdl/store.jdl', s => s.replace('@tenancy(global)\nentity Tag', '@Federated @tenancy(global)\nentity Tag')), /Tag: @Federated has no effect on shared reference data/],
-    ['schema-store', d => editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: schema', 'mode: schema\n  federation: true')), /tenancy\.federation \(@Federated reads, ADR 0053\) supports tenancy\.mode shared for now/],
+    ['schema-store', d => { editFile(d, 'config/stackfoundry.config.yaml', s => s.replace('mode: schema', 'mode: schema\n  federation: true')); editFile(d, 'jdl/store.jdl', s => s.replace('entity Product (', '@Federated\nentity Product (')); }, /Product: @Federated has no effect with tenancy schema: .*AWS Lambda does no work between requests/],
   ];
   for (const [name, edit, message] of cases) {
     const dir = project(name, edit);

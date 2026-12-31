@@ -7,6 +7,7 @@
  * definitions refer to columns by key, so a renamed table or column is matched with its old self and becomes a
  * RENAME, not a drop and an add.
  */
+import { hasBroadcast } from '../broadcast/model.js';
 import { createHash } from 'node:crypto';
 import { AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS, OWNER_COLUMN, OWNER_PROPERTY, type EntityModel, type FieldModel, type ProjectModel } from '../model.js';
 
@@ -138,9 +139,9 @@ export function baseSchemaOf(m: ProjectModel): DbSchema {
   const perDatabase = m.tenancy.mode === 'database' || hybrid;
   const tenantOwned = (e: EntityModel) => shared && e.scope === 'tenant';
   // @Federated entities, and the tenant tables their responses join (owner-side references), are readable in a
-  // federated read transaction; nothing else is.
+  // federated read transaction; nothing else is. Only shared tenancy has that transaction, so only there is the policy made.
   const federatedReadable = new Set<string>();
-  for (const e of m.entities) if (shared && e.features.federated) {
+  for (const e of m.entities) if (m.tenancy.mode === 'shared' && e.features.federated) {
     federatedReadable.add(e.name);
     for (const r of e.relations) if (r.writable) federatedReadable.add(r.target);
   }
@@ -502,6 +503,47 @@ $fn$` });
         { kind: 'check', name: 'ck_access_rule_who', columns: ['role', 'subject'], suffix: 'one', check: '({0} IS NULL) <> ({1} IS NULL)', inline: true },
       ],
       indexes: [],
+    });
+  }
+  if (hasBroadcast(m)) {
+    // Broadcasts (ADR 0073): the record, and one delivery for each tenant. A newer delivery (higher id) for the same target wins.
+    tables.push({
+      key: '@broadcast', name: 'broadcast', kind: 'platform',
+      columns: [
+        col('id', 'id', 'uuid', true, 'gen_random_uuid()'),
+        col('resource', 'resource', 'varchar(128)', true),
+        col('match_field', 'match_field', 'varchar(64)', true),
+        col('match_value', 'match_value', 'varchar(255)', true),
+        col('record', 'record', 'jsonb', true),
+        col('created_at', 'created_at', 'timestamptz', true, 'now()'),
+        col('created_by', 'created_by', 'varchar(255)', false),
+      ],
+      constraints: [{ kind: 'pk', name: 'pk_broadcast', columns: ['id'], inline: true }],
+      indexes: [{ name: 'ix_broadcast_created_at', columns: ['created_at'] }],
+    }, {
+      key: '@broadcast_delivery', name: 'broadcast_delivery', kind: 'platform',
+      columns: [
+        col('id', 'id', 'bigint GENERATED ALWAYS AS IDENTITY', false),
+        col('broadcast_id', 'broadcast_id', 'uuid', true),
+        col('tenant_id', 'tenant_id', 'uuid', true),
+        col('target', 'target', 'varchar(64)', true),
+        col('status', 'status', 'varchar(16)', true, "'queued'"),
+        col('attempts', 'attempts', 'integer', true, '0'),
+        col('run_after', 'run_after', 'timestamptz', true, 'now()'),
+        col('lock_token', 'lock_token', 'uuid', false),
+        col('locked_until', 'locked_until', 'timestamptz', false),
+        col('finished_at', 'finished_at', 'timestamptz', false),
+        col('last_error', 'last_error', 'varchar(500)', false),
+      ],
+      constraints: [
+        { kind: 'pk', name: 'pk_broadcast_delivery', columns: ['id'], inline: true },
+        { kind: 'unique', name: 'uq_broadcast_delivery_tenant', columns: ['broadcast_id', 'tenant_id'], inline: true },
+        { kind: 'check', name: 'ck_broadcast_delivery_status', columns: ['status'], suffix: 'values', check: "{0} IN ('queued', 'running', 'succeeded', 'failed', 'skipped', 'superseded')", inline: true },
+      ],
+      indexes: [
+        { name: 'ix_broadcast_delivery_open', columns: ['status', 'run_after'], where: `"status" IN ('queued', 'running')` },
+        { name: 'ix_broadcast_delivery_target', columns: ['tenant_id', 'target', 'id'] },
+      ],
     });
   }
   if (m.jobs) {

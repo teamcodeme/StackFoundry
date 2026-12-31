@@ -34,5 +34,7 @@ disasterRecovery:
   restoreDrill: weekly
 tenancy:
   mode: hybrid
+  # Broadcasts of @Federated entities to many tenants (ADR 0073).
+  federation: true
 # Scheduled jobs (ADR 0071): apps/api/src/jobs/jobs.ts, each time runs once over all replicas.
 jobs: true

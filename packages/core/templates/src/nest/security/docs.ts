@@ -1,5 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file, lines, yaml, zone } from '../shared/code.js';
+import { BROADCASTS_PATH, BROADCAST_PERMISSION, broadcastTargets } from '../broadcast/model.js';
 import { jobsRoute } from '../jobs/model.js';
 import { accessRulesRoute } from './access-rules.js';
 import { hasSystemStatus, systemStatusRoute } from '../observability/status.js';
@@ -54,7 +55,9 @@ export function accessPolicies(m: ProjectModel): string {
   if (shared && m.observability.metering) permissions['platform:usage'] = { public: false, roles: [m.tenancy.platformRole], endpoints: ['GET /api/platform/usage'] };
   if (shared) permissions['platform:tenants'] = { public: false, roles: [m.tenancy.platformRole], endpoints: ['/api/platform/tenants'] };
   const federated = m.entities.filter(e => e.features.federated);
-  if (shared && federated.length) permissions['platform:federated'] = { public: false, roles: [m.tenancy.platformRole], endpoints: federated.map(e => `/api/${e.resource}/federated`) };
+  const broadcasts = broadcastTargets(m);
+  if (broadcasts.length) permissions[BROADCAST_PERMISSION] = { public: false, roles: [m.tenancy.platformRole], endpoints: [...broadcasts.map(x => `POST /api/${x.entity.resource}/broadcast`), `GET ${BROADCASTS_PATH}`, `GET ${BROADCASTS_PATH}/{id}`, `GET ${BROADCASTS_PATH}/{id}/deliveries`, `POST ${BROADCASTS_PATH}/{id}/retry`] };
+  if (m.tenancy.mode === 'shared' && federated.length) permissions['platform:federated'] = { public: false, roles: [m.tenancy.platformRole], endpoints: federated.map(e => `/api/${e.resource}/federated`) };
   const rows: Record<string, unknown> = {};
   for (const e of m.entities.filter(x => x.policy.rows === 'owner')) rows[e.kebab] = { rows: 'owner', column: 'owner_subject', bypass: [...e.policy.rowsBypass] };
   const fields: Record<string, unknown> = {};

@@ -14,6 +14,7 @@ black-box suite is the first step before Go.
 | Read APIs | GraphQL, gRPC, gRPC-Web, all read-only and with the REST access rules | yes | Tested |
 | Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested |
 | Identity | Access rules changed while the service runs | yes | Tested ([ADR 0072](../adr/0072-access-rules-at-runtime.md)) |
+| Tenancy | Save one record in many tenants, with a result for each | yes | Tested ([ADR 0073](../adr/0073-broadcasts.md)) |
 | Tenancy | Shared, schema, database and hybrid; federated reads | yes | Tested, except restore of one dedicated tenant and Helm for hybrid |
 | Record lifecycle | Audit log, soft delete, drafts, archive, read receipts | yes | Tested |
 | Events | Transactional outbox, NATS and MQTT, publishing, consumers with an inbox, sagas | yes | Tested |
