@@ -86,12 +86,20 @@ test('the runtime arrives complete, with its tests, under the module path of the
   assert.deepEqual(Object.entries(files).filter(([p, text]) => p.startsWith('apps/api/') && text.includes('stackfoundry/api')).map(([p]) => p), []);
 });
 
+test('the tests of the runtime use the tables that the generated migrations make', () => {
+  const tables = text => Object.fromEntries([...text.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\s*\)/g)].map(x => [x[1], x[2].replace(/\s+/g, ' ').trim()]));
+  const own = tables(read('internal/platform/dbtest/schema.sql', runtime));
+  const made = tables(generated('entity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']);
+  assert.deepEqual(Object.keys(own).sort(), ['event_ticket', 'inbox_event', 'outbox_event', 'saga_instance']);
+  for (const [name, columns] of Object.entries(own)) assert.equal(columns, made[name], name);
+});
+
 test('what the Go backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
     ['tenancy: { mode: schema }\n', 'tenancy.mode: schema'],
     ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
     ['integrations: { cache: redis }\n', 'integrations.cache'],
-    ['integrations: { search: elasticsearch }\n', 'integrations.search'],
+    ['api: { grpc: true }\n', 'api.grpc'],
     ['jobs: true\n', 'jobs'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
   ]) {

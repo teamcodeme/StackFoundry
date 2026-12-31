@@ -1,7 +1,8 @@
 # Backend conformance: the features every language must have
 
 The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a language is not supported in v1.0 without
-it. Go has its first two parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md)); what it
+it. Go has its first three parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
+[ADR 0080](../adr/0080-go-events-between-services.md)); what it
 lacks is refused by name when a project asks for it. Java and Python start at zero.
 
 "Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
@@ -26,9 +27,9 @@ for every language too.
 | Tenancy | The service refuses to run as a database role that gets around row-level security | yes | Tested | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) |
 | Tenancy | Schema, database and hybrid; federated reads | yes | Tested; Helm for hybrid is deployed in CI | Not yet |
 | Record lifecycle | Audit log, soft delete, drafts, archive, read receipts | yes | Tested | Tested |
-| Events | Transactional outbox, NATS and MQTT, publishing, consumers with an inbox, sagas | yes | Tested | Not yet |
-| Events | SSE and WebSocket with resume | yes | Tested | Not yet |
-| Background work | Outbox relay, search indexer and consumers with leases | yes | Tested | Not yet |
+| Events | Transactional outbox, NATS and MQTT, publishing, consumers with an inbox, sagas | yes | Tested | Tested ([ADR 0080](../adr/0080-go-events-between-services.md)) |
+| Events | SSE and WebSocket with resume | yes | Tested | Tested ([ADR 0080](../adr/0080-go-events-between-services.md)) |
+| Background work | Outbox relay, search indexer and consumers with leases | yes | Tested | Relay and consumers tested; search not yet |
 | Background work | Jobs on a schedule, run by one replica, also started by an HTTP call | yes | Tested ([ADR 0071](../adr/0071-scheduled-jobs.md)) | Not yet |
 | Documents | MongoDB next to PostgreSQL, embedded entities | yes | Tested | Not yet |
 | Search | Elasticsearch through a queue table | yes | Tested | Not yet |
@@ -48,6 +49,7 @@ for every language too.
 | Delivery | SonarQube scan, build and deploy scripts | yes | Generated | Generated |
 | Delivery | AWS Lambda | no | Tested for NestJS | No |
 | Delivery | Google Cloud Run, with the same container image | yes | Tested without a Google account ([ADR 0067](../adr/0067-google-cloud-run.md)) | Not yet |
+| Recovery | Events that a broker lost are published again, from the outbox | yes | Tested | Tested |
 | Recovery | Encrypted backups, restore, drill, runbooks, standby | yes | Tested | Tested; standby generated only |
 
 Vercel Functions are not a target for services (Diya chose "Add Google Cloud Run only", 2026-12-27): they cannot keep the

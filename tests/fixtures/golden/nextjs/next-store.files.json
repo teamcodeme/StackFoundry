@@ -459,6 +459,7 @@
   "tests/conformance/model.generated.json": "generated 725095cc000f947a49a5c3967248ff2c07c523c853a2293f30fce518c7b6b3de",
   "tests/conformance/run.generated.mjs": "generated 0a7f78c31fec53a07ef4a038f55931cd966cf12e75cda1cd45471918eacede0a",
   "tests/conformance/suites/access.generated.test.mjs": "generated 15602c14de4b31492d9352a6e885702e2a56e7ac5b501a549b449b56f5cb2b66",
+  "tests/conformance/suites/events.generated.test.mjs": "generated 20997a20ea47b61deab88c9c288f77853e39917e93ca5d2a663a8dc10990190f",
   "tests/conformance/suites/graphql.generated.test.mjs": "generated d888ca6b17c31efbdeb99b8e091385d2f6e79517b030c5a70a8061384f6f4241",
   "tests/conformance/suites/http.generated.test.mjs": "generated e766a7e7682628a8ab6a9e1c9e6f33f4497a2fb6fea944d2281eebec3cb8ec38",
   "tests/conformance/suites/lifecycle.generated.test.mjs": "generated 024ad684b34ba5d91a4703147ba672d36f357e58c77312bfb90a67fc1297e7d3",

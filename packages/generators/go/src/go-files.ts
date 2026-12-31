@@ -32,6 +32,7 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
     put(`${api}internal/app/sagas.go`, go.sagasFile(m));
     put('packages/contracts/asyncapi/asyncapi.generated.yaml', nest.asyncapi(m));
     put('disaster-recovery/messaging/replay-events.generated.sh', nest.replayEventsScript(m), true);
+    put('tests/generated/disaster-recovery/replay-events.test.ts', nest.replayEventsTest(m));
     put('disaster-recovery/runbooks/messaging-recovery.md', nest.messagingRunbook(m));
   }
 
