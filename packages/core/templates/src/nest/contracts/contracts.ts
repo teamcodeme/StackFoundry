@@ -7,6 +7,7 @@ import { hasSystemStatus, systemStatusRoute, systemStatusSchemas } from '../obse
 import { tenancyContract } from '../tenancy/contract.js';
 import { documentsContract } from '../documents/contract.js';
 import { addMessagePack } from '../messagepack/contract.js';
+import { askContract } from '../ask/contract.js';
 import { graphqlContract } from '../graphql/contract.js';
 import { liveEventsContract } from '../messaging/contract.js';
 import type { ContractPart } from './openapi-parts.js';
@@ -139,7 +140,7 @@ function schemas(m: ProjectModel): Record<string, unknown> {
 }
 
 /** Features that describe their own routes. */
-const contractParts = (m: ProjectModel): ContractPart[] => [tenancyContract(m), documentsContract(m), graphqlContract(m), liveEventsContract(m)];
+const contractParts = (m: ProjectModel): ContractPart[] => [tenancyContract(m), documentsContract(m), graphqlContract(m), askContract(m), liveEventsContract(m)];
 
 /** packages/contracts/openapi/openapi.generated.yaml — the API contract, derived from the same model as the code. */
 export function openapi(m: ProjectModel): string {

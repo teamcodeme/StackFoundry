@@ -1,3 +1,4 @@
+import { ASK_PERMISSION, askRoles } from '../ask/model.js';
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
 import { BROADCAST_PERMISSION, hasBroadcast } from '../broadcast/model.js';
@@ -190,6 +191,8 @@ export function policies(m: ProjectModel): string {
   // Read-only GraphQL (ADR 0036): the endpoint is open to every role that may read some resource; each root field
   // checks its own <entity>:read.
   if (m.graphql) rows.push(`  'graphql:query': { public: false, roles: [${[...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort().map(q).join(', ')}] },`);
+  // Questions (ADR 0076): open to every role that may read something; the plan may only use what the caller may read.
+  if (m.ask) rows.push(`  ${q(ASK_PERMISSION)}: { public: false, roles: [${askRoles(m).map(q).join(', ')}] },`);
   // Live system status (ADR 0066): infrastructure is shared by all tenants, so with tenants it needs the platform role.
   const status = systemStatusRoute(m);
   if (hasSystemStatus(m)) rows.push(`  ${q(status.permission)}: { public: false, roles: [${q(status.role)}] },`);

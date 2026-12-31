@@ -51,6 +51,8 @@ export interface ProjectModel {
   readonly search?: { readonly provider: 'elasticsearch' } | undefined;
   /** Read-only GraphQL API at POST /api/graphql (ADR 0036). */
   readonly graphql?: boolean | undefined;
+  /** Questions in plain language at POST /api/ask, answered through a model provider (ADR 0076). */
+  readonly ask?: { readonly provider: 'anthropic' | 'openai-compatible' } | undefined;
   /** MessagePack next to JSON for request bodies and answers (ADR 0075). */
   readonly messagePack?: boolean | undefined;
   /** Read-only gRPC listener on GRPC_PORT (ADR 0037). */

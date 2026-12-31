@@ -22,6 +22,7 @@ export * from './storage/storage.js';
 export * from './records/index.js';
 export * from './jobs/index.js';
 export * from './messagepack/index.js';
+export * from './ask/index.js';
 export * from './broadcast/index.js';
 export * from './security/access-rules.js';
 export * from './serverless/serverless.js';

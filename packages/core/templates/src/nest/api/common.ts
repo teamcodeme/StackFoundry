@@ -154,16 +154,18 @@ export interface ListQuery {
 
 const MAX_IN_VALUES = 100;
 const MAX_VALUE_LENGTH = 1000;
+/** Room for MAX_IN_VALUES ids. */
+const MAX_LIST_LENGTH = 4000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function bad(message: string): never {
   throw new BadRequestException(message);
 }
 
-function single(raw: unknown, name: string): string {
+function single(raw: unknown, name: string, max = MAX_VALUE_LENGTH): string {
   if (Array.isArray(raw)) bad(\`Parameter '\${name}' may be given only once.\`);
   if (typeof raw !== 'string') bad(\`Parameter '\${name}' must be a string.\`);
-  if (raw.length > MAX_VALUE_LENGTH) bad(\`Parameter '\${name}' is too long.\`);
+  if (raw.length > max) bad(\`Parameter '\${name}' is too long.\`);
   return raw;
 }
 
@@ -270,7 +272,7 @@ export function parseListQuery(raw: Readonly<Record<string, unknown>>, spec: Lis
     const op = (dot > 0 ? name.slice(dot + 1) : '') as FilterOp;
     const filter = Object.prototype.hasOwnProperty.call(spec.filters, field) ? spec.filters[field] : undefined;
     if (!filter || hidden.includes(field) || !filter.ops.includes(op)) bad(\`Unknown query parameter '\${name}'.\`);
-    const v = single(rawValue, name);
+    const v = single(rawValue, name, op === 'in' ? MAX_LIST_LENGTH : MAX_VALUE_LENGTH);
     if (op === 'specified') {
       if (v !== 'true' && v !== 'false') bad(\`Parameter '\${name}' must be true or false.\`);
       where.push({ column: filter.column, op, value: v === 'true' });

@@ -59,6 +59,7 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     tracingPort: c.tracing ? 4318 : 0,
     identityProvider: c.identityProvider === true,
     searchEngine: c.search === true,
+    ...(c.modelProvider ? { modelProvider: true } : {}),
     callers: c.callers,
     upstreams: c.upstreams,
     // Calls another service's gRPC port (ADR 0046): the pod carries the label the target's NetworkPolicy admits.
@@ -121,6 +122,9 @@ export function valuesYaml(k: KubernetesModel): string {
         // Search engine (ADR 0034), used only by APIs with @Searchable entities: a managed engine on 443 by default; add a
         // podSelector/namespaceSelector peer (and port 9200) for an in-cluster one.
         search: { peers: [{ ipBlock: { cidr: '0.0.0.0/0', except: PRIVATE } }], ports: [443] },
+        // The model provider (ADR 0076): on the internet by default; for a model server in the cluster, use a podSelector or
+        // namespaceSelector peer and its port instead.
+        ...(k.components.some(c => c.modelProvider) ? { modelProvider: { peers: [{ ipBlock: { cidr: '0.0.0.0/0', except: PRIVATE } }], ports: [443] } } : {}),
         // The API of the cluster (ADR 0068), for the composer only. Narrow it to the address of your API server.
         ...(k.components.some(c => c.discover) ? { kubernetesApi: { peers: PRIVATE.slice(0, 3).map(cidr => ({ ipBlock: { cidr } })), ports: [443, 6443] } } : {}),
       },
@@ -701,6 +705,15 @@ spec:
         {{- toYaml $root.Values.networkPolicy.search.peers | nindent 8 }}
       ports:
         {{- range $root.Values.networkPolicy.search.ports }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+    {{- end }}
+    {{- if $c.modelProvider }}
+    # Model provider for questions in plain language (ADR 0076).
+    - to:
+        {{- toYaml $root.Values.networkPolicy.modelProvider.peers | nindent 8 }}
+      ports:
+        {{- range $root.Values.networkPolicy.modelProvider.ports }}
         - { protocol: TCP, port: {{ . }} }
         {{- end }}
     {{- end }}

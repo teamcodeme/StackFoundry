@@ -33,6 +33,8 @@ export const CATALOG: Readonly<Record<string, string>> = {
   // AWS Lambda (deployment.serverless: aws-lambda, ADR 0054): Fastify adapter and the secret loaded at cold start.
   '@fastify/aws-lambda': '6.4.2',
   '@aws-sdk/client-secrets-manager': '3.1197.0',
+  // The Claude API (ai.provider: anthropic, ADR 0076).
+  '@anthropic-ai/sdk': '1.25.0',
   graphql: '17.1.0',
   '@grpc/grpc-js': '1.14.7',
   '@grpc/proto-loader': '0.8.1',

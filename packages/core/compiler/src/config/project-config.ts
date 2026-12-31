@@ -152,6 +152,12 @@ export const ProjectConfigSchema = z.strictObject({
     // MessagePack next to JSON for request bodies and answers (ADR 0075).
     messagepack: z.boolean().default(false),
   }).default({ rest: true, graphql: false, grpc: false, messagepack: false }),
+  /**
+   * Questions in plain language at POST /api/ask (ADR 0076): a model picks one read request of the API, which runs with
+   * the permissions of the caller. anthropic: the Claude API. openai-compatible: any server with the OpenAI chat
+   * completions API and JSON schemas (OpenAI, Ollama, vLLM and others).
+   */
+  ai: z.strictObject({ provider: z.enum(['anthropic', 'openai-compatible']) }).optional(),
   // Prometheus metrics on a separate port, with alert rules for the API and its recovery signals (ADR 0032).
   observability: z.strictObject({
     metrics: z.boolean().default(true),

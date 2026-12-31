@@ -63,3 +63,6 @@ api:
   messagepack: true
 # Scheduled jobs (ADR 0071): apps/api/src/jobs/jobs.ts, each time runs once over all replicas.
 jobs: true
+# Questions in plain language (ADR 0076), POST /api/ask, through the Claude API.
+ai:
+  provider: anthropic

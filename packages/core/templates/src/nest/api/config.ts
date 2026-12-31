@@ -2,6 +2,7 @@ import { hasBroadcast } from '../broadcast/model.js';
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 import { referencesConfigLoader } from '../federation/references.js';
+import { askConfigLoader, askConfigType } from '../ask/model.js';
 import { graphqlConfigLoader } from '../graphql/graphql.js';
 import { grpcConfigLoader } from '../grpc/grpc.js';
 import { subjectPrefix } from '../messaging/messaging.js';
@@ -56,6 +57,7 @@ export function configuration(m: ProjectModel): string {
       `  /** Response cache (${m.cache.provider}, ADR 0026). url undefined = no cache; key encrypts cached values (AES-256-GCM). */`,
       '  readonly cache: { readonly url: string | undefined; readonly ttlSeconds: number; readonly prefix: string; readonly key: Buffer | undefined };',
     ) : undefined,
+    m.ask ? askConfigType() : undefined,
     m.grpc ? '  /** Read-only gRPC listener (ADR 0037): off unless GRPC_ENABLED; TLS files required in production. gRPC-Web (ADR 0051) on the HTTP port: off unless GRPC_WEB_ENABLED. */\n  readonly grpc: { readonly enabled: boolean; readonly webEnabled: boolean; readonly host: string; readonly port: number; readonly tlsCertFile: string | undefined; readonly tlsKeyFile: string | undefined };' : undefined,
     m.graphql ? '  /** Read-only GraphQL (ADR 0036): introspection and document limits. */\n  readonly graphql: { readonly introspection: boolean; readonly maxLength: number; readonly maxDepth: number; readonly maxFields: number; readonly maxRootFields: number };' : undefined,
     m.topology?.references?.length ? `  /** Other services this one references (ADR 0035): base URL per service, and the timeout of each check. */\n  readonly references: { readonly services: Readonly<Record<string, string>>; readonly timeoutMs: number${m.topology.references.some(r => r.rpc) ? '; readonly grpc: Readonly<Record<string, string>>; readonly grpcTls: boolean' : ''}; readonly account: { readonly clientId: string; readonly clientSecret: string | undefined; readonly tokenUrl: string | undefined; readonly timeoutMs: number } };` : undefined,
@@ -244,6 +246,7 @@ export function configuration(m: ProjectModel): string {
     ) : undefined,
     m.topology?.references?.length ? referencesConfigLoader(m) : undefined,
     m.graphql ? graphqlConfigLoader() : undefined,
+    m.ask ? askConfigLoader(m) : undefined,
     m.grpc ? grpcConfigLoader() : undefined,
     m.storage ? lines(
       "function loadStorageConfig(env: NodeJS.ProcessEnv, production: boolean): AppConfig['storage'] {",
@@ -437,6 +440,7 @@ export function configuration(m: ProjectModel): string {
     m.search ? `    search: loadSearchConfig(env, production),` : undefined,
     m.topology?.references?.length ? `    references: loadReferencesConfig(env, production),` : undefined,
     m.graphql ? `    graphql: loadGraphqlConfig(env, production),` : undefined,
+    m.ask ? `    ask: loadAskConfig(env, production),` : undefined,
     m.grpc ? `    grpc: loadGrpcConfig(env, production),` : undefined,
     '  };',
     auth === 'jwt' ? lines(

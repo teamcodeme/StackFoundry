@@ -39,6 +39,8 @@ function apiSecretKeys(m: ProjectModel): string[] {
     ...(m.search ? ['SEARCH_URL', 'SEARCH_API_KEY'] : []),
     // Document entities (ADR 0044): TLS and credentials are required in production (MONGO_TLS_EXEMPT_PRIVATE_NETWORK opts out).
     ...(m.documents ? ['MONGO_URL'] : []),
+    // Questions (ADR 0076): empty = not set up, /api/ask answers 503.
+    ...(m.ask ? ['AI_API_KEY', ...(m.ask.provider === 'openai-compatible' ? ['AI_BASE_URL', 'AI_MODEL'] : [])] : []),
   ];
 }
 
@@ -61,6 +63,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     identityProvider: m.auth.mode !== 'jwt',
     ...(m.search ? { search: true } : {}),
     ...(m.documents ? { documents: true } : {}),
+    ...(m.ask ? { modelProvider: true } : {}),
     upstreams: [],
     memory: '512Mi',
     cpu: '100m',
