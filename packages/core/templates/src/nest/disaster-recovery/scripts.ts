@@ -1,4 +1,5 @@
 import { hasBroadcast } from '../broadcast/model.js';
+import { SYNC_TABLES } from '../offline/database.js';
 import { auxiliaryTables, type ProjectModel } from '../model.js';
 import { GENERATED_HASH, file } from '../shared/code.js';
 import { pgName } from '../database/schema.js';
@@ -7,7 +8,7 @@ import { tenantCollections } from '../documents/documents.js';
 
 /** Tables a restore must bring back (entity tables, join tables, audit log, migration history). */
 export function expectedTables(m: ProjectModel): string[] {
-  const t = new Set<string>(['audit_log', 'migrations', ...(m.messaging ? ['outbox_event'] : []), ...(m.search ? ['search_queue'] : []), ...(m.observability.metering ? ['usage_counter'] : []), ...(m.jobs ? ['scheduled_job', 'job_run'] : []), ...(m.security.accessRules ? ['access_rule'] : []), ...(hasBroadcast(m) ? ['broadcast', 'broadcast_delivery'] : [])]);
+  const t = new Set<string>(['audit_log', 'migrations', ...(m.messaging ? ['outbox_event'] : []), ...(m.search ? ['search_queue'] : []), ...(m.observability.metering ? ['usage_counter'] : []), ...(m.jobs ? ['scheduled_job', 'job_run'] : []), ...(m.security.accessRules ? ['access_rule'] : []), ...(hasBroadcast(m) ? ['broadcast', 'broadcast_delivery'] : []), ...(m.offline ? SYNC_TABLES : [])]);
   for (const e of m.entities) {
     // Schema/database tenancy: tenant tables live in the tenant schemas or databases (the drill checks those separately).
     if ((m.tenancy.mode === 'schema' || m.tenancy.mode === 'database') && e.scope === 'tenant') continue;
@@ -87,7 +88,7 @@ case "$MODE" in
       "$PG_DUMP" --dbname="$(db_url "$DATABASE_URL" "$db")" --format=custom --compress=6 --no-owner --no-privileges --file="$work/bundle/tenants/$db.dump"
     done < "$work/bundle/tenants.txt"
     tar -C "$work/bundle" -cf "$work/payload" .` : `
-    "$PG_DUMP" --dbname="$DATABASE_URL" --format=custom --compress=6 --no-owner --no-privileges --file="$work/payload"`}
+${m.offline ? '    # Offline clients (ADR 0077): what devices know of this database does not hold for a restored one.\n' : ''}    "$PG_DUMP" --dbname="$DATABASE_URL" --format=custom --compress=6 --no-owner --no-privileges${m.offline ? SYNC_TABLES.map(t => ` --exclude-table-data=public.${t}`).join('') : ''} --file="$work/payload"`}
     ;;
   base)
     need "$PG_BASEBACKUP"
@@ -466,7 +467,7 @@ ${m.tenancy.mode === 'hybrid' ? `  # Hybrid: placement, schema_version and the g
   echo "INSERT INTO tenant SELECT * FROM restore_tenant ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, status = EXCLUDED.status;"
 `}  echo "\\copy tenant_member FROM '$work/tenant_member.copy'"
   ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n  ' : ''}for table in ${all.join(' ')}; do echo "\\copy \\"$table\\" FROM '$work/$table.copy'"; done
-  echo "INSERT INTO audit_log (action, resource, resource_id, outcome, details${m.tenancy.mode !== 'single' ? ', tenant_id' : ''}) VALUES ('dr.tenant_restore', 'tenant', '$tenant', 'success', json_build_object('backup', '$(basename "$backup")')${m.tenancy.mode !== 'single' ? ", '$tenant'" : ''});"
+${m.offline && cyclic ? '  # The load ran without triggers: devices fetch everything again (ADR 0077).\n  echo "DELETE FROM sync_state;"\n' : ''}  echo "INSERT INTO audit_log (action, resource, resource_id, outcome, details${m.tenancy.mode !== 'single' ? ', tenant_id' : ''}) VALUES ('dr.tenant_restore', 'tenant', '$tenant', 'success', json_build_object('backup', '$(basename "$backup")')${m.tenancy.mode !== 'single' ? ", '$tenant'" : ''});"
   echo "COMMIT;"
 } > "$work/load.sql"
 "$PSQL" "$target" -X -q -f "$work/load.sql"

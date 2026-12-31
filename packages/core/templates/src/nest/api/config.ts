@@ -57,6 +57,7 @@ export function configuration(m: ProjectModel): string {
       `  /** Response cache (${m.cache.provider}, ADR 0026). url undefined = no cache; key encrypts cached values (AES-256-GCM). */`,
       '  readonly cache: { readonly url: string | undefined; readonly ttlSeconds: number; readonly prefix: string; readonly key: Buffer | undefined };',
     ) : undefined,
+    m.offline ? '  /** Offline clients (ADR 0077): how long deletions are remembered. */\n  readonly sync: { readonly retentionDays: number };' : undefined,
     m.ask ? askConfigType() : undefined,
     m.grpc ? '  /** Read-only gRPC listener (ADR 0037): off unless GRPC_ENABLED; TLS files required in production. gRPC-Web (ADR 0051) on the HTTP port: off unless GRPC_WEB_ENABLED. */\n  readonly grpc: { readonly enabled: boolean; readonly webEnabled: boolean; readonly host: string; readonly port: number; readonly tlsCertFile: string | undefined; readonly tlsKeyFile: string | undefined };' : undefined,
     m.graphql ? '  /** Read-only GraphQL (ADR 0036): introspection and document limits. */\n  readonly graphql: { readonly introspection: boolean; readonly maxLength: number; readonly maxDepth: number; readonly maxFields: number; readonly maxRootFields: number };' : undefined,
@@ -441,6 +442,7 @@ export function configuration(m: ProjectModel): string {
     m.topology?.references?.length ? `    references: loadReferencesConfig(env, production),` : undefined,
     m.graphql ? `    graphql: loadGraphqlConfig(env, production),` : undefined,
     m.ask ? `    ask: loadAskConfig(env, production),` : undefined,
+    m.offline ? "    sync: { retentionDays: int(env, 'SYNC_RETENTION_DAYS', 90, 1, 3650) }," : undefined,
     m.grpc ? `    grpc: loadGrpcConfig(env, production),` : undefined,
     '  };',
     auth === 'jwt' ? lines(

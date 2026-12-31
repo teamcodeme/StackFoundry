@@ -552,6 +552,7 @@ export function sdkIndex(m: ProjectModel): string {
     ...m.entities.map(e => `import { ${sdkClientName(e)} } from './${m.domain}/${e.kebab}.client.generated.js';`),
     '',
     "export * from './client.generated.js';",
+    m.offline ? "export * from './offline.generated.js';" : undefined,
     ...m.entities.map(e => `export * from './${m.domain}/${e.kebab}.client.generated.js';`),
     account ? lines(
       '',

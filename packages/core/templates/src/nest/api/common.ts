@@ -2,7 +2,7 @@ import { GENERATED_TS, file } from '../shared/code.js';
 
 /** apps/api/src/common/request-context/request-context.generated.ts */
 /** `credentials`: keep the caller's bearer token for calls to other services (cross-service references, ADR 0035). */
-export function requestContext(credentials = false, hybrid = false): string {
+export function requestContext(credentials = false, hybrid = false, offline = false): string {
   return file(`${GENERATED_TS}
 // Per-request context (request id, authenticated principal) carried through async calls without globals.
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -30,7 +30,9 @@ export interface RequestContext {
   /** The caller's bearer token, only to forward it to other services of the topology (never logged or stored). */
   credentials?: string | undefined;` : ''}
   tenant?: TenantSelection | undefined;
-  readonly ip: string;
+  readonly ip: string;${offline ? `
+  /** Headers of a write that an offline client may repeat (ADR 0077). */
+  readonly write?: { readonly key: string | undefined; readonly ifMatch: string | undefined } | undefined;` : ''}
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -69,8 +71,8 @@ interface ReplyLike {
 }
 
 const TITLES: Readonly<Record<number, string>> = {
-  400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 409: 'Conflict',
-  413: 'Payload Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Content', 429: 'Too Many Requests',
+  400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 409: 'Conflict', 410: 'Gone',
+  412: 'Precondition Failed', 413: 'Payload Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Content', 429: 'Too Many Requests',
   500: 'Internal Server Error', 503: 'Service Unavailable',
 };
 
