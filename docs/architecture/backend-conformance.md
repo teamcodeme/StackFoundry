@@ -9,7 +9,8 @@ black-box suite is the first step before Go.
 | Area | Contract | Required | NestJS |
 |---|---|---|---|
 | REST | CRUD, paging, sorting, filters, `?include=`, aggregates, bulk create and delete, problem+json, OpenAPI | yes | Tested |
-| REST | Bulk update and status change, export, clone, check-unique, autocomplete, impact, timeline, anonymize, trends, pivot | yes | Planned |
+| REST | Record tools: export (CSV, NDJSON, XLSX), clone, check-unique, autocomplete, impact, timeline, anonymize | yes | Tested ([ADR 0069](../adr/0069-record-tools.md)), not yet for MongoDB records |
+| REST | Bulk update and status change, trends, pivot | yes | Planned |
 | Read APIs | GraphQL, gRPC, gRPC-Web, all read-only and with the REST access rules | yes | Tested |
 | Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested |
 | Identity | Access rules changed while the service runs | yes | Planned |

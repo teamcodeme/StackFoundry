@@ -92,6 +92,23 @@ await bootstrap(AppModule);
 `);
 }
 
+/** common/validation/validation-options.generated.ts: one strictness for every body, also those checked outside a route. */
+export function validationOptions(): string {
+  return file(`${GENERATED_TS}
+import type { ValidationPipeOptions } from '@nestjs/common';
+
+/** Strict input: unknown properties are refused, nothing is converted silently, and errors never repeat the input. */
+export const VALIDATION: ValidationPipeOptions = {
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  forbidUnknownValues: true,
+  transform: true,
+  transformOptions: { enableImplicitConversion: false },
+  validationError: { target: false, value: false },
+};
+`);
+}
+
 /** bootstrap/bootstrap.generated.ts — HTTP hardening lives here so it is upgraded by regeneration. */
 export function bootstrapFile(m: ProjectModel): string {
   return file(`${GENERATED_TS}
@@ -104,6 +121,7 @@ import helmet from '@fastify/helmet';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { loadConfig } from '../config/configuration.generated.js';
 import { ProblemFilter } from '../common/errors/problem.filter.generated.js';
+import { VALIDATION } from '../common/validation/validation-options.generated.js';
 import { appLogger, logRequests } from '../observability/logging.generated.js';${hasSystemStatus(m) ? "\nimport { SystemStatusService } from '../observability/system-status.generated.js';" : ''}
 import { requestIdFrom, runWithContext${m.observability.metering ? ', type RequestContext' : ''} } from '../common/request-context/request-context.generated.js';${m.observability.metering ? "\nimport { UsageMeter } from '../observability/usage-meter.generated.js';" : ''}${m.observability.metrics ? "\nimport { labelEnvironment, observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
 
@@ -161,14 +179,7 @@ ${m.observability.metering ? `    const context: RequestContext = { requestId, i
     ? { origin: [...config.corsOrigins], methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ${JSON.stringify(['authorization', 'content-type', 'x-request-id', ...(m.tenancy.mode !== 'single' ? [m.tenancy.header.toLowerCase()] : []), ...(m.grpc ? ['x-grpc-web', 'x-user-agent'] : [])]).replace(/"/g, "'").replace(/,/g, ', ')}, exposedHeaders: ['x-request-id'], credentials: false, maxAge: 600 }
     : { origin: false });
   app.setGlobalPrefix('api');
-  app.useGlobalPipes(new ValidationPipe({
-    whitelist: true,
-    forbidNonWhitelisted: true,
-    forbidUnknownValues: true,
-    transform: true,
-    transformOptions: { enableImplicitConversion: false },
-    validationError: { target: false, value: false },
-  }));
+  app.useGlobalPipes(new ValidationPipe(VALIDATION));
   app.useGlobalFilters(new ProblemFilter());${hasSystemStatus(m) ? `
   const system = app.get(SystemStatusService, { strict: false });
   fastify.addHook('onResponse', (_request, reply, done) => {

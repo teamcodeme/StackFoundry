@@ -77,7 +77,9 @@ export function entityPolicy(
     const fc = config?.fields?.[f.name];
     if (!fc) return f;
     if (f.version) { errors.push(`${where}.fields.${f.name}: the version field is needed for optimistic locking and cannot have a policy`); return f; }
-    if (!fc.read && !fc.write) { errors.push(`${where}.fields.${f.name}: give read and/or write roles`); return f; }
+    if (!fc.read && !fc.write && !fc.personal) { errors.push(`${where}.fields.${f.name}: give read and/or write roles, or personal: true`); return f; }
+    const personal = fc.personal ? personalField(f, `${where}.fields.${f.name}`, e.actions.includes('delete'), errors) : undefined;
+    if (!fc.read && !fc.write) return personal ? { ...f, personal } : f;
     const read = fc.read ? sorted(fc.read) : undefined;
     // A role that may set a field must be able to see it; without explicit write roles the read roles write it.
     const write = fc.write ? sorted(fc.write) : read;
@@ -94,7 +96,7 @@ export function entityPolicy(
       }
     }
     if (f.unique && read) errors.push(`${where}.fields.${f.name}: a unique field cannot be hidden (duplicate errors would reveal it)`);
-    return { ...f, access: { ...(read ? { read } : {}), ...(write ? { write } : {}) } };
+    return { ...f, access: { ...(read ? { read } : {}), ...(write ? { write } : {}) }, ...(personal ? { personal } : {}) };
   });
   for (const name of Object.keys(config?.fields ?? {})) {
     if (!e.fields.some(f => f.name === name)) {
@@ -103,6 +105,33 @@ export function entityPolicy(
     }
   }
   return { policy: { roles, rows, rowsBypass }, fields };
+}
+
+/** What replaces a required personal text (as in the generated RecordTools): a random part, then a suffix that keeps the form valid. */
+const PERSONAL_SUFFIXES = ['', '@example.invalid'];
+const RANDOM_HEX = ['0123456789abcdef'.repeat(2), 'fedcba9876543210'.repeat(2), '7'.repeat(32), 'c'.repeat(32)];
+/** Shortest replacement of a unique field: 'anonymized-' and 12 random characters. */
+const UNIQUE_LENGTH = 23;
+
+/** How anonymizing treats a field marked `personal`, or an error when no value could take its place. */
+function personalField(f: FieldModel, where: string, deletable: boolean, errors: string[]): FieldModel['personal'] {
+  if (!deletable) { errors.push(`${where}.personal: only records that can be deleted can be anonymized`); return undefined; }
+  if (!f.required) return {};
+  if (f.kind !== 'string' && f.kind !== 'text') {
+    errors.push(`${where}.personal: ${f.name} is required, so it cannot be emptied, and only a text can be replaced; make it optional`);
+    return undefined;
+  }
+  const room = f.maxLength ?? 255;
+  const pattern = f.pattern === undefined ? undefined : new RegExp(f.pattern);
+  const suffix = PERSONAL_SUFFIXES.find(s => {
+    if (room - s.length < (f.unique ? UNIQUE_LENGTH : 1)) return false;
+    return RANDOM_HEX.every(hex => {
+      const value = `anonymized-${hex}`.slice(0, room - s.length) + s;
+      return value.length >= (f.minLength ?? 0) && (pattern?.test(value) ?? true);
+    });
+  });
+  if (suffix === undefined) errors.push(`${where}.personal: ${f.name} is required, and no replacement text fits its length and pattern; make it optional`);
+  return suffix === undefined ? undefined : { suffix };
 }
 
 /** Checks that need every entity: policies for unknown entities and hidden fields used as display fields elsewhere. */

@@ -23,6 +23,12 @@ security:
   policies:
     Customer:
       read: [ROLE_EDITOR, ROLE_ADMIN]
+      # Personal data (ADR 0069): POST /api/customers/<id>/anonymize removes it.
+      fields:
+        firstName: { personal: true }
+        lastName: { personal: true }
+        email: { personal: true }
+        loyaltyPoints: { personal: true }
     Product:
       create: [ROLE_EDITOR, ROLE_ADMIN]
       update: [ROLE_EDITOR, ROLE_ADMIN]

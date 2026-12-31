@@ -248,6 +248,33 @@ test('access policies shape the generated code: owner column, redaction, admin A
   assert.match(suite, /simulates exactly what the API enforces/);
 });
 
+test('record tools (ADR 0069): personal fields must have something to become, and tools follow the model', () => {
+  const build = (schema, policies) => buildModel(ok('m.jdl', schema), config(policies ? `security:\n  policies:\n    Person:\n      fields:\n${policies}` : ''), options);
+  const person = 'entity Person { name String required, email String required unique pattern(/^[^@ ]+@[^@ ]+$/), code String required pattern(/^[A-Z]{2}$/), born LocalDate required, phone String }';
+  const personal = name => `        ${name}: { personal: true }\n`;
+  const good = build(person, personal('name') + personal('email') + personal('phone'));
+  assert.deepEqual(good.errors, []);
+  const fields = Object.fromEntries(good.model.entities[0].fields.map(f => [f.name, f.personal]));
+  assert.deepEqual([fields.name, fields.email, fields.phone, fields.code], [{ suffix: '' }, { suffix: '@example.invalid' }, {}, undefined]);
+  assert.match(build(person, personal('code')).errors.join('\n'), /Person\.fields\.code\.personal: .*no replacement text fits/);
+  assert.match(build(person, personal('born')).errors.join('\n'), /born is required, so it cannot be emptied/);
+  assert.match(build(person + '\nreadOnly Person', personal('phone')).errors.join('\n'), /only records that can be deleted can be anonymized/);
+  assert.match(build(person, '        phone: {}\n').errors.join('\n'), /give read and\/or write roles, or personal: true/);
+
+  const { ir, config: cfg } = demoStore();
+  const r = generateNest(ir, cfg, options);
+  assert.ok(r.ok, r.errors?.join('\n'));
+  const controller = entity => r.files.find(f => f.path === `apps/api/src/modules/core/entities/${entity}/controllers/${entity}-tools.controller.generated.ts`).content;
+  const routes = entity => [...controller(entity).matchAll(/@(Get|Post)\('([^']+)'\)/g)].map(m => `${m[1]} ${m[2]}`);
+  assert.deepEqual(routes('customer'), ['Get export', 'Get autocomplete', 'Get check-unique', 'Post :id/clone', 'Get :id/impact', 'Post :id/anonymize']);
+  assert.deepEqual(routes('country'), ['Get export', 'Get autocomplete'], 'a read-only entity has only the reading tools');
+  assert.ok(routes('article').includes('Get :id/timeline'));
+  assert.doesNotMatch(controller('customer'), /@Public/);
+  const contract = r.files.find(f => f.path === 'packages/contracts/openapi/openapi.generated.yaml').content;
+  for (const id of ['exportCustomer', 'anonymizeCustomer', 'timelineArticle']) assert.ok(contract.includes(`operationId: ${id}\n`), id);
+  assert.match(r.files.find(f => f.path === 'disaster-recovery/runbooks/full-restore.md').content, /Repeat those requests before users return/);
+});
+
 test('dependencies come from imports and the version catalog only', () => {
   assert.equal(packageOf('@nestjs/core'), '@nestjs/core');
   assert.equal(packageOf('@nestjs/common/decorators'), '@nestjs/common');

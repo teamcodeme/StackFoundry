@@ -290,6 +290,8 @@ export interface FieldModel {
    * writes from callers without a write role are ignored (the stored value is kept) and audited.
    */
   readonly access?: { readonly read?: readonly string[] | undefined; readonly write?: readonly string[] | undefined } | undefined;
+  /** Personal data (ADR 0069): anonymizing a record empties it, or replaces a required text by a random one ending in `suffix`. */
+  readonly personal?: { readonly suffix?: string | undefined } | undefined;
 }
 
 /** A binary field whose bytes are in object storage (ADR 0050). The column holds `{ key, contentType, size, sha256 }`. */
@@ -302,6 +304,7 @@ export interface FileFieldModel {
   readonly maxBytes: number;
   readonly doc?: string | undefined;
   readonly access?: FieldModel['access'];
+  readonly personal?: FieldModel['personal'];
 }
 
 export type FilterOp = 'equals' | 'notEquals' | 'in' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'specified';

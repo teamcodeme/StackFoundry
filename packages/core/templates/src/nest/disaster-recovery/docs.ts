@@ -113,6 +113,7 @@ export function fullRestoreRunbook(m: ProjectModel): string {
     '6. Run migrations (`npm run migration:run`) so the schema matches the deployed version.',
     '7. Verify: row counts, the newest records, `audit_log` continuity, and the generated API tests against the restored database.',
     m.cache ? '   Response cache: restores bypass the API, so flush its entries before starting the API: `redis-cli -u "$CACHE_URL" --scan --pattern "$CACHE_KEY_PREFIX:*" | xargs -r redis-cli -u "$CACHE_URL" del` (or deploy with a new `CACHE_KEY_PREFIX`).' : undefined,
+    m.entities.some(e => e.fields.some(f => f.personal) || e.files?.some(f => f.personal)) ? "   Personal data: a backup brings back what was anonymized after it was made. Repeat those requests before users return (`POST /api/<resource>/<id>/anonymize`). List them on the old database, if it still answers: `SELECT resource, resource_id, tenant_id FROM audit_log WHERE action = 'data.anonymize' AND occurred_at > '<restore point>'`. If it does not, take them from your register of privacy requests.".replace(', tenant_id', m.tenancy.mode === 'single' ? '' : ', tenant_id') : undefined,
     '8. Point the API at the restored database, start it, watch error rates, then close the incident.',
     `9. Record the achieved RPO and RTO against the targets (${m.dr.rpo} / ${m.dr.rto}).`,
   ].filter((s): s is string => s !== undefined), 'full-restore-notes');

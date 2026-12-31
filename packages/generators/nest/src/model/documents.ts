@@ -155,6 +155,9 @@ export function buildDocumentEntity(input: DocumentInput, errors: string[]): nes
   const publicActions = [...e.publicActions].filter(a => actions.includes(a)).sort((a, b) => actions.indexOf(a) - actions.indexOf(b));
   // Field policies apply to top-level fields (a nested object is hidden or protected as a whole).
   const policyFields = fields.map(f => ({ name: f.name, version: f.version === true, required: f.required, unique: f.unique, tsDefault: f.tsDefault, kind: f.kind }));
+  for (const [name, policy] of Object.entries(input.policyConfig?.fields ?? {})) {
+    if (policy.personal) errors.push(`security.policies.${e.name}.fields.${name}.personal: anonymizing MongoDB documents is not supported yet`);
+  }
   const access = entityPolicy({ name: e.name, scope: input.scope, actions, publicActions, fields: policyFields as never, relations: [] }, input.policyConfig, { shared: input.shared, platformRole: input.platformRole }, errors);
   const accessOf = new Map((access.fields as readonly { name: string; access?: DocumentFieldModel['access'] }[]).filter(f => f.access).map(f => [f.name, f.access!]));
   const versions = fields.filter(f => f.version);

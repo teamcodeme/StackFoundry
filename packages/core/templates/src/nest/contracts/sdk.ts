@@ -7,6 +7,7 @@
  * problem+json body but never the raw response text.
  */
 import type { EntityModel, ProjectModel } from '../model.js';
+import { recordToolsOf } from '../records/model.js';
 import { includableRelations } from '../entity/includes.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 import { featureFilters, sortableOf } from '../entity/model-files.js';
@@ -68,6 +69,32 @@ export interface AggregateResult {
   readonly value?: number | string | null;
   readonly groups?: readonly { readonly key: unknown; readonly value: number | string | null }[];
   readonly truncated?: boolean;
+}
+
+/** GET /api/<resource>/export (ADR 0069): everything a list with these filters and this order returns. */
+export interface ExportQuery<F extends string = string, S extends string = string, C extends string = string> extends Pick<ListQuery<F, S>, 'filters' | 'sort'> {
+  readonly format?: 'csv' | 'ndjson' | 'xlsx' | undefined;
+  /** Columns, in this order. Default: all the caller may see. */
+  readonly fields?: readonly C[] | undefined;
+}
+
+/** What deleting a record would do to the records that point at it. */
+export interface RecordImpact {
+  /** null: tenants may hold references that cannot be counted from here. */
+  readonly deletable: boolean | null;
+  readonly dependents: readonly {
+    readonly resource: string;
+    readonly relation: string;
+    readonly effect: 'blocks' | 'clears' | 'unlinks' | 'deletes' | 'keeps';
+    /** null: the caller may not read these records, or tenants hold them. */
+    readonly count: number | null;
+  }[];
+}
+
+export interface RecordTimeline {
+  readonly items: readonly { readonly at: string; readonly type: 'change' | 'seen'; readonly action: string; readonly actor: string | null; readonly text: string }[];
+  /** Pass as \`before\` for the next page; null: that was all. */
+  readonly next: string | null;
 }
 
 export interface ApiClientOptions {
@@ -136,6 +163,15 @@ export function toAggregateParams(query: AggregateQuery = {}): URLSearchParams {
   return params;
 }
 
+/** Parameters of the record tools: the given ones, plus the filters (and the order) a list takes. */
+export function toToolParams(own: Readonly<Record<string, string | number | undefined>>, query: Pick<ListQuery, 'filters' | 'sort'> = {}): URLSearchParams {
+  const params = toSearchParams(query);
+  params.delete('page');
+  params.delete('size');
+  for (const [name, value] of Object.entries(own)) if (value !== undefined && value !== '') params.set(name, String(value));
+  return params;
+}
+
 function isProblem(body: unknown): body is Problem {
   return typeof body === 'object' && body !== null && typeof (body as Problem).status === 'number' && typeof (body as Problem).title === 'string';
 }
@@ -151,6 +187,8 @@ export interface Call {
   readonly signal?: AbortSignal | undefined;
 }
 
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
 export class ApiClient {
   private readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
@@ -162,11 +200,22 @@ export class ApiClient {
     this.fetcher = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   }
 
-  async request<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, call: Call = {}): Promise<T> {
+  async request<T>(method: Method, path: string, call: Call = {}): Promise<T> {
+    const response = await this.send(method, path, call, 'application/json, application/problem+json');
+    if (response.status === 204 || method === 'DELETE') return undefined as T;
+    return (await response.json()) as T;
+  }
+
+  /** A file the API makes, such as an export. */
+  async download(path: string, call: Call = {}): Promise<Blob> {
+    return (await this.send('GET', path, call, '*/*')).blob();
+  }
+
+  private async send(method: Method, path: string, call: Call, accept: string): Promise<Response> {
     if (!PATH.test(path) || path.includes('..')) throw new Error('API paths must stay under /api');
     const url = this.baseUrl + path + (call.query && [...call.query.keys()].length ? \`?\${call.query.toString()}\` : '');
     const send = () => {
-      const headers: Record<string, string> = { accept: 'application/json, application/problem+json', ...(this.options.headers?.() ?? {}), ...(call.headers ?? {}) };
+      const headers: Record<string, string> = { accept, ...(this.options.headers?.() ?? {}), ...(call.headers ?? {}) };
       const token = call.auth === false ? null : this.options.accessToken?.() ?? null;
       if (token) headers['authorization'] = \`Bearer \${token}\`;
       if (call.body !== undefined) headers['content-type'] = 'application/json';
@@ -191,8 +240,7 @@ export class ApiClient {
       try { const body: unknown = await response.json(); if (isProblem(body)) problem = body; } catch { /* not JSON */ }
       throw new ApiError(response.status, problem);
     }
-    if (response.status === 204 || method === 'DELETE') return undefined as T;
-    return (await response.json()) as T;
+    return response;
   }
 }
 
@@ -230,10 +278,14 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
   const aggregatable = ['id', ...e.fields.filter(x => x.filters.length && !x.access).map(x => x.name)];
   const types = [e.name, ...(canCreate(e) ? [`Create${e.name}`] : []), ...(canUpdate(e) ? [`Update${e.name}`] : []), ...(e.features.audited ? [`${e.name}HistoryEntry`] : []), ...(e.features.trackViews ? [`${e.name}Receipt`] : [])];
   const f = e.features;
+  const tools = recordToolsOf(e, m);
+  const url = (path: string) => `\`\${${P}}/${path}\``;
+  const itemUrl = (path: string) => `\`\${itemPath(${P}, id)}/${path}\``;
+  const union = (names: readonly string[]) => names.map(q).join(' | ');
   return file(lines(
     GENERATED_TS,
     `import { ${P}, type ${types.join(', type ')} } from '../../${m.domain}/${e.kebab}.contract.generated.js';`,
-    `import { type AggregateQuery, type AggregateResult, type ApiClient, type ListQuery, type Page, ${includes.length ? 'type ReadOptions, ' : ''}type RequestOptions, itemPath, toAggregateParams, toSearchParams${includes.length ? ', withInclude' : ''} } from '../client.generated.js';`,
+    `import { type AggregateQuery, type AggregateResult, type ApiClient, type ExportQuery, type ListQuery, type Page, ${tools.impact ? 'type RecordImpact, ' : ''}${tools.timeline ? 'type RecordTimeline, ' : ''}${includes.length ? 'type ReadOptions, ' : ''}type RequestOptions, itemPath, toAggregateParams, toSearchParams, toToolParams${includes.length ? ', withInclude' : ''} } from '../client.generated.js';`,
     '',
     `/** Filters and sort fields the API accepts on GET /api/${e.resource}. */`,
     `export type ${e.name}Filter = ${filters.length ? filters.map(x => q(x)).join(' | ') : 'never'};`,
@@ -241,6 +293,8 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
     `export type ${e.name}ListQuery = ListQuery<${e.name}Filter, ${e.name}Sort>;`,
     `/** Fields that can be measured or grouped by in aggregate(). */`,
     `export type ${e.name}AggregateField = ${aggregatable.length ? aggregatable.map(x => q(x)).join(' | ') : 'never'};`,
+    `/** Columns of export(). */`,
+    `export type ${e.name}ExportField = ${union(tools.columns.map(c => c.name))};`,
     includes.length ? `/** Relations get() and list() can expand (ADR 0049). */\nexport type ${e.name}Include = ${includes.map(r => q(r.name)).join(' | ')};` : undefined,
     '',
     `export class ${sdkClientName(e)} {`,
@@ -268,6 +322,53 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
     `  aggregate(query: AggregateQuery<${e.name}Filter, ${e.name}AggregateField> = {}, options: RequestOptions = {}): Promise<AggregateResult> {`,
     `    return this.api.request<AggregateResult>('GET', \`\${${P}}/aggregate\`, { query: toAggregateParams(query), signal: options.signal });`,
     '  }',
+    '',
+    '  /** Everything a list with the same filters and order returns, as a file (ADR 0069). */',
+    `  export(query: ExportQuery<${e.name}Filter, ${e.name}Sort, ${e.name}ExportField> = {}, options: RequestOptions = {}): Promise<Blob> {`,
+    `    return this.api.download(${url('export')}, { query: toToolParams({ format: query.format, fields: query.fields?.join(',') }, query), signal: options.signal });`,
+    '  }',
+    tools.suggest.length ? lines(
+      '',
+      '  /** Values of a text field that contain `text`, for a search box; filters narrow them (cascades). */',
+      `  autocomplete(field: ${union(tools.suggest)}, text = '', query: { limit?: number; filters?: ${e.name}ListQuery['filters'] } = {}, options: RequestOptions = {}): Promise<{ field: string; values: string[] }> {`,
+      `    return this.api.request<{ field: string; values: string[] }>('GET', ${url('autocomplete')}, { query: toToolParams({ field, q: text, limit: query.limit }, { filters: query.filters }), signal: options.signal });`,
+      '  }',
+    ) : undefined,
+    tools.unique.length ? lines(
+      '',
+      '  /** Whether a value of a unique field is free. `except`: the record that is being edited. */',
+      `  checkUnique(field: ${union(tools.unique)}, value: string | number, except?: string, options: RequestOptions = {}): Promise<{ field: string; available: boolean }> {`,
+      `    return this.api.request<{ field: string; available: boolean }>('GET', ${url('check-unique')}, { query: toToolParams({ field, value, except }), signal: options.signal });`,
+      '  }',
+    ) : undefined,
+    tools.clone ? lines(
+      '',
+      `  /** A new record with the values of this one, except those in \`changes\`${tools.mustChange.length ? ` (must be new: ${tools.mustChange.join(', ')})` : ''}. */`,
+      `  clone(id: string, changes: Partial<Create${e.name}>${tools.mustChange.length ? ` & Pick<Create${e.name}, ${union(tools.mustChange)}>` : ' = {}'}): Promise<${e.name}> {`,
+      `    return this.api.request<${e.name}>('POST', ${itemUrl('clone')}, { body: changes });`,
+      '  }',
+    ) : undefined,
+    tools.impact ? lines(
+      '',
+      '  /** What deleting the record would do to the records that point at it. */',
+      '  impact(id: string, options: RequestOptions = {}): Promise<RecordImpact> {',
+      `    return this.api.request<RecordImpact>('GET', ${itemUrl('impact')}, { signal: options.signal });`,
+      '  }',
+    ) : undefined,
+    tools.timeline ? lines(
+      '',
+      '  /** What happened to the record, newest first. */',
+      '  timeline(id: string, page: { before?: string | undefined; limit?: number | undefined } = {}, options: RequestOptions = {}): Promise<RecordTimeline> {',
+      `    return this.api.request<RecordTimeline>('GET', ${itemUrl('timeline')}, { query: toToolParams({ before: page.before, limit: page.limit }), signal: options.signal });`,
+      '  }',
+    ) : undefined,
+    tools.personal.length ? lines(
+      '',
+      '  /** Removes the personal data of the record for good. It cannot be undone. */',
+      '  anonymize(id: string): Promise<{ id: string; fields: string[]; records: number }> {',
+      `    return this.api.request<{ id: string; fields: string[]; records: number }>('POST', ${itemUrl('anonymize')});`,
+      '  }',
+    ) : undefined,
     canCreate(e) ? lines(
       '',
       `  create(body: Create${e.name}): Promise<${e.name}> {`,

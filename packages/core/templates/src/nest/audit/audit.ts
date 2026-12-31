@@ -56,7 +56,7 @@ import { loadConfig } from '../config/configuration.generated.js';
 import { currentContext } from '../common/request-context/request-context.generated.js';
 import type { AuditLogEntry } from './audit-log.entity.generated.js';${m.observability.metrics ? "\nimport { observeSecurityEvent } from '../observability/metrics.generated.js';" : ''}
 
-export type DataChange = 'create' | 'update' | 'delete' | 'restore' | 'draft' | 'publish' | 'receivers';
+export type DataChange = 'create' | 'update' | 'delete' | 'restore' | 'draft' | 'publish' | 'receivers' | 'anonymize';
 
 @Injectable()
 export class AuditService {
@@ -77,6 +77,17 @@ export class AuditService {
       [resource, resourceId${m.tenancy.mode !== 'single' ? ', currentContext()?.tenant?.id ?? null' : ''}],
     ) as { occurred_at: Date; actor: string | null; action: string }[];
     return rows.map(r => ({ occurredAt: new Date(r.occurred_at).toISOString(), actor: r.actor, action: r.action }));
+  }
+
+  /** One page of a record's data changes, newest first, with times to the microsecond, so that \`before\` finds its place again. */
+  async timeline(resource: string, resourceId: string, limit: number, before?: string): Promise<{ items: { at: string; actor: string | null; action: string }[]; more: boolean }> {
+    const rows = await this.dataSource.query(
+      \`SELECT to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at, actor, action FROM audit_log
+        WHERE resource = $1 AND resource_id = $2 AND action LIKE 'data.%' AND ($3::timestamptz IS NULL OR occurred_at < $3::timestamptz)${m.tenancy.mode !== 'single' ? ' AND tenant_id IS NOT DISTINCT FROM $5' : ''}
+        ORDER BY occurred_at DESC, id DESC LIMIT $4\`,
+      [resource, resourceId, before ?? null, limit + 1${m.tenancy.mode !== 'single' ? ', currentContext()?.tenant?.id ?? null' : ''}],
+    ) as { at: string; actor: string | null; action: string }[];
+    return { items: rows.slice(0, limit), more: rows.length > limit };
   }
 
   /** A security event such as a rejected token or a denied permission. Never includes the token itself. */
