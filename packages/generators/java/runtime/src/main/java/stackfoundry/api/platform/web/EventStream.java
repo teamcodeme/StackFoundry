@@ -10,6 +10,9 @@ public interface EventStream {
     /** Sends an event at once. It throws when the caller has gone. */
     void send(Event event) throws IOException;
 
+    /** Writes what no caller sees, only to notice whether they are still there. It throws when they have gone. */
+    void probe() throws IOException;
+
     /** Waits, and tells whether to go on: false once the service stops. */
     boolean pause(Duration time);
 }

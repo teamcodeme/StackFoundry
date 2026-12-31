@@ -158,7 +158,7 @@ public final class Server extends HttpServlet implements AutoCloseable {
             throw Problem.tooLarge();
         }
         admit(sent, match.route());
-        send(response, match.route().handler().handle(new Call(sent, match.segments(), parts.config.bodyLimit())));
+        send(sent, response, match.route().handler().handle(new Call(sent, match.segments(), parts.config.bodyLimit())));
     }
 
     private void limit(HttpServletRequest sent, HttpServletResponse response, Router.Match match) {
@@ -202,7 +202,7 @@ public final class Server extends HttpServlet implements AutoCloseable {
         }
     }
 
-    private void send(HttpServletResponse response, Answer answer) throws IOException {
+    private void send(HttpServletRequest sent, HttpServletResponse response, Answer answer) throws IOException {
         if (answer.file() != null) {
             response.setContentType(answer.file().type());
             response.setHeader("Content-Disposition", "attachment; filename=\"" + answer.file().name() + "\"");
@@ -210,7 +210,13 @@ public final class Server extends HttpServlet implements AutoCloseable {
             return;
         }
         if (answer.events() != null) {
-            sendEvents(response, answer.events());
+            try (Answer.Events events = answer.events()) {
+                sendEvents(response, events);
+            }
+            return;
+        }
+        if (answer.upgrade() != null) {
+            answer.upgrade().run(sent, response);
             return;
         }
         // Written before the status, so that a value without a JSON form becomes an error and not half an answer.
@@ -234,7 +240,16 @@ public final class Server extends HttpServlet implements AutoCloseable {
         events.run(new EventStream() {
             @Override
             public void send(Event event) throws IOException {
-                response.getOutputStream().write(text(event).getBytes(StandardCharsets.UTF_8));
+                write(text(event));
+            }
+
+            @Override
+            public void probe() throws IOException {
+                write(":\n\n"); // a comment
+            }
+
+            private void write(String text) throws IOException {
+                response.getOutputStream().write(text.getBytes(StandardCharsets.UTF_8));
                 response.flushBuffer();
             }
 

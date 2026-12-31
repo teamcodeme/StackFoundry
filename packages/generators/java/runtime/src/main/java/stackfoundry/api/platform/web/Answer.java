@@ -2,15 +2,17 @@
 
 package stackfoundry.api.platform.web;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.OutputStream;
 
 /**
- * What a handler answers: a value, a file or events.
+ * What a handler answers: a value, a file, events or another protocol.
  *
  * @param body is written as JSON, or as it is when it is a {@link Text}; null without one
  */
-public record Answer(int status, Object body, File file, Events events) {
+public record Answer(int status, Object body, File file, Events events, Upgrade upgrade) {
     /** A file that is written while it is made. */
     public record File(String name, String type, Content content) {
     }
@@ -28,9 +30,22 @@ public record Answer(int status, Object body, File file, Events events) {
 
     /** Sends events for as long as it runs. */
     @FunctionalInterface
-    public interface Events {
+    public interface Events extends AutoCloseable {
         /** Ends the stream by returning. */
         void run(EventStream stream) throws IOException;
+
+        /** Is called in the end, also when the caller has gone before the stream could begin. */
+        @Override
+        default void close() {
+            // Most have nothing to clean up.
+        }
+    }
+
+    /** Goes on in another protocol on the same connection. */
+    @FunctionalInterface
+    public interface Upgrade {
+        /** Answers the request with the change. The conversation goes on after it has returned. */
+        void run(HttpServletRequest request, HttpServletResponse response) throws IOException;
     }
 
     /** 200 with a value. */
@@ -50,7 +65,7 @@ public record Answer(int status, Object body, File file, Events events) {
 
     /** Any other status, with a value. */
     public static Answer of(int status, Object body) {
-        return new Answer(status, body, null, null);
+        return new Answer(status, body, null, null, null);
     }
 
     /** 200 with a text that is no JSON. */
@@ -60,11 +75,16 @@ public record Answer(int status, Object body, File file, Events events) {
 
     /** A download. */
     public static Answer file(String name, String type, Content content) {
-        return new Answer(200, null, new File(name, type, content), null);
+        return new Answer(200, null, new File(name, type, content), null, null);
     }
 
     /** A stream of server-sent events. */
     public static Answer events(Events events) {
-        return new Answer(200, null, null, events);
+        return new Answer(200, null, null, events, null);
+    }
+
+    /** 101: the connection now speaks something else. */
+    public static Answer upgrade(Upgrade upgrade) {
+        return new Answer(101, null, null, null, upgrade);
     }
 }
