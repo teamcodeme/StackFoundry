@@ -138,6 +138,22 @@ type Database struct {
 	PoolSize              int
 	StatementTimeout      time.Duration
 	MigrationsRun         bool
+	Tenants               Tenants
+}
+
+// Tenants is about tenants with a database of their own (ADR 0023). Other services have no use for it.
+type Tenants struct {
+	// URL names the server and the login role of the service there; the name of the database in it is not used.
+	URL string
+	// Databases is how many of them stay connected, each with at most PoolSize connections.
+	Databases int
+	PoolSize  int
+	// Role is that of the service, which gets the rights to the data in a new database. Without RoleRequired it may be
+	// missing: the owner of the databases runs the service then.
+	Role         string
+	RoleRequired bool
+	// MoveGrace is how long a move waits for requests that were let in just before it began.
+	MoveGrace time.Duration
 }
 
 // Auth says which access tokens are accepted.
@@ -382,6 +398,14 @@ func (r reader) database(production bool) Database {
 		PoolSize:              r.integer("DATABASE_POOL_SIZE", 10, 1, 200),
 		StatementTimeout:      time.Duration(r.integer("DATABASE_STATEMENT_TIMEOUT_MS", 15_000, 100, 600_000)) * time.Millisecond,
 		MigrationsRun:         r.boolean("DATABASE_MIGRATIONS_RUN", !production),
+	}
+	d.Tenants = Tenants{
+		URL:          r.text("TENANT_DATABASE_URL", d.URL),
+		Databases:    r.integer("TENANT_DATABASE_CACHE", 50, 1, 10_000),
+		PoolSize:     r.integer("TENANT_DATABASE_POOL_SIZE", 3, 1, 50),
+		Role:         r.text("TENANT_APP_ROLE", "app"),
+		RoleRequired: r.text("TENANT_APP_ROLE", "") != "",
+		MoveGrace:    time.Duration(r.integer("TENANT_MOVE_GRACE_MS", 5000, 0, 60_000)) * time.Millisecond,
 	}
 	if production && !d.SSL && !r.boolean("DATABASE_SSL_EXEMPT_PRIVATE_NETWORK", false) {
 		fail("DATABASE_SSL must be true in production (or set DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true for a database reachable only on a private network)")

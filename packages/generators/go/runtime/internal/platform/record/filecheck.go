@@ -14,6 +14,7 @@ import (
 
 	"stackfoundry/api/internal/platform/database"
 	"stackfoundry/api/internal/platform/query"
+	"stackfoundry/api/internal/platform/request"
 	"stackfoundry/api/internal/platform/storage"
 )
 
@@ -27,13 +28,9 @@ const (
 // the objects that no row points at. It looks at each tenant on its own, so any role that may read the tables will do.
 func CheckFiles(ctx context.Context, db *database.DB, store storage.Store, entities []*Entity, orphans bool, out io.Writer) (checked, bad int, err error) {
 	c := fileCheck{db: db, store: store, out: out, known: map[string]bool{}}
-	tenants := []string{}
+	var tenants []*request.Tenant
 	if db.MultiTenant {
-		rows, err := db.Pool.Query(ctx, "SELECT id::text FROM tenant ORDER BY id")
-		if err != nil {
-			return 0, 0, err
-		}
-		if tenants, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		if tenants, err = db.Tenants(ctx); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -46,7 +43,7 @@ func CheckFiles(ctx context.Context, db *database.DB, store storage.Store, entit
 				continue
 			}
 			for _, tenant := range tenants {
-				if err := c.field(ctx, entity, field, &tenant); err != nil {
+				if err := c.field(ctx, entity, field, tenant); err != nil {
 					return c.checked, c.bad, err
 				}
 			}
@@ -77,7 +74,7 @@ type fileRow struct {
 	File json.RawMessage
 }
 
-func (c *fileCheck) field(ctx context.Context, entity *Entity, field File, tenant *string) error {
+func (c *fileCheck) field(ctx context.Context, entity *Entity, field File, tenant *request.Tenant) error {
 	for last := "00000000-0000-0000-0000-000000000000"; ; {
 		rows, err := c.rows(ctx, entity, field, tenant, last)
 		if err != nil || len(rows) == 0 {
@@ -123,19 +120,13 @@ func (c *fileCheck) field(ctx context.Context, entity *Entity, field File, tenan
 	}
 }
 
-// rows does without InTx, which refuses the owner of the database: whoever restores one often is that.
-func (c *fileCheck) rows(ctx context.Context, entity *Entity, field File, tenant *string, after string) (found []fileRow, err error) {
-	err = pgx.BeginTxFunc(ctx, c.db.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+func (c *fileCheck) rows(ctx context.Context, entity *Entity, field File, tenant *request.Tenant, after string) (found []fileRow, err error) {
+	err = c.db.Inspect(ctx, tenant, func(tx pgx.Tx) error {
 		statement := new(query.Statement)
 		statement.Add("SELECT id::text, ", query.Quote(field.Column), "::text FROM ", query.Quote(entity.Table))
 		conditions := []string{query.Quote(field.Column) + " IS NOT NULL", "id > " + statement.Bind(after) + "::uuid"}
-		if tenant != nil {
-			if err := c.db.Select(ctx, tx, *tenant); err != nil {
-				return err
-			}
-			if !c.db.Schemas {
-				conditions = append(conditions, "tenant_id = "+statement.Bind(*tenant)+"::uuid")
-			}
+		if tenant != nil && c.db.Tenancy.SharesTables() {
+			conditions = append(conditions, "tenant_id = "+statement.Bind(tenant.ID)+"::uuid")
 		}
 		rows, err := tx.Query(ctx, statement.Where(conditions).Add(" ORDER BY id LIMIT ", statement.Bind(checkedRows)).String(), statement.Args...)
 		if err != nil {

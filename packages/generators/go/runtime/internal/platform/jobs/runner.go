@@ -451,8 +451,12 @@ func (r *Runner) execute(ctx context.Context, p *planned, run *claimed) (outcome
 		info.Tenant = tenant
 	}
 	ctx = request.With(ctx, info)
+	scope := database.OfAll
+	if run.tenant != nil {
+		scope = database.OfTenant
+	}
 	work := &Run{ID: run.id, Attempt: run.attempts, DueAt: run.dueAt, TenantID: run.tenant, InTx: func(ctx context.Context, work func(tx pgx.Tx) error) error {
-		return r.Database.InTx(ctx, database.OfAll, work)
+		return r.Database.InTx(ctx, scope, work)
 	}}
 	done := make(chan error, 1)
 	go func() { done <- perform(ctx, p, work) }()

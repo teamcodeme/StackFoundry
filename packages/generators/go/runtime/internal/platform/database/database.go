@@ -25,13 +25,15 @@ import (
 // DB is the pool of connections. Statements about records go through InTx and Read, which select the tenant.
 type DB struct {
 	Pool *pgxpool.Pool
-	// MultiTenant is set when the records belong to tenants, and Schemas when each of them has tables of its own.
+	// MultiTenant is set when the records belong to tenants, and Tenancy says where those are.
 	MultiTenant bool
-	Schemas     bool
+	Tenancy     Tenancy
 	// Traced is set when the outbox keeps the trace of each change (ADR 0033).
 	Traced bool
 	// confined is set once row-level security is known to bind the role of this service.
 	confined atomic.Bool
+	// homes are the databases of single tenants; nil in a service without them.
+	homes *homes
 }
 
 // ErrUnconfined means that the service would see and change the records of every tenant, whichever is selected.
@@ -47,7 +49,17 @@ const (
 	SharedTables
 	// OwnSchemas: every tenant has its tables in a schema of its own (ADR 0022).
 	OwnSchemas
+	// OwnDatabases: every tenant has a database of its own (ADR 0023). Pool leads to the one with the register.
+	OwnDatabases
+	// SomeOwnDatabases: tenants share tables, and some have the same tables in a database of their own (ADR 0058).
+	SomeOwnDatabases
 )
+
+// Databases tells whether there are databases of single tenants.
+func (t Tenancy) Databases() bool { return t == OwnDatabases || t == SomeOwnDatabases }
+
+// SharesTables tells whether rows name their tenant, and row-level security keeps them apart.
+func (t Tenancy) SharesTables() bool { return t == SharedTables || t == SomeOwnDatabases }
 
 // Scope says whose rows a piece of work is about. It makes no difference in a service without tenants.
 type Scope int
@@ -67,11 +79,30 @@ type Querier interface {
 
 // Open prepares the pool. It connects when the first statement runs.
 func Open(ctx context.Context, c config.Database, tenancy Tenancy) (*DB, error) {
-	pool, err := pgxpool.ParseConfig(c.URL)
+	pool, err := connections("DATABASE_URL", c.URL, c.PoolSize, c)
 	if err != nil {
-		return nil, errors.New("DATABASE_URL is not a valid PostgreSQL address") // the error of the driver may hold the password
+		return nil, err
 	}
-	pool.MaxConns = int32(c.PoolSize) //nolint:gosec // at most 200
+	opened, err := pgxpool.NewWithConfig(ctx, pool)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	db := &DB{Pool: opened, MultiTenant: tenancy != NoTenants, Tenancy: tenancy}
+	if tenancy.Databases() {
+		if db.homes, err = newHomes(c); err != nil {
+			opened.Close()
+			return nil, err
+		}
+	}
+	return db, nil
+}
+
+func connections(variable, address string, most int, c config.Database) (*pgxpool.Config, error) {
+	pool, err := pgxpool.ParseConfig(address)
+	if err != nil {
+		return nil, errors.New(variable + " is not a valid PostgreSQL address") // the error of the driver may hold the password
+	}
+	pool.MaxConns = int32(most) //nolint:gosec // at most 200
 	pool.ConnConfig.ConnectTimeout = 10 * time.Second
 	pool.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(c.StatementTimeout.Milliseconds(), 10)
 	pool.ConnConfig.RuntimeParams["DateStyle"] = "ISO, YMD"
@@ -82,15 +113,16 @@ func Open(ctx context.Context, c config.Database, tenancy Tenancy) (*DB, error) 
 			InsecureSkipVerify: !c.SSLRejectUnauthorized, //nolint:gosec // refused in production by the configuration
 		}
 	}
-	opened, err := pgxpool.NewWithConfig(ctx, pool)
-	if err != nil {
-		return nil, fmt.Errorf("database: %w", err)
-	}
-	return &DB{Pool: opened, MultiTenant: tenancy != NoTenants, Schemas: tenancy == OwnSchemas}, nil
+	return pool, nil
 }
 
 // Close waits for the connections in use and closes them all.
-func (db *DB) Close() { db.Pool.Close() }
+func (db *DB) Close() {
+	db.Pool.Close()
+	if db.homes != nil {
+		db.homes.close()
+	}
+}
 
 // Answers tells whether the database can be reached and is safe to use.
 func (db *DB) Answers(ctx context.Context) error {
@@ -102,9 +134,10 @@ func (db *DB) Answers(ctx context.Context) error {
 }
 
 // Confined returns ErrUnconfined when row-level security does not bind the role of this service. PostgreSQL gives no
-// other sign of it. A role that was found to be bound is not looked at again. Schemas need no row-level security.
+// other sign of it. A role that was found to be bound is not looked at again. Tenants
+// with tables of their own need no row-level security.
 func (db *DB) Confined(ctx context.Context, q Querier) error {
-	if !db.MultiTenant || db.Schemas || db.confined.Load() {
+	if !db.MultiTenant || db.Tenancy == OwnSchemas || db.Tenancy == OwnDatabases || db.confined.Load() {
 		return nil
 	}
 	var free bool
@@ -132,41 +165,102 @@ func (db *DB) Read(ctx context.Context, scope Scope, work func(q Querier) error)
 	return db.inTx(ctx, scope, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error { return work(tx) })
 }
 
-// Select makes a transaction see the records of one tenant, until it ends.
-func (db *DB) Select(ctx context.Context, tx pgx.Tx, tenant string) error {
-	sql, value := "SELECT set_config('app.tenant_id', $1, true)", tenant
-	if db.Schemas {
-		sql, value = inSchema, SchemaOf(tenant)
+// selectTenant makes a transaction see the records of one tenant, until it ends.
+func (db *DB) selectTenant(ctx context.Context, tx pgx.Tx, tenant string) error {
+	var err error
+	switch db.Tenancy {
+	case OwnDatabases: // the database holds nothing else
+	case OwnSchemas:
+		_, err = tx.Exec(ctx, inSchema, NameOf(tenant))
+	default:
+		_, err = tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenant)
 	}
-	_, err := tx.Exec(ctx, sql, value)
 	return err
 }
 
 // inSchema puts a schema before those where the tables that tenants share are found.
 const inSchema = "SELECT set_config('search_path', quote_ident($1::text) || ', ' || current_setting('search_path'), true)"
 
-// SchemaOf names the schema of a tenant, as the register does.
-func SchemaOf(tenant string) string { return "t_" + strings.ReplaceAll(tenant, "-", "") }
+// NameOf names the schema or the database of a tenant, as the register does.
+func NameOf(tenant string) string { return "t_" + strings.ReplaceAll(tenant, "-", "") }
+
+// of runs work with the connections to where the records of a tenant are.
+func (db *DB) of(ctx context.Context, tenant *request.Tenant, work func(pool *pgxpool.Pool) error) error {
+	if tenant != nil && (db.Tenancy == OwnDatabases || db.Tenancy == SomeOwnDatabases && tenant.Dedicated) {
+		return db.homes.use(ctx, tenant.ID, work)
+	}
+	return work(db.Pool)
+}
 
 func (db *DB) inTx(ctx context.Context, scope Scope, options pgx.TxOptions, work func(tx pgx.Tx) error) error {
-	tenant := request.TenantID(ctx)
+	tenant := request.From(ctx).Tenant
 	if db.MultiTenant && scope == OfTenant && tenant == nil {
 		return errors.New("no tenant is selected") // a mistake in the service: every route about tenants selects one
 	}
-	return pgx.BeginTxFunc(ctx, db.Pool, options, func(tx pgx.Tx) error {
-		if err := db.Confined(ctx, tx); err != nil {
-			return err
-		}
-		if db.MultiTenant && tenant != nil {
-			if err := db.Select(ctx, tx, *tenant); err != nil {
-				return err
+	home := tenant
+	if scope == OfAll {
+		home = nil
+	}
+	return db.of(ctx, home, func(pool *pgxpool.Pool) error {
+		return pgx.BeginTxFunc(ctx, pool, options, func(tx pgx.Tx) error {
+			if pool == db.Pool {
+				if err := db.Confined(ctx, tx); err != nil {
+					return err
+				}
 			}
-		}
-		if trace := tracing.Current(ctx); db.Traced && trace != "" && options.AccessMode != pgx.ReadOnly { // for the trigger of the outbox
-			if _, err := tx.Exec(ctx, "SELECT set_config('stackfoundry.traceparent', $1, true)", trace); err != nil {
-				return err
+			if db.MultiTenant && tenant != nil {
+				if err := db.selectTenant(ctx, tx, tenant.ID); err != nil {
+					return err
+				}
 			}
+			if trace := tracing.Current(ctx); db.Traced && trace != "" && options.AccessMode != pgx.ReadOnly { // for the trigger of the outbox
+				if _, err := tx.Exec(ctx, "SELECT set_config('stackfoundry.traceparent', $1, true)", trace); err != nil {
+					return err
+				}
+			}
+			return work(tx)
+		})
+	})
+}
+
+// Inspect lets a command read the records of one tenant, or without one those that nobody owns. Unlike Read it accepts any
+// role: whoever restores a database often owns it. Where tenants share tables, the statement has to name the tenant then.
+func (db *DB) Inspect(ctx context.Context, tenant *request.Tenant, work func(tx pgx.Tx) error) error {
+	return db.of(ctx, tenant, func(pool *pgxpool.Pool) error {
+		return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			if tenant != nil {
+				if err := db.selectTenant(ctx, tx, tenant.ID); err != nil {
+					return err
+				}
+			}
+			return work(tx)
+		})
+	})
+}
+
+// Tenants returns every tenant that has tables, and where they are.
+func (db *DB) Tenants(ctx context.Context) ([]*request.Tenant, error) {
+	sql := "SELECT id::text, 'shared' FROM tenant"
+	switch db.Tenancy {
+	case OwnDatabases:
+		sql += " WHERE status NOT IN ('provisioning', 'failed')"
+	case SomeOwnDatabases:
+		sql = "SELECT id::text, placement FROM tenant"
+	}
+	rows, err := db.Pool.Query(ctx, sql+" ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*request.Tenant, error) {
+		tenant := &request.Tenant{}
+		var placement Placement
+		if err := row.Scan(&tenant.ID, &placement); err != nil {
+			return nil, err
 		}
-		return work(tx)
+		if placement == Moving {
+			return nil, fmt.Errorf("tenant %s is being moved; try again when that is done", tenant.ID)
+		}
+		tenant.Dedicated = placement == Dedicated
+		return tenant, nil
 	})
 }

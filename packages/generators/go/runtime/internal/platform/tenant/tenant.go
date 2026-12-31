@@ -29,6 +29,10 @@ type Register struct {
 	audit *audit.Log
 	// resources are those that a quota can limit.
 	resources []string
+	// Version is the migration that the database of a tenant must be at, where tenants have one of their own (ADR 0023).
+	Version int
+	// Provision makes such a database at once. It is nil where only a program with the rights of the owner does that.
+	Provision func(ctx context.Context, tenant string) error
 }
 
 // New returns the register. The resources are those whose records belong to tenants.
@@ -51,40 +55,68 @@ func (r *Register) Select(req *http.Request, need web.Tenant, open bool) error {
 		return problem.BadRequest("Send the X-Tenant-ID header with the id of your tenant.")
 	}
 	ctx, id := req.Context(), strings.ToLower(given[0])
-	selected, member, err := r.find(ctx, id)
+	selected, err := r.find(ctx, id)
 	if err != nil {
 		return err
 	}
-	if selected == nil || !member && !open {
+	if selected == nil || !selected.member && !open {
 		r.audit.Security(ctx, "tenant.denied", false, audit.Details{"tenant": id})
 		return problem.Forbidden("You are not a member of an active tenant with this id.")
 	}
-	request.From(ctx).Tenant = selected
+	if err := selected.unready(); err != nil {
+		return err
+	}
+	request.From(ctx).Tenant = &selected.Tenant
 	return nil
 }
 
 // Active returns a tenant for work outside of requests, which has the given roles in it. It is nil when the tenant is gone or
 // suspended.
 func (r *Register) Active(ctx context.Context, id string, roles []string) (*request.Tenant, error) {
-	found, _, err := r.find(ctx, id)
-	if found != nil {
-		found.Roles = roles
+	found, err := r.find(ctx, id)
+	if err != nil || found == nil {
+		return nil, err
 	}
-	return found, err
+	found.Roles = roles
+	return &found.Tenant, found.unready()
 }
 
-// find returns an active tenant, or nil, and whether the caller is a member.
-func (r *Register) find(ctx context.Context, id string) (*request.Tenant, bool, error) {
-	found := &request.Tenant{ID: id}
-	var member bool
-	err := r.db.Pool.QueryRow(ctx, `SELECT t.quotas, m.tenant_id IS NOT NULL, coalesce(m.roles, '{}') FROM tenant t
-		LEFT JOIN tenant_member m ON m.tenant_id = t.id AND m.subject = $2 WHERE t.id = $1 AND t.status = 'active'`, id, request.Subject(ctx)).
-		Scan(&found.Quotas, &member, &found.Roles)
+type registered struct {
+	request.Tenant
+	// member tells whether the caller is one.
+	member    bool
+	placement database.Placement
+	// current tells whether the database of the tenant has the tables that this version of the service knows.
+	current bool
+}
+
+// unready returns an error while the records of the tenant are on their way, or their tables are.
+func (t *registered) unready() error {
+	if t.placement == database.Moving || t.placement == database.Dedicated && !t.current {
+		return problem.Unavailable("This tenant is being moved or upgraded. Try again shortly.")
+	}
+	return nil
+}
+
+// placements say where the records of a tenant are, and whether its database is up to date.
+var placements = map[database.Tenancy]string{
+	database.OwnDatabases:     "'dedicated', t.schema_version = $3",
+	database.SomeOwnDatabases: "t.placement, t.schema_version = $3",
+}
+
+// find returns an active tenant, or nil.
+func (r *Register) find(ctx context.Context, id string) (*registered, error) {
+	found := &registered{Tenant: request.Tenant{ID: id}}
+	placement, args := "'shared', true", []any{id, request.Subject(ctx)}
+	if r.db.Tenancy.Databases() {
+		placement, args = placements[r.db.Tenancy], append(args, r.Version)
+	}
+	err := r.db.Pool.QueryRow(ctx, `SELECT t.quotas, m.tenant_id IS NOT NULL, coalesce(m.roles, '{}'), `+placement+` FROM tenant t
+		LEFT JOIN tenant_member m ON m.tenant_id = t.id AND m.subject = $2 WHERE t.id = $1 AND t.status = 'active'`, args...).
+		Scan(&found.Quotas, &found.member, &found.Roles, &found.placement, &found.current)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
+		return nil, nil
 	}
-	if err != nil {
-		return nil, false, err
-	}
-	return found, member, nil
+	found.Dedicated = found.placement == database.Dedicated
+	return found, err
 }

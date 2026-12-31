@@ -77,7 +77,7 @@ func TestEveryTenantHasTablesOfItsOwn(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
-			_, _ = owner.Pool.Exec(context.Background(), `DROP SCHEMA "`+database.SchemaOf(id)+`" CASCADE`)
+			_, _ = owner.Pool.Exec(context.Background(), `DROP SCHEMA "`+database.NameOf(id)+`" CASCADE`)
 		})
 		ids = append(ids, id)
 	}
@@ -119,7 +119,7 @@ func TestEveryTenantHasTablesOfItsOwn(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, id := range ids {
-			if shade := dbtest.One[string](t, db, `SELECT shade FROM "`+database.SchemaOf(id)+`".colour`); shade != "dark" {
+			if shade := dbtest.One[string](t, db, `SELECT shade FROM "`+database.NameOf(id)+`".colour`); shade != "dark" {
 				t.Errorf("got %q", shade)
 			}
 		}
@@ -127,7 +127,7 @@ func TestEveryTenantHasTablesOfItsOwn(t *testing.T) {
 		if err := migrate("Second1700000000002", "-- in every tenant schema:\nALTER TABLE colour ADD CONSTRAINT only_red CHECK (name = 'red');"); err == nil {
 			t.Error("accepted")
 		}
-		if count := dbtest.One[int](t, db, "SELECT count(*) FROM pg_constraint WHERE conname = 'only_red' AND connamespace::regnamespace::text = $1", database.SchemaOf(ids[0])); count != 0 {
+		if count := dbtest.One[int](t, db, "SELECT count(*) FROM pg_constraint WHERE conname = 'only_red' AND connamespace::regnamespace::text = $1", database.NameOf(ids[0])); count != 0 {
 			t.Error("one tenant was changed and the other was not")
 		}
 	})

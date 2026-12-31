@@ -145,6 +145,30 @@ CREATE TABLE "usage_counter" (
 
 CREATE INDEX "ix_usage_counter_tenant_period" ON "usage_counter" ("tenant_id", "period_start");
 
+CREATE TABLE "tenant_member" (
+  "tenant_id" uuid NOT NULL,
+  "subject" varchar(255) NOT NULL,
+  "roles" text[] NOT NULL DEFAULT '{}',
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "pk_tenant_member" PRIMARY KEY ("tenant_id", "subject"),
+  CONSTRAINT "fk_tenant_member_tenant_id" FOREIGN KEY ("tenant_id") REFERENCES "tenant" ("id") ON DELETE CASCADE
+);
+
+CREATE TABLE "audit_log" (
+  "id" bigint GENERATED ALWAYS AS IDENTITY,
+  "occurred_at" timestamptz NOT NULL DEFAULT now(),
+  "request_id" varchar(128),
+  "tenant_id" uuid,
+  "actor" varchar(255),
+  "ip" varchar(64),
+  "action" varchar(64) NOT NULL,
+  "resource" varchar(128),
+  "resource_id" varchar(128),
+  "outcome" varchar(16) NOT NULL,
+  "details" jsonb,
+  CONSTRAINT "pk_audit_log" PRIMARY KEY ("id")
+);
+
 CREATE TABLE "sync_change" (
   "resource" varchar(128) NOT NULL,
   "resource_id" uuid NOT NULL,
