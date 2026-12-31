@@ -141,7 +141,8 @@ for (const [name, selection] of [['demo-store', { mode: 'api' }], ['tenant-store
   const files = generateNest(ir, cfg, options).files;
   const planned = new Map(planProjectLayout(selection).map(e => [e.path, e.ownership]));
   for (const f of files) {
-    const generated = f.path.split('/').pop().includes('.generated') || f.path.startsWith('tests/generated/');
+    const generated = f.path.split('/').pop().includes('.generated') || f.path.startsWith('tests/generated/')
+      || f.path.startsWith('deploy/helm/'); // Helm fixes the names; the whole chart belongs to the generator (ADR 0029)
     if (f.ownership === 'generated') assert.ok(generated, `${f.path} is generated but not named *.generated.*`);
     if (f.ownership === 'custom') assert.ok(!generated, `${f.path} is yours but named like a generated file`);
     if (planned.has(f.path)) assert.equal(planned.get(f.path), f.ownership, f.path);

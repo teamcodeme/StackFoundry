@@ -398,7 +398,7 @@
   "tests/generated/disaster-recovery/restore-drill.test.ts": "generated 52e0b4b43ecd8ecddd66482350f2c5506f3efaf709240e052ca41ae08bb381ce",
   "tests/generated/disaster-recovery/standby.test.ts": "generated 49e1797746165d7a0c05534ffd0a80046eb15efec3a996987698aa25975bef09",
   "tests/generated/disaster-recovery/tenant-export.test.ts": "generated 3cd11f43ccf73dfd521413b29346a7061bef4cb120f6a938a10f70814e153b04",
-  "tests/generated/disaster-recovery/tenant-restore.test.ts": "generated 6f7677f2a545169d1d80e7615263e101b58288e8b5c2f74887bfdda5403ffd6b",
+  "tests/generated/disaster-recovery/tenant-restore.test.ts": "generated 5071f77cee2e816435ff62e77081467198e177e456161f3b3658984851aa9812",
   "tests/generated/messaging/consumers.test.ts": "generated 9ffb31cf0c4c8fc061cbaba34ec2f54007b5398c6a9e90985817024148e7b01d",
   "tests/generated/messaging/outbox.test.ts": "generated 7a8aa09eb3e34b2b09b23ce5b6c9b48d84ee447e3a76ad76fba12caedf09f354",
   "tests/generated/messaging/sagas.test.ts": "generated 2ad966a48eb9369f5cf0be89544c4e1f9f732db9cfd76f381cb2f1c4cb762f47",

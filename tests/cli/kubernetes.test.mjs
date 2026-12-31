@@ -132,3 +132,22 @@ test('kubernetes: the chart renders and refuses unsafe settings', { skip: helm ?
     assert.match(es, /key: micro-store\/catalog-api-migrate-secrets/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('kubernetes: hybrid tenancy gets a suspended template for tenant moves, other modes do not', () => {
+  const dir = project('hybrid-store');
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.match(read(dir, 'deploy/helm/hybrid-store/values.yaml'), /\n    tenantProvisioner: false\n    tenantMoves: true\n/);
+    assert.match(read(dir, 'deploy/helm/hybrid-store/templates/migrations.yaml'), /kind: CronJob[\s\S]*suspend: true[\s\S]*backoffLimit: 0/);
+    assert.ok(statSync(at(dir, 'deploy/kubernetes/move-tenant.generated.sh')).mode & 0o100, 'the script is executable');
+    assert.match(read(dir, 'deploy/kind/cluster-loss-drill.generated.sh'), /DATABASES="hybrid-store:hybrid_store:hybrid"/);
+    assert.ok(existsSync(at(dir, 'disaster-recovery/runbooks/tenant-move.md')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const other = project('kube-store');
+  try {
+    assert.equal(cli(other, 'generate').exitCode, 0);
+    assert.doesNotMatch(read(other, 'deploy/helm/kube-store/values.yaml'), /tenantMoves/);
+    assert.equal(existsSync(at(other, 'deploy/kubernetes/move-tenant.generated.sh')), false);
+  } finally { rmSync(other, { recursive: true, force: true }); }
+});

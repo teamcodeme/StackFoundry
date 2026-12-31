@@ -433,7 +433,15 @@ describe('tenant export', () => {
     assert.equal(JSON.parse(readFileSync(join(plain, 'tenant.json'), 'utf8')).id, a);
     assert.ok(readFileSync(join(plain, 'members.jsonl'), 'utf8').includes('export-member-'));
     const audit = await t.dataSource.query("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_export' ORDER BY id DESC LIMIT 1");
-    assert.deepEqual(audit, [{ tenant_id: a }]);
+    assert.deepEqual(audit, [{ tenant_id: a }]);${m.tenancy.mode === 'hybrid' ? `
+
+    // The same rows when the tenant has a database of its own (ADR 0058).
+    await t.dedicateTenant(a);
+    const own = spawnSync('bash', [join(dr, 'export/export-tenant.generated.sh'), a, adminUrl], {
+      env: { ...process.env, EXPORT_DIR: join(work, 'own'), EXPORT_AGE_RECIPIENT: recipient }, encoding: 'utf8',
+    });
+    assert.equal(own.status, 0, own.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(own.stdout.trim().split('\\n').pop()!.replace(/\\.tar\\.age$/, '.json'), 'utf8')).rowCounts, manifest.rowCounts);` : ''}
   });
 });
 `);

@@ -279,7 +279,7 @@
   "tests/generated/disaster-recovery/restore-drill.test.ts": "generated 52e0b4b43ecd8ecddd66482350f2c5506f3efaf709240e052ca41ae08bb381ce",
   "tests/generated/disaster-recovery/standby.test.ts": "generated 49e1797746165d7a0c05534ffd0a80046eb15efec3a996987698aa25975bef09",
   "tests/generated/disaster-recovery/tenant-export.test.ts": "generated 3cd11f43ccf73dfd521413b29346a7061bef4cb120f6a938a10f70814e153b04",
-  "tests/generated/disaster-recovery/tenant-restore.test.ts": "generated d97bea57f9d9dd9b6de5782c1b9757352622a5a49e097a382ba2d92bc43c027c",
+  "tests/generated/disaster-recovery/tenant-restore.test.ts": "generated 14fc3fd30421d373ec92ead8000d197cfa61c22a95681d2261038106be9841e5",
   "tests/generated/security/access-control.test.ts": "generated b5a23d892a9159fafb3082b05c767b8b401c1c41b1d59ad76f702e4b8daa2a20",
   "tests/generated/security/audit-log.test.ts": "generated 07d59a306a827a3a01333c85610a71086efc66e8a1a47b21b761b8d830a1570e",
   "tests/generated/security/http-hardening.test.ts": "generated bb3e8e4a46b795e66c464537b16bf54c43c82d04deb98ae4f435c61d039e9932",

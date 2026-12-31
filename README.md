@@ -80,7 +80,7 @@ Native JWT is the default selection. The NestJS generator verifies JWT, Keycloak
 
 ### Multi-tenancy
 
-Generated today: single-tenant, shared PostgreSQL database with row-level security, one PostgreSQL schema per tenant, and one PostgreSQL database per tenant (adversarial cross-tenant tests and single-tenant restore included for all three), and hybrid placement: a shared pool plus dedicated databases for chosen tenants (P5, ADR 0058; the move tool between placements is next). Controlled federation is a separate explicit opt-in. Tenant identity is not proof of membership. See [multi-tenancy architecture](docs/architecture/multi-tenancy.md).
+Generated today: single-tenant, shared PostgreSQL database with row-level security, one PostgreSQL schema per tenant, and one PostgreSQL database per tenant (adversarial cross-tenant tests and single-tenant restore included for all three), and hybrid placement: a shared pool plus dedicated databases for chosen tenants (P5, ADR 0058), with a tool that moves a tenant either way and a restore that works in both. Controlled federation is a separate explicit opt-in. Tenant identity is not proof of membership. See [multi-tenancy architecture](docs/architecture/multi-tenancy.md).
 
 ## Enterprise capabilities
 
