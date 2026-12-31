@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import stackfoundry.api.platform.messaging.Resource;
 import stackfoundry.api.platform.query.ListSpec;
 
 /**
@@ -81,6 +82,11 @@ public final class Entity<T> {
         reader = read;
         writer = write;
         return this;
+    }
+
+    /** What events about its records are called. */
+    public Resource topic() {
+        return new Resource(name, key, global);
     }
 
     /** Has no operations that change records. */

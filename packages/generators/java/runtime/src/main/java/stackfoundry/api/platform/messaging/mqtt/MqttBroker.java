@@ -195,7 +195,7 @@ public final class MqttBroker implements Broker {
             done(own.connectWith().cleanStart(false).sessionExpiryInterval(AWAY.toSeconds()).keepAlive(KEEP_ALIVE).restrictions().receiveMaximum(1).applyRestrictions()
                 .send(), CONNECT);
             for (String subject : consumer.subjects()) {
-                done(own.subscribeWith().topicFilter(topic(subject)).qos(MqttQos.AT_LEAST_ONCE).send(), CONNECT);
+                done(own.subscribeWith().topicFilter(subject).qos(MqttQos.AT_LEAST_ONCE).send(), CONNECT);
             }
             while (!stopping.getAsBoolean()) {
                 Optional<Mqtt5Publish> event = events.receive(LOOK, TimeUnit.MILLISECONDS);

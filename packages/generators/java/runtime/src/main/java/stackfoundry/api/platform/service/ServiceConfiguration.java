@@ -14,11 +14,13 @@ import java.util.concurrent.TimeoutException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import stackfoundry.api.platform.admin.Admin;
 import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.Provisioner;
+import stackfoundry.api.platform.messaging.EventHandler;
 import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.policy.Permission;
 import stackfoundry.api.platform.policy.Policies;
@@ -26,6 +28,8 @@ import stackfoundry.api.platform.policy.PolicyExtensions;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.record.Records;
 import stackfoundry.api.platform.record.Rules;
+import stackfoundry.api.platform.saga.Saga;
+import stackfoundry.api.platform.saga.Sagas;
 import stackfoundry.api.platform.server.Server;
 import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.status.Monitor;
@@ -72,17 +76,32 @@ class ServiceConfiguration {
     }
 
     @Bean
-    Features features(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit) {
+    @Lazy
+    Sagas sagas(Config config, Database database) {
+        if (config.messaging() == null) {
+            throw new IllegalStateException("sagas need integrations.messaging in stackfoundry.config.yaml");
+        }
+        return new Sagas(database, config.messaging().sagas());
+    }
+
+    @Bean
+    Features features(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit, Metrics metrics,
+        ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas) {
         Features features = new Features();
         if (config.broadcast() != null) {
             features.broadcasts(definition, config, database, records, tenants, policies, audit);
+        }
+        if (config.messaging() != null) {
+            features.events(new Events(definition, config, database, policies, metrics, sagas.getObject(), new Events.Own(handlers, ownSagas)));
         }
         return features;
     }
 
     @Bean
-    Monitor monitor(Config config, Database database) {
-        return new Monitor(config.log(), new Dependency("database", "postgresql", database::answers));
+    Monitor monitor(Config config, Database database, Features features) {
+        List<Dependency> needed = new ArrayList<>(List.of(new Dependency("database", "postgresql", database::answers)));
+        needed.addAll(features.dependencies);
+        return new Monitor(config.log(), needed.toArray(Dependency[]::new));
     }
 
     @Bean
@@ -102,7 +121,7 @@ class ServiceConfiguration {
 
     @Bean
     Listener listener(Config config, Server server, Metrics metrics, Monitor monitor, Features features) {
-        return new Listener(config, server, metrics, monitor, features.loops);
+        return new Listener(config, server, metrics, monitor, features);
     }
 
     /** Answers load balancers: alive, and ready for requests. It tells nothing beyond that. */

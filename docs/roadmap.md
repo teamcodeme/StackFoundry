@@ -260,6 +260,7 @@ The native Java backend, part 1 ([ADR 0100](adr/0100-native-java-backend.md)): R
 Part 2 ([ADR 0101](adr/0101-java-tenants.md)): tenants in shared tables or in a schema for each (fixtures `java-tenant-store`, `java-schema-store`).
 Part 3 ([ADR 0102](adr/0102-java-tenant-databases.md)): a database for each tenant, or for some of them (fixtures `java-db-store`, `java-hybrid-store`).
 Part 4 ([ADR 0103](adr/0103-java-reads-and-broadcasts-across-tenants.md)): lists over many tenants, and one record saved in many tenants.
+Part 5 ([ADR 0104](adr/0104-java-events-between-services.md)): events between services over NATS or MQTT, live updates and sagas.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

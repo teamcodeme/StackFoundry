@@ -5,6 +5,7 @@ package stackfoundry.api.platform.task;
 import java.time.Duration;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,7 +22,7 @@ public final class Loop implements AutoCloseable {
     private final Semaphore wake = new Semaphore(0);
     private Thread thread;
     /** When work that is still going on is cut off, as System.nanoTime(); null until the end is asked for. */
-    private volatile Long deadline;
+    private final AtomicReference<Long> deadline = new AtomicReference<>();
 
     /** Prepares the work. The name is that of its thread and of its lines in the log. */
     public Loop(String name, Duration pause, Runnable work) {
@@ -72,16 +73,14 @@ public final class Loop implements AutoCloseable {
     }
 
     /** Asks for the end. Work that has begun may finish, and should not begin anything new. */
-    public synchronized void stop() {
-        if (deadline == null) {
-            deadline = System.nanoTime() + GRACE.toNanos();
-        }
+    public void stop() {
+        deadline.compareAndSet(null, System.nanoTime() + GRACE.toNanos());
         wake();
     }
 
     /** Whether the end was asked for. */
     public boolean stopping() {
-        return deadline != null;
+        return deadline.get() != null;
     }
 
     /** Asks for the end and waits for it. What takes too long is cut off. */
@@ -92,7 +91,7 @@ public final class Loop implements AutoCloseable {
             return;
         }
         try {
-            if (!thread.join(Duration.ofNanos(deadline - System.nanoTime()))) {
+            if (!thread.join(Duration.ofNanos(deadline.get() - System.nanoTime()))) {
                 thread.interrupt();
             }
         } catch (InterruptedException hurried) {

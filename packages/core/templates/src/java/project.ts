@@ -2,21 +2,45 @@ import type { ProjectModel } from '../nest/model.js';
 import { BROADCAST_PERMISSION, type BroadcastTarget, broadcastTargets, hasBroadcast } from '../nest/broadcast/model.js';
 import { movableTables } from '../nest/disaster-recovery/scripts.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
-import { ADMIN_PERMISSIONS, platformPermissions } from '../nest/security/security.js';
+import { ADMIN_PERMISSIONS, eventReaders, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
 import { GENERATED_JAVA, JavaFile, SCAFFOLD_JAVA, call, indent, str, strings } from './code.js';
 import { entityClasses } from './entity.js';
 import { basePackage, entityPackage } from './names.js';
 import { RUNTIME_FILES, RUNTIME_PACKAGE } from './runtime/embedded.js';
 
+/** The connection to each broker: a project has only the one that it uses, and only its library. */
+const BROKERS = {
+  nats: { kind: 'NATS', name: 'NatsBroker', library: 'jnats' },
+  mqtt: { kind: 'MQTT', name: 'MqttBroker', library: 'hivemq-mqtt-client' },
+} as const;
+type BrokerName = keyof typeof BROKERS;
+
+const brokersWithout = (m: ProjectModel): readonly BrokerName[] => (Object.keys(BROKERS) as BrokerName[]).filter(name => name !== m.messaging?.provider);
+
+/** Whether a file of the runtime is of no use to the project. */
+function superfluous(m: ProjectModel): (path: string) => boolean {
+  const packages = brokersWithout(m).map(name => `/platform/messaging/${name}/`);
+  return path => packages.some(folder => path.includes(folder)) || (!m.messaging && path.endsWith('/platform/messaging/BrokerContract.java'));
+}
+
+/** pom.xml with the group of the project, and without the libraries of the brokers that it does not use. */
+function pom(m: ProjectModel, text: string, group: string): string {
+  const own = text.replace('<groupId>stackfoundry</groupId>', `<groupId>${group}</groupId>`);
+  return brokersWithout(m).map(name => BROKERS[name].library).reduce((left, library) => left
+    .replace(new RegExp(` *<${library}\\.version>.*\\n`), '')
+    .replace(new RegExp(` *<dependency>\\n *<groupId>[^<]*</groupId>\\n *<artifactId>${library}</artifactId>[^]*?</dependency>\\n`), ''), own);
+}
+
 /** pom.xml and the platform package with its tests: the runtime that packages/generators/java/runtime develops and tests. */
 export function runtimeFiles(m: ProjectModel): Readonly<Record<string, string>> {
   const own = basePackage(m);
   const group = own.slice(0, own.lastIndexOf('.'));
   const folder = (name: string) => name.replaceAll('.', '/');
-  return Object.fromEntries(Object.entries(RUNTIME_FILES).map(([path, text]) => [
+  const left = superfluous(m);
+  return Object.fromEntries(Object.entries(RUNTIME_FILES).filter(([path]) => !left(path)).map(([path, text]) => [
     path.replace(folder(RUNTIME_PACKAGE), folder(own)),
-    (path === 'pom.xml' ? text.replace('<groupId>stackfoundry</groupId>', `<groupId>${group}</groupId>`) : text).replaceAll(RUNTIME_PACKAGE, own),
+    (path === 'pom.xml' ? pom(m, text, group) : text).replaceAll(RUNTIME_PACKAGE, own),
   ]));
 }
 
@@ -43,6 +67,7 @@ export function definitionFile(m: ProjectModel): string {
   const [definition, defaults, auth, policies] = ['platform.service.Definition', 'platform.config.Defaults', 'platform.config.AuthMode', 'security.AccessPolicies'].map(name => java.use(`${own}.${name}`));
   const { security } = m;
   const { mode } = m.tenancy;
+  const broker = m.messaging && BROKERS[m.messaging.provider];
   const settings = [
     `generator(${str(`${m.generator.name} ${m.generator.version}`)})`,
     `signIn(${auth}.${m.auth.mode.toUpperCase()})`,
@@ -52,6 +77,7 @@ export function definitionFile(m: ProjectModel): string {
     `auditLog(${security.auditLog})`,
     `metrics(${m.observability.metrics})`,
     ...(hasBroadcast(m) ? ['broadcast(true)'] : []),
+    ...(broker ? [`messaging(${java.use(`${own}.platform.config.BrokerKind`)}.${broker.kind})`] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
@@ -64,6 +90,7 @@ export function definitionFile(m: ProjectModel): string {
     `.policies(${policies}.all())`,
     `.${call('entities', entities)}`,
     ...(hasBroadcast(m) ? [`.${call('broadcasts', broadcastTargets(m).map(target))}`] : []),
+    ...(broker ? [`.messaging(${java.use(`${own}.platform.messaging.${m.messaging!.provider}.${broker.name}`)}::new)`] : []),
   ];
   return java.text(GENERATED_JAVA, `/** Puts this service together. */
 public final class ServiceDefinition {
@@ -102,6 +129,67 @@ class OwnRoutes implements ${routes} {
 }`);
 }
 
+/** <package>/app/OwnEventHandlers.java, yours. */
+export function eventHandlersFile(m: ProjectModel): string {
+  const own = basePackage(m);
+  const java = new JavaFile(`${own}.app`, ['OwnEventHandlers']);
+  const configuration = java.use('org.springframework.context.annotation.Configuration');
+  const prefix = m.messaging?.provider === 'mqtt' ? 'sf/other-project/product/#' : 'sf.other-project.product.>';
+  return java.text(SCAFFOLD_JAVA, `/**
+ * What this service does about the events of others (ADR 0039). Each handler runs in a transaction together with a note of the
+ * event, so an event that arrives again is not handled again. An exception takes everything back, and the event comes again
+ * after a pause; after MESSAGING_CONSUMER_MAX_DELIVER attempts it is kept in inbox_event with the status failed. An event says
+ * which record changed and how, not its fields: ask the API of the other service for those. For example:
+ *
+ * <pre>
+ * &#64;Component
+ * class ProductChanges implements EventHandler {
+ *     public String name() { return "product-changes"; }
+ *
+ *     public List&lt;String&gt; subjects() { return List.of("${prefix}"); }
+ *
+ *     public void handle(Tx tx, CloudEvent event) {
+ *         tx.update(new Sql("UPDATE ... WHERE product_id = ?::uuid", event.change().id()));
+ *     }
+ * }
+ * </pre>
+ *
+ * Every component of the type EventHandler takes part, also those in other packages. To start a saga from a handler, ask for
+ * Sagas in the constructor and call start(tx, "name", event.id(), data).
+ */
+@${configuration}(proxyBeanMethods = false)
+class OwnEventHandlers {
+}`);
+}
+
+/** <package>/app/OwnSagas.java, yours. */
+export function sagasFile(m: ProjectModel): string {
+  const own = basePackage(m);
+  const java = new JavaFile(`${own}.app`, ['OwnSagas']);
+  const configuration = java.use('org.springframework.context.annotation.Configuration');
+  return java.text(SCAFFOLD_JAVA, `/**
+ * Workflows of several steps across services (ADR 0042). When a step fails for good, those before it are undone, newest first.
+ * A step can run more than once: pass work.idempotencyKey() on to other services. For example, with a record Placing(String
+ * orderId, String reservationId):
+ *
+ * <pre>
+ * &#64;Bean
+ * Saga&lt;Placing&gt; placeOrder(Inventory inventory) {
+ *     return new Saga&lt;&gt;("place-order", Placing.class)
+ *         .step("reserve-stock",
+ *             work -&gt; work.keep(new Placing(work.data().orderId(), inventory.reserve(work.data().orderId(), work.idempotencyKey()))),
+ *             work -&gt; inventory.release(work.data().reservationId()))
+ *         .step("confirm-order", work -&gt; confirm(work.data().orderId()));
+ * }
+ * </pre>
+ *
+ * To start one, ask for Sagas in the constructor of a component and call start("place-order", new Placing(id, null)).
+ */
+@${configuration}(proxyBeanMethods = false)
+class OwnSagas {
+}`);
+}
+
 /** <package>/security/AccessPolicies.java: the same policies as security/policies/access-policies.generated.yaml. */
 export function policiesFile(m: ProjectModel): string {
   const own = basePackage(m);
@@ -113,6 +201,7 @@ export function policiesFile(m: ProjectModel): string {
   const lines = [
     ...m.entities.flatMap(e => e.actions.map(a => permission(`${e.kebab}:${a}`, e.publicActions.includes(a), e.policy.roles[a] ?? []))),
     ...ADMIN_PERMISSIONS.map(name => permission(name, false, ['ROLE_ADMIN'])),
+    ...(m.messaging ? [permission('events:read', false, eventReaders(m))] : []),
     ...(platform.includes('platform:tenants') ? [permission('platform:tenants', false, [m.tenancy.platformRole])] : []),
     ...['platform:federated', BROADCAST_PERMISSION].filter(name => platform.includes(name)).map(name => permission(name, false, [m.tenancy.platformRole])),
     ...(hasSystemStatus(m) ? [permission(status.permission, false, [status.role])] : []),

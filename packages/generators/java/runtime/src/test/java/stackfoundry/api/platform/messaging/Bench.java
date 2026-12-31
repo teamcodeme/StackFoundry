@@ -32,10 +32,15 @@ public final class Bench {
     private Bench() {
     }
 
+    /** What makes the tables of events. */
+    public static String tables(Tenancy tenancy) {
+        return TABLES.formatted(tenancy == Tenancy.NONE ? "" : "tenant_id uuid,");
+    }
+
     /** A database with the tables of events. */
     public static TestDatabase database(Tenancy tenancy) {
         TestDatabase test = new TestDatabase(tenancy);
-        test.script(TABLES.formatted(tenancy == Tenancy.NONE ? "" : "tenant_id uuid,"));
+        test.script(tables(tenancy));
         return test;
     }
 

@@ -36,7 +36,7 @@ class SagasTest {
 
     private Sagas runner(Tenancy tenancy, Saga<?>... sagas) {
         test = Bench.database(tenancy);
-        return new Sagas(test.get(), SETTINGS, List.of(sagas));
+        return new Sagas(test.get(), SETTINGS).define(List.of(sagas));
     }
 
     @AfterEach
@@ -175,12 +175,12 @@ class SagasTest {
     @ParameterizedTest
     @MethodSource
     void wrong(List<Saga<?>> sagas) {
-        assertThatIllegalArgumentException().isThrownBy(() -> new Sagas(null, SETTINGS, sagas));
+        assertThatIllegalArgumentException().isThrownBy(() -> new Sagas(null, SETTINGS).define(sagas));
     }
 
     @Test
     void aStartIsChecked() {
-        Sagas sagas = new Sagas(null, SETTINGS, List.of(new Saga<>("saga", Order.class).step("a", noting("a", null))));
+        Sagas sagas = new Sagas(null, SETTINGS).define(List.of(new Saga<>("saga", Order.class).step("a", noting("a", null))));
         assertThatIllegalArgumentException().isThrownBy(() -> sagas.start("unknown", new Order(0, 0)));
         assertThatIllegalArgumentException().isThrownBy(() -> sagas.start("saga", "k".repeat(201), new Order(0, 0)));
         assertThatIllegalArgumentException().isThrownBy(() -> sagas.start("saga", "other data"));

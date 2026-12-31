@@ -82,17 +82,25 @@ public final class Sagas {
         }
     }
 
-    /** Runs these sagas. */
-    public Sagas(Database database, Messaging.Sagas settings, List<Saga<?>> known) {
+    /** A runner that knows no sagas yet. */
+    public Sagas(Database database, Messaging.Sagas settings) {
         this.database = database;
         this.settings = settings;
+        loop = new Loop("saga", settings.poll(), this::pass);
+    }
+
+    /**
+     * Runs these sagas, too. It is apart from the constructor because a step may work with records, and a rule about records
+     * may start a saga.
+     */
+    public Sagas define(List<Saga<?>> known) {
         for (Saga<?> saga : known) {
             saga.check();
             if (sagas.put(saga.name(), saga) != null) {
                 throw new IllegalArgumentException("there are two sagas with the name " + saga.name());
             }
         }
-        loop = new Loop("saga", settings.poll(), this::pass);
+        return this;
     }
 
     /** Starts a saga for the current tenant, and returns the id of the instance. */

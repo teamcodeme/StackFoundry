@@ -280,7 +280,7 @@ function java(m: Pick<ProjectModel, 'name'>): Stack {
     validation: 'entity descriptions from schema constraints; unknown properties rejected',
     policyExtensions: `${own}/security/OwnPolicies.java`,
     runtimeMetrics: '`process_*`, `jvm_*`',
-    eventHandlers: `${own}/app/EventHandlers.java`,
+    eventHandlers: `${own}/app/OwnEventHandlers.java`,
     idempotencyKey: 'work.idempotencyKey()',
     checkFiles: `DATABASE_URL=... STORAGE_BUCKET=... ${JAR} files`,
     jobs: { file: `${own}/app/OwnJobs.java`, runId: 'run.id()', end: 'an interrupt' },

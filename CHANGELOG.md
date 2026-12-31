@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Java backend, part 5 (ADR 0104): `integrations.messaging: nats` and `mqtt` work for Java services: the transactional outbox, event handlers with an inbox, sagas, and live events over server-sent events and WebSockets, with the tables, events, settings and replay script of NestJS and Go services. Handlers and sagas are Spring components. A project has the library of its own broker only.
 - Java backend, part 4 (ADR 0103): `tenancy.federation` works for Java services. Platform administrators read the records of many tenants in one list (`GET /api/<resource>/federated`, shared tables), and save one record in many tenants (`POST /api/<resource>/broadcast`, every mode with tenants), with a result for each, as in NestJS and Go services.
 - Java services no longer write values of a record into the log when PostgreSQL refuses it.
 - Java backend, part 3 (ADR 0102): `tenancy.mode: database` and `hybrid` work for Java services. Every tenant, or each tenant that you choose, has a PostgreSQL database of its own, with the migrations, restore and export of NestJS services. `java -jar apps/api/target/api.jar tenants` makes, lists, upgrades and moves them.

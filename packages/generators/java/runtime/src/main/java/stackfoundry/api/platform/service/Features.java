@@ -12,6 +12,7 @@ import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.record.Records;
+import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.task.Loop;
 import stackfoundry.api.platform.tenant.Tenants;
 import stackfoundry.api.platform.web.Route;
@@ -20,6 +21,9 @@ import stackfoundry.api.platform.web.Route;
 final class Features {
     final List<Route> routes = new ArrayList<>();
     final List<Loop> loops = new ArrayList<>();
+    final List<Dependency> dependencies = new ArrayList<>();
+    /** Null in a project without events. */
+    Events events;
 
     /** Saving records in many tenants at once (ADR 0073). */
     void broadcasts(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit) {
@@ -27,5 +31,13 @@ final class Features {
         Loop loop = new Sender(config.broadcast(), broadcasts, records, definition.broadcasts(), tenants, policies).loop();
         routes.addAll(new BroadcastRoutes(broadcasts, records, definition.broadcasts(), audit, loop::wake).all());
         loops.add(loop);
+    }
+
+    /** Events between services, live updates and sagas (ADR 0031). */
+    void events(Events all) {
+        events = all;
+        routes.addAll(all.routes());
+        loops.addAll(all.loops());
+        dependencies.addAll(all.dependencies());
     }
 }

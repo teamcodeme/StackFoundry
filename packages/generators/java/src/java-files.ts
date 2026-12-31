@@ -29,6 +29,14 @@ export function javaFiles(m: nest.ProjectModel): RenderedFile[] {
     source(folder, rules, java.entityRules(e, m));
   }
 
+  if (m.messaging) {
+    source(`${own}.app`, 'OwnEventHandlers', java.eventHandlersFile(m));
+    source(`${own}.app`, 'OwnSagas', java.sagasFile(m));
+    put('packages/contracts/asyncapi/asyncapi.generated.yaml', nest.asyncapi(m));
+    put('disaster-recovery/messaging/replay-events.generated.sh', nest.replayEventsScript(m), true);
+    put('tests/generated/disaster-recovery/replay-events.test.ts', nest.replayEventsTest(m));
+    put('disaster-recovery/runbooks/messaging-recovery.md', nest.messagingRunbook(m));
+  }
   if (nest.hasBroadcast(m)) put('disaster-recovery/runbooks/broadcasts.md', nest.broadcastRunbook(m));
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
   if (m.tenancy.mode !== 'single') {

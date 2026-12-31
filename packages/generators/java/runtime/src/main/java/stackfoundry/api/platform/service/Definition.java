@@ -5,12 +5,15 @@ package stackfoundry.api.platform.service;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.springframework.core.io.ClassPathResource;
 import stackfoundry.api.platform.broadcast.Target;
 import stackfoundry.api.platform.config.Defaults;
+import stackfoundry.api.platform.config.Messaging;
 import stackfoundry.api.platform.database.Migration;
 import stackfoundry.api.platform.database.Tenancy;
+import stackfoundry.api.platform.messaging.Broker;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.record.Entity;
 
@@ -24,6 +27,7 @@ public final class Definition {
     private PolicySet policies = new PolicySet();
     private List<Entity<?>> entities = List.of();
     private List<Target> broadcasts = List.of();
+    private BiFunction<Messaging, String, Broker> broker;
     private Supplier<List<Migration>> migrations = Migration::all;
 
     /** A service with these defaults, and without entities. */
@@ -61,6 +65,12 @@ public final class Definition {
         return this;
     }
 
+    /** What makes the connection to the broker, from its settings and the name of the service (ADR 0031). */
+    public Definition messaging(BiFunction<Messaging, String, Broker> connection) {
+        broker = connection;
+        return this;
+    }
+
     /** Uses these migrations instead of the files of the program. */
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
@@ -85,6 +95,10 @@ public final class Definition {
 
     List<Target> broadcasts() {
         return broadcasts;
+    }
+
+    Broker connect(Messaging settings, String name) {
+        return broker.apply(settings, name);
     }
 
     List<Migration> migrations() {

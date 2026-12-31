@@ -45,18 +45,21 @@ final class Listener implements SmartLifecycle {
     private final Metrics metrics;
     private final Monitor monitor;
     private final List<Loop> loops;
+    /** Null in a project without events. */
+    private final Events events;
     private WebServer api;
     private Thread watching;
     private MetricsServer metricsServer;
     private StatsD statsD;
     private volatile boolean running;
 
-    Listener(Config config, Server server, Metrics metrics, Monitor monitor, List<Loop> loops) {
+    Listener(Config config, Server server, Metrics metrics, Monitor monitor, Features features) {
         this.config = config;
         this.server = server;
         this.metrics = metrics;
         this.monitor = monitor;
-        this.loops = loops;
+        loops = features.loops;
+        events = features.events;
     }
 
     @Override
@@ -73,6 +76,9 @@ final class Listener implements SmartLifecycle {
             }
             api = tomcat();
             api.start();
+            if (events != null) {
+                events.open();
+            }
             loops.forEach(Loop::start);
         } catch (IOException | RuntimeException failed) {
             stop();
@@ -86,6 +92,9 @@ final class Listener implements SmartLifecycle {
     public void stop() {
         loops.forEach(Loop::stop);
         server.close();
+        if (events != null) {
+            events.endStreams();
+        }
         if (api != null) {
             CountDownLatch finished = new CountDownLatch(1);
             api.shutDownGracefully(result -> finished.countDown());
@@ -98,6 +107,9 @@ final class Listener implements SmartLifecycle {
             api.destroy();
         }
         loops.forEach(Loop::close);
+        if (events != null) {
+            events.close();
+        }
         if (metricsServer != null) {
             metricsServer.close();
         }
@@ -119,6 +131,9 @@ final class Listener implements SmartLifecycle {
         factory.setShutdown(Shutdown.GRACEFUL);
         factory.addConnectorCustomizers(Listener::limit);
         factory.addContextCustomizers(context -> ((StandardHost) context.getParent()).setErrorReportValveClass(Refusals.class.getName()));
+        if (events != null) {
+            factory.addContextCustomizers(events::prepare);
+        }
         return factory.getWebServer(context -> context.addServlet("api", server).addMapping("/"));
     }
 

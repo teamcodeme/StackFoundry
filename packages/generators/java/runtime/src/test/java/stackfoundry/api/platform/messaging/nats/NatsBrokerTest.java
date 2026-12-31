@@ -32,6 +32,11 @@ class NatsBrokerTest extends BrokerContract {
         return new NatsBroker(how, name);
     }
 
+    @Override
+    protected String below(String prefix) {
+        return prefix + ".>";
+    }
+
     @BeforeEach
     void look() throws Exception {
         Messaging.Address server = settings.address();

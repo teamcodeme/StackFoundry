@@ -66,8 +66,8 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 });
 
 for (const [name, selected] of [
-  ['java-store', { tenancy: 'single' }],
-  ['java-tenant-store', { tenancy: 'shared', broadcast: true }],
+  ['java-store', { tenancy: 'single', messaging: 'nats' }],
+  ['java-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt' }],
   ['java-schema-store', { tenancy: 'schema' }],
   ['java-db-store', { tenancy: 'database' }],
   ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true }],
@@ -103,7 +103,8 @@ test('the runtime arrives complete, with its tests, in the packages of the proje
   const files = generated('entity A { name String }');
   const sources = readdirSync(new URL('src/', runtime), { recursive: true }).filter(p => p.endsWith('.java'));
   assert.ok(sources.some(p => p.endsWith('Test.java')));
-  for (const path of sources) assert.ok(files[`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}`], path);
+  const ofBrokers = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$/.test(path); // only a project with events has one
+  for (const path of sources) assert.equal(`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}` in files, !ofBrokers(path), path);
   assert.match(files['apps/api/pom.xml'], /<groupId>shop<\/groupId>/);
   assert.match(files['apps/api/pom.xml'], /<start-class>shop\.api\.Application<\/start-class>/);
   assert.deepEqual(Object.entries(files).filter(([p, text]) => p.startsWith('apps/api/') && /stackfoundry[./]api/.test(p + text)).map(([p]) => p), []);
@@ -156,7 +157,7 @@ test('names of the schema that Java uses too do not clash', () => {
 test('what the Java backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
     ['integrations: { cache: redis }\n', 'integrations.cache'],
-    ['integrations: { messaging: nats }\n', 'integrations.messaging'],
+    ['api: { grpc: true }\n', 'api.grpc'],
     ['jobs: true\n', 'jobs'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
     ['mode: fullstack\nfrontend: { framework: react }\n', 'mode: fullstack'],
@@ -200,6 +201,29 @@ test('an entity that is open across tenants says so, and a broadcast knows its u
   const without = generated('entity Item { code String unique }', 'tenancy: { mode: shared }\n');
   assert.doesNotMatch(without[definition], /broadcast|Target/);
   assert.equal(without['disaster-recovery/runbooks/broadcasts.md'], undefined);
+});
+
+test('a service has the connection and the library of its own broker, and your handlers and sagas', () => {
+  const schema = 'entity Item { code String }';
+  const files = broker => generated(schema, broker ? `integrations: { messaging: ${broker} }\n` : '');
+  const connections = files => Object.keys(files).filter(path => /\/main\/.*Broker\.java$/.test(path)).map(path => path.split('/').at(-1)).sort();
+  const libraries = files => [...files['apps/api/pom.xml'].matchAll(/<artifactId>(jnats|hivemq-mqtt-client)<|<(jnats|hivemq-mqtt-client)\.version>/g)].map(x => x[1] ?? x[2]);
+  const [nats, mqtt, none] = [files('nats'), files('mqtt'), files()];
+  assert.deepEqual(connections(nats), ['Broker.java', 'NatsBroker.java']);
+  assert.deepEqual(connections(mqtt), ['Broker.java', 'MqttBroker.java']);
+  assert.deepEqual(connections(none), ['Broker.java']);
+  assert.deepEqual(libraries(nats), ['jnats', 'jnats']);
+  assert.deepEqual(libraries(mqtt), ['hivemq-mqtt-client', 'hivemq-mqtt-client']);
+  assert.deepEqual(libraries(none), []);
+  assert.match(none['apps/api/pom.xml'], /<artifactId>re2j<[^]*<artifactId>prometheus-metrics-core</);
+  assert.match(nats[`${SHOP}app/ServiceDefinition.java`], /\.messaging\(BrokerKind\.NATS\)[^]*\.messaging\(NatsBroker::new\)/);
+  assert.match(mqtt[`${SHOP}app/ServiceDefinition.java`], /\.messaging\(BrokerKind\.MQTT\)[^]*\.messaging\(MqttBroker::new\)/);
+  assert.match(nats[`${SHOP}security/AccessPolicies.java`], /\.permission\("events:read", "ROLE_/);
+  assert.match(nats[`${SHOP}app/OwnEventHandlers.java`], /"sf\.other-project\.product\.>"/);
+  assert.match(mqtt[`${SHOP}app/OwnEventHandlers.java`], /"sf\/other-project\/product\/#"/);
+  assert.ok(nats[`${SHOP}app/OwnSagas.java`]);
+  assert.doesNotMatch(none[`${SHOP}app/ServiceDefinition.java`] + none[`${SHOP}security/AccessPolicies.java`], /messaging|events:read/);
+  assert.ok(!(`${SHOP}app/OwnSagas.java` in none));
 });
 
 test('only a service whose tenants move knows their tables, those that others point at first', () => {

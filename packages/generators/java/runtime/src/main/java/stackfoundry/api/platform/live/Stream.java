@@ -9,7 +9,6 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import stackfoundry.api.platform.messaging.CloudEvent;
@@ -108,8 +107,9 @@ final class Stream implements AutoCloseable {
     /** Waits until there is something to do, but not beyond this time. */
     private void await(long until) {
         try {
-            for (long left = until - System.nanoTime(); left > 0 && end == null && waiting.isEmpty(); left = until - System.nanoTime()) {
-                changed.await(left, TimeUnit.NANOSECONDS);
+            long left = until - System.nanoTime();
+            while (left > 0 && end == null && waiting.isEmpty()) {
+                left = changed.awaitNanos(left);
             }
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();

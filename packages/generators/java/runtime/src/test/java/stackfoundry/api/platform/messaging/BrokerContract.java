@@ -72,6 +72,9 @@ public abstract class BrokerContract {
     /** Makes a broker for a connection with this name. */
     protected abstract Broker connect(Messaging how, String name);
 
+    /** Every subject below a prefix, as an event handler for this broker names them. */
+    protected abstract String below(String prefix);
+
     /** With subjects of its own for each test. */
     private Messaging settings() {
         String address = System.getenv("TEST_MESSAGING_URL");
@@ -130,7 +133,7 @@ public abstract class BrokerContract {
     /** Runs a consumer, and gives it the time to tell the broker what it wants. Closing it waits for its end. */
     private AutoCloseable consume(Broker broker, String name, Heard heard, Reaction reaction) {
         AtomicBoolean stopping = new AtomicBoolean();
-        Thread thread = Thread.ofVirtual().start(() -> broker.consume(new Consumer(name, List.of(settings.prefix() + ".>"), settings.consumers(), (event, attempt) -> {
+        Thread thread = Thread.ofVirtual().start(() -> broker.consume(new Consumer(name, List.of(below(settings.prefix())), settings.consumers(), (event, attempt) -> {
             heard.hear((new String(event, StandardCharsets.UTF_8) + " " + attempt).getBytes(StandardCharsets.UTF_8));
             return reaction.to(attempt);
         }), stopping::get));

@@ -16,4 +16,9 @@ class MqttBrokerTest extends BrokerContract {
     protected Broker connect(Messaging how, String name) {
         return new MqttBroker(how, name);
     }
+
+    @Override
+    protected String below(String prefix) {
+        return prefix.replace('.', '/') + "/#";
+    }
 }
