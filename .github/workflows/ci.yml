@@ -708,8 +708,8 @@ jobs:
           docker logs keycloak 2>&1 | tail -100 || true
 
   generated-kubernetes:
-    # Proves the Kubernetes target (P5, ADR 0029): generate a gateway topology (micro-store) and a full-stack app with a
-    # cache (kube-store), lint and schema-check the Helm chart, then deploy each to a kind cluster with throwaway
+    # Proves the Kubernetes target (P5, ADR 0029): generate a gateway topology (micro-store) a full-stack app with a
+    # cache (kube-store) and a Go service (go-kube-store), lint and schema-check the Helm chart, then deploy each to a kind cluster with throwaway
     # databases and run the generated checks: routing, auth at the API and NetworkPolicy denials.
     name: Generated Kubernetes (${{ matrix.fixture }}, kind)
     runs-on: ubuntu-latest
@@ -717,7 +717,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [micro-store, kube-store, doc-store, hybrid-store]
+        fixture: [micro-store, kube-store, go-kube-store, doc-store, hybrid-store]
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
     steps:

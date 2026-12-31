@@ -132,7 +132,6 @@ test('what the Go backend does not offer yet is refused by name, never left out 
     ['tenancy: { mode: schema }\n', 'tenancy.mode: schema'],
     ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
     ['ai: { provider: anthropic }\n', 'ai'],
-    ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
   ]) {
     const errors = errorsOf('entity A { name String }', extra).join('\n');
     assert.ok(errors.includes(name) && errors.includes('not available for the Go backend yet'), `${extra}: ${errors}`);

@@ -4,7 +4,7 @@ The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a l
 it. Go has its first eight parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
 [ADR 0080](../adr/0080-go-events-between-services.md), [ADR 0081](../adr/0081-go-grpc.md),
 [ADR 0082](../adr/0082-go-messagepack-and-access-rules.md), [ADR 0083](../adr/0083-go-scheduled-jobs.md),
-[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md), [ADR 0086](../adr/0086-go-file-storage.md), [ADR 0087](../adr/0087-go-search.md), [ADR 0088](../adr/0088-go-graphql.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
+[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md), [ADR 0086](../adr/0086-go-file-storage.md), [ADR 0087](../adr/0087-go-search.md), [ADR 0088](../adr/0088-go-graphql.md), [ADR 0089](../adr/0089-go-kubernetes.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
 
 "Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
 `npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects and two Go projects; ADR 0063 lists its
@@ -47,7 +47,7 @@ for every language too.
 | Observability | Structured logs: one JSON line per request with route, status, time and request id, never a token or a body | yes | Tested ([ADR 0064](../adr/0064-structured-logs.md)) | Tested |
 | Observability | Environment name (such as staging) on metrics, traces and logs | yes | Tested: `APP_ENVIRONMENT` ([ADR 0064](../adr/0064-structured-logs.md)) | Tested on metrics and logs |
 | Observability | Live system status for administrators, as an API and an event stream | yes | Tested ([ADR 0066](../adr/0066-system-status.md)) | Tested |
-| Delivery | Container image, health routes, Compose, Helm with autoscaling on CPU, secret stores | yes | Tested | Image and health routes tested, Compose generated; Helm not yet |
+| Delivery | Container image, health routes, Compose, Helm with autoscaling on CPU, secret stores | yes | Tested | Tested; Compose generated ([ADR 0089](../adr/0089-go-kubernetes.md)) |
 | Delivery | SonarQube scan, build and deploy scripts | yes | Generated | Generated |
 | Delivery | AWS Lambda | no | Tested for NestJS | No |
 | Delivery | Google Cloud Run, with the same container image | yes | Tested without a Google account ([ADR 0067](../adr/0067-google-cloud-run.md)) | Not yet |

@@ -1,10 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 12 (ADR 0089): `deployment.kubernetes: true` and the secret stores work for Go services, with the Helm chart, network rules, kind setup and cluster-loss drill of NestJS services. Pods run as the user of the Go image (65532).
 - Go backend, part 11 (ADR 0088): `api.graphql: true` works for Go services: read-only GraphQL at `POST /api/graphql`, with the schema, permissions, settings, limits and error codes of NestJS services.
 - Security fix for NestJS services with `api.graphql: true`: a short question could keep the service busy without end through fragments that use each other twice, and `GRAPHQL_MAX_ROOT_FIELDS` did not count fields inside a fragment. It needed a signed-in caller who may read something. Generate again to get the fix.
 - Fix: in GraphQL of NestJS services, an id that is no UUID and a missing variable were reported as `INTERNAL`; they are now `BAD_USER_INPUT`. Where introspection is off, messages no longer suggest names from the schema. A role that may only read documents can ask, too.
-- Fix: `deploy/kind/up.generated.sh` could report a failed release while a pod was still starting, because Helm 4 can stop waiting too early. The script and the guide now wait with `kubectl rollout status`, which works with Helm 3 and 4.
 - Go backend, part 10 (ADR 0087): `integrations.search: elasticsearch` works for Go services. Records of `@Searchable` entities are found by their text at `GET /api/<resource>/search`, with the route, settings, queue and indexes of NestJS services.
 - Conformance suite for search, for every language. It needs `TEST_SEARCH_URL`, a disposable Elasticsearch server.
 - Fix: with several replicas of a NestJS service, the search index could keep an older state of a record. One replica now updates it at a time.
