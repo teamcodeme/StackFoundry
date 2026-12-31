@@ -5,7 +5,8 @@ The design is [ADR 0078](../../../docs/adr/0078-native-go-backend.md); tenants a
 events between services [ADR 0080](../../../docs/adr/0080-go-events-between-services.md),
 gRPC [ADR 0081](../../../docs/adr/0081-go-grpc.md), MessagePack and access rules
 [ADR 0082](../../../docs/adr/0082-go-messagepack-and-access-rules.md), scheduled jobs
-[ADR 0083](../../../docs/adr/0083-go-scheduled-jobs.md).
+[ADR 0083](../../../docs/adr/0083-go-scheduled-jobs.md), usage metering and tracing
+[ADR 0084](../../../docs/adr/0084-go-metering-and-tracing.md).
 
 - `src/`: the `Backend` of Go for the shared generator core (`packages/generators/nest/src/generate.ts`): commands, files,
   and `check.ts`, which refuses by name what Go does not offer yet.

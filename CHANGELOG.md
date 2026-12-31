@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 7 (ADR 0084): `observability.metering: true` and `observability.tracing: true` work for Go services, with the table, reports, spans and settings of NestJS services. The conformance suites now check that an event carries the trace of its change, in every language.
 - Go backend, part 6 (ADR 0083): `jobs: true` works for Go services. Jobs are written in `apps/api/internal/app/jobs.go`; tables, routes, settings and schedules are those of NestJS services.
 - Go backend, part 5 (ADR 0082): `api.messagepack: true` and `security.accessRules: true` work for Go services, with the formats, routes, settings and limits of NestJS services.
 - Go backend, part 4 (ADR 0081): `api.grpc: true` works for Go services: the read-only gRPC API on its own port, with TLS and the standard health check, and gRPC-Web for browsers on the HTTP port. The `.proto` file, settings and rules are those of NestJS services.
