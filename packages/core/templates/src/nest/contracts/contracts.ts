@@ -1,5 +1,6 @@
 import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines, yaml } from '../shared/code.js';
+import { accessRuleSchemas, accessRulesRoute } from '../security/access-rules.js';
 import { JOBS_TRIGGER_PATH, JOB_STATUSES, jobSchemas, jobsRoute } from '../jobs/model.js';
 import { hasSystemStatus, systemStatusRoute, systemStatusSchemas } from '../observability/status.js';
 import { dtoType } from '../entity/types.js';
@@ -79,9 +80,9 @@ function schemas(m: ProjectModel): Record<string, unknown> {
     rows: { type: 'object', additionalProperties: { type: 'object', required: ['rows', 'bypass'], properties: { rows: { type: 'string', enum: ['owner'] }, bypass: strings } } },
     fields: { type: 'object', additionalProperties: { type: 'object', additionalProperties: { type: 'object', properties: { read: strings, write: strings } } } },
   } };
-  out['SimulatePolicy'] = { type: 'object', additionalProperties: false, required: ['roles'], properties: { roles: { ...strings, maxItems: 50 }, ...(m.tenancy.mode !== 'single' ? { tenantRoles: { ...strings, maxItems: 50 } } : {}), permissions: { ...strings, maxItems: 200 } } };
-  out['PolicyDecision'] = { type: 'object', required: ['permission', 'allowed', 'reason', 'requiredAnyOf', 'grantedBy'], properties: {
-    permission: { type: 'string' }, allowed: { type: 'boolean' }, reason: { type: 'string', enum: ['public', 'granted', 'denied', 'unknown'] }, requiredAnyOf: strings, grantedBy: strings,
+  out['SimulatePolicy'] = { type: 'object', additionalProperties: false, required: ['roles'], properties: { roles: { ...strings, maxItems: 50 }, ...(m.tenancy.mode !== 'single' ? { tenantRoles: { ...strings, maxItems: 50 } } : {}), ...(m.security.accessRules ? { subject: { type: 'string', maxLength: 255 } } : {}), permissions: { ...strings, maxItems: 200 } } };
+  out['PolicyDecision'] = { type: 'object', required: ['permission', 'allowed', 'reason', 'requiredAnyOf', 'grantedBy', ...(m.security.accessRules ? ['rules'] : [])], properties: {
+    permission: { type: 'string' }, allowed: { type: 'boolean' }, reason: { type: 'string', enum: ['public', 'granted', 'denied', ...(m.security.accessRules ? ['rule'] : []), 'unknown'] }, requiredAnyOf: strings, grantedBy: strings, ...(m.security.accessRules ? { rules: strings } : {}),
     rows: { type: 'string', enum: ['all', 'own'] }, hiddenFields: strings, readOnlyFields: strings,
   } };
   out['AuditEntry'] = { type: 'object', required: ['id', 'occurredAt', 'requestId', 'actor', 'action', 'resource', 'resourceId', 'outcome', 'details'], properties: {
@@ -93,6 +94,7 @@ function schemas(m: ProjectModel): Record<string, unknown> {
   out['AggregateResult'] = { type: 'object', required: ['fn', 'field', 'groupBy'], properties: { fn: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] }, field: { type: 'string', nullable: true }, groupBy: { type: 'string', nullable: true }, value: aggValue, truncated: { type: 'boolean' }, groups: { type: 'array', items: { type: 'object', required: ['key', 'value'], properties: { key: {}, value: aggValue } } } } };
   if (hasSystemStatus(m)) Object.assign(out, systemStatusSchemas());
   if (m.jobs) Object.assign(out, jobSchemas(m));
+  if (m.security.accessRules) Object.assign(out, accessRuleSchemas(m));
   if (m.observability.metering) {
     out['UsageRow'] = { type: 'object', required: ['key', 'requests', 'clientErrors', 'serverErrors', 'meanMs'], properties: { key: { type: 'string' }, requests: { type: 'integer' }, clientErrors: { type: 'integer' }, serverErrors: { type: 'integer' }, meanMs: { type: 'integer' } } };
     out['UsageReport'] = { type: 'object', required: ['from', 'to', 'groupBy', 'items'], properties: { from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, groupBy: { type: 'string' }, items: { type: 'array', items: { $ref: '#/components/schemas/UsageRow' } } } };
@@ -246,6 +248,22 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
     const tags = [m.tenancy.mode === 'single' ? 'Admin' : 'Platform'];
     paths[status.path] = { get: { tags, operationId: 'systemStatus', responses: { '200': { description: 'Load, requests of the last minute and dependencies of the instance that answers', content: json('SystemStatus') }, '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
     paths[status.path + '/stream'] = { get: { tags, operationId: 'systemStatusStream', responses: { '200': { description: 'The same every two seconds, as events of type status', content: { 'text/event-stream': { schema: { type: 'string' } } } }, '401': problem('Unauthorized'), '403': problem('Forbidden'), '429': problem('Too many open streams') } } };
+  }
+  if (m.security.accessRules) {
+    // Access rules made while the application runs (ADR 0072).
+    const { path } = accessRulesRoute(m);
+    const tags = [m.tenancy.mode !== 'single' ? 'Platform' : 'Admin'];
+    const id = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } };
+    const errors = { '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') };
+    const body = (schema: string) => ({ required: true, content: json(schema) });
+    paths[path] = {
+      get: { tags, operationId: 'listAccessRules', parameters: ['permission', 'subject', 'role'].map(name => q(name, { type: 'string', maxLength: 255 })), responses: { '200': { description: 'Every rule, also those that are switched off or have ended', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/AccessRule' } } } } }, ...errors } },
+      post: { tags, operationId: 'createAccessRule', requestBody: body('CreateAccessRule'), responses: { '201': { description: 'The rule; in force on every replica within seconds', content: json('AccessRule') }, ...errors, '409': problem('Too many rules') } },
+    };
+    paths[`${path}/{id}`] = {
+      put: { tags, operationId: 'replaceAccessRule', parameters: [id], requestBody: body('ReplaceAccessRule'), responses: { '200': { description: 'The changed rule', content: json('AccessRule') }, ...errors, '404': problem('Not found'), '409': problem('Somebody else changed it') } },
+      delete: { tags, operationId: 'deleteAccessRule', parameters: [id], responses: { '204': { description: 'Deleted' }, ...errors, '404': problem('Not found') } },
+    };
   }
   if (m.jobs) {
     // Scheduled jobs (ADR 0071).

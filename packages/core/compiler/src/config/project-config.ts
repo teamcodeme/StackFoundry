@@ -82,6 +82,8 @@ export const SecurityConfigSchema = z.strictObject({
   encryptionAtRest: z.boolean().default(true),
   auditLog: z.boolean().default(true),
   rateLimiting: z.boolean().default(true),
+  /** Rules an administrator can make while the application runs (ADR 0072): who may do what, on top of the policies. */
+  accessRules: z.boolean().default(false),
   /** Where runtime secrets come from. Never the config file, never the repository. */
   secrets: z.strictObject({
     provider: z.enum(['env', 'kubernetes', 'vault', 'aws-secrets-manager', 'gcp-secret-manager', 'azure-key-vault']).default('env'),
@@ -182,7 +184,7 @@ export const ProjectConfigSchema = z.strictObject({
     serverless: z.enum(['aws-lambda', 'google-cloud-run']).optional(),
   }).default({ docker: true, kubernetes: false }),
   security: SecurityConfigSchema.default({
-    level: 'high', acceptReducedSecurity: false, encryptionAtRest: true, auditLog: true, rateLimiting: true, secrets: { provider: 'env' }, cors: { origins: [] },
+    level: 'high', acceptReducedSecurity: false, encryptionAtRest: true, auditLog: true, rateLimiting: true, accessRules: false, secrets: { provider: 'env' }, cors: { origins: [] },
   }),
   disasterRecovery: DisasterRecoveryConfigSchema.default({
     tier: 'standard', backups: { retentionDays: 30, encrypted: true, pointInTimeRecovery: true, offsite: true, immutable: true }, restoreDrill: 'monthly', standby: 'none',
@@ -210,6 +212,9 @@ export const ProjectConfigSchema = z.strictObject({
   const weakened = (['encryptionAtRest', 'auditLog', 'rateLimiting'] as const).filter(k => !sec[k]);
   if (sec.level === 'high' && weakened.length) {
     ctx.addIssue({ code: 'custom', path: ['security', weakened[0]!], message: `high security requires ${weakened.join(', ')}; to weaken it set security.level: standard and security.acceptReducedSecurity: true` });
+  }
+  if (sec.accessRules && !sec.auditLog) {
+    ctx.addIssue({ code: 'custom', path: ['security', 'accessRules'], message: 'access rules (ADR 0072) change who may do what while the application runs, so they need the audit log; set security.auditLog: true' });
   }
   if (sec.level === 'standard' && !sec.acceptReducedSecurity) {
     ctx.addIssue({ code: 'custom', path: ['security', 'level'], message: 'security.level: standard needs security.acceptReducedSecurity: true (high is the default)' });

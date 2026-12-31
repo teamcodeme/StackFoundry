@@ -75,6 +75,7 @@ export function configuration(m: ProjectModel): string {
       '    readonly serviceName: string; readonly sampleRatio: number; readonly trustParent: boolean;',
       '  };',
     ) : undefined,
+    m.security.accessRules ? '  /** Access rules (ADR 0072): a change made on another replica counts here after at most refreshMs. */\n  readonly accessRules: { readonly refreshMs: number };' : undefined,
     m.jobs ? lines(
       '  /** Scheduled jobs (ADR 0071). scheduler: false = nothing starts here, only through the external trigger (triggerToken). */',
       '  readonly jobs: { readonly scheduler: boolean; readonly triggerToken: string | undefined; readonly pollMs: number; readonly leaseMs: number; readonly retryMs: number; readonly concurrency: number; readonly retentionDays: number };',
@@ -423,6 +424,7 @@ export function configuration(m: ProjectModel): string {
     `    audit: { enabled: ${m.security.auditLog ? 'true' : 'false'} },`,
     m.cache ? `    cache: loadCacheConfig(env, production),` : undefined,
     m.messaging ? `    messaging: loadMessagingConfig(env, production),` : undefined,
+    m.security.accessRules ? "    accessRules: { refreshMs: int(env, 'ACCESS_RULES_REFRESH_MS', 5000, 100, 60000) }," : undefined,
     m.jobs ? '    jobs: loadJobsConfig(env),' : undefined,
     m.observability.metering ? "    metering: { enabled: bool(env, 'METERING_ENABLED', true), flushMs: int(env, 'METERING_FLUSH_MS', 10000, 100, 300000), retentionDays: int(env, 'METERING_RETENTION_DAYS', 400, 1, 3650) }," : undefined,
     m.observability.metrics ? `    metrics: loadMetricsConfig(env, production),` : undefined,

@@ -10,9 +10,10 @@ const STORE_TABLES = ['gateway_api', 'gateway_block', 'gateway_client', 'gateway
 
 /** The store as the DR templates see it: its tables, an append-only audit log and a migration history. */
 function storeModel(project: string, dr: DisasterRecoveryModel): ProjectModel {
-  const model: Pick<ProjectModel, 'name' | 'tenancy' | 'dr' | 'entities' | 'observability'> = {
+  const model: Pick<ProjectModel, 'name' | 'tenancy' | 'security' | 'dr' | 'entities' | 'observability'> = {
     name: `${project}-gateway`,
     tenancy: { mode: 'single' } as ProjectModel['tenancy'],
+    security: { auditLog: true } as ProjectModel['security'],
     // No WAL archive: the store is small, so a full backup every RPO is cheap and enough.
     dr: { ...dr, pointInTimeRecovery: false },
     entities: STORE_TABLES.map(table => ({ name: table, table, scope: 'global', relations: [] }) as unknown as EntityModel),

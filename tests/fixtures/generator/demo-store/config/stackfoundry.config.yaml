@@ -14,6 +14,8 @@ backend:
 auth:
   mode: jwt
 security:
+  # Rules an administrator can make while the application runs (ADR 0072).
+  accessRules: true
   cors:
     origins:
       - https://shop.example.com

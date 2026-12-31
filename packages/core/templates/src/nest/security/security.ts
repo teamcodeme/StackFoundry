@@ -1,6 +1,7 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
 import { jobsRoute } from '../jobs/model.js';
+import { accessRulesRoute } from './access-rules.js';
 import { hasSystemStatus, systemStatusRoute } from '../observability/status.js';
 import { sharesRateLimits } from '../cache/rate-limit.js';
 
@@ -149,14 +150,14 @@ import { Reflector } from '@nestjs/core';
 import { ${m.frontend ? 'AUTHENTICATED, ' : ''}IS_PUBLIC, PERMISSION } from '../decorators.generated.js';
 import { currentRoles, isAllowed } from '../policies/policies.generated.js';
 import { currentContext } from '../../common/request-context/request-context.generated.js';
-import { AuditService } from '../../audit/audit.service.generated.js';
+import { AuditService } from '../../audit/audit.service.generated.js';${m.security.accessRules ? "\nimport { AccessRulesService } from '../policies/access-rules.service.generated.js';" : ''}
 
 @Injectable()
 export class AuthorizationGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector, private readonly audit: AuditService) {}
+  constructor(private readonly reflector: Reflector, private readonly audit: AuditService${m.security.accessRules ? ', private readonly rules: AccessRulesService' : ''}) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const targets = [context.getHandler(), context.getClass()];
+    const targets = [context.getHandler(), context.getClass()];${m.security.accessRules ? '\n    if (currentContext()?.principal) await this.rules.fresh();' : ''}
     if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets)) return true;
     const permission = this.reflector.get<string | undefined>(PERMISSION, context.getHandler());
     const principal = currentContext()?.principal;${m.frontend ? `
@@ -194,6 +195,9 @@ export function policies(m: ProjectModel): string {
   // Scheduled jobs (ADR 0071) belong to the deployment: with tenants only the platform role sees and starts them.
   const jobs = jobsRoute(m);
   if (m.jobs) rows.push(`  ${q(jobs.permission)}: { public: false, roles: [${q(jobs.role)}] },`);
+  // Access rules (ADR 0072) can open what the code closes, so with tenants only the platform role makes them.
+  const rules = accessRulesRoute(m);
+  if (m.security.accessRules) rows.push(`  ${q(rules.permission)}: { public: false, roles: [${q(rules.role)}] },`);
   // Usage metering (ADR 0055): tenant administrators read their tenant's usage, the platform role every tenant's.
   if (m.observability.metering) rows.push(`  'admin:usage': { public: false, roles: ['ROLE_ADMIN'] },`);
   if (shared && m.observability.metering) rows.push(`  'platform:usage': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
@@ -202,7 +206,7 @@ export function policies(m: ProjectModel): string {
   const federated = shared && m.entities.some(e => e.features.federated);
   if (federated) rows.push(`  'platform:federated': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
   const platformPermissions = shared
-    ? ['platform:tenants', ...(federated ? ['platform:federated'] : []), ...(m.observability.metering ? ['platform:usage'] : []), ...(m.jobs ? [jobs.permission] : []), ...(hasSystemStatus(m) ? ['platform:status'] : []), ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
+    ? ['platform:tenants', ...(federated ? ['platform:federated'] : []), ...(m.observability.metering ? ['platform:usage'] : []), ...(m.jobs ? [jobs.permission] : []), ...(m.security.accessRules ? [rules.permission] : []), ...(hasSystemStatus(m) ? ['platform:status'] : []), ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
     : [];
   const rowPolicies = policyEntities.filter(e => e.policy.rows === 'owner')
     .map(e => `  ${q(e.kebab)}: { rows: 'owner', bypass: [${e.policy.rowsBypass.map(q).join(', ')}] },`);
@@ -223,7 +227,7 @@ export function policies(m: ProjectModel): string {
 // writes to shared reference data) are granted only by the platform role ${m.tenancy.platformRole} from the token,
 // whatever an extension says: the admin boundary is not configurable.` : ''}
 import { POLICY_EXTENSIONS } from './policy-extensions.js';
-import { currentContext } from '../../common/request-context/request-context.generated.js';
+import { currentContext } from '../../common/request-context/request-context.generated.js';${m.security.accessRules ? "\nimport { decide, type Caller } from './access-rules.generated.js';" : ''}
 
 export interface PermissionPolicy {
   readonly public: boolean;
@@ -262,12 +266,34 @@ export const POLICIES: Readonly<Record<string, PermissionPolicy>> = Object.freez
 const own = (o: object, key: string): boolean => Object.prototype.hasOwnProperty.call(o, key);
 const holds = (roles: readonly string[], granted: readonly string[] | undefined): boolean => granted === undefined || granted.some(role => roles.includes(role));
 
-/** True when one of \`roles\` grants \`permission\`. Exact, case-sensitive role names; unknown permissions are denied. */
+${m.security.accessRules ? `/** The permission to manage access rules. No rule changes it, so nobody can lock the administrators out. */
+export const MANAGE_ACCESS_RULES = ${q(rules.permission)};
+
+/** Whom access rules (ADR 0072) are about: the caller of the current request. */
+export function currentCaller(): Caller {
+  const ctx = currentContext();
+  return { subject: ctx?.principal?.subject${shared ? ', tenantId: ctx?.tenant?.id' : ''} };
+}
+
+/** Access rules apply to everything except public access, platform permissions and the rules themselves. */
+const ruled = (permission: string): boolean => permission !== MANAGE_ACCESS_RULES && !PLATFORM_PERMISSIONS.has(permission)
+  && !(own(GENERATED_POLICIES, permission) && GENERATED_POLICIES[permission]!.public);
+
+/**
+ * True when \`caller\`, holding \`roles\`, may use \`permission\`: the policy of the code, changed by the access rules in
+ * force. Exact, case-sensitive role names; unknown permissions are denied.
+ */
+export function isAllowed(roles: readonly string[], permission: string, caller: Caller = currentCaller()): boolean {
+  const policy = own(POLICIES, permission) ? POLICIES[permission] : undefined;
+  if (!policy || !Array.isArray(policy.roles)) return false;
+  const granting = policy.roles.filter(role => typeof role === 'string' && role.length > 0);
+  return ruled(permission) ? decide(permission, granting, roles, caller).allowed : granting.some(role => roles.includes(role));
+}` : `/** True when one of \`roles\` grants \`permission\`. Exact, case-sensitive role names; unknown permissions are denied. */
 export function isAllowed(roles: readonly string[], permission: string): boolean {
   const policy = own(POLICIES, permission) ? POLICIES[permission] : undefined;
   if (!policy || !Array.isArray(policy.roles)) return false;
   return policy.roles.some(role => typeof role === 'string' && role.length > 0 && roles.includes(role));
-}
+}`}
 
 /**
  * The roles that count for \`permission\`.${shared ? ` Shared tenancy: membership roles in the selected tenant plus the
@@ -333,12 +359,14 @@ export function writable<T extends object>(dto: T, readOnly: readonly string[]):
 export interface PolicyDecision {
   readonly permission: string;
   readonly allowed: boolean;
-  /** public: open by schema; granted: a role grants it; denied: no role grants it; unknown: no such permission. */
-  readonly reason: 'public' | 'granted' | 'denied' | 'unknown';
+  /** public: open by schema; granted: a role grants it; denied: no role grants it; ${m.security.accessRules ? 'rule: an access rule decided; ' : ''}unknown: no such permission. */
+  readonly reason: 'public' | 'granted' | 'denied' | ${m.security.accessRules ? "'rule' | " : ''}'unknown';
   /** Roles that grant the permission (any one is enough). */
   readonly requiredAnyOf: string[];
   /** The caller's roles that granted it. */
-  readonly grantedBy: string[];
+  readonly grantedBy: string[];${m.security.accessRules ? `
+  /** The access rules (ADR 0072) that say something about this caller. */
+  readonly rules: string[];` : ''}
   /** For entity permissions: the row scope and the field policies that would apply. */
   readonly rows?: 'all' | 'own';
   readonly hiddenFields?: string[];
@@ -349,19 +377,23 @@ export interface PolicyDecision {
  * Policy simulation (DuckGuard parity): what the API would decide for a caller with these roles. Uses exactly the
  * functions the guard and the services use, so the answer cannot drift from enforcement.
  */
-export function simulate(permission: string, tokenRoles: readonly string[], tenantRoles: readonly string[] = []): PolicyDecision {
+export function simulate(permission: string, tokenRoles: readonly string[], tenantRoles: readonly string[] = []${m.security.accessRules ? `, caller: Caller = { subject: undefined${shared ? ', tenantId: undefined' : ''} }` : ''}): PolicyDecision {
   const policy = own(POLICIES, permission) ? POLICIES[permission] : undefined;
   const roles = effectiveRoles(permission, tokenRoles, tenantRoles);
   const entity = permission.includes(':') ? permission.slice(0, permission.indexOf(':')) : '';
   const scoped = entity.length > 0 && own(GENERATED_POLICIES, \`\${entity}:read\`)
     ? { rows: rowOwner(entity, roles, 'caller') === undefined ? 'all' as const : 'own' as const, hiddenFields: hiddenFields(entity, roles), readOnlyFields: readOnlyFields(entity, roles) }
     : {};
-  if (!policy) return { permission, allowed: false, reason: 'unknown', requiredAnyOf: [], grantedBy: [] };
+  if (!policy) return { permission, allowed: false, reason: 'unknown', requiredAnyOf: [], grantedBy: []${m.security.accessRules ? ', rules: []' : ''} };
   const grantedBy = policy.roles.filter(role => roles.includes(role)).sort();
   // Public access comes from the schema (the controller's @Public()), never from an extension's flag.
-  if (own(GENERATED_POLICIES, permission) && GENERATED_POLICIES[permission]!.public) return { permission, allowed: true, reason: 'public', requiredAnyOf: [...policy.roles], grantedBy, ...scoped };
-  const allowed = isAllowed(roles, permission);
-  return { permission, allowed, reason: allowed ? 'granted' : 'denied', requiredAnyOf: [...policy.roles].sort(), grantedBy, ...scoped };
+  if (own(GENERATED_POLICIES, permission) && GENERATED_POLICIES[permission]!.public) return { permission, allowed: true, reason: 'public', requiredAnyOf: [...policy.roles], grantedBy${m.security.accessRules ? ', rules: []' : ''}, ...scoped };
+${m.security.accessRules ? `  const allowed = isAllowed(roles, permission, caller);
+  const rules = ruled(permission) ? [...decide(permission, policy.roles, roles, caller).rules] : [];
+  // The rule decided when the code alone would have answered the other way.
+  const reason = allowed !== grantedBy.length > 0 ? 'rule' : allowed ? 'granted' : 'denied';
+  return { permission, allowed, reason, requiredAnyOf: [...policy.roles].sort(), grantedBy, rules, ...scoped };` : `  const allowed = isAllowed(roles, permission);
+  return { permission, allowed, reason: allowed ? 'granted' : 'denied', requiredAnyOf: [...policy.roles].sort(), grantedBy, ...scoped };`}
 }
 `);
 }
@@ -395,6 +427,7 @@ export function securityModule(m: ProjectModel): string {
     "import { AuthenticationGuard } from './guards/authentication.guard.generated.js';",
     "import { AuthorizationGuard } from './guards/authorization.guard.generated.js';",
     "import { PoliciesController } from './policies/policies.controller.generated.js';",
+    m.security.accessRules && "import { AccessRulesController } from './policies/access-rules.controller.generated.js';\nimport { AccessRulesService } from './policies/access-rules.service.generated.js';",
     shared && "import { TenantGuard } from '../tenancy/tenant.guard.generated.js';",
     '',
     rl && 'const config = loadConfig();\n',
@@ -415,15 +448,16 @@ export function securityModule(m: ProjectModel): string {
       skipIf: () => !config.rateLimit.enabled,
     }),
   ],` : '  imports: [],',
-    '  controllers: [PoliciesController],',
+    m.security.accessRules ? '  controllers: [PoliciesController, AccessRulesController],' : '  controllers: [PoliciesController],',
     '  providers: [',
     '    TokenVerifier,',
+    m.security.accessRules && '    AccessRulesService,',
     rl && '    { provide: APP_GUARD, useClass: ThrottlerGuard },',
     '    { provide: APP_GUARD, useClass: AuthenticationGuard },',
     shared && '    { provide: APP_GUARD, useClass: TenantGuard },',
     '    { provide: APP_GUARD, useClass: AuthorizationGuard },',
     '  ],',
-    '  exports: [TokenVerifier],',
+    m.security.accessRules ? '  exports: [TokenVerifier, AccessRulesService],' : '  exports: [TokenVerifier],',
     '})',
     'export class SecurityModule {}',
   ));
