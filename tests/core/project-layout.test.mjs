@@ -82,12 +82,15 @@ test('CRUDForge owns apps/web; StackFoundry only plans its config', () => {
   assert(plan.filter(x => x.path.startsWith('apps/web/')).length === 1);
 });
 
-test('backend roots follow the provider: native NestJS layout, external tree, or reserved', () => {
+test('backend roots follow the provider: native NestJS or Go layout, external tree, or reserved', () => {
   for (const backend of BACKEND_PROFILES) {
     const planned = planProjectLayout({ mode: 'api', backend }).filter(x => x.path.startsWith('apps/api/'));
     if (backend.provider !== 'native') assert.deepEqual(planned, [{ path: 'apps/api/', ownership: 'external-provider' }]);
     else if (backend.language === 'nodejs') assert(planned.some(x => x.path === 'apps/api/src/app.module.generated.ts'));
-    else assert.deepEqual(planned, []);
+    else if (backend.language === 'golang') {
+      assert(planned.some(x => x.path === 'apps/api/cmd/api/main.go'));
+      assert(planned.every(x => !x.path.endsWith('.ts')));
+    } else assert.deepEqual(planned, []);
   }
 });
 

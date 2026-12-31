@@ -15,10 +15,9 @@ test('each supported design tuple works with API-only and all frontend selection
     const api = paths({mode:'api',backend});
     assert(api.some(x => x.path === 'packages/contracts/src/finance/invoice.contract.generated.ts'));
     assert(api.every(x => !x.path.startsWith('apps/web/')));
-    if (backend.language !== 'nodejs') {
-      assert.equal(result.status, 'planned');
-      assert(api.every(x => !x.path.startsWith('apps/api/')));
-    }
+    const generated = backend.provider === 'native' && ['nodejs', 'golang'].includes(backend.language);
+    assert.equal(result.status, generated ? 'layout-only' : 'planned');
+    assert.equal(api.some(x => x.path.startsWith('apps/api/')), generated);
     for (const frontend of FRONTEND_TARGETS) {
       const full = paths({mode:'fullstack',frontend,backend});
       assert.deepEqual(full.slice(0,api.length),api);
