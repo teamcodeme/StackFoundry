@@ -1,4 +1,6 @@
 import { referenceChecks } from '../federation/references.js';
+import { bulkServiceMethods } from '../records/bulk-changes.js';
+import { recordToolsOf } from '../records/model.js';
 import { OWNER_PROPERTY, entityClasses, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
 import { SRC, isBinary, isDateTime, ownerMany, ownerSingle } from './types.js';
@@ -119,6 +121,13 @@ export function repositoryFile(e: EntityModel, m: ProjectModel): string {
     `    const count = await manager.getRepository(target).count({ where: { id: In(unique), ...(owner !== undefined ? { ${OWNER_PROPERTY}: owner } : {}) } });`,
     '    return count === unique.length;',
     '  }',
+    e.actions.includes('update') ? lines(
+      '',
+      '  /** Locks records in the order of their ids: bulk changes wait for each other instead of deadlocking, and what they checked still holds when they commit. */',
+      '  async lock(manager: EntityManager, ids: readonly string[]): Promise<void> {',
+      `    await manager.getRepository(${e.name}).createQueryBuilder(${q(e.camel)}).select(${q(`${e.camel}.id`)}, 'id').where({ id: In([...ids]) }).orderBy(${q(`${e.camel}.id`)}, 'ASC').setLock('pessimistic_write').getRawMany();`,
+      '  }',
+    ) : undefined,
     e.features.softDelete ? lines(
       '',
       `  /** A soft-deleted ${e.name} (@SoftDelete), for restore. */`,
@@ -192,9 +201,10 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
   const tenantSearch = searched && m.tenancy.mode !== 'single' && e.scope === 'tenant';
   // Cross-service references (ADR 0035): checked through the other services' APIs before the transaction.
   const remote = referenceChecks(m, e);
+  const tools = recordToolsOf(e, m);
   const source = file(lines(
     GENERATED_TS,
-    `import { ${[(refChecks.length && writes) || f.draftable || files ? 'BadRequestException' : '', ver && e.actions.includes('update') ? 'ConflictException' : '', files && filePolicy ? 'ForbiddenException' : '', 'Injectable', 'NotFoundException', files ? 'PayloadTooLargeException' : '', searched ? 'ServiceUnavailableException' : '', files ? 'UnsupportedMediaTypeException' : ''].filter(Boolean).join(', ')} } from '@nestjs/common';`,
+    `import { ${[(refChecks.length && writes) || f.draftable || files || tools.transitions.length ? 'BadRequestException' : '', (ver && e.actions.includes('update')) || tools.transitions.length ? 'ConflictException' : '', (files && filePolicy) || (fieldPolicy && tools.transitions.length) ? 'ForbiddenException' : '', 'Injectable', 'NotFoundException', files ? 'PayloadTooLargeException' : '', searched ? 'ServiceUnavailableException' : '', files ? 'UnsupportedMediaTypeException' : ''].filter(Boolean).join(', ')} } from '@nestjs/common';`,
     files ? `import { MEDIA_TYPE, ObjectStorage, sniffImage, type StoredFile } from '${SRC}storage/object-storage.generated.js';` : undefined,
     inc.length ? "import { In } from 'typeorm';" : undefined,
     `import type { EntityManager${singles.length && writes ? ', EntityTarget, ObjectLiteral' : ''} } from 'typeorm';`,
@@ -203,7 +213,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     cached ? `import { CacheService, type CacheDependency } from '${SRC}cache/cache.service.generated.js';` : undefined,
     searched ? `import { SearchClient } from '${SRC}search/search-client.generated.js';` : undefined,
     remote.method ? `import { RemoteReferences } from '${SRC}federation/remote-references.generated.js';` : undefined,
-    `import { MAX_AGGREGATE_GROUPS, type AggregateQuery, type ListQuery, type Page } from '${SRC}common/query/list-query.generated.js';`,
+    `import { MAX_AGGREGATE_GROUPS, groupKey, measuredValue, type AggregateQuery, type ListQuery, type Page } from '${SRC}common/query/list-query.generated.js';`,
     policyImports.length ? `import { ${policyImports.join(', ')} } from '${SRC}security/policies/policies.generated.js';` : undefined,
     (owned && writes) || f.audited || f.trackViews || tenantSearch ? `import { currentContext } from '${SRC}common/request-context/request-context.generated.js';` : undefined,
     quota ? `import { enforceQuota } from '${SRC}tenancy/quotas.generated.js';` : undefined,
@@ -216,6 +226,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     writes ? `import { validate${e.name} } from '../validators/${e.kebab}.validator.generated.js';` : undefined,
     writes ? `import ${hasDefaults ? `{ ${UP(e)}_DEFAULTS, type Create${e.name}Dto }` : `type { Create${e.name}Dto }`} from '../dto/create-${e.kebab}.dto.generated.js';` : undefined,
     writes ? `import type { Update${e.name}Dto } from '../dto/update-${e.kebab}.dto.generated.js';` : undefined,
+    tools.changeMany ? `import { ${[...(tools.transitions.length ? [`${UP(e)}_STATES`, `type ${e.name}TransitionDto`] : []), ...(tools.replaceMany ? [`type Bulk${e.name}ReplaceItem`] : []), `type Bulk${e.name}UpdateItem`].join(', ')} } from '../dto/bulk-${e.kebab}.dto.generated.js';` : undefined,
     `import type { ${[`${e.name}ResponseDto`, f.audited ? `${e.name}HistoryEntryDto` : '', f.trackViews ? `${e.name}ReceiptDto` : ''].filter(Boolean).join(', ')} } from '../dto/${e.kebab}-response.dto.generated.js';`,
     writes || fieldPolicy || owned || f.audited || f.trackViews || cached || files ? `import { ${[writes || f.audited || f.trackViews || cached || files ? 'RESOURCE' : '', fieldPolicy || owned || cached || (files && filePolicy) ? 'POLICY_ENTITY' : '', files ? `${UP(e)}_FILES, type ${e.name}FileField` : ''].filter(Boolean).join(', ')} } from '../constants/${e.kebab}.constants.generated.js';` : undefined,
     '',
@@ -288,11 +299,10 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     '   */',
     `  async aggregate(query: AggregateQuery): Promise<{ fn: string; field: string | null; groupBy: string | null; value?: number | string | null; groups?: { key: unknown; value: number | string | null }[]; truncated?: boolean }> {`,
     `    const rows = await this.uow.run(manager => this.repository.aggregate(manager, query${ownerArg('read')})${scopeArg});`,
-    "    const value = (raw: unknown): number | string | null => raw === null || raw === undefined ? null",
-    "      : query.fn === 'count' || (query.field?.kind !== 'decimal' && query.fn !== 'avg') ? Number(raw) : String(raw);",
     '    const head = { fn: query.fn, field: query.field?.name ?? null, groupBy: query.groupBy?.name ?? null };',
-    '    if (!query.groupBy) return { ...head, value: value(rows[0]?.value) };',
-    '    const groups = rows.slice(0, MAX_AGGREGATE_GROUPS).map(r => ({ key: r.key ?? null, value: value(r.value) }));',
+    '    const { groupBy } = query;',
+    '    if (!groupBy) return { ...head, value: measuredValue(query, rows[0]?.value) };',
+    '    const groups = rows.slice(0, MAX_AGGREGATE_GROUPS).map(r => ({ key: groupKey(groupBy, r.key), value: measuredValue(query, r.value) }));',
     '    return { ...head, groups, truncated: rows.length > MAX_AGGREGATE_GROUPS };',
     '  }',
     '',
@@ -385,18 +395,21 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       fieldPolicy ? "    const dto = await this.writable(body, 'update');" : undefined,
       `    validate${e.name}(dto, 'create');`,
       remote.call,
-      '    await this.uow.run(async manager => {',
-      `      const entity = await this.load(id, manager${owned ? ", 'update'" : ''});`,
-      `      const cleared = Object.fromEntries(Object.keys(new Create${e.name}DtoShape()).map(k => [k, null]));`,
-      fieldPolicy
-        ? `      // Fields the caller may not set keep their stored value: they are neither cleared nor reset to a default.\n      apply${e.name}Dto(entity, redact({ ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto }, readOnlyFields(POLICY_ENTITY, currentRoles(\`\${POLICY_ENTITY}:update\`))) as Create${e.name}Dto);`
-        : `      apply${e.name}Dto(entity, { ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto } as Create${e.name}Dto);`,
-      f.audited ? '      Object.assign(entity, this.stamp());' : undefined,
-      '      await this.resolveReferences(manager, entity, dto);',
-      `      await manager.save(${e.name}, entity);`,
-      `    }${scopeArg});`,
+      `    await this.uow.run(manager => this.overwrite(manager, id, dto)${scopeArg});`,
       "    await this.audit.change('update', RESOURCE, id);",
       '    return this.findOne(id);',
+      '  }',
+      '',
+      '  /** One full replace, inside the transaction of replace() or replaceMany(). */',
+      `  protected async overwrite(manager: EntityManager, id: string, dto: Create${e.name}Dto): Promise<void> {`,
+      `    const entity = await this.load(id, manager${owned ? ", 'update'" : ''});`,
+      `    const cleared = Object.fromEntries(Object.keys(new Create${e.name}DtoShape()).map(k => [k, null]));`,
+      fieldPolicy
+        ? `    // Fields the caller may not set keep their stored value: they are neither cleared nor reset to a default.\n    apply${e.name}Dto(entity, redact({ ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto }, readOnlyFields(POLICY_ENTITY, currentRoles(\`\${POLICY_ENTITY}:update\`))) as Create${e.name}Dto);`
+        : `    apply${e.name}Dto(entity, { ...cleared, ${hasDefaults ? `...${UP(e)}_DEFAULTS, ` : ''}...dto } as Create${e.name}Dto);`,
+      f.audited ? '    Object.assign(entity, this.stamp());' : undefined,
+      '    await this.resolveReferences(manager, entity, dto);',
+      `    await manager.save(${e.name}, entity);`,
       '  }',
     ) : undefined,
     e.actions.includes('update') ? lines(
@@ -405,18 +418,22 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
       fieldPolicy ? "    const dto = await this.writable(body, 'update');" : undefined,
       `    validate${e.name}(dto, 'update');`,
       remote.call,
-      '    await this.uow.run(async manager => {',
-      `      const entity = await this.load(id, manager${owned ? ", 'update'" : ''});`,
-      ver ? `      if (dto.${ver} !== entity.${ver}) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : undefined,
-      `      apply${e.name}Dto(entity, dto);`,
-      f.audited ? '      Object.assign(entity, this.stamp());' : undefined,
-      '      await this.resolveReferences(manager, entity, dto);',
-      `      await manager.save(${e.name}, entity);`,
-      `    }${scopeArg});`,
+      `    await this.uow.run(manager => this.change(manager, id, dto)${scopeArg});`,
       "    await this.audit.change('update', RESOURCE, id);",
       '    return this.findOne(id);',
       '  }',
+      '',
+      '  /** One partial update, inside the transaction of update() or updateMany(). */',
+      `  protected async change(manager: EntityManager, id: string, dto: Update${e.name}Dto): Promise<void> {`,
+      `    const entity = await this.load(id, manager${owned ? ", 'update'" : ''});`,
+      ver ? `    if (dto.${ver} !== entity.${ver}) throw new ConflictException('The record was changed by someone else; reload it and retry.');` : undefined,
+      `    apply${e.name}Dto(entity, dto);`,
+      f.audited ? '    Object.assign(entity, this.stamp());' : undefined,
+      '    await this.resolveReferences(manager, entity, dto);',
+      `    await manager.save(${e.name}, entity);`,
+      '  }',
     ) : undefined,
+    bulkServiceMethods(e, m, { owned, fieldPolicy, scopeArg, remoteCall: remote.call }),
     e.actions.includes('delete') ? lines(
       '',
       '  async remove(id: string): Promise<void> {',
@@ -503,7 +520,7 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
 
 /** Response cache (ADR 0026): bump the resource's version after every committed write, before its audit record. */
 function withInvalidation(source: string, e: EntityModel): string {
-  return source.replace(/^( +)await this\.audit\.change\('(create|update|delete|restore|draft|publish)'/gm,
+  return source.replace(/^( +)await this\.audit\.change\('(create|update|delete|restore|draft|publish|transition)'/gm,
     (match, indent: string) => `${indent}await this.cache.changed(RESOURCE, ${q(e.scope)});\n${match}`);
 }
 

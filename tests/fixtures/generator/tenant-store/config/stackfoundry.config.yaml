@@ -32,6 +32,11 @@ security:
         lastName: { personal: true }
         email: { personal: true }
         loyaltyPoints: { personal: true }
+    # Editors write articles; putting one in the archive is up to administrators.
+    Article:
+      update: [ROLE_EDITOR, ROLE_ADMIN]
+      fields:
+        archived: { write: [ROLE_ADMIN] }
     Product:
       fields:
         stock: { read: [ROLE_ADMIN] }

@@ -4,6 +4,7 @@
  */
 import type { CrudAction, EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { recordToolsOf } from '../records/model.js';
 import { adminRoles } from './support.js';
 
 const roleList = (roles: readonly string[]) => `[${roles.map(q).join(', ')}]`;
@@ -36,12 +37,20 @@ export function policiesTest(m: ProjectModel): string {
 
   // Field policy probes: a field hidden from some reader, and a field some writer may not set.
   // Fixtures insert rows without an owner, so the probe needs an entity without row limits.
-  const fieldEntity = m.entities.find(e => ok(e) && e.policy.rows === 'all' && e.fields.some(f => f.access));
+  const withPolicy = m.entities.filter(e => ok(e) && e.policy.rows === 'all' && e.fields.some(f => f.access));
+  const fieldEntity = withPolicy.find(e => e.fields.some(f => f.access?.read)) ?? withPolicy[0];
   const hidden: FieldModel | undefined = fieldEntity?.fields.find(f => f.access?.read && f.example !== undefined);
   const readers = fieldEntity && hidden ? (fieldEntity.policy.roles.read ?? []).filter(r => !hidden.access!.read!.includes(r)) : [];
   const locked: FieldModel | undefined = fieldEntity?.fields.find(f => f.access?.write && f.example2 !== undefined && f.example2 !== f.example && !f.unique && ['string', 'text', 'integer', 'long', 'boolean', 'decimal', 'date', 'enum'].includes(f.kind));
   const writers = fieldEntity && locked ? (fieldEntity.policy.roles.update ?? []).filter(r => !locked.access!.write!.includes(r) && (locked.access!.read === undefined || locked.access!.read.includes(r))) : [];
-  const fieldImports = fieldEntity ? [`insert${fieldEntity.name}`] : [];
+  const hiddenGroup = fieldEntity && hidden && recordToolsOf(fieldEntity, m).groups.includes(hidden.name) ? recordToolsOf(fieldEntity, m).groups.find(name => !fieldEntity.fields.find(f => f.name === name)?.access) : undefined;
+  // A state (ADR 0070) that some role with the update permission may not set.
+  const lockedState = m.entities.filter(e => ok(e) && e.policy.rows === 'all' && (!shared || e.scope === 'tenant')).flatMap(entity => recordToolsOf(entity, m).transitions.flatMap(({ field, values }) => {
+    const access = entity.fields.find(f => f.name === field)?.access;
+    const roles = access?.write ? (entity.policy.roles.update ?? []).filter(r => !access.write!.includes(r)) : [];
+    return roles.length ? [{ entity, field, to: values[0]!, roles }] : [];
+  }))[0];
+  const fieldImports = [fieldEntity, lockedState?.entity].flatMap(e => (e ? [`insert${e.name}`] : []));
   const ownerImports = owner && ownerCanCreate ? [`${owner.camel}Body`] : [];
   const imports = [...new Set([...fieldImports, ...ownerImports])].sort();
 
@@ -172,6 +181,10 @@ export function policiesTest(m: ProjectModel): string {
         "    const bulkDelete = await t.request('POST', `${base}/bulk-delete`, { token: bob, body: { ids: [id] } });",
         "    assert.ok(bulkDelete.status === 403 || bulkDelete.status === 404, `bulk delete by another subject: ${bulkDelete.status}`);",
         "    assert.equal((await t.request('GET', `${base}/${id}`, { token: alice })).status, 200, 'still there after a bulk delete by another subject');",
+        ...(owner.actions.includes('update') ? [
+          `    const bulkChange = await t.request('PATCH', \`\${base}/bulk\`, { token: bob, body: { items: [{ id${owner.versionField ? `, ${owner.versionField}: 1` : ''} }] } });`,
+          "    assert.ok(bulkChange.status === 403 || bulkChange.status === 404, `bulk change by another subject: ${bulkChange.status}`);",
+        ] : []),
       ) : undefined,
       `    const bulk = await t.request('POST', \`\${base}/bulk\`, { token: alice, body: { items: [await ${owner.camel}Body(t.dataSource)] } });`,
       '    assert.equal(bulk.status, 201, JSON.stringify(bulk.body));',
@@ -196,6 +209,7 @@ export function policiesTest(m: ProjectModel): string {
       `    assert.equal(${q(hidden.name)} in page.body.items[0], false);`,
       hidden.filters.length ? `    assert.equal((await t.request('GET', \`/api/${fieldEntity.resource}?${hidden.name}.${hidden.filters[0]}=\${encodeURIComponent(String(${hidden.example}))}\`, { token: reader })).status, 400, 'no filtering on a hidden field');` : undefined,
       hidden.sortable ? `    assert.equal((await t.request('GET', '/api/${fieldEntity.resource}?sort=${hidden.name},desc', { token: reader })).status, 400, 'no sorting on a hidden field');` : undefined,
+      hiddenGroup ? `    assert.equal((await t.request('GET', '/api/${fieldEntity.resource}/pivot?row=${hidden.name}&column=${hiddenGroup}', { token: reader })).status, 400, 'no pivot table of a hidden field');` : undefined,
       hidden.filters.length ? `    assert.equal((await t.request('GET', '/api/${fieldEntity.resource}/aggregate?groupBy=${hidden.name}', { token: reader })).status, 400, 'no grouping by a hidden field');` : undefined,
       `    assert.equal((await t.request('GET', '/api/${fieldEntity.resource}/export?fields=${hidden.name}', { token: reader })).status, 400, 'no export of a hidden field');`,
       `    const table = await t.request('GET', \`/api/${fieldEntity.resource}/export?format=ndjson&id.equals=\${row.id}\`, { token: reader });`,
@@ -221,6 +235,16 @@ export function policiesTest(m: ProjectModel): string {
       `    assert.deepEqual(after.body.${locked.name}, before.body.${locked.name});`,
       "    const audit = await t.dataSource.query(\"SELECT details FROM audit_log WHERE actor = $1 AND action = 'policy.fields.ignored'\", [subject]);",
       `    assert.deepEqual(audit.map((r: { details: { fields: string[] } }) => r.details.fields), [[${q(locked.name)}]]);`,
+      '  });',
+    ) : undefined,
+    lockedState ? lines(
+      '',
+      `  it('refuses to move ${lockedState.entity.name}.${lockedState.field} for a caller who may not set it', async () => {`,
+      `    const row = await insert${lockedState.entity.name}(t.dataSource);`,
+      `    const change = { ids: [row.id], field: ${q(lockedState.field)}, to: ${typeof lockedState.to === 'string' ? q(lockedState.to) : String(lockedState.to)} };`,
+      `    const res = await t.request('POST', '/api/${lockedState.entity.resource}/bulk-transition', { token: await t.token(${roleList(lockedState.roles)}), body: change });`,
+      "    assert.equal(res.status, 403, JSON.stringify(res.body));",
+      `    assert.equal((await t.request('POST', '/api/${lockedState.entity.resource}/bulk-transition', { token: await t.admin(), body: change })).status, 200);`,
       '  });',
     ) : undefined,
     '',

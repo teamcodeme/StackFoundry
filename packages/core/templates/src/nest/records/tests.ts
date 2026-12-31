@@ -12,15 +12,24 @@ export function recordToolsTest(e: EntityModel, m: ProjectModel): string {
     return file(lines(GENERATED_TS, "import { describe, it } from 'node:test';", '', `describe(${title}, () => {`, `  it.skip(${q(`record tools (skipped: ${e.exampleBlocker})`)}, () => {});`, '});'));
   }
   const t = recordToolsOf(e, m);
-  // Shared reference data (global entities) is written with the platform role and no tenant header.
-  const platform = m.tenancy.mode !== 'single' && e.scope === 'global';
   const blocks = [exportTest(e, t.columns.some(c => c.property === 'isDraft')), t.clone ? cloneTest(e, t.mustChange) : undefined, uniqueTest(e, t.unique), suggestTest(e, t.suggest), impactTest(e, m), t.timeline ? timelineTest(e) : undefined, anonymizeTest(e, m)].filter(b => b !== undefined);
   const other = blockingDependent(e, m);
-  const text = blocks.join('\n');
-  const imports = [text.includes(`${e.camel}Body(`) || t.clone ? `${e.camel}Body` : '', t.clone ? '' : `insert${e.name}`, other ? `${other.entity.camel}Body` : ''].filter(Boolean);
+  return entitySuite(e, m, {
+    about: `// Record tools of ${e.name} (ADR 0069): export, clone, uniqueness check, suggestions, impact, timeline and anonymize.`,
+    title, text: blocks.join('\n'), imports: other ? [`${other.entity.camel}Body`] : [],
+  });
+}
+
+/** A suite against the running app, with `call` (as an administrator) and `create` (a new record) for its tests. */
+export function entitySuite(e: EntityModel, m: ProjectModel, suite: { readonly about: string; readonly title: string; readonly text: string; readonly imports: readonly string[] }): string {
+  const { text } = suite;
+  const creates = e.actions.includes('create');
+  // Shared reference data (global entities) is written with the platform role and no tenant header.
+  const platform = m.tenancy.mode !== 'single' && e.scope === 'global';
+  const imports = [text.includes(`${e.camel}Body(`) || creates ? `${e.camel}Body` : '', creates ? '' : `insert${e.name}`, ...suite.imports].filter(Boolean);
   return file(lines(
     GENERATED_TS,
-    `// Record tools of ${e.name} (ADR 0069): export, clone, uniqueness check, suggestions, impact, timeline and anonymize.`,
+    suite.about,
     "import assert from 'node:assert/strict';",
     text.includes('randomUUID(') ? "import { randomUUID } from 'node:crypto';" : undefined,
     "import { after, before, describe, it } from 'node:test';",
@@ -29,14 +38,14 @@ export function recordToolsTest(e: EntityModel, m: ProjectModel): string {
     '',
     `const BASE = ${q(`/api/${e.resource}`)};`,
     '',
-    `describe(${title}, () => {`,
+    `describe(${suite.title}, () => {`,
     '  let t: TestApp;',
     '  let admin: string;',
     '  // eslint-disable-next-line @typescript-eslint/no-explicit-any',
     `  const call = (method: string, url: string, body?: unknown): Promise<{ status: number; headers: any; body: any }> => t.request(method, url, { token: admin, body${platform ? ', tenant: null' : ''} });`,
     '  // eslint-disable-next-line @typescript-eslint/no-explicit-any',
     '  const create = async (): Promise<any> => {',
-    ...(t.clone ? [
+    ...(creates ? [
       `    const res = await call('POST', BASE, await ${e.camel}Body(t.dataSource));`,
       '    assert.equal(res.status, 201, JSON.stringify(res.body));',
       '    return res.body;',

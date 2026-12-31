@@ -10,7 +10,7 @@ black-box suite is the first step before Go.
 |---|---|---|---|
 | REST | CRUD, paging, sorting, filters, `?include=`, aggregates, bulk create and delete, problem+json, OpenAPI | yes | Tested |
 | REST | Record tools: export (CSV, NDJSON, XLSX), clone, check-unique, autocomplete, impact, timeline, anonymize | yes | Tested ([ADR 0069](../adr/0069-record-tools.md)), not yet for MongoDB records |
-| REST | Bulk update and status change, trends, pivot | yes | Planned |
+| REST | Bulk change, replace and status transition, trends, pivot | yes | Tested ([ADR 0070](../adr/0070-reports-and-bulk-changes.md)), not yet for MongoDB records |
 | Read APIs | GraphQL, gRPC, gRPC-Web, all read-only and with the REST access rules | yes | Tested |
 | Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested |
 | Identity | Access rules changed while the service runs | yes | Planned |

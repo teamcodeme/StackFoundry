@@ -8,6 +8,7 @@
  */
 import type { EntityModel, ProjectModel } from '../model.js';
 import { recordToolsOf } from '../records/model.js';
+import { TREND_INTERVALS } from '../records/reports.js';
 import { includableRelations } from '../entity/includes.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 import { featureFilters, sortableOf } from '../entity/model-files.js';
@@ -76,6 +77,41 @@ export interface ExportQuery<F extends string = string, S extends string = strin
   readonly format?: 'csv' | 'ndjson' | 'xlsx' | undefined;
   /** Columns, in this order. Default: all the caller may see. */
   readonly fields?: readonly C[] | undefined;
+}
+
+/** GET /api/<resource>/trends (ADR 0070): fn over \`field\` per period of \`date\`, with list filters. */
+export interface TrendQuery<F extends string = string, D extends string = string, N extends string = string> extends Omit<AggregateQuery<F, N>, 'groupBy'> {
+  readonly date: D;
+  readonly interval?: ${TREND_INTERVALS.map(i => `'${i}'`).join(' | ')} | undefined;
+  /** Name of the time zone in which days begin (default UTC); not for plain dates. */
+  readonly timeZone?: string | undefined;
+}
+
+export interface Trend {
+  readonly date: string;
+  readonly interval: string;
+  readonly timeZone: string | null;
+  readonly fn: AggregateFn;
+  readonly field: string | null;
+  /** \`start\`: first day of the period. */
+  readonly points: readonly { readonly start: string; readonly value: number | string | null }[];
+}
+
+/** GET /api/<resource>/pivot (ADR 0070): fn over \`field\` for each pair of values of two fields, with list filters. */
+export interface PivotQuery<F extends string = string, G extends string = string, N extends string = string> extends Omit<AggregateQuery<F, N>, 'groupBy'> {
+  readonly row: G;
+  readonly column: G;
+}
+
+export interface Pivot {
+  readonly row: string;
+  readonly column: string;
+  readonly fn: AggregateFn;
+  readonly field: string | null;
+  readonly columns: readonly { readonly key: unknown; readonly total: number | string | null }[];
+  /** \`values\`: one per column, in the order of \`columns\`. */
+  readonly rows: readonly { readonly key: unknown; readonly values: readonly (number | string | null)[]; readonly total: number | string | null }[];
+  readonly total: number | string | null;
 }
 
 /** What deleting a record would do to the records that point at it. */
@@ -265,6 +301,8 @@ export function problemMessage(error: unknown): string {
 `);
 }
 
+const stateType = (values: readonly (string | boolean)[]) => (values.every(v => typeof v === 'boolean') ? 'boolean' : values.map(v => q(String(v))).join(' | '));
+
 /** packages/contracts/src/sdk/<domain>/<entity>.client.generated.ts */
 export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
   const P = `${e.name.toUpperCase()}_PATH`;
@@ -285,7 +323,7 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
   return file(lines(
     GENERATED_TS,
     `import { ${P}, type ${types.join(', type ')} } from '../../${m.domain}/${e.kebab}.contract.generated.js';`,
-    `import { type AggregateQuery, type AggregateResult, type ApiClient, type ExportQuery, type ListQuery, type Page, ${tools.impact ? 'type RecordImpact, ' : ''}${tools.timeline ? 'type RecordTimeline, ' : ''}${includes.length ? 'type ReadOptions, ' : ''}type RequestOptions, itemPath, toAggregateParams, toSearchParams, toToolParams${includes.length ? ', withInclude' : ''} } from '../client.generated.js';`,
+    `import { type AggregateQuery, type AggregateResult, type ApiClient, type ExportQuery, type ListQuery, type Page, ${tools.groups.length > 1 ? 'type Pivot, type PivotQuery, ' : ''}${tools.impact ? 'type RecordImpact, ' : ''}${tools.timeline ? 'type RecordTimeline, ' : ''}${includes.length ? 'type ReadOptions, ' : ''}type RequestOptions, ${tools.dates.length ? 'type Trend, type TrendQuery, ' : ''}itemPath, toAggregateParams, toSearchParams, toToolParams${includes.length ? ', withInclude' : ''} } from '../client.generated.js';`,
     '',
     `/** Filters and sort fields the API accepts on GET /api/${e.resource}. */`,
     `export type ${e.name}Filter = ${filters.length ? filters.map(x => q(x)).join(' | ') : 'never'};`,
@@ -295,6 +333,13 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
     `export type ${e.name}AggregateField = ${aggregatable.length ? aggregatable.map(x => q(x)).join(' | ') : 'never'};`,
     `/** Columns of export(). */`,
     `export type ${e.name}ExportField = ${union(tools.columns.map(c => c.name))};`,
+    tools.dates.length ? `/** Date fields a trend runs along. */\nexport type ${e.name}DateField = ${union(tools.dates)};` : undefined,
+    tools.groups.length > 1 ? `/** Fields whose values can be the rows or the columns of a pivot table. */\nexport type ${e.name}GroupField = ${union(tools.groups)};` : undefined,
+    tools.dates.length || tools.groups.length > 1 ? `/** Fields a report can measure. */\nexport type ${e.name}MeasureField = ${tools.measures.length ? union(tools.measures) : 'never'};` : undefined,
+    tools.transitions.length ? lines(
+      '/** A move to another state: the field, its new value, the values it may have now, and why (kept in the audit log). */',
+      `export type ${e.name}Transition = (${tools.transitions.map(x => `{ field: ${q(x.field)}; to: ${stateType(x.values)}; from?: readonly (${stateType(x.values)})[] }`).join(' | ')}) & { ids: readonly string[]; remarks?: string };`,
+    ) : undefined,
     includes.length ? `/** Relations get() and list() can expand (ADR 0049). */\nexport type ${e.name}Include = ${includes.map(r => q(r.name)).join(' | ')};` : undefined,
     '',
     `export class ${sdkClientName(e)} {`,
@@ -327,6 +372,20 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
     `  export(query: ExportQuery<${e.name}Filter, ${e.name}Sort, ${e.name}ExportField> = {}, options: RequestOptions = {}): Promise<Blob> {`,
     `    return this.api.download(${url('export')}, { query: toToolParams({ format: query.format, fields: query.fields?.join(',') }, query), signal: options.signal });`,
     '  }',
+    tools.dates.length ? lines(
+      '',
+      '  /** A value per day, week, month, quarter or year, without gaps (ADR 0070). */',
+      `  trends(query: TrendQuery<${e.name}Filter, ${e.name}DateField, ${e.name}MeasureField>, options: RequestOptions = {}): Promise<Trend> {`,
+      `    return this.api.request<Trend>('GET', ${url('trends')}, { query: toToolParams({ date: query.date, interval: query.interval, timeZone: query.timeZone, fn: query.fn, field: query.field }, { filters: query.filters }), signal: options.signal });`,
+      '  }',
+    ) : undefined,
+    tools.groups.length > 1 ? lines(
+      '',
+      '  /** A table of two fields with a value in each cell, and totals (ADR 0070). */',
+      `  pivot(query: PivotQuery<${e.name}Filter, ${e.name}GroupField, ${e.name}MeasureField>, options: RequestOptions = {}): Promise<Pivot> {`,
+      `    return this.api.request<Pivot>('GET', ${url('pivot')}, { query: toToolParams({ row: query.row, column: query.column, fn: query.fn, field: query.field }, { filters: query.filters }), signal: options.signal });`,
+      '  }',
+    ) : undefined,
     tools.suggest.length ? lines(
       '',
       '  /** Values of a text field that contain `text`, for a search box; filters narrow them (cascades). */',
@@ -382,6 +441,27 @@ export function sdkEntityClient(e: EntityModel, m: ProjectModel): string {
       '',
       `  replace(id: string, body: Create${e.name}): Promise<${e.name}> {`,
       `    return this.api.request<${e.name}>('PUT', itemPath(${P}, id), { body });`,
+      '  }',
+    ) : undefined,
+    tools.replaceMany ? lines(
+      '',
+      '  /** Replaces 1 to 100 records in one transaction: all of them, or none (ADR 0070). */',
+      `  replaceMany(items: readonly (Create${e.name} & { id: string })[]): Promise<${e.name}[]> {`,
+      `    return this.api.request<${e.name}[]>('PUT', ${url('bulk')}, { body: { items } });`,
+      '  }',
+    ) : undefined,
+    tools.changeMany ? lines(
+      '',
+      '  /** Changes 1 to 100 records in one transaction, each in its own way: all of them, or none (ADR 0070). */',
+      `  updateMany(items: readonly (Update${e.name} & { id: string })[]): Promise<${e.name}[]> {`,
+      `    return this.api.request<${e.name}[]>('PATCH', ${url('bulk')}, { body: { items } });`,
+      '  }',
+    ) : undefined,
+    tools.transitions.length ? lines(
+      '',
+      '  /** Moves 1 to 100 records to another state in one transaction: all of them, or none (ADR 0070). */',
+      `  transition(change: ${e.name}Transition): Promise<${e.name}[]> {`,
+      `    return this.api.request<${e.name}[]>('POST', ${url('bulk-transition')}, { body: change });`,
       '  }',
     ) : undefined,
     canUpdate(e) ? lines(

@@ -3,7 +3,8 @@ import { GENERATED_TS, file } from '../shared/code.js';
 /** apps/api/src/common/records/record-tools.generated.ts */
 export function recordTools(): string {
   return file(`${GENERATED_TS}
-// Record tools (ADR 0069): export, clone, uniqueness check, suggestions, impact of a delete, timeline and anonymize.
+// Record tools (ADR 0069): export, clone, uniqueness check, suggestions, impact of a delete, timeline and anonymize; and
+// the reports (ADR 0070): trends and pivot tables.
 // Each entity describes itself in a RecordToolsSpec; the rules (rows, hidden fields, drafts, tenants) are the ones its
 // list and its CRUD endpoints follow.
 import { randomBytes } from 'node:crypto';
@@ -15,6 +16,7 @@ import type { DataScope, UnitOfWork } from '../../database/unit-of-work.generate
 import { currentRoles, currentRowOwner, hiddenFields, isAllowed, readOnlyFields } from '../../security/policies/policies.generated.js';
 import { applyFilters, applyListQuery, parseListQuery, type ListQuery, type ListSpec } from '../query/list-query.generated.js';
 import { currentContext, runWithContext } from '../request-context/request-context.generated.js';
+import { applyPivot, applyTrend, parsePivotQuery, parseTrendQuery, pivotOf, trendOf, type Pivot, type PivotCell, type Trend } from './reports.generated.js';
 import { TABLE_MEDIA_TYPES, writeTable, type CellKind, type TableFormat, type TableRow } from './table-writers.generated.js';
 
 /** The most rows one export may have; a larger one is refused, so that nobody takes a part for the whole. */
@@ -97,7 +99,7 @@ export interface Timeline { readonly items: readonly TimelineEntry[]; /** Pass a
 
 const TEXT: Readonly<Record<string, string>> = {
   create: 'Created', update: 'Changed', delete: 'Deleted', restore: 'Restored', draft: 'Draft made', publish: 'Draft published',
-  receivers: 'Readers assigned', anonymize: 'Personal data removed',
+  receivers: 'Readers assigned', anonymize: 'Personal data removed', transition: 'Status changed',
 };
 
 let runningExports = 0;
@@ -211,6 +213,20 @@ export abstract class RecordTools<E extends ObjectLiteral & { id: string }, R ex
 
   private hidden(): string[] {
     return hiddenFields(this.spec.policyEntity, currentRoles(\`\${this.spec.policyEntity}:read\`));
+  }
+
+  /** A value per period, over the rows a list with the same filters returns. */
+  async trends(raw: Readonly<Record<string, unknown>>): Promise<Trend> {
+    const query = parseTrendQuery(raw, this.spec.list, this.hidden());
+    return trendOf(query, await this.uow.run(manager =>
+      applyTrend(this.visible(manager, query), this.spec.list.alias, query).getRawMany<{ start: string; value: unknown }>(), this.spec.scope));
+  }
+
+  /** A table of two fields, over the rows a list with the same filters returns. */
+  async pivot(raw: Readonly<Record<string, unknown>>): Promise<Pivot> {
+    const query = parsePivotQuery(raw, this.spec.list, this.hidden());
+    return pivotOf(query, await this.uow.run(manager =>
+      applyPivot(this.visible(manager, query), this.spec.list.alias, query).getRawMany<PivotCell>(), this.spec.scope));
   }
 
   /** A new record with the values of this one, except those in \`overrides\`. Everything is checked like a create. */

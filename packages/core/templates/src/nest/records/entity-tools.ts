@@ -104,27 +104,35 @@ const PROBLEMS = {
   denied: "  @api.ApiForbiddenResponse({ description: 'Not allowed' })",
   missing: "  @api.ApiNotFoundResponse({ description: 'Not found' })",
   taken: "  @api.ApiConflictResponse({ description: 'A unique value is taken' })",
+  gone: "  @api.ApiNotFoundResponse({ description: 'One of the records was not found; nothing was changed' })",
+  conflict: "  @api.ApiConflictResponse({ description: 'A record is in another state or version, or a unique value is taken; nothing was changed' })",
   busy: "  @api.ApiServiceUnavailableResponse({ description: 'Too many exports are running' })",
 };
 
-/** Return type of the endpoints that do not return the record or a file. */
+/** Return type of the endpoints that do not return records or a file. */
 const RESULT_TYPES: Partial<Record<ToolMethod, string>> = {
   autocomplete: '{ field: string; values: string[] }', checkUnique: '{ field: string; available: boolean }',
   impact: 'Impact', timeline: 'Timeline', anonymize: '{ id: string; fields: string[]; records: number }',
+  trends: 'Trend', pivot: 'Pivot',
 };
+/** Types of RESULT_TYPES that must be imported, by the file they come from. */
+const TYPE_FILES: Readonly<Record<string, readonly ToolMethod[]>> = { 'record-tools': ['impact', 'timeline'], reports: ['trends', 'pivot'] };
+
+const decoratorOf = (op: Pick<ToolOperation, 'method'>) => op.method[0]! + op.method.slice(1).toLowerCase();
 
 function endpoint(op: ToolOperation, e: EntityModel): string {
   const id = "@Param('id', new ParseUUIDPipe()) id: string";
   const R = `${e.name}ResponseDto`;
   const query = op.query.length > 0 || op.filters !== 'none';
-  const parameters = [op.record ? id : '', op.name === 'clone' ? '@Body() body?: unknown' : '', query ? '@Query() query: Record<string, unknown>' : ''].filter(Boolean).join(', ');
+  const parameters = [op.record ? id : '', op.name === 'clone' ? '@Body() body?: unknown' : op.bulk ? `@Body() body: ${op.bulk.body}` : '', query ? '@Query() query: Record<string, unknown>' : ''].filter(Boolean).join(', ');
   const args = [op.record ? 'id' : '', op.name === 'clone' ? 'body' : '', query ? 'query' : ''].filter(Boolean).join(', ');
-  const ok = op.result === 'record' ? `  @api.ApiCreatedResponse({ type: ${R} })`
+  const ok = op.result === 'records' ? `  @api.ApiOkResponse({ type: [${R}], description: ${q(op.resultText)} })`
+    : op.result === 'record' ? `  @api.ApiCreatedResponse({ type: ${R} })`
     : op.result === 'file' ? `  @api.ApiOkResponse({ description: ${q(op.resultText)} })`
       : `  @api.ApiOkResponse({ description: ${q(op.resultText)}, schema: ${literal(RECORD_TOOL_SCHEMAS[op.result])} })`;
   return lines(
     '',
-    `  @${op.method === 'GET' ? 'Get' : 'Post'}(${q(op.path)})`,
+    `  @${decoratorOf(op)}(${q(op.path)})`,
     `  @RequirePermission(${UP(e)}_PERMISSIONS.${op.action})`,
     op.method === 'POST' && toolStatus(op) === 200 ? '  @HttpCode(200)' : undefined,
     `  @api.ApiOperation({ summary: ${q(op.summary)} })`,
@@ -135,11 +143,16 @@ function endpoint(op: ToolOperation, e: EntityModel): string {
     PROBLEMS.invalid, PROBLEMS.token, PROBLEMS.denied,
     op.record ? PROBLEMS.missing : undefined,
     op.name === 'clone' ? PROBLEMS.taken : undefined,
+    op.bulk ? PROBLEMS.gone : undefined,
+    op.bulk ? PROBLEMS.conflict : undefined,
     op.name === 'export' ? PROBLEMS.busy : undefined,
     ...(op.name === 'export' ? [
       `  async export(${parameters}): Promise<StreamableFile> {`,
       '    const { stream, type, filename } = await this.tools.export(query);',
       '    return new StreamableFile(stream, { type, disposition: `attachment; filename="${filename}"` });',
+    ] : op.bulk ? [
+      `  ${op.name}(${parameters}): Promise<${R}[]> {`,
+      `    return this.service.${op.name}(${op.name === 'transition' ? 'body' : 'body.items'});`,
     ] : [
       `  ${op.name}(${parameters}): Promise<${RESULT_TYPES[op.name] ?? R}> {`,
       `    return this.tools.${op.name}(${args});`,
@@ -152,20 +165,26 @@ function endpoint(op: ToolOperation, e: EntityModel): string {
 export function toolsController(e: EntityModel, m: ProjectModel): string {
   const operations = toolOperations(e, m);
   const has = (name: ToolMethod) => operations.some(op => op.name === name);
+  const bulk = operations.flatMap(op => (op.bulk ? [op.bulk.body] : []));
   const shared = m.tenancy.mode !== 'single';
   const named = (names: readonly (string | false)[]) => names.filter(Boolean).join(', ');
   return file(lines(
     GENERATED_TS,
-    `import { ${named([has('clone') && 'Body', 'Controller', 'Get', has('anonymize') && 'HttpCode', operations.some(op => op.record) && 'Param, ParseUUIDPipe', operations.some(op => op.method === 'POST') && 'Post', 'Query', 'StreamableFile'])} } from '@nestjs/common';`,
+    `import { ${named([(has('clone') || bulk.length > 0) && 'Body', 'Controller', 'Get', operations.some(op => op.method === 'POST' && toolStatus(op) === 200) && 'HttpCode', operations.some(op => op.record) && 'Param, ParseUUIDPipe', ...(['PATCH', 'POST', 'PUT'] as const).map(method => operations.some(op => op.method === method) && decoratorOf({ method })), 'Query', 'StreamableFile'])} } from '@nestjs/common';`,
     "import * as api from '@nestjs/swagger';",
     `import { RequirePermission${shared && e.scope === 'global' ? ', TenantScope' : ''} } from '${SRC}security/decorators.generated.js';`,
-    has('impact') || has('timeline') ? `import type { ${named([has('impact') && 'Impact', has('timeline') && 'Timeline'])} } from '${SRC}common/records/record-tools.generated.js';` : undefined,
+    ...Object.entries(TYPE_FILES).map(([from, names]) => {
+      const types = names.filter(has).map(name => RESULT_TYPES[name]!);
+      return types.length ? `import type { ${types.join(', ')} } from '${SRC}common/records/${from}.generated.js';` : undefined;
+    }),
     `import { ${e.name}ToolsService } from '../services/${e.kebab}-tools.service.generated.js';`,
-    has('clone') ? `import { ${e.name}ResponseDto } from '../dto/${e.kebab}-response.dto.generated.js';` : undefined,
+    bulk.length ? `import { ${e.name}Service } from '../services/${e.kebab}.service.js';` : undefined,
+    bulk.length ? `import { ${bulk.sort().join(', ')} } from '../dto/bulk-${e.kebab}.dto.generated.js';` : undefined,
+    has('clone') || bulk.length ? `import { ${e.name}ResponseDto } from '../dto/${e.kebab}-response.dto.generated.js';` : undefined,
     `import { ${e.name}ListQuery } from '../dto/${e.kebab}-query.dto.generated.js';`,
     `import { ${UP(e)}_PERMISSIONS } from '../constants/${e.kebab}.constants.generated.js';`,
     '',
-    `/** Record tools of ${e.name} (ADR 0069). They always need a signed-in caller, also where reading is public. */`,
+    `/** Record tools (ADR 0069), reports and bulk changes (ADR 0070) of ${e.name}. They always need a signed-in caller, also where reading is public. */`,
     `@api.ApiTags(${q(e.name)})`,
     '@api.ApiBearerAuth()',
     shared ? (e.scope === 'global'
@@ -173,7 +192,7 @@ export function toolsController(e: EntityModel, m: ProjectModel): string {
       : `@api.ApiHeader({ name: ${q(m.tenancy.header)}, required: true, description: 'Tenant id (a tenant you are a member of)' })`) : undefined,
     `@Controller(${q(e.resource)})`,
     `export class ${e.name}ToolsController {`,
-    `  constructor(private readonly tools: ${e.name}ToolsService) {}`,
+    bulk.length ? `  constructor(private readonly tools: ${e.name}ToolsService, private readonly service: ${e.name}Service) {}` : `  constructor(private readonly tools: ${e.name}ToolsService) {}`,
     ...operations.map(op => endpoint(op, e)),
     '}',
   ));

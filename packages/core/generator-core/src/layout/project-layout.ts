@@ -344,6 +344,8 @@ const NEST_API: readonly LayoutEntry[] = [
   g('apps/api/src/common/validation/validation-options.generated.ts'),
   g('apps/api/src/common/records/record-tools.generated.ts'),
   g('apps/api/src/common/records/record-tools.generated.spec.ts'),
+  g('apps/api/src/common/records/reports.generated.ts'),
+  g('apps/api/src/common/records/reports.generated.spec.ts'),
   g('apps/api/src/common/records/table-writers.generated.ts'),
   g('apps/api/src/common/records/table-writers.generated.spec.ts'),
   g('apps/api/src/audit/audit-history.controller.generated.ts'),
