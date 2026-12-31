@@ -9,6 +9,11 @@ permissions:
 concurrency:
   group: stackfoundry-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+# With `bash` named, GitHub adds pipefail: a failing test must also fail the step when its output goes through tee.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   foundation:
     name: Foundation (Node ${{ matrix.node }})
