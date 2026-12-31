@@ -159,6 +159,7 @@ function descriptionSteps(e: EntityModel, m: ProjectModel, file: JavaFile): stri
     `convert(${e.name}::read, ${e.name}::write)`,
     ...when(e.readOnly, 'readOnly()'),
     ...when(m.tenancy.mode !== 'single' && e.scope === 'global', 'global()'),
+    ...when(m.tenancy.mode === 'shared' && f.federated, 'federated()'),
     ...all('fields', e.fields.flatMap(x => fieldsOf(x, m, platform)), x => x),
     ...all('references', e.relations.filter(ownerSingle), r => `new ${platform('record.Reference')}(${strings([r.name, r.dtoProperty!, r.joinColumn!, r.target])}, ${display(r)}, ${r.required})`),
     ...all('links', e.relations.filter(ownerMany), r => `new ${platform('record.Links')}(${strings([r.name, r.dtoProperty!, pgName(r.joinTable!.name), r.joinTable!.ownerColumn, r.joinTable!.targetColumn, r.target])}, ${display(r)})`),

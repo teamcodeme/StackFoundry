@@ -8,6 +8,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -90,6 +91,7 @@ public final class Database implements AutoCloseable {
         }
         source.setProperty(PGProperty.STRING_TYPE, "unspecified");
         source.setProperty(PGProperty.GSS_ENC_MODE, "disable");
+        source.setProperty(PGProperty.LOG_SERVER_ERROR_DETAIL, "false"); // it quotes values of the record, and errors are logged
         if (settings.ssl()) {
             source.setSslMode(settings.rejectUnauthorized() ? "verify-full" : "require");
             source.setSslfactory((settings.rejectUnauthorized() ? DefaultJavaSSLFactory.class : NonValidatingFactory.class).getName());
@@ -223,9 +225,28 @@ public final class Database implements AutoCloseable {
             if (!multiTenant() || reach == Reach.PLATFORM) {
                 return work.apply(new Tx(connection));
             }
-            connection.setReadOnly(true); // the pool takes this back
-            return inTx(connection, selected);
+            return viewing(connection, selected);
         });
+    }
+
+    private static <T> T viewing(Connection connection, Function<Tx, T> work) throws SQLException {
+        connection.setReadOnly(true); // the pool takes this back
+        return inTx(connection, work);
+    }
+
+    /**
+     * Reads the shared tables of these tenants at once, for those who run the service (ADR 0053). Only entities that the schema
+     * opens for this have rows to show, and nothing can be written.
+     */
+    public <T> T across(List<String> tenants, Function<Tx, T> work) {
+        if (tenancy != Tenancy.SHARED_TABLES) {
+            throw new IllegalStateException("the tenants do not share their tables");
+        }
+        confine();
+        return connected(pool::getConnection, connection -> viewing(connection, tx -> {
+            tx.one(new Sql("SELECT set_config('app.federated', 'on', true), set_config('app.federated_tenants', ?, true)", String.join(",", tenants)), row -> true);
+            return work.apply(tx);
+        }));
     }
 
     /** Selects the tenant of the current request before the work begins. */

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Java backend, part 4 (ADR 0103): `tenancy.federation` works for Java services. Platform administrators read the records of many tenants in one list (`GET /api/<resource>/federated`, shared tables), and save one record in many tenants (`POST /api/<resource>/broadcast`, every mode with tenants), with a result for each, as in NestJS and Go services.
+- Java services no longer write values of a record into the log when PostgreSQL refuses it.
 - Java backend, part 3 (ADR 0102): `tenancy.mode: database` and `hybrid` work for Java services. Every tenant, or each tenant that you choose, has a PostgreSQL database of its own, with the migrations, restore and export of NestJS services. `java -jar apps/api/target/api.jar tenants` makes, lists, upgrades and moves them.
 - Fix: a Go service could answer 500 to the first request after the database of a tenant was restored, because it still held a connection that the server had ended.
 - Conformance suite for offline clients: it no longer fails when another transaction is open on the database server.

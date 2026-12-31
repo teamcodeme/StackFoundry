@@ -14,9 +14,10 @@ import java.util.regex.Pattern;
  * of running it weakened.
  *
  * @param trustProxy how many proxies in front of the service are trusted
+ * @param broadcast null in a service that cannot save records in many tenants at once
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
-    List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics) {
+    List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -76,6 +77,15 @@ public record Config(boolean production, String project, String generator, Log l
     public record StatsD(String host, int port, String prefix, Duration interval) {
     }
 
+    /**
+     * Saving one record in many tenants (ADR 0073).
+     *
+     * @param worker false in a replica that stores broadcasts and delivers none
+     * @param concurrency the number of tenants at the same time: each needs a connection
+     */
+    public record Broadcast(boolean worker, Duration poll, Duration retry, int concurrency, Duration retention) {
+    }
+
     /** Reads every setting. lookup is System::getenv, or a stand-in for tests. */
     public static Config load(UnaryOperator<String> lookup, Defaults defaults) {
         Settings settings = new Settings(lookup);
@@ -92,7 +102,7 @@ public record Config(boolean production, String project, String generator, Log l
         return new Config(production, defaults.project(), defaults.generator(), log(settings, env, defaults), settings.text("HOST", "0.0.0.0"),
             settings.integer("PORT", DEFAULT_PORT, 1, 65_535), proxies(settings), apiDocs, origins(settings, defaults.corsOrigins(), production),
             rateLimit, defaults.bodyLimit(), database(settings, production), auth(settings, defaults, production), defaults.auditLog(),
-            metrics(settings, defaults.metrics(), production));
+            metrics(settings, defaults.metrics(), production), defaults.broadcast() ? broadcast(settings) : null);
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */
@@ -210,6 +220,12 @@ public record Config(boolean production, String project, String generator, Log l
             throw new ConfigException("Set METRICS_TOKEN in production (or METRICS_AUTH_EXEMPT_PRIVATE_NETWORK=true when only the monitoring network can reach METRICS_PORT)");
         }
         return metrics;
+    }
+
+    private static Broadcast broadcast(Settings settings) {
+        return new Broadcast(settings.flag("BROADCAST_WORKER", true), settings.milliseconds("BROADCAST_POLL_MS", 2000, 100, 60_000),
+            settings.milliseconds("BROADCAST_RETRY_MS", 10_000, 10, 3_600_000), settings.integer("BROADCAST_CONCURRENCY", 5, 1, 50),
+            Duration.ofDays(settings.integer("BROADCAST_RETENTION_DAYS", 30, 1, 3650)));
     }
 
     private static StatsD statsD(Settings settings) {

@@ -29,6 +29,7 @@ export function javaFiles(m: nest.ProjectModel): RenderedFile[] {
     source(folder, rules, java.entityRules(e, m));
   }
 
+  if (nest.hasBroadcast(m)) put('disaster-recovery/runbooks/broadcasts.md', nest.broadcastRunbook(m));
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
   if (m.tenancy.mode !== 'single') {
     put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));

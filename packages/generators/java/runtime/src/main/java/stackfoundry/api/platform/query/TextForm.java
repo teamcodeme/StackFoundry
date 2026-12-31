@@ -75,6 +75,11 @@ public final class TextForm {
 
     /** Cuts a text of the caller before it is repeated in an answer. */
     public static String brief(String text) {
-        return text.codePointCount(0, text.length()) > 64 ? text.substring(0, text.offsetByCodePoints(0, 64)) : text;
+        return first(64, text);
+    }
+
+    /** The first so many characters of a text. A pair of surrogates is one, as in the database. */
+    public static String first(int most, String text) {
+        return text.codePointCount(0, text.length()) > most ? text.substring(0, text.offsetByCodePoints(0, most)) : text;
     }
 }

@@ -23,7 +23,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * The register of the tenants (ADR 0016): it decides which tenant a request is about and what the caller may do there. Its
- * tables have no row-level security, and only this package uses them.
+ * tables have no row-level security, and only this package changes them.
  */
 public final class Tenants {
     /** Names the tenant of a request. It selects, and proves nothing: the membership does. */
@@ -51,6 +51,11 @@ public final class Tenants {
      * @param ready false while its records are on their way, or its tables are
      */
     private record Found(Tenant tenant, boolean member, boolean ready) {
+        void check() {
+            if (!ready) {
+                throw Problem.unavailable("This tenant is being moved or upgraded. Try again shortly.");
+            }
+        }
     }
 
     /**
@@ -84,10 +89,18 @@ public final class Tenants {
             audit.security("tenant.denied", false, Map.of("tenant", id));
             throw Problem.forbidden("You are not a member of an active tenant with this id.");
         }
-        if (!found.ready) {
-            throw Problem.unavailable("This tenant is being moved or upgraded. Try again shortly.");
-        }
+        found.check();
         Request.current().tenant(found.tenant);
+    }
+
+    /** A tenant for work outside of requests, where nobody has a role in it; null when it is gone or suspended. */
+    public Tenant active(String id) {
+        Found found = find(id);
+        if (found == null) {
+            return null;
+        }
+        found.check();
+        return new Tenant(id, List.of(), found.tenant.quotas(), found.tenant.dedicated());
     }
 
     private Found find(String id) {

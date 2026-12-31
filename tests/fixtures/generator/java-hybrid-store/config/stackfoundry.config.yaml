@@ -34,3 +34,5 @@ disasterRecovery:
   restoreDrill: weekly
 tenancy:
   mode: hybrid
+  # One record sent to many tenants, wherever they are (ADR 0073, 0103).
+  federation: true

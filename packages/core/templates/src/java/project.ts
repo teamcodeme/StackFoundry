@@ -1,4 +1,5 @@
 import type { ProjectModel } from '../nest/model.js';
+import { BROADCAST_PERMISSION, type BroadcastTarget, broadcastTargets, hasBroadcast } from '../nest/broadcast/model.js';
 import { movableTables } from '../nest/disaster-recovery/scripts.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
 import { ADMIN_PERMISSIONS, platformPermissions } from '../nest/security/security.js';
@@ -50,14 +51,19 @@ export function definitionFile(m: ProjectModel): string {
     ...(security.rateLimiting ? [`rateLimit(${security.rateLimitPerMinute}, ${security.level === 'high'})`] : []),
     `auditLog(${security.auditLog})`,
     `metrics(${m.observability.metrics})`,
+    ...(hasBroadcast(m) ? ['broadcast(true)'] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
+  const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
+  const target = (t: BroadcastTarget) =>
+    `new ${java.use(`${own}.platform.broadcast.Target`)}(${java.use(`${entityPackage(m, t.entity.kebab)}.${entityClasses(t.entity).record}`)}.class, ${list(t.matches.map(f => f.name))}, ${list(t.refused)})`;
   const movable = mode === 'hybrid' ? movableTables(m) : [];
   const parts = [
     ...(mode === 'single' ? [] : [`.tenancy(${java.use(`${own}.platform.database.Tenancy`)}.${TENANCY[mode]})`]),
     ...(movable.length ? [`.${call('tenantTables', movable.map(str))}`] : []),
     `.policies(${policies}.all())`,
     `.${call('entities', entities)}`,
+    ...(hasBroadcast(m) ? [`.${call('broadcasts', broadcastTargets(m).map(target))}`] : []),
   ];
   return java.text(GENERATED_JAVA, `/** Puts this service together. */
 public final class ServiceDefinition {
@@ -108,6 +114,7 @@ export function policiesFile(m: ProjectModel): string {
     ...m.entities.flatMap(e => e.actions.map(a => permission(`${e.kebab}:${a}`, e.publicActions.includes(a), e.policy.roles[a] ?? []))),
     ...ADMIN_PERMISSIONS.map(name => permission(name, false, ['ROLE_ADMIN'])),
     ...(platform.includes('platform:tenants') ? [permission('platform:tenants', false, [m.tenancy.platformRole])] : []),
+    ...['platform:federated', BROADCAST_PERMISSION].filter(name => platform.includes(name)).map(name => permission(name, false, [m.tenancy.platformRole])),
     ...(hasSystemStatus(m) ? [permission(status.permission, false, [status.role])] : []),
     ...(platform.length ? [`.platform(${strings([m.tenancy.platformRole, ...platform])})`] : []),
     ...m.entities.filter(e => e.policy.rows === 'owner').map(e => `.ownRows(${strings([e.kebab, ...e.policy.rowsBypass])})`),

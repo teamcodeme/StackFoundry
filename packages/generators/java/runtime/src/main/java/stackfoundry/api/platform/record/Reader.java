@@ -61,6 +61,12 @@ final class Reader {
         return scope.read(tx -> rows.load(tx, id));
     }
 
+    /** The id of the record with this value in a unique field, whoever owns it; null without one. */
+    String idOf(String unique, Object value) {
+        List<Sql> conditions = scope.kept(new Sql(Sql.column(scope.entity.field(unique).column) + " = ?", StoredColumn.encode(value)));
+        return scope.read(tx -> tx.one(new Sql("SELECT " + Sql.column(Entity.ID) + "::text" + scope.from()).where(conditions), row -> row.text(1)));
+    }
+
     /** Records in the order of these ids. */
     List<Shown> findAll(List<String> ids) {
         Map<String, Stored> found = Rows.byId(scope.read(tx -> rows.linked(tx, rows.select().where(scope.usable(Scope.among(ids))))));
@@ -78,12 +84,11 @@ final class Reader {
 
     /** One page of the records that match. */
     Page page(ListQuery list) {
-        Sql page = rows.select().where(scope.visible(list.where())).orderBy(list.sort()).add(" LIMIT ? OFFSET ?", list.size(), (long) list.page() * list.size());
-        Sql count = new Sql("SELECT count(*)" + scope.from()).where(scope.visible(list.where()));
+        List<Sql> conditions = scope.visible(list.where());
         Set<String> hidden = scope.hidden();
         return scope.read(tx -> {
-            List<Shown> items = rows.linked(tx, page).stream().map(record -> show(record, hidden, true)).toList();
-            return new Page(items, list.page(), list.size(), tx.one(count, row -> row.integer(1)));
+            List<Shown> items = rows.linked(tx, rows.page(conditions, list)).stream().map(record -> show(record, hidden, true)).toList();
+            return new Page(items, list.page(), list.size(), rows.count(tx, conditions));
         });
     }
 

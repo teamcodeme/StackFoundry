@@ -7,6 +7,7 @@ import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.function.Supplier;
 import org.springframework.core.io.ClassPathResource;
+import stackfoundry.api.platform.broadcast.Target;
 import stackfoundry.api.platform.config.Defaults;
 import stackfoundry.api.platform.database.Migration;
 import stackfoundry.api.platform.database.Tenancy;
@@ -22,6 +23,7 @@ public final class Definition {
     private List<String> tenantTables = List.of();
     private PolicySet policies = new PolicySet();
     private List<Entity<?>> entities = List.of();
+    private List<Target> broadcasts = List.of();
     private Supplier<List<Migration>> migrations = Migration::all;
 
     /** A service with these defaults, and without entities. */
@@ -53,6 +55,12 @@ public final class Definition {
         return this;
     }
 
+    /** The kinds of records that can be saved in many tenants at once (ADR 0073). */
+    public Definition broadcasts(Target... known) {
+        broadcasts = List.of(known);
+        return this;
+    }
+
     /** Uses these migrations instead of the files of the program. */
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
@@ -73,6 +81,10 @@ public final class Definition {
 
     List<Entity<?>> entities() {
         return entities;
+    }
+
+    List<Target> broadcasts() {
+        return broadcasts;
     }
 
     List<Migration> migrations() {

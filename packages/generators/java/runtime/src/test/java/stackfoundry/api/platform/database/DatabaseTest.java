@@ -53,6 +53,15 @@ class DatabaseTest {
             .satisfies(refused -> assertThat(Problem.from(refused).status()).isEqualTo(409));
     }
 
+    @Test
+    void errorsNameNoValues() {
+        database.inTx(tx -> tx.update(new Sql("CREATE TABLE a (mail text UNIQUE)")));
+        Sql add = new Sql("INSERT INTO a VALUES ('ann@example.com')");
+        database.inTx(tx -> tx.update(add));
+        assertThatExceptionOfType(DatabaseException.class).as("they are logged").isThrownBy(() -> database.inTx(tx -> tx.update(add)))
+            .withMessageContaining("a_mail_key").withMessageNotContaining("ann@");
+    }
+
     private int count() {
         return database.read(tx -> tx.one(new Sql("SELECT count(*) FROM a"), row -> row.integer(1)));
     }

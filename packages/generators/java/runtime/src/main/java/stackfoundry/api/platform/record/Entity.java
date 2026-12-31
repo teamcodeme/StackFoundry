@@ -43,6 +43,7 @@ public final class Entity<T> {
     BiConsumer<T, Values> writer;
     boolean readOnly;
     boolean global;
+    boolean federated;
     List<Field> fields = List.of();
     List<Reference> references = List.of();
     List<Links> links = List.of();
@@ -91,6 +92,12 @@ public final class Entity<T> {
     /** Belongs to all tenants together, as reference data does. */
     public Entity<T> global() {
         global = true;
+        return this;
+    }
+
+    /** Lets those who run the service read the records of all tenants at once (ADR 0053). */
+    public Entity<T> federated() {
+        federated = true;
         return this;
     }
 

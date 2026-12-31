@@ -72,27 +72,37 @@ class ServiceConfiguration {
     }
 
     @Bean
+    Features features(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit) {
+        Features features = new Features();
+        if (config.broadcast() != null) {
+            features.broadcasts(definition, config, database, records, tenants, policies, audit);
+        }
+        return features;
+    }
+
+    @Bean
     Monitor monitor(Config config, Database database) {
         return new Monitor(config.log(), new Dependency("database", "postgresql", database::answers));
     }
 
     @Bean
     Server server(Definition definition, Config config, Metrics metrics, Policies policies, Audit audit, Monitor monitor, Database database, Records records,
-        Tenants tenants, ObjectProvider<Routes> own) {
+        Tenants tenants, Features features, ObjectProvider<Routes> own) {
         List<Route> routes = new ArrayList<>(health(database));
         routes.addAll(records.routes());
         routes.addAll(new Admin(policies, audit, monitor, database.multiTenant()).routes(config.auditLog()));
         if (database.multiTenant()) {
             routes.addAll(new TenantRoutes(tenants).all());
         }
+        routes.addAll(features.routes);
         own.orderedStream().forEach(more -> routes.addAll(more.routes()));
         byte[] contract = config.apiDocs() ? definition.contract() : null;
         return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), policies, audit, monitor, database.multiTenant() ? tenants : null, contract), routes);
     }
 
     @Bean
-    Listener listener(Config config, Server server, Metrics metrics, Monitor monitor) {
-        return new Listener(config, server, metrics, monitor);
+    Listener listener(Config config, Server server, Metrics metrics, Monitor monitor, Features features) {
+        return new Listener(config, server, metrics, monitor, features.loops);
     }
 
     /** Answers load balancers: alive, and ready for requests. It tells nothing beyond that. */

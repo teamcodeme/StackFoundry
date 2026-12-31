@@ -10,6 +10,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import stackfoundry.api.platform.database.Row;
 import stackfoundry.api.platform.database.Tx;
+import stackfoundry.api.platform.query.ListQuery;
 import stackfoundry.api.platform.query.Sql;
 
 /** Reads the rows of an entity, with what answers show of the records that they point at. */
@@ -37,6 +38,16 @@ final class Rows {
             }
         }
         return new Sql("SELECT " + String.join(", ", columns) + scope.from() + joins);
+    }
+
+    /** Selects the rows of one page. */
+    Sql page(List<Sql> conditions, ListQuery list) {
+        return select().where(conditions).orderBy(list.sort()).add(" LIMIT ? OFFSET ?", list.size(), (long) list.page() * list.size());
+    }
+
+    /** Counts the rows of all pages. */
+    int count(Tx tx, List<Sql> conditions) {
+        return tx.one(new Sql("SELECT count(*)" + scope.from()).where(conditions), row -> row.integer(1));
     }
 
     /** The column of another entity that answers show. */
@@ -137,6 +148,6 @@ final class Rows {
 
     /** Tells whether the caller may use all of these records. The ids are different ones. */
     boolean exist(Tx tx, List<String> ids) {
-        return tx.one(new Sql("SELECT count(*)" + scope.from()).where(scope.usable(Scope.among(ids))), row -> row.integer(1)) == ids.size();
+        return count(tx, scope.usable(Scope.among(ids))) == ids.size();
     }
 }

@@ -65,11 +65,17 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
   assert.deepEqual(Object.keys(own).filter(p => p.startsWith('apps/api/') && p.endsWith('.ts')), [], 'no TypeScript in the service');
 });
 
-for (const [name, tenancy] of [['java-store', 'single'], ['java-tenant-store', 'shared'], ['java-schema-store', 'schema'], ['java-db-store', 'database'], ['java-hybrid-store', 'hybrid']]) test(`${name} holds exactly the files that the layout plans`, () => {
+for (const [name, selected] of [
+  ['java-store', { tenancy: 'single' }],
+  ['java-tenant-store', { tenancy: 'shared', broadcast: true }],
+  ['java-schema-store', { tenancy: 'schema' }],
+  ['java-db-store', { tenancy: 'database' }],
+  ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true }],
+]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateJava(ir, cfg, options);
   const root = `${name.replaceAll('-', '')}/api`;
-  const selection = { mode: 'api', backend: BACKEND, tenancy, javaPackage: root };
+  const selection = { mode: 'api', backend: BACKEND, ...selected, javaPackage: root };
   const planned = planProjectLayout(selection);
   const base = `apps/api/src/main/java/${root}/`;
   const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith(`${base}modules/`) && !p.startsWith(`${base}enums/`)
@@ -175,7 +181,25 @@ test('tenants: the platform is out of reach of their administrators, and a servi
   const without = generated('entity Order { note String }');
   assert.doesNotMatch(without[`${SHOP}security/AccessPolicies.java`], /platform\(|platform:/);
   assert.doesNotMatch(without[`${SHOP}app/ServiceDefinition.java`], /enancy/);
-  assert.match(errorsOf('@Federated\nentity Item { code String unique }', 'tenancy: { mode: shared, federation: true }\n').join('\n'), /tenancy\.federation is not available for the Java backend yet/);
+});
+
+test('an entity that is open across tenants says so, and a broadcast knows its unique fields and what it may not have', () => {
+  const schema = '@Federated\nentity Item { code String unique }\nentity Shelf { name String }\nrelationship ManyToOne { Item{shelf} to Shelf }';
+  const files = mode => generated(schema, `tenancy: { mode: ${mode}, federation: true }\n`);
+  const shared = files('shared');
+  const definition = `${SHOP}app/ServiceDefinition.java`;
+  const open = files => Object.keys(files).filter(path => path.includes('/modules/') && /^\s+\.federated\(\)$/m.test(files[path])).map(path => path.split('/').at(-1));
+  assert.deepEqual(open(shared), ['ItemDescription.java']);
+  assert.match(shared[definition], /\.broadcast\(true\)/);
+  assert.match(shared[definition], /\.broadcasts\(\s*new Target\(Item\.class, List\.of\("code"\), List\.of\("shelfId"\)\)\)/);
+  assert.match(shared[`${SHOP}security/AccessPolicies.java`], /"platform:federated", "ROLE_PLATFORM_ADMIN"[^]*"platform:broadcast", "ROLE_PLATFORM_ADMIN"/);
+  assert.ok(shared['disaster-recovery/runbooks/broadcasts.md']);
+  const apart = files('schema');
+  assert.deepEqual(open(apart), [], 'records in other schemas are in no list across tenants');
+  assert.match(apart[definition], /new Target\(Item\.class/);
+  const without = generated('entity Item { code String unique }', 'tenancy: { mode: shared }\n');
+  assert.doesNotMatch(without[definition], /broadcast|Target/);
+  assert.equal(without['disaster-recovery/runbooks/broadcasts.md'], undefined);
 });
 
 test('only a service whose tenants move knows their tables, those that others point at first', () => {

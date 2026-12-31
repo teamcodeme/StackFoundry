@@ -16,6 +16,7 @@ public final class Defaults {
     private boolean auditLog;
     private boolean metrics;
     private boolean cloudLogging;
+    private boolean broadcast;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -71,6 +72,12 @@ public final class Defaults {
         return this;
     }
 
+    /** Saves one record in many tenants (ADR 0073). */
+    public Defaults broadcast(boolean offered) {
+        broadcast = offered;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -114,5 +121,9 @@ public final class Defaults {
 
     boolean cloudLogging() {
         return cloudLogging;
+    }
+
+    boolean broadcast() {
+        return broadcast;
     }
 }

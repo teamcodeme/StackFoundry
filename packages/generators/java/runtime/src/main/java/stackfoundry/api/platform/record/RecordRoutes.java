@@ -23,8 +23,9 @@ final class RecordRoutes {
     private final Transitions transitions;
     private final Exporter exporter;
     private final RecordReports reports;
+    private final Federation federation;
 
-    RecordRoutes(Scope scope, RecordService service, Reader reader, Lifecycle lifecycle, Tools tools, Transitions transitions, Exporter exporter, RecordReports reports) {
+    RecordRoutes(Scope scope, RecordService service, Reader reader, Lifecycle lifecycle, Tools tools, Transitions transitions, Exporter exporter, RecordReports reports, Federation federation) {
         this.scope = scope;
         this.service = service;
         this.reader = reader;
@@ -33,12 +34,16 @@ final class RecordRoutes {
         this.transitions = transitions;
         this.exporter = exporter;
         this.reports = reports;
+        this.federation = federation;
     }
 
     List<Route> all() {
         List<Route> out = new ArrayList<>(plain());
         addTools(out);
         addFeatures(out);
+        if (scope.federated()) {
+            out.add(Route.get(path("/federated")).permission(Federation.PERMISSION).noTenant().handle(parameters(federation::page)));
+        }
         return scope.entity.global ? out.stream().map(Route::anyTenant).toList() : out;
     }
 

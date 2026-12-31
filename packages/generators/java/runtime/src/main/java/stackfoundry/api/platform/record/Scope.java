@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.function.Function;
 import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.database.Reach;
+import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.database.Tx;
 import stackfoundry.api.platform.policy.Action;
 import stackfoundry.api.platform.policy.Policies;
@@ -39,6 +40,22 @@ final class Scope {
     /** Runs statements that change nothing. */
     <T> T read(Function<Tx, T> work) {
         return records.database.read(reach(), work);
+    }
+
+    /** Reads the records of several tenants. */
+    <T> T across(List<String> tenants, Function<Tx, T> work) {
+        return records.database.across(tenants, work);
+    }
+
+    /** Those of these tenants that are active, or of all when chosen is null; at most so many. */
+    List<String> active(List<String> chosen, int most) {
+        return records.database.read(Reach.PLATFORM, tx -> tx.list(new Sql(
+            "SELECT id::text FROM tenant WHERE status = 'active' AND (?::uuid[] IS NULL OR id = ANY(?::uuid[])) ORDER BY id LIMIT ?", chosen, chosen, most), row -> row.text(1)));
+    }
+
+    /** Whether the records of all tenants can be read at once. */
+    boolean federated() {
+        return entity.federated && records.database.tenancy() == Tenancy.SHARED_TABLES;
     }
 
     private Reach reach() {
@@ -98,6 +115,13 @@ final class Scope {
     /** Limits a statement to the rows that the caller may use: not deleted, and their own when rows have owners. */
     List<Sql> usable(Sql... conditions) {
         List<Sql> out = own(conditions);
+        out.addAll(kept());
+        return out;
+    }
+
+    /** Leaves out the rows that a soft delete has hidden. */
+    List<Sql> kept(Sql... conditions) {
+        List<Sql> out = new ArrayList<>(List.of(conditions));
         if (entity.softDelete) {
             out.add(new Sql(Sql.column(Entity.DELETED_AT) + " IS NULL"));
         }
@@ -114,9 +138,16 @@ final class Scope {
         return out;
     }
 
-    /** Limits a statement to the rows that a list with these filters shows. Drafts are listed only when asked for. */
+    /** Limits a statement to the rows that a list with these filters shows the caller. */
     List<Sql> visible(List<Condition> where) {
-        List<Sql> out = usable();
+        List<Sql> out = own();
+        out.addAll(meeting(where));
+        return out;
+    }
+
+    /** Limits a statement to the rows that match these filters, whoever owns them. Drafts are listed only when asked for. */
+    List<Sql> meeting(List<Condition> where) {
+        List<Sql> out = kept();
         if (entity.draftable && !ListQuery.uses(where, Entity.IS_DRAFT, Entity.DRAFT_OF)) {
             out.add(noDrafts());
         }

@@ -7,6 +7,7 @@ import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.apache.catalina.connector.Connector;
@@ -26,8 +27,9 @@ import stackfoundry.api.platform.metrics.MetricsServer;
 import stackfoundry.api.platform.metrics.StatsD;
 import stackfoundry.api.platform.server.Server;
 import stackfoundry.api.platform.status.Monitor;
+import stackfoundry.api.platform.task.Loop;
 
-/** Opens the ports when everything else is ready, and closes them before anything else ends. */
+/** Opens the ports and starts the work beside the requests when everything else is ready, and ends both before anything else. */
 final class Listener implements SmartLifecycle {
     /** Shorter than the 30 seconds that Kubernetes waits. */
     static final Duration LONGEST_STOP = Duration.ofSeconds(25);
@@ -42,17 +44,19 @@ final class Listener implements SmartLifecycle {
     private final Server server;
     private final Metrics metrics;
     private final Monitor monitor;
+    private final List<Loop> loops;
     private WebServer api;
     private Thread watching;
     private MetricsServer metricsServer;
     private StatsD statsD;
     private volatile boolean running;
 
-    Listener(Config config, Server server, Metrics metrics, Monitor monitor) {
+    Listener(Config config, Server server, Metrics metrics, Monitor monitor, List<Loop> loops) {
         this.config = config;
         this.server = server;
         this.metrics = metrics;
         this.monitor = monitor;
+        this.loops = loops;
     }
 
     @Override
@@ -69,6 +73,7 @@ final class Listener implements SmartLifecycle {
             }
             api = tomcat();
             api.start();
+            loops.forEach(Loop::start);
         } catch (IOException | RuntimeException failed) {
             stop();
             throw failed instanceof IOException broken ? new UncheckedIOException(broken) : (RuntimeException) failed;
@@ -76,9 +81,10 @@ final class Listener implements SmartLifecycle {
         LOG.info("listening on {}:{}", config.host(), config.port());
     }
 
-    /** Lets the requests that have begun finish. */
+    /** Lets the requests and the work that have begun finish. */
     @Override
     public void stop() {
+        loops.forEach(Loop::stop);
         server.close();
         if (api != null) {
             CountDownLatch finished = new CountDownLatch(1);
@@ -91,6 +97,7 @@ final class Listener implements SmartLifecycle {
             api.stop();
             api.destroy();
         }
+        loops.forEach(Loop::close);
         if (metricsServer != null) {
             metricsServer.close();
         }

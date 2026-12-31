@@ -53,6 +53,14 @@ class ConfigTest {
     }
 
     @Test
+    void broadcastsHaveLimitsAndOnlyAProjectThatOffersThemHasThem() {
+        assertThat(load(shop().broadcast(true)).broadcast())
+            .isEqualTo(new Config.Broadcast(true, Duration.ofSeconds(2), Duration.ofSeconds(10), 5, Duration.ofDays(30)));
+        assertThat(load(shop(), "BROADCAST_WORKER=true").broadcast()).isNull();
+        refused("BROADCAST_CONCURRENCY", shop().broadcast(true), "BROADCAST_CONCURRENCY=51"); // one replica would take every connection
+    }
+
+    @Test
     void productionStartsWithTheSafeSettings() {
         Config config = load(shop(), "NODE_ENV=production", "METRICS_TOKEN=" + SECRET);
         assertThat(config.apiDocs()).isFalse();

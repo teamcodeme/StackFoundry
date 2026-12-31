@@ -3,6 +3,7 @@
 package stackfoundry.api.platform.record;
 
 import java.util.List;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.concurrent.Semaphore;
 import stackfoundry.api.platform.query.ListQuery;
@@ -26,7 +27,18 @@ public final class RecordService {
         writer = new Writer(scope, rows, reader);
         lifecycle = new Lifecycle(scope, rows, reader, writer);
         Tools tools = new Tools(scope, rows, reader, writer, lifecycle);
-        routes = new RecordRoutes(scope, this, reader, lifecycle, tools, new Transitions(scope, rows, reader, writer), new Exporter(scope, rows, reader, exports), new RecordReports(scope));
+        routes = new RecordRoutes(scope, this, reader, lifecycle, tools, new Transitions(scope, rows, reader, writer), new Exporter(scope, rows, reader, exports), new RecordReports(scope),
+            new Federation(scope, rows, reader));
+    }
+
+    /** The name of the records in addresses. */
+    public String resource() {
+        return scope.entity.resource;
+    }
+
+    /** The properties that the current caller may not set. */
+    public Set<String> readOnly() {
+        return scope.readOnly();
     }
 
     List<Route> routes() {
@@ -46,6 +58,17 @@ public final class RecordService {
     /** Checks a body, stores the record and returns it. */
     public Shown create(JsonNode body) {
         return writer.create(List.of(bodies.one(body, Bodies.Mode.WHOLE))).getFirst();
+    }
+
+    /** The values that a body gives a new record, or an error that says what is wrong with it. Nothing is stored. */
+    public Values check(JsonNode body) {
+        return bodies.one(body, Bodies.Mode.WHOLE).values();
+    }
+
+    /** Replaces the record that has the value of the body in this unique field, or creates one. */
+    public Shown put(String unique, JsonNode body) {
+        String id = reader.idOf(unique, check(body).get(unique));
+        return id == null ? create(body) : replace(id, body);
     }
 
     /** Changes the properties that a body names. */

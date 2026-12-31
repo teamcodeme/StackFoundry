@@ -68,6 +68,11 @@ public final class Policies {
         return withheld(entity, roles(Action.UPDATE.on(entity)), PolicySet.FieldPolicy::write);
     }
 
+    /** The role of those who run a service with tenants; null in one without them. */
+    public String platformRole() {
+        return generated.platformRole;
+    }
+
     /** Every permission. */
     public Collection<String> names() {
         return permissions.keySet();
