@@ -6,11 +6,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Locale;
+import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
-import java.util.List;
-import org.springframework.http.InvalidMediaTypeException;
-import org.springframework.http.MediaType;
+import org.springframework.util.InvalidMimeTypeException;
+import org.springframework.util.MimeTypeUtils;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.TextForm;
 import tools.jackson.core.JacksonException;
@@ -84,8 +84,8 @@ public final class Call {
 
     private static boolean isJson(String type) {
         try {
-            return type != null && MediaType.parseMediaType(type).equalsTypeAndSubtype(MediaType.APPLICATION_JSON);
-        } catch (InvalidMediaTypeException wrong) {
+            return type != null && MimeTypeUtils.parseMimeType(type).equalsTypeAndSubtype(MimeTypeUtils.APPLICATION_JSON);
+        } catch (InvalidMimeTypeException wrong) {
             return false;
         }
     }
