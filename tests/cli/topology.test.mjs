@@ -8,12 +8,13 @@ import { join } from 'node:path';
 import { run } from '../../packages/core/cli/dist/index.js';
 
 const fixture = new URL('../fixtures/generator/micro-store/', import.meta.url);
+const goFixture = new URL('../fixtures/generator/go-micro-store/', import.meta.url);
 const cli = (cwd, ...args) => run(args, '0.0.0', { cwd });
 const at = (dir, path) => join(dir, ...path.split('/'));
 const read = (dir, path) => readFileSync(at(dir, path), 'utf8');
-function project() {
+function project(from = fixture) {
   const dir = mkdtempSync(join(tmpdir(), 'stackfoundry-topo-'));
-  cpSync(fixture, dir, { recursive: true });
+  cpSync(from, dir, { recursive: true });
   // The managed gateway is optional: these tests are about topologies without it (gateway-management.test.mjs has the rest).
   const config = join(dir, 'config/stackfoundry.config.yaml');
   writeFileSync(config, readFileSync(config, 'utf8').replace(/^gateway:\n(?: .*\n)+/m, ''));
@@ -196,6 +197,40 @@ test('topology: service accounts and the Keycloak realm import (ADR 0046)', () =
     assert.match(read(dir, 'services/orders/apps/api/src/security/policies/policies.generated.ts'), /'order-line:read': \{ public: false, roles: \['ROLE_ADMIN', 'ROLE_USER', 'service:order-line:read'\] \}/);
     assert.match(read(dir, 'docs/topology.generated.md'), /\| `orders-service` \| catalog \| `service:product:read` \|/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('topology: Go services check references too, and the program of each has only what it needs (ADR 0097)', () => {
+  const app = (dir, service) => read(dir, `services/${service}/apps/api/internal/app/app.generated.go`);
+  const line = 'services/orders/apps/api/internal/modules/core/orderline/order-line.generated.go';
+  const dir = project(goFixture);
+  try {
+    const first = cli(dir, 'generate');
+    assert.equal(first.exitCode, 0, first.stderr);
+    assert.match(first.stdout, /^Generated \. \(gateway \+ 2 Go services, /);
+    for (const f of ['disaster-recovery/federation/check-references.generated.sh', 'disaster-recovery/runbooks/cross-service-references.md']) {
+      assert.ok(existsSync(at(dir, `services/orders/${f}`)), f);
+      assert.equal(existsSync(at(dir, `services/catalog/${f}`)), false, f);
+    }
+    assert.match(app(dir, 'orders'), /ReferenceDefaults\{Services: \[\]string\{"catalog"\}, GRPC: true\}[^]*References: +rpc\.NewReader/);
+    assert.doesNotMatch(app(dir, 'catalog'), /Reference/);
+    assert.match(read(dir, line), /\{Property: "productId", Service: "catalog", Resource: "products", Method: "\/catalog\.v1\.CatalogReadService\/GetProduct"\}/);
+    const contract = JSON.parse(read(dir, 'services/orders/apps/api/internal/contract/openapi.generated.json'));
+    for (const [path, method, answers] of [['', 'post', true], ['/{id}', 'patch', true], ['/{id}', 'put', true], ['/bulk', 'post', true], ['', 'get', false], ['/{id}', 'delete', false]]) {
+      assert.equal('503' in contract.paths[`/api/order-lines${path}`][method].responses, answers, `${method} ${path}`);
+    }
+    assert.match(cli(dir, 'generate').stdout, /Nothing changed\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+
+  const rest = project(goFixture);
+  try {
+    const cfg = join(rest, 'config/stackfoundry.config.yaml');
+    writeFileSync(cfg, readFileSync(cfg, 'utf8').replace(/api:\n(  .*\n)+/, ''));
+    const out = cli(rest, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.match(app(rest, 'orders'), /ReferenceDefaults\{Services: \[\]string\{"catalog"\}\}[^]*References: +reference\.OverHTTP/);
+    assert.doesNotMatch(app(rest, 'orders'), /platform\/rpc/);
+    assert.match(read(rest, line), /Resource: "products"\}/);
+  } finally { rmSync(rest, { recursive: true, force: true }); }
 });
 
 test('topology: without api.grpc the reference checks use REST (ADR 0035)', () => {

@@ -62,6 +62,9 @@ func (s *Service) createAll(ctx context.Context, changes []*change) ([]Object, e
 	for _, c := range changes {
 		s.writable(ctx, c)
 	}
+	if err := s.checkRemotes(ctx, changes); err != nil {
+		return nil, err
+	}
 	ids := make([]string, len(changes))
 	repeated := false // only a single create has a key
 	err := s.inTx(ctx, func(tx pgx.Tx) (err error) {
@@ -238,6 +241,26 @@ func (s *Service) checkReferences(ctx context.Context, tx pgx.Tx, c *change) err
 	return nil
 }
 
+// checkRemotes asks other services about the records that changes point at, each of them once. It runs before the
+// transaction, so no connection to the database waits for another service.
+func (s *Service) checkRemotes(ctx context.Context, changes []*change) error {
+	type asked struct{ property, id string }
+	known := map[asked]bool{}
+	for _, c := range changes {
+		for _, remote := range s.entity.Remotes {
+			id, _ := c.values[remote.Property].(string)
+			if id == "" || known[asked{remote.Property, id}] {
+				continue
+			}
+			if err := s.records.remote.Check(ctx, remote, id); err != nil {
+				return err
+			}
+			known[asked{remote.Property, id}] = true
+		}
+	}
+	return nil
+}
+
 // exist tells whether the caller may use all of these records. The ids are different ones.
 func (s *Service) exist(ctx context.Context, tx pgx.Tx, ids []string) (bool, error) {
 	statement := new(query.Statement).Add("SELECT count(*)", s.from())
@@ -386,10 +409,13 @@ func (s *Service) changeAll(ctx context.Context, items []item, work apply) ([]Ob
 
 // applyAll is the transaction of changeAll. It returns the ids of the records.
 func (s *Service) applyAll(ctx context.Context, items []item, work apply) ([]string, error) {
-	ids := make([]string, len(items))
+	ids, changes := make([]string, len(items)), make([]*change, len(items))
 	for i := range items {
 		s.writable(ctx, items[i].change)
-		ids[i] = items[i].id
+		ids[i], changes[i] = items[i].id, items[i].change
+	}
+	if err := s.checkRemotes(ctx, changes); err != nil {
+		return nil, err
 	}
 	return ids, s.inTx(ctx, func(tx pgx.Tx) error {
 		if err := s.lock(ctx, tx, ids); err != nil {

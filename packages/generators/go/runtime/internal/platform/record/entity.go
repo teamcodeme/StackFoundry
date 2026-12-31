@@ -4,7 +4,10 @@
 // the caller, and serves the tools and reports. An Entity says what is particular about one of them.
 package record
 
-import "stackfoundry/api/internal/platform/query"
+import (
+	"stackfoundry/api/internal/platform/query"
+	"stackfoundry/api/internal/platform/reference"
+)
 
 // Kind is the type of a field.
 type Kind string
@@ -140,6 +143,8 @@ type Entity struct {
 	Files      []File
 	References []Reference
 	Links      []Links
+	// Remotes are the fields that hold ids of records in other services (ADR 0035).
+	Remotes []reference.Remote
 	// Version is the Field that counts the changes. A PATCH must name the version it is based on.
 	Version string
 	// The features of the schema.

@@ -109,6 +109,22 @@ func TestARouteNeedsATokenAndItsPermission(t *testing.T) {
 	}
 }
 
+func TestTheTokenIsKeptOnlyToAskOtherServices(t *testing.T) {
+	for _, others := range []map[string]string{nil, {"catalog": "catalog-api:50051"}} {
+		s := start(t, func(c *config.Config) { c.References.Services = others })
+		bearer := bearerOf(t, "admin")
+		r := httptest.NewRequest(http.MethodGet, "/api/orders/1", nil)
+		r.Header.Set("Authorization", strings.TrimPrefix(bearer, "Authorization: "))
+		info := &request.Info{}
+		if err := s.identify(r.WithContext(request.With(r.Context(), info))); err != nil {
+			t.Fatal(err)
+		}
+		if kept := info.Token != ""; kept != (others != nil) || kept && !strings.HasSuffix(bearer, "Bearer "+info.Token) {
+			t.Errorf("with %v the token is %q", others, info.Token)
+		}
+	}
+}
+
 func TestTheTenantComesAfterTheTokenAndBeforeThePermission(t *testing.T) {
 	s := start(t, nil)
 	s.Tenants = tenant.New(nil, s.Audit, nil)

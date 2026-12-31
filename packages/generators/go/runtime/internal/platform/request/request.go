@@ -37,6 +37,9 @@ type Info struct {
 	IP        string
 	Principal *Principal
 	Tenant    *Tenant
+	// Token is the access token that the caller sent. It is kept only in a service that asks other services on behalf of its
+	// callers, and never logged or stored.
+	Token string
 }
 
 type key struct{}

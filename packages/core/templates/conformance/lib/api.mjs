@@ -21,7 +21,7 @@ export function blocker(entity, path = []) {
   if (!entity.actions.includes('create')) return `${entity.name} is read-only`;
   if (entity.blocker) return entity.blocker;
   if (path.includes(entity)) return `${entity.name} requires itself`;
-  return entity.references.filter(r => r.required).map(r => (r.target ? blocker(entityNamed(r.target), [...path, entity]) : `${r.property} belongs to another service`)).find(Boolean);
+  return entity.references.filter(r => r.required).map(r => (r.target ? blocker(entityNamed(r.target), [...path, entity]) : undefined)).find(Boolean);
 }
 
 export function entityNamed(name) {
@@ -99,7 +99,7 @@ class Records {
     return response.body;
   }
 
-  /** A body that the create accepts. Records that it must refer to are made first. */
+  /** A body that the create accepts. Records that it must refer to are made first; other services know every id. */
   async body(changes = {}) {
     const out = {};
     for (const field of this.entity.fields) {
@@ -107,7 +107,7 @@ class Records {
       out[field.name] = valueOf(field);
       if (field.kind === 'imageBlob') out[`${field.name}ContentType`] = 'image/png';
     }
-    for (const reference of this.entity.references.filter(r => r.required && !(r.property in changes))) {
+    for (const reference of this.entity.references.filter(r => r.required && r.target && !(r.property in changes))) {
       const target = reference.single ? await this.sibling(reference.target).create() : await this.sibling(reference.target).standing();
       out[reference.property] = reference.many ? [target.id] : target.id;
     }

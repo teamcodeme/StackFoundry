@@ -5,8 +5,8 @@
 // The database must be migrated, and must be one you can throw away. Every other variable of the environment goes to the
 // service as it is, so CACHE_URL, MESSAGING_URL and the others work as in production. Variables of the suites:
 //   CONFORMANCE_COMMAND             how to start the service (default: "service.start" of model.generated.json)
-//   CONFORMANCE_PORT                its port (default 3997); the next four serve the signing key, the metrics, gRPC and a stand-in for
-//                                   the provider of a language model
+//   CONFORMANCE_PORT                its port (default 3997); the next six serve the signing key, the metrics, gRPC, a stand-in for the
+//                                   provider of a language model and one for other services, with its log
 //   CONFORMANCE_OWNER_DATABASE_URL  the owner of the database, where tenants get their own schema or database
 //   TEST_STORAGE_URL                an S3-compatible server for the files (http://key:secret@host:port); each run makes a bucket
 //   TEST_SEARCH_URL                 an Elasticsearch server (http://user:password@host:port); each run has indexes of its own

@@ -275,6 +275,9 @@ func (s *Server) identify(r *http.Request) error {
 		return problem.Unauthorized("Invalid or expired token.")
 	}
 	request.From(ctx).Principal = caller
+	if s.Config.References.Services != nil {
+		request.From(ctx).Token = found[1]
+	}
 	return nil
 }
 

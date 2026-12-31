@@ -14,6 +14,7 @@ import { liveEventsContract } from '../messaging/contract.js';
 import type { ContractPart } from './openapi-parts.js';
 import { dtoType } from '../entity/types.js';
 import { includableRelations } from '../entity/includes.js';
+import { referencesOf } from '../federation/references.js';
 import { featureFilters } from '../entity/model-files.js';
 import { stackOf } from '../shared/stack.js';
 import { bulkItemSchema, EXPORT_MEDIA_TYPES, RECORD_TOOL_SCHEMAS, toolOperations, toolStatus } from '../records/operations.js';
@@ -42,6 +43,16 @@ function addTenantHeader(m: ProjectModel, paths: Record<string, Record<string, O
 function addUnreadyTenant(m: ProjectModel, paths: Record<string, Record<string, Operation>>, answer: unknown): void {
   for (const operation of Object.values(paths).flatMap(methods => Object.values(methods))) {
     if (operation.parameters?.some(p => p.name === m.tenancy.header)) operation.responses['503'] ??= answer;
+  }
+}
+
+/** A write that points at a record of another service fails while that service cannot answer (ADR 0035). */
+function addUnansweredOwner(m: ProjectModel, paths: Record<string, Record<string, Operation>>, answer: unknown): void {
+  for (const e of m.entities.filter(e => referencesOf(m, e).length)) {
+    const operations = ['', '/{id}', '/bulk', '/{id}/clone'].map(end => paths[`/api/${e.resource}${end}`]);
+    for (const { post, put, patch } of operations.filter(methods => methods !== undefined)) {
+      for (const operation of [post, put, patch]) if (operation) operation.responses['503'] ??= answer;
+    }
   }
 }
 
@@ -353,6 +364,7 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
   for (const part of contractParts(m)) Object.assign(paths, part.paths);
   if (m.tenancy.mode !== 'single') addTenantHeader(m, paths as Record<string, Record<string, Operation>>);
   if (m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') addUnreadyTenant(m, paths as Record<string, Record<string, Operation>>, problem('The database of the tenant is being moved or upgraded; try again shortly'));
+  if (m.topology?.references?.length) addUnansweredOwner(m, paths as Record<string, Record<string, Operation>>, problem('A service whose record this one points at does not answer; try again shortly'));
   if (m.messagePack) addMessagePack(paths);
   const doc = {
     openapi: '3.0.3',

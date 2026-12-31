@@ -6,6 +6,7 @@ import { featureFilters, filterKind, sortableOf } from '../nest/entity/model-fil
 import { isBinary, ownerMany, ownerSingle } from '../nest/entity/types.js';
 import { isSynced, recordShape } from '../nest/offline/model.js';
 import { recordToolsOf, type DependentModel, type RecordToolsModel } from '../nest/records/model.js';
+import { referencesOf, remotePath } from '../nest/federation/references.js';
 import { exampleValue } from '../nest/shared/code.js';
 import { goPackage } from '../nest/shared/stack.js';
 import { GENERATED_GO, SCAFFOLD_GO, block, doc, imports, pairs, prose, rows, str, strings, when, whenAny, type Pair, type Row } from './code.js';
@@ -52,6 +53,7 @@ export function entityFile(e: EntityModel, m: ProjectModel): string {
   const used = [
     ...(uses('time.') ? ['time'] : []), ...(uses('json.') ? ['encoding/json'] : []), ...(uses('errors.Join') ? ['errors'] : []),
     ...(uses('enums.') ? [`${own}/internal/enums`] : []), `${own}/internal/platform/query`, `${own}/internal/platform/record`,
+    ...(uses('reference.Remote') ? [`${own}/internal/platform/reference`] : []),
   ];
   return `${GENERATED_GO}
 
@@ -195,6 +197,7 @@ function descriptor(e: EntityModel, m: ProjectModel): string {
     ['Fields', each('record.Field', e.fields.flatMap(x => fieldLiterals(x, m)), x => x)],
     ['Files', each('record.File', e.files ?? [], f => inline([['Name', str(f.name)], ['Path', str(f.kebab)], ['Column', str(f.column)], ['Image', when(f.image)], ['MaxBytes', String(f.maxBytes)]]))],
     ['References', each('record.Reference', singles, r => reference(r))],
+    ['Remotes', each('reference.Remote', referencesOf(m, e), r => inline([['Property', str(r.property)], ['Service', str(r.service)], ['Resource', str(r.resource)], ['Method', r.rpc && str(remotePath(r))]]))],
     ['Links', each('record.Links', manys, r => links(r))],
     ['Version', text(e.versionField)],
     ['Audited', when(f.audited)],
