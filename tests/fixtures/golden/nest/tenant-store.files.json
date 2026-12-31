@@ -265,7 +265,7 @@
   "apps/api/src/sync/sync.resources.generated.ts": "generated 203b0384bc9543b57faba8fdddaff6f6daf64a3114b53f9ca735590ec1ca29fd",
   "apps/api/src/sync/sync.service.generated.ts": "generated 315fdf164b5891ec6fbe7f45fc4b7ef47a9e0ad3b5749185d80074495ab7666b",
   "apps/api/src/tenancy/quotas.generated.ts": "generated 4f95ec79c082218020c951c9080822cdd9d1767c1029bd085a042da567e03550",
-  "apps/api/src/tenancy/tenancy.module.generated.ts": "generated df363d55fa3e1d4b50acafb8adecd42834263a40dde4dd34650a69a3e1e9877a",
+  "apps/api/src/tenancy/tenancy.module.generated.ts": "generated 86afed5e8a0d13b15d6a5049416acce17d3e7a4dbca00843aec8d5adfeecff39",
   "apps/api/src/tenancy/tenant.entity.generated.ts": "generated 4333c3a5ccc870310d7801429fd4663abc5fd539865fcd90f9be3cff6ce9536b",
   "apps/api/src/tenancy/tenant.guard.generated.ts": "generated 4f6a925d4a9e3592f4ec797df2726d46e8e0448d9a9f6dc2b120c58e6e509544",
   "apps/api/tsconfig.generated.json": "generated 805dce2c6ed3de25704068a62a69722604dda361cd8158212a28999424337f17",
@@ -440,7 +440,7 @@
   "tests/generated/support/test-app.ts": "generated c0c77595d5bc9be5ff3893c8775fbfb56bd01216e0e0dd227c23d01f5c8c2d2a",
   "tests/generated/tenancy/broadcast.test.ts": "generated 6cf28d55456fbf7890b73a2eaf75460833e95f2433d0bafc58184ce98154cbc5",
   "tests/generated/tenancy/platform-api.test.ts": "generated bca135f44deda302116255c23242ae2859c8b3b9c1cd8bd2a96aaa6bab8cd746",
-  "tests/generated/tenancy/row-level-security.test.ts": "generated 60683c20b14e5b590a5a2d5040b9fdc5b67843dab923e054be1ae5ca9b5c7ed8",
+  "tests/generated/tenancy/row-level-security.test.ts": "generated 296e38edba3cf51286f16ee6f18515aa594863b080dd4213978361eac28c349e",
   "tests/generated/tenancy/tenant-isolation.test.ts": "generated 7b9caf380fb85ce40e01f1173e21b5010ce667dc18b378912eb87e489068890d",
   "tests/generated/usage/usage.test.ts": "generated 8cbb513684dd16045c4c3cdd60f8bb4fb6ef1d95054dc414d6d7f43e93f76c3f"
 }

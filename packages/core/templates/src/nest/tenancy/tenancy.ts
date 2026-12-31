@@ -123,10 +123,15 @@ export class TenantGuard implements CanActivate {
 }
 
 /** apps/api/src/tenancy/tenancy.module.generated.ts */
-export function tenancyModule(): string {
+export function tenancyModule(m: ProjectModel): string {
+  const byRow = m.tenancy.mode === 'shared' || m.tenancy.mode === 'hybrid';
   return file(`${GENERATED_TS}
-// The tenant guard is registered globally by SecurityModule; this module adds the platform API.
-import { Module } from '@nestjs/common';
+// The tenant guard is registered globally by SecurityModule; this module adds the platform API.${byRow ? `
+// It also stops the start of a service that row-level security would not bind (ADR 0079).
+import { Module, type OnModuleInit } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';` : `
+import { Module } from '@nestjs/common';`}
 import { PlatformController } from '../platform/platform.controller.generated.js';
 import { PlatformService } from '../platform/platform.service.generated.js';
 
@@ -134,7 +139,20 @@ import { PlatformService } from '../platform/platform.service.generated.js';
   controllers: [PlatformController],
   providers: [PlatformService],
 })
-export class TenancyModule {}
+export class TenancyModule${byRow ? ` implements OnModuleInit {
+  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+
+  /**
+   * PostgreSQL skips row-level security for superusers and roles with BYPASSRLS, without any sign of it. This runs
+   * before the service listens and before its background work begins.
+   */
+  async onModuleInit(): Promise<void> {
+    const [role]: { free: boolean }[] = await this.dataSource.query('SELECT rolsuper OR rolbypassrls AS free FROM pg_roles WHERE rolname = current_user');
+    if (role?.free !== false) {
+      throw new Error("The role in DATABASE_URL gets around row-level security, so tenants would see each other's records: use a role without SUPERUSER and BYPASSRLS.");
+    }
+  }
+}` : ' {}'}
 `);
 }
 

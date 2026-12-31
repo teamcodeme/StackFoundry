@@ -1,6 +1,7 @@
 // Runs the generated Postman collection against a running generated app (ADR 0074): every request must answer with a status
 // that the contract names, and the records it makes must be created, changed and removed.
-// CONTRACT_APP_DIR: a built NestJS project with auth.mode jwt, DATABASE_URL: its migrated, empty database.
+// CONTRACT_APP_DIR: a built NestJS project with auth.mode jwt, DATABASE_URL: its migrated, empty
+// database, as a role that row-level security binds (an app with tenants refuses any other).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';

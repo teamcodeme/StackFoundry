@@ -164,7 +164,15 @@ jobs:
           "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE contract_test'
           export DATABASE_URL="${DATABASE_URL%/*}/contract_test" CONTRACT_APP_DIR="$APP_DIR"
           npm --prefix "$APP_DIR" run migration:run
-          node --test --test-reporter=tap tests/integration/postman-contract.test.mjs | tee /tmp/postman.log
+          # A service with tenants refuses to run as a superuser.
+          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE contract LOGIN PASSWORD 'contract' NOSUPERUSER NOBYPASSRLS;
+          GRANT USAGE ON SCHEMA public TO contract;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO contract;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO contract;
+          SQL
+          DATABASE_URL=postgres://contract:contract@localhost:5432/contract_test \
+            node --test --test-reporter=tap tests/integration/postman-contract.test.mjs | tee /tmp/postman.log
           grep -q '^# skipped 0$' /tmp/postman.log
       - name: The conformance suites against the running service (ADR 0063)
         working-directory: ${{ env.APP_DIR }}

@@ -55,7 +55,8 @@ changes, and an export holds the rows of one tenant only.
 
 - `npm test` of a Go project with tenants needs a role with `CREATEDB` and `CREATEROLE` in `DATABASE_URL`, because it makes
   the role of the service itself.
-- NestJS has no check like decision 3 yet. It is a row of [backend-conformance.md](../architecture/backend-conformance.md).
+- NestJS did not have the check of decision 3 when this was written. It has it since the next change, in shared and
+  hybrid tenancy: the service checks its role once, before it listens and before background work begins.
 - The start of a service moved from the runner of the conformance suites into `lib/service.generated.mjs`, for all languages.
 
 ## Testing

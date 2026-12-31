@@ -27,6 +27,28 @@ const ownerRef = (m: ProjectModel, e: EntityModel): RelationModel | undefined =>
 const manyRef = (m: ProjectModel, e: EntityModel): RelationModel | undefined => e.relations.find(r => r.side === 'many-to-many-owner'
   && m.entities.some(x => x.name === r.target && x.scope === 'tenant' && !x.exampleBlocker));
 
+/** Starts the application itself with the owner's DATABASE_URL, which row-level security does not bind. */
+const refusesUnboundRole = () => lines(
+  "  it('refuses to start as a role that gets around row-level security', async context => {",
+  "    const [owner] = await t.dataSource.query('SELECT rolsuper OR rolbypassrls AS free FROM pg_roles WHERE rolname = current_user');",
+  "    if (!owner.free) return context.skip('row-level security binds the role in DATABASE_URL, so there is nothing to refuse');",
+  "    const { AppModule } = await import('../../../apps/api/src/app.module.js');",
+  "    const { createApp } = await import('../../../apps/api/src/bootstrap/bootstrap.generated.js');",
+  "    const bound = process.env['DATABASE_URL'];",
+  "    process.env['DATABASE_URL'] = (t.dataSource.options as { url: string }).url;",
+  '    try {',
+  '      const app = await createApp(AppModule);',
+  '      try {',
+  '        await assert.rejects(app.init(), /gets around row-level security/);',
+  '      } finally {',
+  '        await app.close();',
+  '      }',
+  '    } finally {',
+  "      process.env['DATABASE_URL'] = bound;",
+  '    }',
+  '  });',
+);
+
 /** tests/generated/tenancy/tenant-isolation.test.ts — the REST surface never crosses tenants. */
 export function tenantIsolationTest(m: ProjectModel): string {
   // Probe: an entity ROLE_USER reads without row limits, if there is one (fixtures insert rows without an owner).
@@ -214,6 +236,8 @@ export function rowLevelSecurityTest(m: ProjectModel): string {
     "    const owned = await t.appDataSource.query(\"SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user\");",
     '    assert.deepEqual(owned, [], \'the API role must not own tables\');',
     '  });',
+    '',
+    refusesUnboundRole(),
     e ? lines(
       '',
       "  it('fails closed without a tenant and filters by the transaction tenant', async () => {",
@@ -593,6 +617,8 @@ export function tenantPlacementTest(m: ProjectModel): string {
     "  it('refuses placements other than shared, dedicated and moving', async () => {",
     "    await assert.rejects(t.dataSource.query(\"UPDATE tenant SET placement = 'elsewhere' WHERE id = $1\", [t.tenantId]), /ck_tenant_placement/);",
     '  });',
+    '',
+    refusesUnboundRole(),
     e && base ? lines(
       '',
       "  it('serves a dedicated tenant from its own database and a shared tenant from the pool', async () => {",
