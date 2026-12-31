@@ -29,6 +29,7 @@ import (
 	"stackfoundry/api/internal/platform/jobs"
 	"stackfoundry/api/internal/platform/logging"
 	"stackfoundry/api/internal/platform/metrics"
+	"stackfoundry/api/internal/platform/offline"
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/record"
@@ -358,6 +359,9 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	if definition.Ask != nil {
 		routes = append(routes, definition.Ask(settings.Ask, records, logger))
+	}
+	if definition.Defaults.Offline {
+		routes = append(routes, offline.New(db, records, settings.SyncDays, logger).Route())
 	}
 	if definition.Routes != nil {
 		routes = append(routes, definition.Routes(tools)...)

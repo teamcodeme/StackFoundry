@@ -65,6 +65,8 @@ type Defaults struct {
 	Storage bool
 	// Search finds records by their text (ADR 0034).
 	Search bool
+	// Offline lets devices keep records, and tells them what changed (ADR 0077).
+	Offline bool
 	// CloudLogging gives the level of a log line the name that Google Cloud Logging reads (ADR 0067).
 	CloudLogging bool
 }
@@ -99,6 +101,8 @@ type Config struct {
 	GraphQL     GraphQL
 	Ask         Ask
 	MessagePack bool
+	// SyncDays is how long deletions are remembered for devices that keep records; 0 in a service without them.
+	SyncDays int
 	// RulesRefresh is how old the access rules may be that a request is decided with; 0 in a service without them.
 	RulesRefresh time.Duration
 	Jobs         Jobs
@@ -205,6 +209,9 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 	}
 	if defaults.AccessRules {
 		c.RulesRefresh = time.Duration(r.integer("ACCESS_RULES_REFRESH_MS", 5000, 100, 60000)) * time.Millisecond
+	}
+	if defaults.Offline {
+		c.SyncDays = r.integer("SYNC_RETENTION_DAYS", 90, 1, 3650)
 	}
 	if production && c.APIDocs {
 		fail("API_DOCS_ENABLED must be false in production")

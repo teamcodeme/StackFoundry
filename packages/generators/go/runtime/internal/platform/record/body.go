@@ -51,6 +51,8 @@ type change struct {
 	links  map[string][]string
 	// version is the one that a PATCH is based on.
 	version int64
+	// key is the id that a create asks for (ADR 0077).
+	key string
 }
 
 // checker collects every problem of a body, so that the caller can mend them all at once.

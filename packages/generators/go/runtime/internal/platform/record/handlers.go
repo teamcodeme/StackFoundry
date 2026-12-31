@@ -4,7 +4,6 @@ package record
 
 import (
 	"context"
-	"encoding/json"
 
 	"stackfoundry/api/internal/platform/query"
 	"stackfoundry/api/internal/platform/web"
@@ -28,10 +27,14 @@ func withID[T any](work func(ctx context.Context, id string) (T, error)) web.Han
 	}
 }
 
-// withBody handles requests that change one record.
-func (s *Service) withBody(work func(ctx context.Context, id string, body json.RawMessage) (Object, error)) web.Handler {
+// one handles requests that change one record.
+func (s *Service) one(m mode, work apply) web.Handler {
 	return func(c *web.Call) (*web.Answer, error) {
 		id, err := c.ID()
+		if err != nil {
+			return nil, err
+		}
+		t, err := s.termsOf(c.Header)
 		if err != nil {
 			return nil, err
 		}
@@ -39,7 +42,7 @@ func (s *Service) withBody(work func(ctx context.Context, id string, body json.R
 		if err != nil {
 			return nil, err
 		}
-		return answered(work(c.Context(), id, body))
+		return answered(s.changeOne(c.Context(), id, body, m, work, t))
 	}
 }
 
@@ -78,11 +81,15 @@ func (s *Service) getOne(c *web.Call) (*web.Answer, error) {
 }
 
 func (s *Service) post(c *web.Call) (*web.Answer, error) {
+	key, err := s.keyOf(c.Header)
+	if err != nil {
+		return nil, err
+	}
 	body, err := c.JSON()
 	if err != nil {
 		return nil, err
 	}
-	record, err := s.Create(c.Context(), body)
+	record, err := s.createOne(c.Context(), body, key)
 	return web.Created(record), err
 }
 
@@ -91,7 +98,11 @@ func (s *Service) delete(c *web.Call) (*web.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return web.NoContent(), s.Delete(c.Context(), id)
+	t, err := s.termsOf(c.Header)
+	if err != nil {
+		return nil, err
+	}
+	return web.NoContent(), s.deleteAll(c.Context(), []string{id}, t)
 }
 
 func (s *Service) postBulk(c *web.Call) (*web.Answer, error) {

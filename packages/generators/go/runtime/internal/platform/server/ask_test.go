@@ -62,14 +62,14 @@ func TestAskSurvivesWhatBreaksAConnection(t *testing.T) {
 }
 
 func TestAMountedHandlerIsBehindTheSecurityHeaders(t *testing.T) {
-	s := start(t, func(c *config.Config) { c.GRPC.Web = true })
+	s := start(t, func(c *config.Config) { c.GRPC.Web, c.SyncDays = true, 90 })
 	s.Mount("/other/:name", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })
 	w := ask(s, http.MethodPost, "/api/other/thing", "")
 	if w.Code != http.StatusAccepted || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("got %d %v", w.Code, w.Header())
 	}
 	preflight := ask(s, http.MethodOptions, "/api/other/thing", "", "Origin: https://shop.example", "Access-Control-Request-Method: POST")
-	if allowed := preflight.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(allowed, "x-grpc-web, x-user-agent") {
+	if allowed := preflight.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(allowed, "x-grpc-web, x-user-agent, idempotency-key, if-match") {
 		t.Errorf("a gRPC-Web client cannot send its headers: %q", allowed)
 	}
 }

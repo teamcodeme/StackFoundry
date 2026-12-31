@@ -4,6 +4,7 @@ import { includableRelations } from '../nest/entity/includes.js';
 import { searchFields } from '../nest/search/search.js';
 import { featureFilters, filterKind, sortableOf } from '../nest/entity/model-files.js';
 import { isBinary, ownerMany, ownerSingle } from '../nest/entity/types.js';
+import { isSynced, recordShape } from '../nest/offline/model.js';
 import { recordToolsOf, type DependentModel, type RecordToolsModel } from '../nest/records/model.js';
 import { exampleValue } from '../nest/shared/code.js';
 import { goPackage } from '../nest/shared/stack.js';
@@ -205,6 +206,7 @@ function descriptor(e: EntityModel, m: ProjectModel): string {
     ['List', listSpec(e, m)],
     ['Includes', whenAny(includableRelations(e, m).map(r => r.name), strings)],
     ['Search', m.search && f.searchable ? whenAny(searchFields(e).map(x => x.name), strings) : undefined],
+    ['Offline', isSynced(m, e) ? str(recordShape(e)) : undefined],
     ['Suggest', whenAny(tools.suggest, strings)],
     ['Unique', whenAny(tools.unique, strings)],
     ['MustChange', whenAny(tools.mustChange, strings)],

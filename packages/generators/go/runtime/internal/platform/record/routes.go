@@ -43,8 +43,8 @@ func (s *Service) plain() []web.Route {
 	if !s.entity.ReadOnly {
 		routes = append(routes,
 			s.route(http.MethodPost, "", policy.Create, s.post),
-			s.route(http.MethodPut, "/:id", policy.Update, s.withBody(s.Replace)),
-			s.route(http.MethodPatch, "/:id", policy.Update, s.withBody(s.Update)),
+			s.route(http.MethodPut, "/:id", policy.Update, s.one(whole, s.replace)),
+			s.route(http.MethodPatch, "/:id", policy.Update, s.one(partial, s.patch)),
 			s.route(http.MethodDelete, "/:id", policy.Delete, s.delete),
 			s.route(http.MethodPost, "/bulk", policy.Create, s.postBulk),
 			s.route(http.MethodPost, "/bulk-delete", policy.Delete, s.deleteBulk),

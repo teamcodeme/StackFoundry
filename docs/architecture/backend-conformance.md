@@ -1,10 +1,10 @@
 # Backend conformance: the features every language must have
 
 The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a language is not supported in v1.0 without
-it. Go has its first fourteen parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
+it. Go has its first fifteen parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
 [ADR 0080](../adr/0080-go-events-between-services.md), [ADR 0081](../adr/0081-go-grpc.md),
 [ADR 0082](../adr/0082-go-messagepack-and-access-rules.md), [ADR 0083](../adr/0083-go-scheduled-jobs.md),
-[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md), [ADR 0086](../adr/0086-go-file-storage.md), [ADR 0087](../adr/0087-go-search.md), [ADR 0088](../adr/0088-go-graphql.md), [ADR 0089](../adr/0089-go-kubernetes.md), [ADR 0090](../adr/0090-go-cloud-run.md), [ADR 0091](../adr/0091-go-questions-in-plain-language.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
+[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md), [ADR 0086](../adr/0086-go-file-storage.md), [ADR 0087](../adr/0087-go-search.md), [ADR 0088](../adr/0088-go-graphql.md), [ADR 0089](../adr/0089-go-kubernetes.md), [ADR 0090](../adr/0090-go-cloud-run.md), [ADR 0091](../adr/0091-go-questions-in-plain-language.md), [ADR 0092](../adr/0092-go-offline-clients.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
 
 "Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
 `npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects and two Go projects; ADR 0063 lists its
@@ -19,7 +19,7 @@ for every language too.
 | REST | The API contract names every route; a Postman collection made from it runs against the service without an unknown answer | yes | Tested with Newman ([ADR 0074](../adr/0074-complete-contract-and-postman.md)) | Tested by the conformance suites; not with Newman |
 | REST | MessagePack next to JSON for bodies and answers, chosen by the caller, with the data model of JSON | yes | Tested ([ADR 0075](../adr/0075-messagepack.md)) | Tested ([ADR 0082](../adr/0082-go-messagepack-and-access-rules.md)) |
 | REST | Questions in plain language: a model picks one read request, which runs with the caller's permissions; no record goes to the provider | yes | Tested with a stand-in provider ([ADR 0076](../adr/0076-questions-in-plain-language.md)), not yet for MongoDB records | Tested with a stand-in provider ([ADR 0091](../adr/0091-go-questions-in-plain-language.md)) |
-| REST | Offline clients: `GET /api/sync` gives each record and change once and none too few; `Idempotency-Key` and `If-Match` on single writes | yes | Tested ([ADR 0077](../adr/0077-offline-clients.md)), tenancy single and shared, not yet for MongoDB records | Not yet |
+| REST | Offline clients: `GET /api/sync` gives each record and change once and none too few; `Idempotency-Key` and `If-Match` on single writes | yes | Tested ([ADR 0077](../adr/0077-offline-clients.md)), tenancy single and shared, not yet for MongoDB records | Tested ([ADR 0092](../adr/0092-go-offline-clients.md)), tenancy single and shared |
 | Read APIs | GraphQL, read-only and with the REST access rules | yes | Tested | Tested ([ADR 0088](../adr/0088-go-graphql.md)) |
 | Read APIs | gRPC and gRPC-Web, read-only and with the REST access rules | yes | Tested | Tested ([ADR 0081](../adr/0081-go-grpc.md)) |
 | Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested | Tested |

@@ -142,10 +142,7 @@ export function nestFiles(m: nest.ProjectModel, migrations: readonly RenderedFil
     put(src + 'sync/sync.service.generated.ts', t.syncService(m));
     put(src + 'sync/sync.controller.generated.ts', t.syncController());
     put(src + 'sync/sync.module.generated.ts', t.syncModule());
-    put('packages/contracts/src/sdk/offline.generated.ts', t.offlineClient(m));
-    put('packages/contracts/src/sdk/offline-store.generated.ts', t.offlineStore());
     put('tests/generated/contract/offline.test.ts', t.offlineTest(m));
-    put('disaster-recovery/runbooks/offline-clients.md', t.offlineRunbook(m));
   }
   if (m.messagePack) {
     put(src + 'common/messagepack/codec.generated.ts', t.messagePackCodec());

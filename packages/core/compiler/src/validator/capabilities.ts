@@ -121,7 +121,7 @@ const goRules: Record<string, CapabilityRule> = {
   // Tenants in one database, kept apart by row-level security (ADR 0079). The other modes and federation come later.
   'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'entity.tenancy': SUPPORTED,
   'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED, 'api.graphql': SUPPORTED, 'api.grpc': SUPPORTED, 'api.messagepack': SUPPORTED,
-  'ai.anthropic': SUPPORTED, 'ai.openai-compatible': SUPPORTED,
+  'ai.anthropic': SUPPORTED, 'ai.openai-compatible': SUPPORTED, 'offline': SUPPORTED,
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED, 'integration.storage.s3': SUPPORTED,
   'feature.searchable': SUPPORTED, 'integration.search.elasticsearch': SUPPORTED,
   'deployment.docker': SUPPORTED, 'deployment.kubernetes': SUPPORTED, 'deployment.serverless.google-cloud-run': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,

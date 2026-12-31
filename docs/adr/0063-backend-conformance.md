@@ -55,7 +55,8 @@ command in `model.generated.json`, or with `CONFORMANCE_COMMAND`, and talks to i
 | search | that a record is found soon after a change, never by those who may not see it, and again after the index is lost |
 | graphql | the read API: the records and rules of REST, references, fragments, variables, and what one question may cost |
 | ask | questions in plain language, with a stand-in for the provider: what it is told, what a plan may do, and what one question may cost ([ADR 0091](0091-go-questions-in-plain-language.md)) |
-| messagepack, offline, operations | the second format, sync and safe writes, metrics, jobs, status, usage |
+| offline | sync and safe writes: every change once, nothing of others, repeated writes, stale revisions ([ADR 0092](0092-go-offline-clients.md)) |
+| messagepack, operations | the second format, metrics, jobs, status, usage |
 
 **Not in it yet:** event consumers and sagas, and services that refer to another service. Their tests still start NestJS in process. Each moves here before the
 first other backend claims the feature. That a job runs once over several replicas cannot be seen from outside with one

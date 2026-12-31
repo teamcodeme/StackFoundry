@@ -135,3 +135,17 @@ func TestAccessRulesAreReadAgainWithinAMinute(t *testing.T) {
 		}
 	}
 }
+
+func TestDeletionsAreRememberedForDevices(t *testing.T) {
+	defaults := shop
+	if c, err := load(defaults, "SYNC_RETENTION_DAYS=5"); err != nil || c.SyncDays != 0 {
+		t.Errorf("a service without devices: %v, %v", c, err)
+	}
+	defaults.Offline = true
+	for setting, want := range map[string]int{"SYNC_RETENTION_DAYS=": 90, "SYNC_RETENTION_DAYS=5": 5, "SYNC_RETENTION_DAYS=0": 0} {
+		c, err := load(defaults, setting)
+		if (want == 0) != (err != nil) || err == nil && c.SyncDays != want {
+			t.Errorf("%s: %v, %v", setting, c, err)
+		}
+	}
+}

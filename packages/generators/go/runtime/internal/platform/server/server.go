@@ -190,6 +190,9 @@ func (s *Server) crossOrigin(c *gin.Context) {
 		if s.Config.GRPC.Web {
 			headers += ", x-grpc-web, x-user-agent"
 		}
+		if s.Config.SyncDays > 0 {
+			headers += ", idempotency-key, if-match"
+		}
 		c.Header("Access-Control-Allow-Headers", headers)
 		c.Header("Access-Control-Max-Age", "600")
 		c.AbortWithStatus(http.StatusNoContent)

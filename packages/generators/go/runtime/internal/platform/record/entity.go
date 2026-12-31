@@ -166,6 +166,9 @@ type Entity struct {
 	Trends bool
 	Pivot  bool
 	States []State
+	// Offline is set when devices may keep the records (ADR 0077). It changes whenever the records of the entity look
+	// different, so that devices fetch them again after such a release.
+	Offline string
 	// Hooks run your own rules. See Rules.
 	Hooks Hooks
 }

@@ -2,9 +2,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { afterEach, before, describe, it } from 'node:test';
-import { Api, editOf, model, until, usable } from '../lib/api.mjs';
+import { Api, editOf, model, multiTenant, until, usable } from '../lib/api.mjs';
 
-const [entity] = usable(e => model.features.offline.includes(e.name) && !e.owner && Object.keys(editOf(e)).length > 0);
+const kept = e => model.features.offline.includes(e.name) && !e.owner;
+const linkOf = e => e.references.find(r => r.many && r.target && r.target !== e.name && usable(x => x.name === r.target).length > 0);
+const [linked] = usable(e => kept(e) && e.actions.includes('update') && linkOf(e));
+const [entity] = usable(e => kept(e) && Object.keys(editOf(e)).length > 0);
 
 if (entity) describe('offline clients', () => {
   let api;
@@ -54,10 +57,30 @@ if (entity) describe('offline clients', () => {
 
   it('miss nothing that changes while they fetch', async () => {
     for (let i = 0; i < 4; i += 1) await records.create();
-    const first = (await pull({ resources: entity.resource, size: '1' })).body;
+    let first;
+    await until('a record that no open transaction holds back', async () => {
+      first = (await pull({ resources: entity.resource, size: '1' })).body;
+      return first.changes.length > 0;
+    });
     const { id } = first.changes[0];
     const edited = await records.edit(await records.read(id));
     assert.deepEqual((await changesUntil(id, first.cursor)).filter(x => x.id === id).at(-1).record, edited);
+  });
+
+  if (linked) it('get a record again when only its links change', async () => {
+    const [own, link] = [api.records(linked.name), linkOf(linked)];
+    const target = await own.sibling(link.target).create();
+    const record = await own.create();
+    const changesOf = async from => {
+      const page = (await pull({ resources: linked.resource, ...(from ? { cursor: from } : {}) })).body;
+      const rest = page.more ? await changesOf(page.cursor) : { cursor: page.cursor, changes: [] };
+      return { cursor: rest.cursor, changes: [...page.changes, ...rest.changes] };
+    };
+    let last;
+    await until('the new record', async () => { last = await changesOf(last?.cursor); return last.changes.some(c => c.id === record.id); });
+    const changed = await own.edit(record, { [link.property]: [target.id] });
+    await until('the change of its links', async () => { last = await changesOf(last.cursor); return last.changes.some(c => c.id === record.id); });
+    assert.deepEqual(last.changes.findLast(c => c.id === record.id).record, changed);
   });
 
   it('make one record of a create that is sent more than once', async () => {
@@ -101,5 +124,21 @@ if (entity) describe('offline clients', () => {
     assert.equal((await pull({ resources: entity.resource }, stranger)).status, 403);
     const all = await pull({}, stranger);
     assert.ok(all.status === 403 || !all.body.changes.some(c => c.id === id));
+  });
+
+  if (multiTenant && !entity.global) it('get nothing of another tenant, and learn nothing from its cursor', async () => {
+    const { id } = await records.create();
+    const tenant = await api.createTenant();
+    const other = { token: await api.admin({ member: tenant }), tenant };
+    const ask = (query = {}) => api.request('GET', `/api/sync?${new URLSearchParams({ resources: entity.resource, ...query })}`, other);
+    let page = await ask();
+    await records.edit(await records.read(id));
+    for (let i = 0; i < 3; i += 1) {
+      assert.deepEqual([page.status, page.body.changes], [200, []]);
+      page = await ask({ cursor: page.body.cursor });
+    }
+    assert.equal((await pull({ resources: entity.resource, cursor: page.body.cursor })).status, 410);
+    const key = { 'idempotency-key': id };
+    assert.equal((await api.request('POST', `/api/${entity.resource}`, { ...other, headers: key, body: await api.records(entity.name, tenant).body() })).status, 409, 'the id of a record of another tenant');
   });
 });
