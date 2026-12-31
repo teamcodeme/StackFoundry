@@ -40,10 +40,16 @@ func (s *Service) writable(ctx context.Context, c *change) {
 
 // Create checks a body, stores the record and returns it.
 func (s *Service) Create(ctx context.Context, body json.RawMessage) (Object, error) {
+	return s.createOne(ctx, body, "")
+}
+
+// createOne gives the record the id that the key names, unless it is empty. Sent again, it makes no second record.
+func (s *Service) createOne(ctx context.Context, body json.RawMessage, key string) (Object, error) {
 	c, err := s.body(body, whole)
 	if err != nil {
 		return nil, err
 	}
+	c.key = key
 	created, err := s.createAll(ctx, []*change{c})
 	if err != nil {
 		return nil, err
@@ -57,9 +63,15 @@ func (s *Service) createAll(ctx context.Context, changes []*change) ([]Object, e
 		s.writable(ctx, c)
 	}
 	ids := make([]string, len(changes))
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
+	repeated := false // only a single create has a key
+	err := s.inTx(ctx, func(tx pgx.Tx) (err error) {
 		for i, c := range changes {
-			var err error
+			if c.key != "" {
+				if repeated, err = s.created(ctx, tx, c.key); err != nil || repeated {
+					ids[i] = c.key
+					return err
+				}
+			}
 			if ids[i], err = s.create(ctx, tx, c); err != nil {
 				return err
 			}
@@ -68,6 +80,9 @@ func (s *Service) createAll(ctx context.Context, changes []*change) ([]Object, e
 	})
 	if err != nil {
 		return nil, err
+	}
+	if repeated {
+		return s.findAll(ctx, ids)
 	}
 	return s.finish(ctx, "create", ids)
 }
@@ -94,6 +109,9 @@ func (s *Service) create(ctx context.Context, tx pgx.Tx, c *change) (string, err
 	if err := s.checkReferences(ctx, tx, c); err != nil {
 		return "", err
 	}
+	if c.key != "" {
+		values[idName] = c.key
+	}
 	return s.insert(ctx, tx, values, c.links)
 }
 
@@ -116,7 +134,7 @@ func (s *Service) insert(ctx context.Context, tx pgx.Tx, values Values, links ma
 	}
 	statement := new(query.Statement)
 	var names, marks []string
-	for _, c := range s.columns {
+	for _, c := range append([]column{{idName, idName, UUID}}, s.columns...) {
 		if value, given := values[c.name]; given {
 			names = append(names, query.Quote(c.sql))
 			marks = append(marks, statement.Bind(encode(value)))
@@ -359,12 +377,21 @@ func parsed(raw json.RawMessage) any {
 
 // changeAll changes records in one transaction: all of them, or none.
 func (s *Service) changeAll(ctx context.Context, items []item, work apply) ([]Object, error) {
+	ids, err := s.applyAll(ctx, items, work)
+	if err != nil {
+		return nil, err
+	}
+	return s.finish(ctx, "update", ids)
+}
+
+// applyAll is the transaction of changeAll. It returns the ids of the records.
+func (s *Service) applyAll(ctx context.Context, items []item, work apply) ([]string, error) {
 	ids := make([]string, len(items))
 	for i := range items {
 		s.writable(ctx, items[i].change)
 		ids[i] = items[i].id
 	}
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
+	return ids, s.inTx(ctx, func(tx pgx.Tx) error {
 		if err := s.lock(ctx, tx, ids); err != nil {
 			return err
 		}
@@ -375,19 +402,29 @@ func (s *Service) changeAll(ctx context.Context, items []item, work apply) ([]Ob
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return s.finish(ctx, "update", ids)
 }
 
-// changeOne is changeAll for a single record.
-func (s *Service) changeOne(ctx context.Context, id string, body json.RawMessage, m mode, work apply) (Object, error) {
+// changeOne is changeAll for a single record, on the terms of the request. A change that is there already is not made
+// again.
+func (s *Service) changeOne(ctx context.Context, id string, body json.RawMessage, m mode, work apply, t terms) (Object, error) {
 	c, err := s.body(body, m)
 	if err != nil {
 		return nil, err
 	}
-	changed, err := s.changeAll(ctx, []item{{id: id, change: c}}, work)
+	repeated := false
+	ids, err := s.applyAll(ctx, []item{{id: id, change: c}}, func(ctx context.Context, tx pgx.Tx, one item) (err error) {
+		if repeated, err = s.written(ctx, tx, id, t); err != nil || repeated {
+			return err
+		}
+		return work(ctx, tx, one)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if repeated {
+		return s.Find(ctx, id)
+	}
+	changed, err := s.finish(ctx, "update", ids)
 	if err != nil {
 		return nil, err
 	}
@@ -396,12 +433,12 @@ func (s *Service) changeOne(ctx context.Context, id string, body json.RawMessage
 
 // Update changes the properties that a body names.
 func (s *Service) Update(ctx context.Context, id string, body json.RawMessage) (Object, error) {
-	return s.changeOne(ctx, id, body, partial, s.patch)
+	return s.changeOne(ctx, id, body, partial, s.patch, terms{})
 }
 
 // Replace gives a record the content of a body.
 func (s *Service) Replace(ctx context.Context, id string, body json.RawMessage) (Object, error) {
-	return s.changeOne(ctx, id, body, whole, s.replace)
+	return s.changeOne(ctx, id, body, whole, s.replace, terms{})
 }
 
 // lock takes several records in the order of their ids: requests that change the same ones wait for each other instead of
@@ -417,12 +454,20 @@ func (s *Service) lock(ctx context.Context, tx pgx.Tx, ids []string) error {
 // Delete removes records in one transaction: all of them, or none. Their files go afterwards, unless the records can be
 // restored.
 func (s *Service) Delete(ctx context.Context, ids ...string) error {
+	return s.deleteAll(ctx, ids, terms{})
+}
+
+// deleteAll has terms for a single record only.
+func (s *Service) deleteAll(ctx context.Context, ids []string, t terms) error {
 	var files []string
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		if err := s.lock(ctx, tx, ids); err != nil {
 			return err
 		}
 		for _, id := range ids {
+			if _, err := s.written(ctx, tx, id, t); err != nil {
+				return err
+			}
 			record, err := s.load(ctx, tx, id, true)
 			if err != nil {
 				return err

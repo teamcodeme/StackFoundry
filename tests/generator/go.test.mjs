@@ -65,7 +65,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
   assert.deepEqual(Object.keys(own).filter(p => p.startsWith('apps/api/') && p.endsWith('.ts')), [], 'no TypeScript in the service');
 });
 
-const EVERYTHING = { graphql: true, ask: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, search: true };
+const EVERYTHING = { graphql: true, ask: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, search: true, offline: true };
 for (const [name, selected] of [
   ['go-store', { tenancy: 'single', messaging: 'nats', ...EVERYTHING }],
   ['go-tenant-store', { tenancy: 'shared', messaging: 'mqtt', storage: true, ...EVERYTHING }],
@@ -94,10 +94,15 @@ test('the runtime arrives complete, with its tests, under the module path of the
 
 test('the tests of the runtime use the tables that the generated migrations make', () => {
   const tables = text => Object.fromEntries([...text.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\s*\)/g)].map(x => [x[1], x[2].replace(/\s+/g, ' ').trim()]));
-  const own = tables(read('internal/platform/dbtest/schema.sql', runtime));
-  const made = tables(generated('@Searchable\nentity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats, search: elasticsearch }\nsecurity: { accessRules: true }\njobs: true\nobservability: { metering: true, tracing: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']);
-  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'search_queue', 'tenant', 'usage_counter']);
+  const schema = read('internal/platform/dbtest/schema.sql', runtime);
+  const { note, ...own } = tables(schema);
+  assert.ok(note, 'an entity for tests of records');
+  const migration = generated('@Searchable\nentity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats, search: elasticsearch }\nsecurity: { accessRules: true }\njobs: true\noffline: { entities: all }\nobservability: { metering: true, tracing: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql'];
+  const made = tables(migration);
+  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'search_queue', 'sync_change', 'sync_state', 'tenant', 'usage_counter']);
   for (const [name, columns] of Object.entries(own)) assert.equal(columns, made[name], name);
+  const trigger = text => /FUNCTION "sync_record"\(\) RETURNS trigger LANGUAGE plpgsql(?: SET search_path = [\w, ]+)? (AS \$fn\$[^]*?\$fn\$)/.exec(text)[1];
+  assert.equal(trigger(schema), trigger(migration));
 });
 
 test('the service loads the gRPC contract that its .proto file shows', () => {
@@ -142,6 +147,20 @@ test('the service sends the instructions that every language sends, and holds th
   assert.match(own, /chat\.New\(settings\)/);
   assert.doesNotMatch(own, /claude/);
   assert.equal(generated(schema)['apps/api/internal/app/ask.generated.go'], undefined);
+});
+
+test('devices may keep the named entities only, and their role may ask what changed', () => {
+  const schema = 'entity Item { name String }\nentity Secret { code String }';
+  const files = generated(schema, 'offline: { entities: [Item] }\n');
+  const code = name => files[Object.keys(files).find(p => p.endsWith(`/${name}.generated.go`))];
+  assert.match(code('item'), /Offline: +"[0-9a-f]{12}"/);
+  assert.doesNotMatch(code('secret'), /Offline/);
+  assert.match(files['apps/api/internal/app/app.generated.go'], /Offline: +true/);
+  assert.match(files['apps/api/internal/security/policies.generated.go'], /"sync:pull"/);
+  for (const path of ['packages/contracts/src/sdk/offline.generated.ts', 'disaster-recovery/runbooks/offline-clients.md']) assert.ok(files[path], path);
+  assert.match(files['apps/api/internal/database/migrations/0001-initial-schema.generated.sql'], /CREATE TRIGGER "sync_item"/);
+  const without = generated(schema);
+  assert.doesNotMatch(without['apps/api/internal/app/app.generated.go'] + without['apps/api/internal/security/policies.generated.go'], /Offline|sync:pull/);
 });
 
 test('the client of the cache is only in the program of a project that has a cache', () => {

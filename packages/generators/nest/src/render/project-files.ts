@@ -33,6 +33,12 @@ export function projectFiles(m: nest.ProjectModel, service: conformance.ServiceC
   put('packages/contracts/src/sdk/index.generated.ts', t.sdkIndex(m));
   for (const e of m.entities) put(`packages/contracts/src/sdk/${m.domain}/${e.kebab}.client.generated.ts`, t.sdkEntityClient(e, m));
   if (m.messagePack) put('packages/contracts/src/sdk/messagepack.generated.ts', t.messagePackCodec());
+  // Clients that keep records on the device (ADR 0077).
+  if (m.offline) {
+    put('packages/contracts/src/sdk/offline.generated.ts', t.offlineClient(m));
+    put('packages/contracts/src/sdk/offline-store.generated.ts', t.offlineStore());
+    put('disaster-recovery/runbooks/offline-clients.md', t.offlineRunbook(m));
+  }
   // WSO2 API Manager project (ADR 0057).
   if (m.apiManager === 'wso2') {
     put('infrastructure/wso2/api.generated.yaml', t.wso2ApiYaml(m));

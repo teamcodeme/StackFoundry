@@ -7,6 +7,7 @@ import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { jobsRoute } from '../nest/jobs/model.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
 import { accessRulesRoute } from '../nest/security/access-rules.js';
+import { SYNC_PERMISSION, syncRoles } from '../nest/offline/model.js';
 import { ADMIN_PERMISSIONS, eventReaders, graphqlReaders, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
 import { GO_RELEASE, goPackage } from '../nest/shared/stack.js';
@@ -67,6 +68,7 @@ export function appFile(m: ProjectModel): string {
       ['Cache', m.cache && `config.CacheDefaults{Server: ${str(m.cache.provider)}${m.security.encryptionAtRest ? ', Encrypted: true' : ''}}`],
       ['Storage', when(m.storage !== undefined)],
       ['Search', when(m.search !== undefined)],
+      ['Offline', when(m.offline !== undefined)],
       ['CloudLogging', when(m.serverless === 'google-cloud-run')],
     ]))],
     ['MultiTenant', when(m.tenancy.mode !== 'single')],
@@ -306,6 +308,7 @@ export function policiesFile(m: ProjectModel): string {
     ...(m.messaging ? [[str('events:read'), permission(false, eventReaders(m))] as const] : []),
     ...(m.graphql ? [[str('graphql:query'), permission(false, graphqlReaders(m))] as const] : []),
     ...(m.ask ? [[str(ASK_PERMISSION), permission(false, askRoles(m))] as const] : []),
+    ...(m.offline ? [[str(SYNC_PERMISSION), permission(false, syncRoles(m))] as const] : []),
     ...(hasSystemStatus(m) ? [[str(status.permission), permission(false, [status.role])] as const] : []),
     ...(m.jobs ? [[str(jobs.permission), permission(false, [jobs.role])] as const] : []),
     ...(m.observability.metering ? [[str('admin:usage'), permission(false, ['ROLE_ADMIN'])] as const] : []),

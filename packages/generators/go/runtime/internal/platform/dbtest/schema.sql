@@ -144,3 +144,47 @@ CREATE TABLE "usage_counter" (
 );
 
 CREATE INDEX "ix_usage_counter_tenant_period" ON "usage_counter" ("tenant_id", "period_start");
+
+CREATE TABLE "sync_change" (
+  "resource" varchar(128) NOT NULL,
+  "resource_id" uuid NOT NULL,
+  "tenant_id" uuid,
+  "xid" xid8 NOT NULL,
+  "revision" uuid NOT NULL,
+  "deleted" boolean NOT NULL DEFAULT false,
+  "changed_at" timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "pk_sync_change" PRIMARY KEY ("resource", "resource_id")
+);
+
+CREATE TABLE "sync_state" (
+  "id" boolean NOT NULL DEFAULT true,
+  "epoch" uuid NOT NULL DEFAULT gen_random_uuid(),
+  CONSTRAINT "pk_sync_state" PRIMARY KEY ("id"),
+  CONSTRAINT "ck_sync_state_id" CHECK ("id")
+);
+
+CREATE FUNCTION "sync_record"() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  rec jsonb := to_jsonb(CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END);
+  -- The table itself (id), or a join table, whose rows are part of the record in this column.
+  is_link boolean := TG_ARGV[1] <> 'id';
+BEGIN
+  INSERT INTO "sync_change" AS c ("resource", "resource_id", "tenant_id", "xid", "revision", "deleted")
+  VALUES (TG_ARGV[0], (rec->>TG_ARGV[1])::uuid, (rec->>'tenant_id')::uuid, pg_current_xact_id(), COALESCE(NULLIF(current_setting('app.revision', true), '')::uuid, gen_random_uuid()), NOT is_link AND TG_OP = 'DELETE')
+  ON CONFLICT ("resource", "resource_id") DO UPDATE
+    SET "xid" = EXCLUDED."xid", "revision" = EXCLUDED."revision", "changed_at" = now(), "deleted" = CASE WHEN is_link THEN c."deleted" ELSE EXCLUDED."deleted" END;
+  RETURN NULL;
+END
+$fn$;
+
+-- An entity for tests of records.
+CREATE TABLE "note" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "tenant_id" uuid NOT NULL DEFAULT NULLIF(current_setting('app.tenant_id', true), '')::uuid,
+  "title" varchar(200) NOT NULL,
+  "secret" varchar(200),
+  CONSTRAINT "pk_note" PRIMARY KEY ("id")
+);
+ALTER TABLE "note" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "tenant" ON "note" USING ("tenant_id" = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+CREATE TRIGGER "sync_note" AFTER INSERT OR UPDATE OR DELETE ON "note" FOR EACH ROW EXECUTE FUNCTION "sync_record"('notes', 'id');

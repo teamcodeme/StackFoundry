@@ -63,6 +63,8 @@ devices are sent after the restore. Runbook: `disaster-recovery/runbooks/offline
 
 ## Testing
 
+Since [ADR 0092](0092-go-offline-clients.md) the `offline` suite holds every language to this contract, and Go services have the feature.
+
 Every deployment that turns it on gets tests against PostgreSQL: paging, changes during the first fetch, a transaction that
 commits late, repeated and simultaneous writes, stale revisions, another tenant, missing permissions, a restored database, and
 the SDK client with lost answers and conflicts. The IndexedDB store is tested with `fake-indexeddb`. By hand: two tabs of real

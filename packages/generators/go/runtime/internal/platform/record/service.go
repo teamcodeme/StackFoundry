@@ -163,6 +163,12 @@ func (o Object) Get(name string) any {
 	return nil
 }
 
+// ID returns the id of a record that was read from the database.
+func (o Object) ID() string {
+	id, _ := o.Get(idName).(string)
+	return id
+}
+
 func (o Object) set(name string, value any) {
 	for i := range o {
 		if o[i].Name == name {

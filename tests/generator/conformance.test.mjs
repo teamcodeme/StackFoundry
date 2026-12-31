@@ -1,10 +1,13 @@
 // The conformance suites (ADR 0063) as generated: complete, free of dependencies, and strict about the contract.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { startService } from '../../packages/core/templates/conformance/lib/service.mjs';
 import { compile, parseConfig } from '../../packages/core/compiler/dist/index.js';
 import { generateNest } from '../../packages/generators/nest/dist/index.js';
 
@@ -74,3 +77,11 @@ test('MessagePack values survive the way there and back', () => onDisk(demo, asy
   const value = { text: 'ä'.repeat(300), list: Array.from({ length: 20 }, (_, i) => i), numbers: [0, -1, -33, 127, 128, 65_536, 1.5, -40_000], none: null, yes: true, no: false };
   assert.deepEqual(decode(encode(value)), value);
 }));
+
+test('the suites never test a service that somebody else started', async t => {
+  const other = createServer((_, answer) => answer.end('{}')).listen(0, '127.0.0.1');
+  t.after(() => other.close());
+  await once(other, 'listening');
+  const start = startService([process.execPath, '-e', 'setTimeout(() => {}, 5000)'], `http://127.0.0.1:${other.address().port}`, {});
+  await assert.rejects(start.then(stop => stop()), /already answers/);
+});

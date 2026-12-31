@@ -46,6 +46,8 @@ export async function run(command, options) {
 
 /** Starts the service and waits until it says that it is ready. */
 export async function startService(command, url, options) {
+  const askReady = () => fetch(`${url}/api/health/ready`);
+  if (await askReady().then(() => true, () => false)) throw new Error(`Something else already answers at ${url}. Choose another CONFORMANCE_PORT.`);
   const [program, ...parameters] = command;
   const child = spawn(program, parameters, { stdio: ['ignore', 'ignore', 'inherit'], ...options });
   const ended = new Promise(resolve => child.once('error', resolve).once('exit', resolve));
@@ -55,7 +57,7 @@ export async function startService(command, url, options) {
   };
   for (const limit = Date.now() + START_LIMIT_MS; Date.now() < limit; await sleep(250)) {
     if (child.exitCode !== null || child.pid === undefined) throw new Error(`The service stopped while it started (${command.join(' ')}).`);
-    if (await fetch(`${url}/api/health/ready`).then(r => r.ok, () => false)) return stop;
+    if (await askReady().then(r => r.ok, () => false)) return stop;
   }
   await stop();
   throw new Error(`The service was not ready after ${START_LIMIT_MS / 1000} seconds.`);

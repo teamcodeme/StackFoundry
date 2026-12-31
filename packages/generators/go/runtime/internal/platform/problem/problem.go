@@ -63,6 +63,16 @@ func Conflict(format string, args ...any) *Error {
 	return detailed(http.StatusConflict, format, args)
 }
 
+// Gone is a 410.
+func Gone(format string, args ...any) *Error {
+	return detailed(http.StatusGone, format, args)
+}
+
+// PreconditionFailed is a 412.
+func PreconditionFailed(format string, args ...any) *Error {
+	return detailed(http.StatusPreconditionFailed, format, args)
+}
+
 // TooLarge is a 413.
 func TooLarge(format string, args ...any) *Error {
 	return detailed(http.StatusRequestEntityTooLarge, format, args)
