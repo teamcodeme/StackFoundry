@@ -58,7 +58,7 @@ test('documents: collections, strict validators, the REST API, compose and recov
     assert.ok(existsSync(at(dir, 'disaster-recovery/search/reindex-documents.generated.mjs')), '@Searchable: reindex from MongoDB');
     const gql = read(dir, 'apps/api/src/graphql/graphql.schema.generated.ts');
     assert.match(gql, /type Patient \{\n  id: ID!\n  name: String/, 'graphql: documents get a type with their top-level fields');
-    assert.match(gql, /patient: async \(\{ id \}: \{ id: string \}\) => \{ requireRead\('patient:read'\); return patientDocuments\.findOne\(id\); \}/, 'graphql: documents read through their service');
+    assert.match(gql, /patient: async \(\{ id \}: \{ id: string \}\) => \{ requireRead\('patient:read'\); return patientDocuments\.findOne\(await recordId\(id\)\); \}/, 'graphql: documents read through their service');
     assert.doesNotMatch(gql.slice(gql.indexOf('type Patient {'), gql.indexOf('type PatientPage')), /clinicalData/, 'graphql: nested objects stay on REST');
     assert.match(versioned, /private async dropDrafts\(id: string\)/, '@Draftable: drafts go with their original');
     assert.match(versioned, /await this\.clinicRefs\.findOne\(dto\.clinicId\)/, 'a reference is checked through the target service (its read rules apply)');

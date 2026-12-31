@@ -46,6 +46,8 @@ type Defaults struct {
 	Broker  Broker
 	// GRPC is offered as well, on a port of its own.
 	GRPC bool
+	// GraphQL answers questions about the records, next to REST (ADR 0036).
+	GraphQL bool
 	// MessagePack is understood and spoken next to JSON (ADR 0075).
 	MessagePack bool
 	// AccessRules can be made while the service runs (ADR 0072).
@@ -90,6 +92,7 @@ type Config struct {
 	Metrics     Metrics
 	Messaging   Messaging
 	GRPC        GRPC
+	GraphQL     GraphQL
 	MessagePack bool
 	// RulesRefresh is how old the access rules may be that a request is decided with; 0 in a service without them.
 	RulesRefresh time.Duration
@@ -183,6 +186,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Metrics:     r.metrics(defaults.Metrics, production),
 		Messaging:   r.messaging(defaults, production),
 		GRPC:        r.grpc(defaults.GRPC, production),
+		GraphQL:     r.graphQL(defaults.GraphQL, production),
 		MessagePack: defaults.MessagePack,
 		Jobs:        r.jobs(defaults.Jobs),
 		Metering:    r.metering(defaults.Metering),

@@ -58,6 +58,9 @@ test('kubernetes: a single full-stack app gets a hardened chart, the namespace, 
     assert.match(read(dir, 'deploy/helm/kube-store/templates/migrations.yaml'), /helm\.sh\/hook: pre-install,pre-upgrade/);
 
     const kind = read(dir, 'deploy/kind/up.generated.sh');
+    // Helm 4 can stop waiting while a pod is still starting, so kubectl decides when the release is up.
+    assert.doesNotMatch(kind, /^ +--wait/m);
+    assert.match(kind, /--timeout 6m\n  # [^\n]+\n  kubectl -n "\$NS" rollout status deploy -l "app\.kubernetes\.io\/instance=\$RELEASE" --timeout=6m\n  check\n/);
     assert.match(kind, /CACHE_TLS_EXEMPT_PRIVATE_NETWORK=true/);
     assert.match(kind, /pods outside the release are denied/);
     assert.match(kind, /web cannot reach the database/);

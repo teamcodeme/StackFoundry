@@ -1,10 +1,11 @@
 import type { EntityModel, ProjectModel } from '../nest/model.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
+import { graphqlSdl } from '../nest/graphql/graphql.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { jobsRoute } from '../nest/jobs/model.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
 import { accessRulesRoute } from '../nest/security/access-rules.js';
-import { ADMIN_PERMISSIONS, eventReaders, platformPermissions } from '../nest/security/security.js';
+import { ADMIN_PERMISSIONS, eventReaders, graphqlReaders, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
 import { GO_RELEASE, goPackage } from '../nest/shared/stack.js';
 import { GENERATED_GO, SCAFFOLD_GO, block, imports, pairs, str, strings, when, whenAny, type Pair } from './code.js';
@@ -53,6 +54,7 @@ export function appFile(m: ProjectModel): string {
       ['AuditLog', when(m.security.auditLog)],
       ['Metrics', when(m.observability.metrics)],
       ['Broker', broker && `config.${broker.setting}`],
+      ['GraphQL', when(m.graphql)],
       ['GRPC', when(m.grpc)],
       ['MessagePack', when(m.messagePack)],
       ['AccessRules', when(m.security.accessRules)],
@@ -74,6 +76,7 @@ export function appFile(m: ProjectModel): string {
     ['Tracing', when(m.observability.tracing, 'otlp.New')],
     ['Cache', when(m.cache !== undefined, 'redis.New')],
     ['Storage', when(m.storage !== undefined, 's3.New')],
+    ['GraphQL', when(m.graphql, 'questions')],
     ['GRPC', when(m.grpc, 'remote')],
   ]));
   return `${GENERATED_GO}
@@ -113,6 +116,22 @@ func remote(api *server.Server) (service.Remote, error) {
 		Descriptor: contract.GRPC,
 		Routes: ${block('map[string]string{', pairs(routes)).split('\n').join('\n\t\t')},
 	}, api)
+}
+`;
+}
+
+/** internal/app/graphql.generated.go: only a project with GraphQL has its package in the program. */
+export function graphqlFile(m: ProjectModel): string {
+  const own = modulePath(m);
+  return `${GENERATED_GO}
+
+package app
+
+${imports(own, ['log/slog', ...['contract', 'platform/config', 'platform/graphql', 'platform/record', 'platform/web'].map(name => `${own}/internal/${name}`)])}
+
+// questions is the read-only GraphQL API (ADR 0036): every root field is a read of the REST API.
+func questions(settings config.GraphQL, records *record.Records, logger *slog.Logger) (web.Route, error) {
+	return graphql.Route(contract.GraphQL, settings, records, logger)
 }
 `;
 }
@@ -247,6 +266,7 @@ export function policiesFile(m: ProjectModel): string {
     ...ADMIN_PERMISSIONS.map((name): Pair => [str(name), permission(false, ['ROLE_ADMIN'])]),
     ...(platform.includes('platform:tenants') ? [[str('platform:tenants'), permission(false, [m.tenancy.platformRole])] as const] : []),
     ...(m.messaging ? [[str('events:read'), permission(false, eventReaders(m))] as const] : []),
+    ...(m.graphql ? [[str('graphql:query'), permission(false, graphqlReaders(m))] as const] : []),
     ...(hasSystemStatus(m) ? [[str(status.permission), permission(false, [status.role])] as const] : []),
     ...(m.jobs ? [[str(jobs.permission), permission(false, [jobs.role])] as const] : []),
     ...(m.observability.metering ? [[str('admin:usage'), permission(false, ['ROLE_ADMIN'])] as const] : []),
@@ -316,6 +336,23 @@ import _ "embed" // for the directive below
 //
 //go:embed openapi.generated.json
 var OpenAPI []byte
+`;
+}
+
+/** internal/contract/graphql.generated.graphql: the schema of docs/api/graphql.generated.md. */
+export const graphqlDocument = (m: ProjectModel): string => `${GENERATED_HASH}\n${graphqlSdl(m)}\n`;
+
+export function graphqlContractFile(): string {
+  return `${GENERATED_GO}
+
+package contract
+
+import _ "embed" // for the directive below
+
+// GraphQL is the schema that docs/api/graphql.generated.md shows.
+//
+//go:embed graphql.generated.graphql
+var GraphQL string
 `;
 }
 

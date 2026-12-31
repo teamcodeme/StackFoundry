@@ -43,3 +43,10 @@ wide documents, batching, introspection).
 Clients can read several resources in one request, and each root field still costs one service call; nested
 expansion of references (DataLoader batching) is a follow-up, as are subscriptions over the change events
 (ADR 0031), mutations and GraphQL for the other tenancy modes.
+
+## Addendum (2026-12-31): limits, ids and messages
+Found while the Go backend was built ([ADR 0088](0088-go-graphql.md)). `GRAPHQL_MAX_ROOT_FIELDS` counted a fragment as one field, so ten
+root fields could be any number, and fragments that double at each level kept the service counting without end. Fragments
+are now written out for all limits, and each is measured once. An id that is no UUID is `BAD_USER_INPUT`, and so is a
+missing variable; both were `INTERNAL`. Without introspection, messages no longer suggest names. A role that may only read
+documents holds `graphql:query` too.

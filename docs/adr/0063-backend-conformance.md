@@ -53,7 +53,8 @@ command in `model.generated.json`, or with `CONFORMANCE_COMMAND`, and talks to i
 | cache | answers that show every change at once, belong to one tenant and caller, and are encrypted in the server |
 | files | what may be uploaded, who may read it and through which links, and that nothing is left behind or missing |
 | search | that a record is found soon after a change, never by those who may not see it, and again after the index is lost |
-| graphql, messagepack, offline, operations | the read API, the second format, sync and safe writes, metrics, jobs, status, usage |
+| graphql | the read API: the records and rules of REST, references, fragments, variables, and what one question may cost |
+| messagepack, offline, operations | the second format, sync and safe writes, metrics, jobs, status, usage |
 
 **Not in it yet:** event consumers and sagas, questions in plain
 language, and services that refer to another service. Their tests still start NestJS in process. Each moves here before the

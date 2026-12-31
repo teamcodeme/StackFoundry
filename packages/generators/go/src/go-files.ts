@@ -36,6 +36,13 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
     put('disaster-recovery/runbooks/messaging-recovery.md', nest.messagingRunbook(m));
   }
 
+  if (m.graphql) {
+    put(`${api}internal/app/graphql.generated.go`, go.graphqlFile(m));
+    put(`${api}internal/contract/graphql.generated.go`, go.graphqlContractFile());
+    put(`${api}internal/contract/graphql.generated.graphql`, go.graphqlDocument(m));
+    put('docs/api/graphql.generated.md', nest.graphqlDoc(m));
+  }
+
   if (m.grpc) {
     put(`${api}internal/app/grpc.generated.go`, go.grpcFile(m));
     put(`${api}internal/contract/grpc.generated.go`, go.grpcContractFile());

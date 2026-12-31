@@ -107,7 +107,7 @@ export function graphqlSchemaFile(m: ProjectModel): string {
     '// same code path as GET /api/<resource>, so every access rule of the REST API applies.',
     "import { buildSchema, type GraphQLSchema } from 'graphql';",
     "import type { ModuleRef } from '@nestjs/core';",
-    "import { ForbiddenException } from '@nestjs/common';",
+    "import { ForbiddenException, ParseUUIDPipe } from '@nestjs/common';",
     "import { parseListQuery } from '../common/query/list-query.generated.js';",
     `import { currentRoles, ${hides ? 'hiddenFields, ' : ''}isAllowed } from '../security/policies/policies.generated.js';`,
     ...entities.map(e => serviceImport(m, e)),
@@ -125,6 +125,10 @@ export function graphqlSchemaFile(m: ProjectModel): string {
     "  if (PUBLIC_READS.has(permission) || isAllowed(currentRoles(permission), permission)) return;",
     "  throw new ForbiddenException('You do not have permission to read this resource.');",
     '}',
+    '',
+    '/** Refuses an id that no record can have, as the REST API does, before it reaches the database. */',
+    'const uuid = new ParseUUIDPipe();',
+    "const recordId = async (id: string): Promise<string> => { await uuid.transform(id, { type: 'custom' }); return id; };",
     '',
     'type Row = Record<string, unknown>;',
     entities.some(e => references(e).length) ? lines(
@@ -157,7 +161,7 @@ export function graphqlSchemaFile(m: ProjectModel): string {
     ...entities.flatMap(e => {
       const r = rootFields(e);
       return [
-        `    ${r.one}: async ({ id }: { id: string }) => { requireRead(${q(`${e.kebab}:read`)}); return shape${e.name}(await ${e.camel}Service.findOne(id)); },`,
+        `    ${r.one}: async ({ id }: { id: string }) => { requireRead(${q(`${e.kebab}:read`)}); return shape${e.name}(await ${e.camel}Service.findOne(await recordId(id))); },`,
         `    ${r.many}: async (args: { page?: number | null; size?: number | null; sort?: string | null }) => {`,
         `      requireRead(${q(`${e.kebab}:read`)});`,
         "      const raw: Record<string, unknown> = {};",
@@ -173,7 +177,7 @@ export function graphqlSchemaFile(m: ProjectModel): string {
     ...documents.flatMap(d => {
       const r = rootFields(d);
       return [
-        `    ${r.one}: async ({ id }: { id: string }) => { requireRead(${q(`${d.kebab}:read`)}); return ${d.camel}Documents.findOne(id); },`,
+        `    ${r.one}: async ({ id }: { id: string }) => { requireRead(${q(`${d.kebab}:read`)}); return ${d.camel}Documents.findOne(await recordId(id)); },`,
         `    ${r.many}: async (args: { page?: number | null; size?: number | null; sort?: string | null }) => {`,
         `      requireRead(${q(`${d.kebab}:read`)});`,
         "      const raw: Record<string, unknown> = {};",
@@ -210,25 +214,33 @@ export function graphqlController(m: ProjectModel): string {
     '',
     'interface Limits { readonly maxLength: number; readonly maxDepth: number; readonly maxFields: number; readonly maxRootFields: number }',
     '',
-    '/** Depth and field count of the operation, with fragments expanded (cycles are already refused by validation). */',
-    'export function measure(doc: DocumentNode): { depth: number; fields: number; roots: number } {',
+    'interface Size { readonly depth: number; readonly fields: number; readonly roots: number }',
+    '',
+    '/**',
+    ' * What the operation asks for with its fragments written out: how deep it goes, how many fields it has, and how many of',
+    ' * those are root fields. Every fragment is measured once, however often it is used: a short document can write out to more',
+    ' * fields than there is time to count. Validation has refused fragments that contain themselves.',
+    ' */',
+    'export function measure(doc: DocumentNode): Size {',
     '  const fragments = new Map<string, FragmentDefinitionNode>();',
     "  for (const d of doc.definitions) if (d.kind === 'FragmentDefinition') fragments.set(d.name.value, d);",
-    '  let fields = 0;',
-    '  const walk = (set: SelectionSetNode | undefined, depth: number, seen: ReadonlySet<string>): number => {',
-    '    if (!set) return depth;',
-    '    let max = depth;',
-    '    for (const s of set.selections) {',
-    "      if (s.kind === 'Field') { fields++; max = Math.max(max, walk(s.selectionSet, depth + 1, seen)); }",
-    "      else if (s.kind === 'InlineFragment') max = Math.max(max, walk(s.selectionSet, depth, seen));",
-    '      else if (!seen.has(s.name.value)) max = Math.max(max, walk(fragments.get(s.name.value)?.selectionSet, depth, new Set([...seen, s.name.value])));',
+    '  const known = new Map<string, Size>();',
+    '  const fragment = (name: string): Size => {',
+    '    const size = known.get(name) ?? of(fragments.get(name)?.selectionSet);',
+    '    known.set(name, size);',
+    '    return size;',
+    '  };',
+    '  const of = (set: SelectionSetNode | undefined): Size => {',
+    '    let [depth, fields, roots] = [0, 0, 0];',
+    '    for (const s of set?.selections ?? []) {',
+    "      const inner = s.kind === 'FragmentSpread' ? fragment(s.name.value) : of(s.selectionSet);",
+    "      const one = s.kind === 'Field' ? { depth: inner.depth + 1, fields: inner.fields + 1, roots: 1 } : inner;",
+    '      [depth, fields, roots] = [Math.max(depth, one.depth), fields + one.fields, roots + one.roots];',
     '    }',
-    '    return max;',
+    '    return { depth, fields, roots };',
     '  };',
     "  const op = doc.definitions.find(d => d.kind === 'OperationDefinition');",
-    "  const roots = op && op.kind === 'OperationDefinition' ? op.selectionSet.selections.length : 0;",
-    "  const depth = op && op.kind === 'OperationDefinition' ? walk(op.selectionSet, 0, new Set()) : 0;",
-    '  return { depth, fields, roots };',
+    "  return of(op?.kind === 'OperationDefinition' ? op.selectionSet : undefined);",
     '}',
     '',
     '@api.ApiTags(\'graphql\')',
@@ -269,7 +281,7 @@ export function graphqlController(m: ProjectModel): string {
     "    if (ops.length !== 1) throw new BadRequestException('Send exactly one operation per request.');",
     "    if (ops[0]!.kind === 'OperationDefinition' && ops[0]!.operation !== 'query') throw new BadRequestException('Only queries are supported; use the REST API to change data.');",
     '    const rules = this.config.introspection ? specifiedRules : [...specifiedRules, NoSchemaIntrospectionCustomRule];',
-    '    const invalid = validate(this.schema, doc, rules, { maxErrors: 10 });',
+    '    const invalid = validate(this.schema, doc, rules, { maxErrors: 10, hideSuggestions: !this.config.introspection }); // suggestions tell the schema, too',
     "    if (invalid.length) throw new BadRequestException({ message: invalid.map(e => e.message), error: 'Bad Request' });",
     '    const size = measure(doc);',
     '    if (size.depth > limits.maxDepth) throw new BadRequestException(`The query is nested deeper than ${limits.maxDepth} levels.`);',
@@ -291,7 +303,8 @@ export function graphqlController(m: ProjectModel): string {
     "      const message = status >= 500 ? 'The service could not answer this field.' : typeof response === 'string' ? response : Array.isArray(response.message) ? response.message.join('; ') : String(response.message ?? original.message);",
     "      return { message, ...path, extensions: { code: CODES[status] ?? (status >= 500 ? 'INTERNAL' : 'BAD_REQUEST') } };",
     '    }',
-    "    if (!original) return { message: error.message, ...path, extensions: { code: 'BAD_USER_INPUT' } };",
+    '    // The question itself is wrong, such as a variable that is missing.',
+    "    if (!original || original instanceof GraphQLError) return { message: error.message, ...path, extensions: { code: 'BAD_USER_INPUT' } };",
     "    this.logger.error({ error: original.name, path: error.path?.join('.') });",
     "    return { message: 'Internal error.', ...path, extensions: { code: 'INTERNAL' } };",
     '  }',
@@ -462,7 +475,7 @@ export function graphqlDoc(m: ProjectModel): string {
   all needs \`graphql:query\` (every role that may read something). Tenancy, row owners, drafts, soft deletes and field
   policies apply exactly as on REST: a field you may not read comes back as null.
 - One operation per request, queries only. Limits: \`GRAPHQL_MAX_QUERY_LENGTH\` (8000 characters), \`GRAPHQL_MAX_DEPTH\` (6),
-  \`GRAPHQL_MAX_FIELDS\` (200, fragments expanded), \`GRAPHQL_MAX_ROOT_FIELDS\` (10). Page sizes follow the REST limits.
+  \`GRAPHQL_MAX_FIELDS\` (200, fragments expanded), \`GRAPHQL_MAX_ROOT_FIELDS\` (10, fragments expanded). Page sizes follow the REST limits.
 - Introspection is off in production unless \`GRAPHQL_INTROSPECTION=true\`; this file is the schema.
 - Binary, JSON and list fields are not in the schema: read them through REST.
 

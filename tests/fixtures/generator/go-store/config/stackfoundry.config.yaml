@@ -42,8 +42,10 @@ integrations:
   cache: redis
   # Records found by their text (ADR 0034, 0087): @Searchable entities, kept up to date through a queue table.
   search: elasticsearch
-# Read-only gRPC, and gRPC-Web for browsers (ADR 0037, 0081).
 api:
+  # Read-only GraphQL (ADR 0036, 0088).
+  graphql: true
+  # Read-only gRPC, and gRPC-Web for browsers (ADR 0037, 0081).
   grpc: true
   # MessagePack next to JSON (ADR 0075).
   messagepack: true
