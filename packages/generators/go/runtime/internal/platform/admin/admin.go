@@ -143,7 +143,7 @@ func (a *Admin) stream(c *web.Call) (*web.Answer, error) {
 		ticker := time.NewTicker(streamEvery)
 		defer ticker.Stop()
 		for {
-			if err := send("status", a.monitor.Read(ctx)); err != nil {
+			if err := send(web.Event{Name: "status", Data: a.monitor.Read(ctx)}); err != nil {
 				return err
 			}
 			select {

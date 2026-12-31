@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -51,6 +52,7 @@ type Server struct {
 	limiter *limiter
 	closing context.Context
 	Close   context.CancelFunc
+	sockets sync.WaitGroup
 }
 
 const prefix = "/api"
@@ -108,7 +110,7 @@ func (s *Server) note(c *gin.Context, elapsed time.Duration) {
 		logging.Request(c.Request.Context(), s.Logger, c.Request.Method, route, code, elapsed)
 	}
 	// A stream lasts minutes and is not a slow answer.
-	if !strings.HasPrefix(c.Writer.Header().Get("Content-Type"), eventStream) {
+	if code != http.StatusSwitchingProtocols && !strings.HasPrefix(c.Writer.Header().Get("Content-Type"), eventStream) {
 		s.Monitor.Record(code, elapsed)
 	}
 }
@@ -246,6 +248,8 @@ func (s *Server) answer(c *gin.Context, answer *web.Answer) {
 		s.sendFile(c, answer.File)
 	case answer.Events != nil:
 		s.sendEvents(c, answer.Events)
+	case answer.Socket != nil:
+		s.takeOver(c, answer.Socket)
 	case answer.Body == nil:
 		c.Status(answer.Status)
 		c.Writer.WriteHeaderNow()

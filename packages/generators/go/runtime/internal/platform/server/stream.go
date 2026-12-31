@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -63,14 +64,43 @@ func (s *Server) sendEvents(c *gin.Context, events func(ctx context.Context, sen
 	c.Header("X-Accel-Buffering", "no") // a proxy must pass events on at once
 	c.Status(http.StatusOK)
 	out := newPatient(c.Writer)
-	_ = events(ctx, func(event string, data any) error { // an error means that the caller has gone
-		body, err := encode(data)
+	_ = events(ctx, func(event web.Event) error { // an error means that the caller has gone
+		text, err := eventText(event)
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(out, "event: %s\ndata: %s\n\n", event, body); err != nil {
+		if _, err := io.WriteString(out, text); err != nil {
 			return err
 		}
 		return out.control.Flush()
 	})
 }
+
+// oneLine keeps a value from beginning a line of its own, which would be another field.
+var oneLine = strings.NewReplacer("\r", "", "\n", "")
+
+func eventText(event web.Event) (string, error) {
+	var text strings.Builder
+	if event.ID != "" {
+		text.WriteString("id: " + oneLine.Replace(event.ID) + "\n")
+	}
+	var data []byte
+	if event.Data != nil {
+		var err error
+		if data, err = encode(event.Data); err != nil {
+			return "", err
+		}
+	}
+	fmt.Fprintf(&text, "event: %s\ndata: %s\n\n", oneLine.Replace(event.Name), data)
+	return text.String(), nil
+}
+
+// takeOver lets a WebSocket have the connection. Shutting the HTTP server down does not wait for it, but Wait does.
+func (s *Server) takeOver(c *gin.Context, socket func(ctx context.Context, w http.ResponseWriter, r *http.Request)) {
+	s.sockets.Add(1)
+	defer s.sockets.Done()
+	socket(s.closing, c.Writer, c.Request)
+}
+
+// Wait returns when every WebSocket has ended. Call it after Close.
+func (s *Server) Wait() { s.sockets.Wait() }
