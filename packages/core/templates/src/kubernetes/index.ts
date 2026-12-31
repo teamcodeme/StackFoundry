@@ -1,6 +1,6 @@
 import type { KubernetesFile } from './build.js';
 import { chartYaml, externalSecretsTpl, gatewayAccessTpl, helmignore, helpersTpl, ingressTpl, migrationsTpl, networkPoliciesTpl, notesTxt, valuesYaml, veleroScheduleTpl, workloadsTpl } from './chart.js';
-import { clusterLossDrill, kindConfig, kindDatabases, kindScript, kubernetesDoc, kubernetesWorkflow, namespaceYaml } from './deploy.js';
+import { clusterLossDrill, kindConfig, kindDatabases, kindScript, kubernetesDoc, kubernetesWorkflow, moveTenantScript, namespaceYaml } from './deploy.js';
 import type { KubernetesModel } from './model.js';
 
 export * from './model.js';
@@ -25,6 +25,7 @@ export function kubernetesFiles(k: KubernetesModel): KubernetesFile[] {
     { path: chart + 'templates/velero-schedule.yaml', content: veleroScheduleTpl() },
     { path: chart + 'templates/NOTES.txt', content: notesTxt(k) },
     { path: 'deploy/kubernetes/namespace.generated.yaml', content: namespaceYaml(k) },
+    ...(k.components.some(c => c.tenantMoves) ? [{ path: 'deploy/kubernetes/move-tenant.generated.sh', content: moveTenantScript(k), executable: true }] : []),
     { path: 'deploy/kind/kind-config.generated.yaml', content: kindConfig(k) },
     { path: 'deploy/kind/databases.generated.yaml', content: kindDatabases(k) },
     { path: 'deploy/kind/up.generated.sh', content: kindScript(k), executable: true },

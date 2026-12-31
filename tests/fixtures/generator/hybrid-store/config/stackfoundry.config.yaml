@@ -13,7 +13,12 @@ backend:
   provider: native
 auth:
   mode: jwt
+deployment:
+  # The chart runs migrations for the pool and every tenant database, and moves tenants (ADR 0058).
+  kubernetes: true
 security:
+  secrets:
+    provider: kubernetes
   # Rules an administrator can make while the application runs (ADR 0072).
   accessRules: true
   cors:

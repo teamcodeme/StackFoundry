@@ -1,6 +1,6 @@
 import { hasBroadcast } from '../broadcast/model.js';
 import { SYNC_TABLES } from '../offline/database.js';
-import { auxiliaryTables, type ProjectModel } from '../model.js';
+import { auxiliaryTables, rowLevelTenancy, type ProjectModel } from '../model.js';
 import { GENERATED_HASH, file } from '../shared/code.js';
 import { pgName } from '../database/schema.js';
 import { TENANT_DDL_LOCK } from '../database/schema-diff.js';
@@ -80,7 +80,7 @@ case "$MODE" in
     : > "$work/bundle/tenants.txt"
     # (a database before its first migration has no registry yet)
     if [ "$("$PSQL" "$DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -c "SELECT to_regclass('public.tenant') IS NOT NULL")" = t ]; then
-      "$PSQL" "$DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -c "SELECT database_name FROM tenant WHERE status IN ('active', 'suspended')${m.tenancy.mode === 'hybrid' ? " AND placement = 'dedicated'" : ''} ORDER BY created_at, id" > "$work/bundle/tenants.txt"
+      "$PSQL" "$DATABASE_URL" -AtX -v ON_ERROR_STOP=1 -c "SELECT database_name FROM tenant WHERE status IN ('active', 'suspended')${m.tenancy.mode === 'hybrid' ? " AND (placement = 'dedicated' OR (placement = 'moving' AND EXISTS (SELECT 1 FROM pg_database WHERE datname = database_name)))" : ''} ORDER BY created_at, id" > "$work/bundle/tenants.txt"
     fi
     while read -r db; do
       [ -n "$db" ] || continue
@@ -425,16 +425,7 @@ cleanup() { "$PSQL" "$target" -AtX -q -c "DROP DATABASE IF EXISTS \\"$scratch\\"
 trap cleanup EXIT
 started=$(date +%s)
 age --decrypt --identity "$BACKUP_AGE_IDENTITY" --output "$work/payload" "$backup"
-${m.tenancy.mode === 'hybrid' ? `# Hybrid tenancy: the backup bundles the pool (control.dump) and the dedicated tenant databases. A shared tenant's
-# rows are in the pool; dedicated tenants are restored with the database tenancy procedure (ADR 0058 build 2).
-need tar
-mkdir -p "$work/bundle"
-tar -C "$work/bundle" -xf "$work/payload"
-[ -f "$work/bundle/control.dump" ] || die "not a hybrid-tenancy backup (control.dump missing)"
-mv "$work/bundle/control.dump" "$work/payload"
-placement="$("$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT placement FROM tenant WHERE id = '$tenant'")"
-[ "$placement" = shared ] || die "tenant $tenant is $placement on the target: this script restores shared tenants only"
-` : ''}"$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \\"$scratch\\""
+"$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \\"$scratch\\""
 "$PG_RESTORE" --dbname="$scratch_url" --no-owner --no-privileges --single-transaction --exit-on-error "$work/payload"
 
 # Same schema on both sides, or the column-by-column copy would be wrong.
@@ -444,7 +435,7 @@ exists="$("$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -c "SELECT count(*) FRO
 [ "$exists" = 1 ] || die "tenant $tenant is not in this backup"
 
 # Copy the tenant's rows out of the scratch database (superuser or BYPASSRLS, or the tenant setting, sees them).
-"$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT ${m.tenancy.mode === 'hybrid' ? 'id, slug, name, status, quotas, created_at' : '*'} FROM tenant WHERE id = '$tenant') TO '$work/tenant.copy'"
+"$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT * FROM tenant WHERE id = '$tenant') TO '$work/tenant.copy'"
 "$PSQL" "$scratch_url" -AtX -v ON_ERROR_STOP=1 -q -c "\\copy (SELECT * FROM tenant_member WHERE tenant_id = '$tenant') TO '$work/tenant_member.copy'"
 ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n' : ''}for table in ${all.join(' ')}; do
   "$PSQL" "$scratch_url" -AtX -q -v ON_ERROR_STOP=1 -c "BEGIN" -c "SELECT set_config('app.tenant_id', '$tenant', true)" \\
@@ -458,14 +449,10 @@ done
   echo "SELECT set_config('app.tenant_id', '$tenant', true);"
 ${cyclic ? '  echo "SET LOCAL session_replication_role = replica;"\n' : ''}  ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n  ' : ''}for table in ${[...all].reverse().join(' ')}; do echo "DELETE FROM \\"$table\\" WHERE tenant_id = '$tenant';"; done
   echo "DELETE FROM tenant_member WHERE tenant_id = '$tenant';"
-${m.tenancy.mode === 'hybrid' ? `  # Hybrid: placement, schema_version and the generated database_name stay as they are on the target.
-  echo "CREATE TEMP TABLE restore_tenant ON COMMIT DROP AS SELECT id, slug, name, status, quotas, created_at FROM tenant WITH NO DATA;"
-  echo "\\copy restore_tenant FROM '$work/tenant.copy'"
-  echo "INSERT INTO tenant (id, slug, name, status, quotas, created_at) SELECT * FROM restore_tenant ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, status = EXCLUDED.status;"
-` : `  echo "CREATE TEMP TABLE restore_tenant (LIKE tenant) ON COMMIT DROP;"
+  echo "CREATE TEMP TABLE restore_tenant (LIKE tenant) ON COMMIT DROP;"
   echo "\\copy restore_tenant FROM '$work/tenant.copy'"
   echo "INSERT INTO tenant SELECT * FROM restore_tenant ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, status = EXCLUDED.status;"
-`}  echo "\\copy tenant_member FROM '$work/tenant_member.copy'"
+  echo "\\copy tenant_member FROM '$work/tenant_member.copy'"
   ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n  ' : ''}for table in ${all.join(' ')}; do echo "\\copy \\"$table\\" FROM '$work/$table.copy'"; done
 ${m.offline && cyclic ? '  # The load ran without triggers: devices fetch everything again (ADR 0077).\n  echo "DELETE FROM sync_state;"\n' : ''}  echo "INSERT INTO audit_log (action, resource, resource_id, outcome, details${m.tenancy.mode !== 'single' ? ', tenant_id' : ''}) VALUES ('dr.tenant_restore', 'tenant', '$tenant', 'success', json_build_object('backup', '$(basename "$backup")')${m.tenancy.mode !== 'single' ? ", '$tenant'" : ''});"
   echo "COMMIT;"
@@ -480,6 +467,141 @@ ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\
   [ "$want" = "$got" ] || die "$table: expected $want rows for the tenant, found $got"
 done
 log "tenant $tenant restored from $(basename "$backup") in $(( $(date +%s) - started ))s"
+`);
+}
+
+/**
+ * disaster-recovery/restore/restore-tenant.generated.sh (hybrid tenancy) — bring back one tenant from wherever its rows
+ * were when the backup was taken (pool or own database) to wherever they are now.
+ */
+export function restoreTenantHybridScript(m: ProjectModel): string {
+  const { tables, joins, cyclic } = tenantRestoreOrder(m);
+  const all = [...tables, ...joins];
+  const single = all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n' : '';
+  return file(`${header(`Restore ONE tenant of ${m.name} (hybrid tenancy) from a logical backup; every other tenant stays exactly as it is.`)}
+# Usage: restore-tenant.generated.sh <backup.age> <tenant-id> <pool-database-url>
+# Env:   BACKUP_AGE_IDENTITY  age private key file
+#        RESTORE_CONFIRM      must equal <tenant-id> (the tenant's current rows are replaced)
+# How:   a tenant's rows are in the pool or in its own database, and it may have moved since the backup. The rows are
+#        read from where they were in the backup (a scratch restore on the target server, needs CREATEDB) and written
+#        to where the tenant is now: placement never changes. In ONE transaction the tenant's current rows are deleted
+#        and the backed-up rows inserted, parents first. Its registry entry and members are in the pool. A tenant
+#        that is no longer in the registry comes back in the pool. No move or tenant migration can run meanwhile.
+# Order: ${all.join(', ') || '(no tenant tables)'}${cyclic ? '\n# The foreign keys form a cycle, so the load runs with session_replication_role = replica (needs a superuser-like\n# role): foreign keys are not re-checked during the load; the rows come from one consistent backup.' : ''}
+[ $# -eq 3 ] || die "usage: $0 <backup.age> <tenant-id> <pool-database-url>"
+backup="$1"; tenant="$2"; pool="$3"
+: "\${BACKUP_AGE_IDENTITY:?BACKUP_AGE_IDENTITY (age private key file) is required}"
+printf '%s' "$tenant" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || die "tenant id must be a lowercase uuid"
+[ "\${RESTORE_CONFIRM:-}" = "$tenant" ] || die "set RESTORE_CONFIRM=$tenant to replace this tenant's data"
+need age
+need sha256sum
+need tar
+need "$PG_RESTORE"
+need "$PSQL"
+[ -f "$backup" ] || die "backup not found: $backup"
+meta="\${backup%.age}.json"
+if [ -f "$meta" ]; then
+  expected="$(sed -n 's/.*"sha256":"\\([0-9a-f]*\\)".*/\\1/p' "$meta")"
+  [ "$expected" = "$(sha256sum "$backup" | cut -d' ' -f1)" ] || die "checksum mismatch: the backup is corrupt or was tampered with"
+  grep -q '"mode":"logical"' "$meta" || die "tenant restore needs a logical backup"
+fi
+db="t_$(printf '%s' "$tenant" | tr -d -)"
+scratch="tenant_restore_$(date -u +%Y%m%d%H%M%S)_$$"
+work="$(mktemp -d)"
+sql() { "$PSQL" "$1" -AtX -q -v ON_ERROR_STOP=1 -c "$2"; } # url statement
+as_tenant() { # url statement -- row-level security applies to the owner too, so the session names the tenant
+  "$PSQL" "$1" -AtX -q -v ON_ERROR_STOP=1 -c "BEGIN" -c "SET LOCAL app.tenant_id = '$tenant'" -c "$2" -c "COMMIT"
+}
+cleanup() {
+  for name in "$scratch" "\${scratch}_own"; do "$PSQL" "$pool" -AtX -q -c "DROP DATABASE IF EXISTS \\"$name\\"" >/dev/null 2>&1 || true; done
+  rm -rf "$work"
+}
+trap cleanup EXIT
+started=$(date +%s)
+
+# The lock of the tenant migrator, held by a session of its own until this script ends: placement cannot change.
+coproc LOCK { "$PSQL" "$pool" -AtXq; }
+echo "SELECT pg_try_advisory_lock(hashtext('stackfoundry:tenant-databases'));" >&"\${LOCK[1]}"
+read -r locked <&"\${LOCK[0]}" || die "cannot connect to the pool database"
+[ "$locked" = t ] || die "a tenant move, provisioning or migration is running: try again when it is done"
+
+age --decrypt --identity "$BACKUP_AGE_IDENTITY" --output "$work/payload" "$backup"
+mkdir -p "$work/bundle"
+tar -C "$work/bundle" -xf "$work/payload"
+[ -f "$work/bundle/control.dump" ] || die "not a hybrid-tenancy backup (control.dump missing)"
+sql "$pool" "CREATE DATABASE \\"$scratch\\""
+scratch_url="$(db_url "$pool" "$scratch")"
+"$PG_RESTORE" --dbname="$scratch_url" --no-owner --no-privileges --single-transaction --exit-on-error "$work/bundle/control.dump"
+
+# Where the rows were, and where they go.
+was="$(sql "$scratch_url" "SELECT placement FROM tenant WHERE id = '$tenant'")"
+is="$(sql "$pool" "SELECT placement FROM tenant WHERE id = '$tenant'")"
+case "$was" in
+  shared) source_url="$scratch_url" ;;
+  dedicated)
+    [ -f "$work/bundle/tenants/$db.dump" ] || die "the database of tenant $tenant is not in this backup"
+    sql "$pool" "CREATE DATABASE \\"\${scratch}_own\\""
+    source_url="$(db_url "$pool" "\${scratch}_own")"
+    "$PG_RESTORE" --dbname="$source_url" --no-owner --no-privileges --single-transaction --exit-on-error "$work/bundle/tenants/$db.dump" ;;
+  moving) die "tenant $tenant was being moved when this backup was taken: use the backup before or after it" ;;
+  *) die "tenant $tenant is not in this backup" ;;
+esac
+case "\${is:=shared}" in
+  shared) target_url="$pool" ;;
+  dedicated) target_url="$(db_url "$pool" "$db")" ;;
+  *) die "tenant $tenant is being moved: finish the move or call it off first (tenants:move)" ;;
+esac
+
+# Same schema in every database involved, or the rows would not fit.
+versions() { sql "$1" "SELECT string_agg(name, ',' ORDER BY name) FROM $2"; } # url table
+current="$(versions "$pool" migrations)"
+[ "$(versions "$scratch_url" migrations)" = "$current" ] || die "the backup was taken at another schema version; restore it with restore-database first"
+[ "$was" = shared ] || [ "$(versions "$source_url" stackfoundry_tenant_migrations)" = "$current" ] || die "the tenant's database in the backup was behind the schema version of the backup"
+[ "$is" = shared ] || [ "$(versions "$target_url" stackfoundry_tenant_migrations)" = "$current" ] || die "the tenant's database is behind: run tenants:migrate first"
+
+# Copy the rows out by column name, because the column order may differ between databases.
+columns() { sql "$source_url" "SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute WHERE attrelid = 'public.\\"$1\\"'::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = ''"; } # table
+${single}for table in ${all.join(' ')}; do
+  columns "$table" > "$work/$table.columns"
+  as_tenant "$source_url" "\\copy (SELECT $(cat "$work/$table.columns") FROM \\"$table\\" WHERE tenant_id = '$tenant') TO '$work/$table.copy'"
+done
+registry="id, slug, name, status, quotas, created_at"
+sql "$scratch_url" "\\copy (SELECT $registry FROM tenant WHERE id = '$tenant') TO '$work/tenant.copy'"
+members="tenant_id, subject, roles, created_at"
+sql "$scratch_url" "\\copy (SELECT $members FROM tenant_member WHERE tenant_id = '$tenant') TO '$work/tenant_member.copy'"
+
+{
+${cyclic ? '  echo "SET LOCAL session_replication_role = replica;"\n' : ''}  ${single ? single + '  ' : ''}for table in ${[...all].reverse().join(' ')}; do echo "DELETE FROM \\"$table\\" WHERE tenant_id = '$tenant';"; done
+  ${single ? single + '  ' : ''}for table in ${all.join(' ')}; do echo "\\copy \\"$table\\" ($(cat "$work/$table.columns")) FROM '$work/$table.copy'"; done
+} > "$work/rows.sql"
+{
+  # Placement and schema version stay as they are on the target.
+  echo "CREATE TEMP TABLE restore_tenant ON COMMIT DROP AS SELECT $registry FROM tenant WITH NO DATA;"
+  echo "\\copy restore_tenant FROM '$work/tenant.copy'"
+  echo "INSERT INTO tenant ($registry) SELECT $registry FROM restore_tenant ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, status = EXCLUDED.status;"
+  echo "DELETE FROM tenant_member WHERE tenant_id = '$tenant';"
+  echo "\\copy tenant_member ($members) FROM '$work/tenant_member.copy'"
+} > "$work/registry.sql"
+echo "INSERT INTO audit_log (action, resource, resource_id, outcome, details, tenant_id) VALUES ('dr.tenant_restore', 'tenant', '$tenant', 'success', json_build_object('backup', '$(basename "$backup")', 'from', '$was', 'to', '$is'), '$tenant');" > "$work/audit.sql"
+load() { # url file... -- the files as one transaction for the tenant
+  { echo "\\set ON_ERROR_STOP 1"; echo "BEGIN;"; echo "SET LOCAL app.tenant_id = '$tenant';"; cat "\${@:2}"; echo "COMMIT;"; } > "$work/load.sql"
+  "$PSQL" "$1" -X -q -f "$work/load.sql"
+}
+if [ "$is" = shared ]; then
+  load "$pool" "$work/registry.sql" "$work/rows.sql" "$work/audit.sql"
+else
+  # Two databases, so two transactions. If the second one fails, run the script again: it does the same once more.
+  load "$target_url" "$work/rows.sql"
+  load "$pool" "$work/registry.sql" "$work/audit.sql"
+fi
+
+# Verify: the target now holds exactly the backed-up row count for this tenant in every table.
+${single}for table in ${all.join(' ')}; do
+  want="$(wc -l < "$work/$table.copy" | tr -d ' ')"
+  got="$(as_tenant "$target_url" "SELECT count(*) FROM \\"$table\\" WHERE tenant_id = '$tenant'")"
+  [ "$want" = "$got" ] || die "$table: expected $want rows for the tenant, found $got"
+done
+log "tenant $tenant restored from $(basename "$backup") ($was) to its $is placement in $(( $(date +%s) - started ))s"
 `);
 }
 
@@ -684,7 +806,7 @@ export function exportTenantScript(m: ProjectModel): string {
 # Output: <project>-tenant-<id>-<time>.tar.age (tenant.json, members.jsonl, one <table>.jsonl per tenant table) and a
 #         .json manifest with row counts and the archive's sha256. The export is recorded in the audit log.${tenantCollections(m).length ? `
 #         Document entities: documents/<collection>.jsonl (canonical Extended JSON) and documentCounts; needs MONGO_URL.` : ''}
-#         Run it as the schema owner${mode === 'shared' ? ' (row-level security limits every read to the tenant as well)' : ''}.
+#         Run it as the schema owner${rowLevelTenancy(m) ? ' (row-level security limits every read to the tenant as well)' : ''}.
 # Tables: ${all.join(', ') || '(no tenant tables)'}
 [ $# -eq 2 ] || die "usage: $0 <tenant-id> <database-url>"
 tenant="$1"; target="$2"
@@ -699,7 +821,13 @@ mkdir -p "$EXPORT_DIR"
 [ "$("$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tenant WHERE id = '$tenant'")" = 1 ] || die "tenant $tenant is not in the registry"
 hex="$(printf '%s' "$tenant" | tr -d -)"${mode === 'schema' ? `
 schema="t_$hex"` : ''}${mode === 'database' ? `
-source_url="$(db_url "$target" "t_$hex")"` : `
+source_url="$(db_url "$target" "t_$hex")"` : mode === 'hybrid' ? `
+# Hybrid tenancy: the rows are in the pool, or in the database of the tenant.
+case "$("$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT placement FROM tenant WHERE id = '$tenant'")" in
+  shared) source_url="$target" ;;
+  dedicated) source_url="$(db_url "$target" "t_$hex")" ;;
+  *) die "tenant $tenant is being moved: finish the move first" ;;
+esac` : `
 source_url="$target"`}
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 name="${m.name}-tenant-$hex-$stamp"
@@ -710,8 +838,8 @@ mkdir -p "$work/export"
 "$PSQL" "$target" -AtX -v ON_ERROR_STOP=1 -c "SELECT row_to_json(x) FROM (SELECT subject, roles, created_at FROM tenant_member WHERE tenant_id = '$tenant' ORDER BY subject) x" > "$work/export/members.jsonl"
 counts=""
 ${all.length === 1 ? '# shellcheck disable=SC2043 # a single tenant-owned table\n' : ''}for table in ${all.join(' ')}; do
-  # One statement per table: a consistent snapshot of it.${mode === 'shared' ? ' The session tenant makes row-level security apply too.' : ''}
-  ${mode === 'shared' ? `PGOPTIONS="-c app.tenant_id=$tenant" ` : ''}"$PSQL" "$source_url" -AtX -v ON_ERROR_STOP=1 -c "${query}" > "$work/export/$table.jsonl"
+  # One statement per table: a consistent snapshot of it.${rowLevelTenancy(m) ? ' The session tenant makes row-level security apply too.' : ''}
+  ${rowLevelTenancy(m) ? `PGOPTIONS="-c app.tenant_id=$tenant" ` : ''}"$PSQL" "$source_url" -AtX -v ON_ERROR_STOP=1 -c "${query}" > "$work/export/$table.jsonl"
   n="$(wc -l < "$work/export/$table.jsonl" | tr -d ' ')"
   counts="\${counts:+$counts,}\\"$table\\":$n"
 done

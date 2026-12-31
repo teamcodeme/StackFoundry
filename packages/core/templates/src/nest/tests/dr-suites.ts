@@ -123,7 +123,7 @@ export function tenantRestoreTest(m: ProjectModel): string {
 // role with CREATEDB and CREATEROLE.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -138,6 +138,20 @@ const ready = !!adminUrl && ['age', 'age-keygen', process.env['PG_DUMP'] ?? 'pg_
 describe('tenant restore', () => {
   const work = mkdtempSync(join(tmpdir(), 'tenant-restore-'));
   let t: TestApp | undefined;
+  const key = join(work, 'key.txt');
+  /** An encrypted logical backup of everything; returns its path. */
+  const takeBackup = (): string => {
+    if (!existsSync(key)) execFileSync('age-keygen', ['-o', key], { stdio: 'ignore' });
+    const recipient = readFileSync(key, 'utf8').split('\\n').find(l => l.startsWith('# public key: '))!.slice('# public key: '.length).trim();
+    const dir = mkdtempSync(join(work, 'backups-'));
+    const backup = spawnSync('bash', [join(dr, 'backup/backup.generated.sh')], {
+      env: { ...process.env, DATABASE_URL: adminUrl, BACKUP_DIR: dir, BACKUP_AGE_RECIPIENT: recipient, BACKUP_REQUIRE_OFFSITE: 'false' }, encoding: 'utf8',
+    });
+    assert.equal(backup.status, 0, backup.stderr);
+    return join(dir, readdirSync(dir).find(f => f.endsWith('.age'))!);
+  };
+  const restoreTenant = (backup: string, tenant: string, env: Record<string, string> = { RESTORE_CONFIRM: tenant }) =>
+    spawnSync('bash', [join(dr, 'restore/restore-tenant.generated.sh'), backup, tenant, adminUrl], { env: { ...process.env, BACKUP_AGE_IDENTITY: key, ...env }, encoding: 'utf8' });
   after(async () => { await t?.close(); rmSync(work, { recursive: true, force: true }); });
 
   it('brings back one tenant and leaves the other tenants as they are', { skip: ready ? false : 'needs age, PostgreSQL client tools and DATABASE_URL' }, async () => {
@@ -151,14 +165,7 @@ describe('tenant restore', () => {
     const b1 = await insert${e.name}(t.dataSource);
     setFixtureTenant(a);
 
-    const key = join(work, 'key.txt');
-    execFileSync('age-keygen', ['-o', key], { stdio: 'ignore' });
-    const recipient = readFileSync(key, 'utf8').split('\\n').find(l => l.startsWith('# public key: '))!.slice('# public key: '.length).trim();
-    const backup = spawnSync('bash', [join(dr, 'backup/backup.generated.sh')], {
-      env: { ...process.env, DATABASE_URL: adminUrl, BACKUP_DIR: join(work, 'backups'), BACKUP_AGE_RECIPIENT: recipient, BACKUP_REQUIRE_OFFSITE: 'false' }, encoding: 'utf8',
-    });
-    assert.equal(backup.status, 0, backup.stderr);
-    const file = join(work, 'backups', readdirSync(join(work, 'backups')).filter(f => f.endsWith('.age')).sort().pop()!);
+    const file = takeBackup();
 
     // The incident: tenant A loses a record and gains a bad one; tenant B keeps working meanwhile.
     const adminA = await t.admin();
@@ -172,11 +179,8 @@ describe('tenant restore', () => {
     const b2 = await t.request('POST', ${q(base)}, { token: adminB, tenant: b, body: bodyB });
     assert.equal(b2.status, 201, JSON.stringify(b2.body));
 
-    const refused = spawnSync('bash', [join(dr, 'restore/restore-tenant.generated.sh'), file, a, adminUrl], { env: { ...process.env, BACKUP_AGE_IDENTITY: key }, encoding: 'utf8' });
-    assert.notEqual(refused.status, 0, 'RESTORE_CONFIRM is required');
-    const restore = spawnSync('bash', [join(dr, 'restore/restore-tenant.generated.sh'), file, a, adminUrl], {
-      env: { ...process.env, BACKUP_AGE_IDENTITY: key, RESTORE_CONFIRM: a }, encoding: 'utf8',
-    });
+    assert.notEqual(restoreTenant(file, a, {}).status, 0, 'RESTORE_CONFIRM is required');
+    const restore = restoreTenant(file, a);
     assert.equal(restore.status, 0, restore.stderr);
 
     const ids = async (tenant: string) => {
@@ -193,9 +197,82 @@ ${m.tenancy.mode === 'database'
     assert.deepEqual(audit, [{ tenant_id: a }]);
     const user = await t.user();
     assert.equal((await t.request('GET', \`${base}/\${a1.id}\`, { token: user })).status, 200, 'the API serves the restored record');
-  });
+  });${m.tenancy.mode === 'hybrid' ? hybridRestoreCases(e, base) : ''}
 });
 `);
+}
+
+/** Hybrid tenancy (ADR 0058): the rows come from where they were in the backup and go to where the tenant is now. */
+function hybridRestoreCases(e: EntityModel, base: string): string {
+  return `
+
+  it('restores a tenant to its placement of today, wherever its rows were when the backup was taken', { skip: ready ? false : 'needs age, PostgreSQL client tools and DATABASE_URL' }, async () => {
+    t ??= await startTestApp();
+    const app = t;
+    await app.reset();
+    const inPool = app.tenantId;
+    const own = await app.createTenant();
+    const movedOut = await app.createTenant();
+    const movedIn = await app.createTenant();
+    /** The ids in the pool (row-level security does not bind a superuser, so the statement names the tenant). */
+    const poolIds = async (tenant: string) => ((await app.dataSource.query('SELECT id FROM "${e.table}" WHERE tenant_id = $1', [tenant])) as { id: string }[]).map(r => r.id).sort();
+    const ownIds = async (tenant: string) => ((await (await app.tenantDataSource(tenant)).query('SELECT id FROM "${e.table}"')) as { id: string }[]).map(r => r.id).sort();
+    const insertFor = async (tenant: string, at: typeof app.dataSource) => {
+      setFixtureTenant(tenant);
+      try { return (await insert${e.name}(at)).id; } finally { setFixtureTenant(inPool); }
+    };
+    const viaApi = async (tenant: string) => {
+      const list = await app.request('GET', '${base}?size=100', { token: await app.token(['ROLE_ADMIN'], { member: tenant }), tenant });
+      assert.equal(list.status, 200, JSON.stringify(list.body));
+      return (list.body.items as { id: string }[]).map(r => r.id).sort();
+    };
+    await app.dedicateTenant(own);
+    await app.dedicateTenant(movedIn);
+    const kept = {
+      own: await insertFor(own, await app.tenantDataSource(own)),
+      movedOut: await insertFor(movedOut, app.dataSource),
+      movedIn: await insertFor(movedIn, await app.tenantDataSource(movedIn)),
+    };
+    const file = takeBackup();
+
+    // After the backup two tenants move, and everybody gets a record that the restore must take away again.
+    await app.moveTenant(movedOut, 'dedicated');
+    await app.moveTenant(movedIn, 'shared');
+    const later = {
+      own: await insertFor(own, await app.tenantDataSource(own)),
+      movedOut: await insertFor(movedOut, await app.tenantDataSource(movedOut)),
+      movedIn: await insertFor(movedIn, app.dataSource),
+    };
+    const other = await insertFor(inPool, app.dataSource);
+
+    for (const [tenant, name] of [[own, 'own'], [movedOut, 'movedOut'], [movedIn, 'movedIn']] as const) {
+      assert.deepEqual(await viaApi(tenant), [kept[name], later[name]].sort(), name);
+      const restore = restoreTenant(file, tenant);
+      assert.equal(restore.status, 0, restore.stderr);
+      assert.deepEqual(await viaApi(tenant), [kept[name]], name + ' is back to the backup');
+    }
+    // Every row is in one place only, and nobody else lost anything.
+    assert.deepEqual([await ownIds(own), await poolIds(own)], [[kept.own], []]);
+    assert.deepEqual([await ownIds(movedOut), await poolIds(movedOut)], [[kept.movedOut], []]);
+    assert.deepEqual([await ownIds(movedIn), await poolIds(movedIn)], [[], [kept.movedIn]]);
+    assert.deepEqual(await poolIds(inPool), [other]);
+    const places: { id: string; placement: string }[] = await app.dataSource.query('SELECT id, placement FROM tenant WHERE id = ANY($1)', [[own, movedOut, movedIn]]);
+    assert.deepEqual(Object.fromEntries(places.map(p => [p.id, p.placement])), { [own]: 'dedicated', [movedOut]: 'dedicated', [movedIn]: 'shared' });
+
+    // Not while the tenant moves, and not next to a move of anybody.
+    await app.dataSource.query("UPDATE tenant SET placement = 'moving' WHERE id = $1", [own]);
+    const moving = restoreTenant(file, own);
+    await app.dataSource.query("UPDATE tenant SET placement = 'dedicated' WHERE id = $1", [own]);
+    assert.match(moving.stderr, /is being moved/);
+    const runner = app.dataSource.createQueryRunner();
+    try {
+      await runner.query("SELECT pg_advisory_lock(hashtext('stackfoundry:tenant-databases'))");
+      assert.match(restoreTenant(file, own).stderr, /a tenant move, provisioning or migration is running/);
+    } finally {
+      await runner.query("SELECT pg_advisory_unlock(hashtext('stackfoundry:tenant-databases'))");
+      await runner.release();
+    }
+  });`;
 }
 
 /** tests/generated/disaster-recovery/migration-rollback.test.ts */
