@@ -123,9 +123,11 @@ const goRules: Record<string, CapabilityRule> = {
   'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED, 'api.graphql': SUPPORTED, 'api.grpc': SUPPORTED, 'api.messagepack': SUPPORTED,
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED, 'integration.storage.s3': SUPPORTED,
   'feature.searchable': SUPPORTED, 'integration.search.elasticsearch': SUPPORTED,
-  'deployment.docker': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
+  'deployment.docker': SUPPORTED, 'deployment.kubernetes': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,
+  'security.secrets.kubernetes': SUPPORTED, 'security.secrets.vault': SUPPORTED, 'security.secrets.aws-secrets-manager': SUPPORTED,
+  'security.secrets.gcp-secret-manager': SUPPORTED, 'security.secrets.azure-key-vault': SUPPORTED,
   'dr.*': SUPPORTED, 'dr.backup.mongodb': planned('P5'),
 };
 

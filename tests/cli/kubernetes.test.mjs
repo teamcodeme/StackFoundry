@@ -68,6 +68,28 @@ test('kubernetes: a single full-stack app gets a hardened chart, the namespace, 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('kubernetes: a Go service gets the same chart, with the user and the commands of its own image', () => {
+  const dir = project('go-kube-store');
+  try {
+    const out = cli(dir, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    const chart = 'deploy/helm/go-kube-store';
+    for (const f of FILES) assert.ok(existsSync(at(dir, `${chart}/${f}`)), f);
+
+    // The chart runs the image as the user that the image was built for.
+    const values = read(dir, `${chart}/values.yaml`);
+    const user = /^USER (\d+):\d+$/m.exec(read(dir, 'apps/api/Dockerfile.generated'))[1];
+    assert.match(values, new RegExp(`\\n    uid: ${user}\\n`));
+    assert.match(values, /migrateCommand:\n +- "\/app\/api"\n +- migrate\n/);
+    // Every plain setting of the chart is one that the service reads.
+    const config = execFileSync('grep', ['-rhoE', '"[A-Z][A-Z0-9_]+"', at(dir, 'apps/api/internal/platform/config')], { encoding: 'utf8' });
+    const env = /\n    env:\n((?: {6}\S.*\n)+)/.exec(values)[1].match(/[A-Z][A-Z0-9_]+(?=:)/g);
+    assert.ok(env.includes('GRPC_ENABLED') && env.includes('METRICS_PORT'), env.join());
+    for (const name of env) assert.ok(config.includes(`"${name}"`), `${name} is not read by the service`);
+    assert.match(cli(dir, 'generate').stdout, /Nothing changed\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('kubernetes: a gateway topology gets one chart at the root, none inside the services', () => {
   const dir = project('micro-store');
   try {

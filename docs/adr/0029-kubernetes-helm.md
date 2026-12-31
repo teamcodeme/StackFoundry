@@ -16,7 +16,7 @@ secret stores, and prove it in CI on a kind cluster with smoke tests (roadmap ex
    `<service>-api` per service for a gateway topology. Services of a topology get no chart of their own. The chart
    directory is a generator-owned tree: environment values live in the operator's own file, passed with `-f`.
 2. **Pod Security `restricted`, enforced.** `deploy/kubernetes/namespace.generated.yaml` labels the namespace. Every
-   pod runs as a numeric non-root UID (node 1000, nginx 101) with a read-only root file system, no capabilities, no
+   pod runs as a numeric non-root UID (Node.js 1000, Go 65532, nginx 101) with a read-only root file system, no capabilities, no
    privilege escalation, RuntimeDefault seccomp, no service account token and no service links; writable `/tmp` only.
 3. **Default-deny NetworkPolicies.** Everything in the namespace is denied in both directions; the chart then allows
    DNS, the ingress controller namespace to the entry component, each caller to its upstreams (web to api, gateway

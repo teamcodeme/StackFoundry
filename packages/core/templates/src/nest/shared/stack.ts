@@ -34,6 +34,8 @@ export interface Stack {
   readonly buildOutput: readonly string[];
   readonly sonarExclusions: readonly string[];
   readonly containerUser: string;
+  /** Its numeric id: Pod Security `restricted` accepts only a number that is not 0. */
+  readonly containerUid: number;
   readonly supplyChain: { readonly lockfile: string; readonly audit: string };
   readonly validation: string;
   readonly policyExtensions: string;
@@ -74,6 +76,7 @@ const NODE: Stack = {
   buildOutput: ['dist/', 'dist-test/', 'coverage/'],
   sonarExclusions: ['**/node_modules/**', '**/dist/**', '**/dist-test/**', '**/coverage/**'],
   containerUser: 'node (non-root)',
+  containerUid: 1000,
   supplyChain: { lockfile: 'commit package-lock.json', audit: 'npm audit --audit-level=high in CI' },
   validation: 'class-validator from schema constraints; unknown properties rejected',
   policyExtensions: 'apps/api/src/security/policies/policy-extensions.ts',
@@ -124,6 +127,7 @@ const GO: Stack = {
   buildOutput: ['apps/api/bin/', 'coverage/'],
   sonarExclusions: ['**/node_modules/**', 'apps/api/bin/**', '**/coverage/**'],
   containerUser: 'nonroot (uid 65532, no shell in the image)',
+  containerUid: 65532,
   supplyChain: { lockfile: 'commit apps/api/go.sum and package-lock.json', audit: 'govulncheck and npm audit --audit-level=high in CI' },
   validation: 'record descriptors from schema constraints; unknown properties rejected',
   policyExtensions: 'apps/api/internal/security/policy-extensions.go',

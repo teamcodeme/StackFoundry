@@ -50,7 +50,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     role: 'api',
     port: 3000,
     ...API_PROBES,
-    uid: 1000,
+    uid: stackOf(m).containerUid,
     env: apiEnv(m),
     secretKeys: apiSecretKeys(m),
     database: over.database ?? m.name,

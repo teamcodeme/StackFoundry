@@ -19,7 +19,7 @@ export interface KubeComponent {
   /** Probes: liveness and readiness paths on the container port. */
   readonly live: string;
   readonly ready: string;
-  /** Run as this UID (node 1000, nginx-unprivileged 101): Pod Security restricted needs a numeric non-root user. */
+  /** Run as this UID (Node.js 1000, Go 65532, nginx-unprivileged 101): Pod Security restricted needs a numeric non-root user. */
   readonly uid: number;
   /** Plain, non-secret environment. Secrets come from <name>-secrets. */
   readonly env: Readonly<Record<string, string>>;
