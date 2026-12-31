@@ -7,6 +7,7 @@
  * it starts exactly when that work commits.
  */
 import type { ProjectModel } from '../model.js';
+import { stackOf } from '../shared/stack.js';
 import { GENERATED_TS, file, lines } from '../shared/code.js';
 
 /** Sagas come with messaging: they are started from event handlers and call other services. */
@@ -381,7 +382,7 @@ export function sagasTest(m: ProjectModel): string {
 }
 
 /** disaster-recovery/runbooks section for sagas, appended to the messaging runbook. */
-export function sagasRunbookSection(): string {
+export function sagasRunbookSection(m: ProjectModel): string {
   return lines(
     '## Sagas (ADR 0042)',
     '',
@@ -391,7 +392,7 @@ export function sagasRunbookSection(): string {
     '  `SAGA_MAX_ATTEMPTS` times. Fix the cause, then resume it: `UPDATE saga_instance SET status = \'compensating\', attempts = 0,',
     "  next_run_at = now() WHERE id = '<id>';` (or finish the undo by hand and set status `compensated`).",
     '- **Stuck sagas.** Rows with `locked_until` in the past are picked up again automatically; a step whose worker died',
-    '  runs again, which is why steps must be idempotent (`ctx.idempotencyKey`).',
+    `  runs again, which is why steps must be idempotent (\`${stackOf(m).idempotencyKey}\`).`,
     '- **Database restored here.** Sagas go back to their state at the restore point and steps after it run again;',
     '  the services they call must accept the repeat (idempotency keys) or be reconciled.',
     '- **Retention.** Finished sagas are deleted after `SAGA_RETENTION_HOURS` (default 336); parked ones stay.',

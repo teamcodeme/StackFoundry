@@ -30,6 +30,7 @@ import (
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/record"
+	"stackfoundry/api/internal/platform/saga"
 	"stackfoundry/api/internal/platform/server"
 	"stackfoundry/api/internal/platform/status"
 	"stackfoundry/api/internal/platform/tenant"
@@ -50,15 +51,19 @@ type Definition struct {
 	Contract []byte
 	// Routes adds operations of your own.
 	Routes func(tools Tools) []web.Route
+	// Messaging is nil in a service without events.
+	Messaging *Messaging
 }
 
-// Tools are what your own routes may work with.
+// Tools are what your own code may work with.
 type Tools struct {
 	Database *database.DB
 	Records  *record.Records
 	Policies *policy.Policies
 	Audit    *audit.Log
 	Logger   *slog.Logger
+	// Sagas starts workflows of several steps; nil in a service without events.
+	Sagas *saga.Runner
 }
 
 const usage = `usage:
@@ -205,8 +210,19 @@ func serve(ctx context.Context, definition Definition) error {
 	if err != nil {
 		return err
 	}
-	monitor := status.New(settings.Log, status.Dependency{Name: "database", Kind: "postgresql", Probe: db.Answers})
+	tools := Tools{Database: db, Records: records, Policies: definition.Policies, Audit: trail, Logger: logger}
 	routes := append(health(db), records.Routes()...)
+	dependencies := []status.Dependency{{Name: "database", Kind: "postgresql", Probe: db.Answers}}
+	var eventing *events
+	if definition.Messaging != nil {
+		tools.Sagas = saga.NewRunner(db, settings.Messaging.Sagas, logger)
+		if eventing, err = newEvents(definition.Messaging, settings, tools, definition.Entities, measured); err != nil {
+			return err
+		}
+		routes = append(routes, eventing.feed.Routes()...)
+		dependencies = append(dependencies, eventing.dependencies()...)
+	}
+	monitor := status.New(settings.Log, dependencies...)
 	routes = append(routes, admin.New(definition.Policies, trail, monitor, definition.MultiTenant).Routes(settings.AuditLog)...)
 	var tenants *tenant.Register
 	if definition.MultiTenant {
@@ -214,7 +230,7 @@ func serve(ctx context.Context, definition Definition) error {
 		routes = append(routes, tenants.Routes()...)
 	}
 	if definition.Routes != nil {
-		routes = append(routes, definition.Routes(Tools{Database: db, Records: records, Policies: definition.Policies, Audit: trail, Logger: logger})...)
+		routes = append(routes, definition.Routes(tools)...)
 	}
 	handler := server.New(server.Parts{
 		Config: settings, Logger: logger, Metrics: measured, Verifier: verifier, Policies: definition.Policies, Audit: trail, Monitor: monitor, Tenants: tenants, Contract: definition.Contract,
@@ -231,10 +247,16 @@ func serve(ctx context.Context, definition Definition) error {
 	if settings.Metrics.StatsD != nil {
 		group.Go(func() error { return measured.PushStatsD(ctx, *settings.Metrics.StatsD) })
 	}
+	if eventing != nil {
+		group.Go(func() error { eventing.run(ctx); return nil })
+	}
 	for _, listening := range servers {
 		group.Go(func() error { return run(ctx, listening, logger) })
 	}
-	return group.Wait()
+	err = group.Wait()
+	handler.Close() // also when a server failed
+	handler.Wait()
+	return err
 }
 
 func run(ctx context.Context, listening *http.Server, logger *slog.Logger) error {

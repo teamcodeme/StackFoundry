@@ -33,7 +33,7 @@ export function rootPackageJson(m: ProjectModel): string {
       ...(node ? { 'test:security': 'npm run test:security -w apps/api' } : {}),
       'test:dr': scripts.recovery,
       ...(m.tenancy.mode !== 'single' ? { 'test:tenancy': scripts.tenancy } : {}),
-      ...(m.messaging ? { 'test:messaging': 'npm run test:messaging -w apps/api' } : {}),
+      ...(m.messaging ? { 'test:messaging': node ? 'npm run test:messaging -w apps/api' : 'npm run test:conformance events' } : {}),
       ...(m.search ? { 'test:search': 'npm run test:search -w apps/api' } : {}),
       ...(m.documents ? { 'test:documents': 'npm run test:documents -w apps/api' } : {}),
       ...(node && m.auth.mode === 'keycloak' ? { 'test:keycloak': 'npm run test:keycloak -w apps/api' } : {}),

@@ -478,8 +478,9 @@ export function outboxRelay(m: ProjectModel): string {
     '      for (const row of rows) {',
     '        const event = toChangeEvent(row, this.broker.prefix);',
     '        if (!event) {',
-    "          // A resource that is no longer generated (renamed or removed): not publishable, kept for the record.",
-    "          await manager.query('UPDATE outbox_event SET attempts = attempts + 1, last_error = $2 WHERE id = $1', [row.id, 'unknown resource']);",
+    '          // A resource that is no longer generated (renamed or removed) cannot be published. It is finished with, so that',
+    '          // a batch full of them does not hold up the events behind it; last_error says why it was never sent.',
+    "          await manager.query('UPDATE outbox_event SET published_at = now(), attempts = attempts + 1, last_error = $2 WHERE id = $1', [row.id, 'unknown resource']);",
     '          continue;',
     '        }',
     '        const resource = { token: event.data.resource };',
@@ -695,7 +696,7 @@ event ids they saw will not come again). A tenant restore deletes and re-inserts
 \`deleted\` and \`created\` events for them, unless the restore had to run with triggers off (cyclic foreign keys):
 then announce the restore to consumers and let them resynchronise that tenant.
 
-${consumersRunbookSection(m.messaging?.provider === 'mqtt')}\n\n${sagasRunbookSection()}\n\n## Credentials
+${consumersRunbookSection(m)}\n\n${sagasRunbookSection(m)}\n\n## Credentials
 
 ${rights}
 `);
@@ -814,6 +815,12 @@ export function messagingTest(m: ProjectModel): string {
     '    }',
     '    while ((await relay.runOnce()).published > 0) { /* drain */ }',
     "    assert.equal((await t.dataSource.query('SELECT count(*)::int AS n FROM outbox_event WHERE published_at IS NULL'))[0].n, 0);",
+    '  });',
+    '',
+    "  it('is not held up by events of an entity that is no longer in the schema', async () => {",
+    "    const [gone] = await t.dataSource.query(`INSERT INTO outbox_event (resource, action, resource_id) VALUES ('Gone', 'created', gen_random_uuid()) RETURNING resource_id`) as { resource_id: string }[];",
+    '    await relay.runOnce();',
+    '    assert.ok((await rows(gone!.resource_id))[0]!.published_at);',
     '  });',
     '',
     "  it('publishes in commit order on the record\\'s subject, once per event id', async () => {",

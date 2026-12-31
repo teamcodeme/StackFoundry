@@ -173,6 +173,9 @@ export class AuthorizationGuard implements CanActivate {
 `);
 }
 
+/** Who may open the stream of live events: every role that may read some resource. The stream shows each only its own. */
+export const eventReaders = (m: ProjectModel): string[] => [...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort();
+
 /** Admin permissions: the policy and audit APIs under /api/admin (ADR 0021). Never public. */
 export const ADMIN_PERMISSIONS = ['admin:audit', 'admin:policies'] as const;
 
@@ -204,7 +207,7 @@ export function policies(m: ProjectModel): string {
   // Admin boundary: tenant administrators manage their own tenant; the platform API needs the platform role.
   rows.push(...ADMIN_PERMISSIONS.map(p => `  ${q(p)}: { public: false, roles: ['ROLE_ADMIN'] },`));
   // Live change events (ADR 0031): open to every role that may read some resource; the stream filters per resource.
-  if (m.messaging) rows.push(`  'events:read': { public: false, roles: [${[...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort().map(q).join(', ')}] },`);
+  if (m.messaging) rows.push(`  'events:read': { public: false, roles: [${eventReaders(m).map(q).join(', ')}] },`);
   // Read-only GraphQL (ADR 0036): the endpoint is open to every role that may read some resource; each root field
   // checks its own <entity>:read.
   if (m.graphql) rows.push(`  'graphql:query': { public: false, roles: [${[...new Set(m.entities.flatMap(e => e.policy.roles['read'] ?? []))].sort().map(q).join(', ')}] },`);

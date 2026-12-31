@@ -21,13 +21,13 @@ import (
 	"stackfoundry/api/internal/platform/request"
 )
 
-// Settings returns those of the server that a variable names, with subjects of its own for this test. Without the variable
-// the test is skipped.
-func Settings(t *testing.T, variable string, broker config.Broker) config.Messaging {
+// Settings returns those of the server in TEST_MESSAGING_URL, with subjects of its own for this test. When that is no
+// server of this kind, the test is skipped.
+func Settings(t *testing.T, broker config.Broker) config.Messaging {
 	t.Helper()
-	address := os.Getenv(variable)
-	if address == "" {
-		t.Skipf("set %s to a disposable %s server", variable, broker)
+	address := os.Getenv("TEST_MESSAGING_URL")
+	if !strings.HasPrefix(address, string(broker)+"://") {
+		t.Skipf("set TEST_MESSAGING_URL to a disposable %s server", broker)
 	}
 	settings := map[string]string{
 		"DATABASE_URL": "postgres://db/test", "JWT_SECRET": strings.Repeat("x", 32), "MESSAGING_URL": address,

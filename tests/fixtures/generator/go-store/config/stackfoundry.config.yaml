@@ -33,6 +33,9 @@ security:
     ProductOrder:
       create: [ROLE_USER, ROLE_ADMIN]
       rows: owner
+integrations:
+  # Events between services (ADR 0031, 0080): outbox, event handlers, sagas and live events over NATS JetStream.
+  messaging: nats
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

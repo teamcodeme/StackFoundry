@@ -1,7 +1,7 @@
 import type { ProjectModel } from '../nest/model.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
-import { ADMIN_PERMISSIONS, platformPermissions } from '../nest/security/security.js';
+import { ADMIN_PERMISSIONS, eventReaders, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
 import { GO_RELEASE, goPackage } from '../nest/shared/stack.js';
 import { GENERATED_GO, SCAFFOLD_GO, block, imports, pairs, str, strings, when, whenAny, type Pair } from './code.js';
@@ -31,10 +31,14 @@ func main() {
 `;
 }
 
+/** Only the package of the broker that a project uses becomes part of its program. */
+const BROKERS = { nats: { setting: 'NATS', name: 'natsbroker' }, mqtt: { setting: 'MQTT', name: 'mqttbroker' } } as const;
+
 /** internal/app/app.generated.go */
 export function appFile(m: ProjectModel): string {
   const own = modulePath(m);
   const packages = m.entities.map(e => goPackage(e.kebab));
+  const broker = m.messaging && BROKERS[m.messaging.provider];
   const definition = block('service.Definition{', pairs([
     ['Defaults', block('config.Defaults{', pairs([
       ['Project', str(m.name)],
@@ -45,6 +49,7 @@ export function appFile(m: ProjectModel): string {
       ['RateLimit', m.security.rateLimiting ? `config.RateLimitDefaults{Offered: true, Required: ${m.security.level === 'high'}, PerMinute: ${m.security.rateLimitPerMinute}}` : undefined],
       ['AuditLog', when(m.security.auditLog)],
       ['Metrics', when(m.observability.metrics)],
+      ['Broker', broker && `config.${broker.setting}`],
     ]))],
     ['MultiTenant', when(m.tenancy.mode !== 'single')],
     ['Policies', 'security.Policies()'],
@@ -52,6 +57,7 @@ export function appFile(m: ProjectModel): string {
     ['Migrations', 'migrations.Files'],
     ['Contract', 'contract.OpenAPI'],
     ['Routes', 'Routes'],
+    ['Messaging', broker && block('&service.Messaging{', pairs([['Connect', `${broker.name}.New`], ['Handlers', 'EventHandlers'], ['Sagas', 'Sagas']]))],
   ]));
   return `${GENERATED_GO}
 
@@ -60,6 +66,7 @@ package app
 
 ${imports(own, [
     ...['contract', 'database/migrations', 'platform/config', 'platform/record', 'platform/service', 'security'].map(name => `${own}/internal/${name}`),
+    ...(broker ? [`${own}/internal/platform/messaging/${broker.name}`] : []),
     ...packages.map(name => `${own}/internal/modules/${m.domain}/${name}`),
   ])}
 
@@ -87,6 +94,74 @@ func Routes(_ service.Tools) []web.Route {
 `;
 }
 
+/** internal/app/event-handlers.go, yours. */
+export function eventHandlersFile(m: ProjectModel): string {
+  const own = modulePath(m);
+  return `${SCAFFOLD_GO}
+
+package app
+
+${imports(own, [`${own}/internal/platform/messaging`, `${own}/internal/platform/service`])}
+
+// EventHandlers hear what other services publish (ADR 0039). Each runs in a transaction together with a note of the event,
+// so an event that arrives again is not handled again. An error rolls back and tries again after a pause; after
+// MESSAGING_CONSUMER_MAX_DELIVER attempts the event is kept in inbox_event with the status failed. An event says which
+// record changed and how, not its fields: ask the API of the other service for those. For example:
+//
+//	{
+//		Name:     "product-changes",
+//		Subjects: []string{"sf.other-project.product.>"},
+//		Handle: func(ctx context.Context, tx pgx.Tx, event *messaging.Event) error {
+//			change, err := event.Change()
+//			if err != nil {
+//				return err
+//			}
+//			_, err = tx.Exec(ctx, "UPDATE ... WHERE product_id = $1", change.ID)
+//			return err
+//		},
+//	},
+//
+// To start a saga from a handler, call tools.Sagas.Start with saga.Options{Key: event.ID, Tx: tx}.
+func EventHandlers(_ service.Tools) []messaging.Handler {
+	return nil
+}
+`;
+}
+
+/** internal/app/sagas.go, yours. */
+export function sagasFile(m: ProjectModel): string {
+  const own = modulePath(m);
+  return `${SCAFFOLD_GO}
+
+package app
+
+${imports(own, [`${own}/internal/platform/saga`, `${own}/internal/platform/service`])}
+
+// Sagas are workflows of several steps across services (ADR 0042). When a step fails for good, those before it are undone,
+// newest first. A step can run more than once: pass work.IdempotencyKey on to other services. For example, with a type
+// placing that has the fields OrderID and ReservationID:
+//
+//	saga.Define("place-order",
+//		saga.Step[placing]{
+//			Name: "reserve-stock",
+//			Run: func(ctx context.Context, work *saga.Work[placing]) (err error) {
+//				work.Data.ReservationID, err = inventory.Reserve(ctx, work.Data.OrderID, work.IdempotencyKey)
+//				return err
+//			},
+//			Compensate: func(ctx context.Context, work *saga.Work[placing]) error {
+//				return inventory.Release(ctx, work.Data.ReservationID)
+//			},
+//		},
+//		saga.Step[placing]{Name: "confirm-order", Run: confirm},
+//	),
+//
+// Start one with tools.Sagas.Start(ctx, "place-order", placing{OrderID: id}, saga.Options{}).
+func Sagas(_ service.Tools) []saga.Definition {
+	return nil
+}
+`;
+}
+
 /** internal/security/policies.generated.go: the same policies as security/policies/access-policies.generated.yaml. */
 export function policiesFile(m: ProjectModel): string {
   const permission = (open: boolean, roles: readonly string[]) => `{${[open ? 'Public: true' : '', roles.length ? `Roles: ${strings(roles)}` : ''].filter(Boolean).join(', ')}}`;
@@ -96,6 +171,7 @@ export function policiesFile(m: ProjectModel): string {
     ...m.entities.flatMap(e => e.actions.map((a): Pair => [str(`${e.kebab}:${a}`), permission(e.publicActions.includes(a), e.policy.roles[a] ?? [])])),
     ...ADMIN_PERMISSIONS.map((name): Pair => [str(name), permission(false, ['ROLE_ADMIN'])]),
     ...(platform.includes('platform:tenants') ? [[str('platform:tenants'), permission(false, [m.tenancy.platformRole])] as const] : []),
+    ...(m.messaging ? [[str('events:read'), permission(false, eventReaders(m))] as const] : []),
     ...(hasSystemStatus(m) ? [[str(status.permission), permission(false, [status.role])] as const] : []),
   ];
   const owned = m.entities.filter(e => e.policy.rows === 'owner').map((e): Pair => [str(e.kebab), `{${e.policy.rowsBypass.length ? `Bypass: ${strings(e.policy.rowsBypass)}` : ''}}`]);

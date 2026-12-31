@@ -124,6 +124,8 @@ ${m.identity ? '' : "        if: ${{ env.E2E_USERNAME != '' }}\n"}        env:
           retention-days: 7`;
 }
 
+const ciBroker = (m: ProjectModel): string => (m.messaging?.provider === 'mqtt' ? 'mqtt://ci:ci-only-password@localhost:1883' : 'nats://ci:ci-only-password@localhost:4222');
+
 /** .github/workflows/ci.generated.yml — lint, build and every generated test against real PostgreSQL. */
 export function ciWorkflow(m: ProjectModel): string {
   const db = `${m.name.replace(/-/g, '_')}_test`;
@@ -146,11 +148,14 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
     env:
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/${db}
-      DATABASE_SSL: 'false'${m.cache ? `
+      DATABASE_SSL: 'false'${stackOf(m).language === 'golang' ? `
+      # The tests of apps/api/internal/platform make themselves a schema here.
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/${db}?sslmode=disable` : ''}${m.cache ? `
       # The response cache suite (tests/generated/security/cache.test.ts) runs against this disposable server.
       TEST_CACHE_URL: redis://localhost:6379` : ''}${m.messaging ? `
-      # The messaging suite (tests/generated/messaging/outbox.test.ts) runs against this disposable ${m.messaging.provider === 'mqtt' ? 'MQTT' : 'NATS'} server.
-      TEST_MESSAGING_URL: ${m.messaging.provider === 'mqtt' ? 'mqtt://ci:ci-only-password@localhost:1883' : 'nats://ci:ci-only-password@localhost:4222'}` : ''}${m.search ? `
+      # The messaging tests run against this disposable ${m.messaging.provider === 'mqtt' ? 'MQTT' : 'NATS'} server.
+      TEST_MESSAGING_URL: ${ciBroker(m)}${stackOf(m).language === 'golang' ? `
+      MESSAGING_URL: ${ciBroker(m)}` : ''}` : ''}${m.search ? `
       # The search suite (tests/generated/search/search.test.ts) runs against this disposable Elasticsearch.
       TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200` : ''}${m.documents ? `
       # Document entities (ADR 0044) and their recovery drill run against this disposable MongoDB.

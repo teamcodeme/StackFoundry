@@ -6,6 +6,7 @@
  * payload and error after MESSAGING_CONSUMER_MAX_DELIVER attempts instead of blocking the others.
  */
 import type { ProjectModel } from '../model.js';
+import { stackOf } from '../shared/stack.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 
 /** Consumers need durable, acknowledged delivery: JetStream consumers (NATS) or persistent QoS 1 sessions (MQTT). */
@@ -514,18 +515,20 @@ export function consumersTest(m: ProjectModel): string {
 }
 
 /** disaster-recovery/runbooks section for consumers, appended to the messaging runbook. */
-export function consumersRunbookSection(mqtt = false): string {
+export function consumersRunbookSection(m: ProjectModel): string {
+  const mqtt = m.messaging?.provider === 'mqtt';
+  const { eventHandlers } = stackOf(m);
   return lines(
     `## Event consumers (ADR 0039${mqtt ? ', 0040' : ''})`,
     '',
     mqtt
       ? lines(
-        'Handlers in `apps/api/src/messaging/event-handlers.ts` consume through persistent MQTT 5 sessions (QoS 1, client id',
+        `Handlers in \`${eventHandlers}\` consume through persistent MQTT 5 sessions (QoS 1, client id`,
         '`<project>-<handler>`), one API instance per handler at a time (Postgres advisory lock `inbox:<client id>`). Each',
         'handled event id is recorded in `inbox_event` (status `handled`), so redeliveries and replays are skipped.',
       )
       : lines(
-        'Handlers in `apps/api/src/messaging/event-handlers.ts` consume through durable JetStream consumers named',
+        `Handlers in \`${eventHandlers}\` consume through durable JetStream consumers named`,
         '`<project>-<handler>`. Each handled event id is recorded in `inbox_event` (status `handled`), so redeliveries and',
         'replays are skipped.',
       ),

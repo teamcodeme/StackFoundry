@@ -11,6 +11,6 @@ import (
 )
 
 func TestMQTTKeepsThePromisesOfABroker(t *testing.T) {
-	settings := brokertest.Settings(t, "TEST_MQTT_URL", config.MQTT)
+	settings := brokertest.Settings(t, config.MQTT)
 	brokertest.Check(t, New, settings, func(prefix string) string { return strings.ReplaceAll(prefix, ".", "/") + "/#" })
 }

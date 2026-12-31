@@ -32,13 +32,13 @@ func clean(t *testing.T, settings config.Messaging) jetstream.JetStream {
 }
 
 func TestNATSKeepsThePromisesOfABroker(t *testing.T) {
-	settings := brokertest.Settings(t, "TEST_NATS_URL", config.NATS)
+	settings := brokertest.Settings(t, config.NATS)
 	clean(t, settings)
 	brokertest.Check(t, New, settings, func(prefix string) string { return prefix + ".>" })
 }
 
 func TestTheStreamKeepsAnEventOnce(t *testing.T) {
-	settings := brokertest.Settings(t, "TEST_NATS_URL", config.NATS)
+	settings := brokertest.Settings(t, config.NATS)
 	streams := clean(t, settings)
 	broker, id := brokertest.Start(t, New, settings, &brokertest.Heard{}), request.NewUUID()
 	for range 2 { // a replay

@@ -53,7 +53,7 @@ const ROOT: readonly LayoutEntry[] = [
 const CONFORMANCE: readonly LayoutEntry[] = [
   'run.generated.mjs', 'model.generated.json', 'contract.generated.json',
   ...['api', 'contract', 'messagepack', 'service'].map(name => `lib/${name}.generated.mjs`),
-  ...['access', 'graphql', 'http', 'lifecycle', 'limits', 'messagepack', 'offline', 'operations', 'records', 'reports', 'rules', 'tenancy', 'tools'].map(name => `suites/${name}.generated.test.mjs`),
+  ...['access', 'events', 'graphql', 'http', 'lifecycle', 'limits', 'messagepack', 'offline', 'operations', 'records', 'reports', 'rules', 'tenancy', 'tools'].map(name => `suites/${name}.generated.test.mjs`),
 ].map(name => g(`tests/conformance/${name}`));
 
 /** High security by default (ADR 0013): resolved baseline, IR policies, threat model and security runbooks. */
@@ -287,8 +287,16 @@ const NEST_TRACING: readonly LayoutEntry[] = [
   g('apps/api/src/observability/tracing.generated.ts'),
 ];
 
-/** Messaging (ADR 0031): NATS broker, outbox relay, live events, AsyncAPI contract, replay script and runbook. */
+/** Events between services (ADR 0031), whatever the language: AsyncAPI contract, replay script and runbook. */
+const MESSAGING: readonly LayoutEntry[] = [
+  g('packages/contracts/asyncapi/asyncapi.generated.yaml'),
+  g('disaster-recovery/messaging/replay-events.generated.sh'),
+  s('disaster-recovery/runbooks/messaging-recovery.md'),
+];
+
+/** Messaging (ADR 0031): broker, outbox relay and live events. */
 const NEST_MESSAGING: readonly LayoutEntry[] = [
+  ...MESSAGING,
   g('apps/api/src/messaging/events.generated.ts'),
   g('apps/api/src/messaging/broker.generated.ts'),
   g('apps/api/src/messaging/outbox-relay.generated.ts'),
@@ -296,9 +304,6 @@ const NEST_MESSAGING: readonly LayoutEntry[] = [
   g('apps/api/src/messaging/live-feed.generated.ts'),
   g('apps/api/src/messaging/events-socket.generated.ts'),
   g('apps/api/src/messaging/messaging.module.generated.ts'),
-  g('packages/contracts/asyncapi/asyncapi.generated.yaml'),
-  g('disaster-recovery/messaging/replay-events.generated.sh'),
-  s('disaster-recovery/runbooks/messaging-recovery.md'),
   g('tests/generated/messaging/'),
 ];
 
@@ -471,6 +476,13 @@ const GO_API: readonly LayoutEntry[] = [
   c('apps/api/internal/security/policy-extensions.go'),
 ];
 
+/** Your event handlers (ADR 0039) and sagas (ADR 0042); the runtime below internal/platform does the rest. */
+const GO_MESSAGING: readonly LayoutEntry[] = [
+  ...MESSAGING,
+  c('apps/api/internal/app/event-handlers.go'),
+  c('apps/api/internal/app/sagas.go'),
+];
+
 /** Every frontend: the app manifest, container image, browser E2E tests against the generated API. */
 const WEB_COMMON: readonly LayoutEntry[] = [
   s('apps/web/package.json'),
@@ -640,7 +652,7 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   const paths: LayoutEntry[] = [...ROOT];
   // External providers own apps/api. Other native targets get paths once their renderer is designed.
   if (backend.ownership === 'native-layout') paths.push(...NATIVE_API, ...(selection.metrics ? ALERT_RULES : []));
-  if (backend.ownership === 'native-layout' && backend.selection.language === 'golang') paths.push(...GO_API, ...(multiTenant(selection.tenancy) ? [...TENANTS, g('tests/generated/support/')] : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.mobile ? NEST_MOBILE : []));
+  if (backend.ownership === 'native-layout' && backend.selection.language === 'golang') paths.push(...GO_API, ...(multiTenant(selection.tenancy) ? [...TENANTS, g('tests/generated/support/')] : []), ...(selection.messaging ? GO_MESSAGING : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.mobile ? NEST_MOBILE : []));
   else if (backend.ownership === 'native-layout') {
     paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? [...NEST_SHARED_TENANCY, ...TENANTS] : []), ...(selection.tenancy === 'hybrid' ? NEST_HYBRID_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' || selection.tenancy === 'hybrid' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.messaging ? NEST_CONSUMERS : []), ...(selection.search ? NEST_SEARCH : []), ...(selection.documents ? NEST_DOCUMENTS : []), ...(selection.storage ? NEST_STORAGE : []), ...(selection.serverless ? NEST_SERVERLESS : NEST_SYSTEM_STATUS), ...(selection.cloudRun ? NEST_CLOUD_RUN : []), ...(selection.sharedRateLimits ? NEST_SHARED_RATE_LIMITS : []), ...(selection.metering ? NEST_METERING : []), ...(selection.jobs ? NEST_JOBS : []), ...(selection.messagePack ? NEST_MESSAGE_PACK : []), ...(selection.ask ? NEST_ASK : []), ...(selection.offline ? NEST_OFFLINE : []), ...(selection.accessRules ? NEST_ACCESS_RULES : []), ...(selection.broadcast ? NEST_BROADCAST : []), ...(selection.mobile ? NEST_MOBILE : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.search && selection.documents ? NEST_DOCUMENT_SEARCH : []), ...(selection.references ? NEST_REFERENCES : []), ...(selection.graphql ? NEST_GRAPHQL : []), ...(selection.grpc ? NEST_GRPC : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []));
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));
