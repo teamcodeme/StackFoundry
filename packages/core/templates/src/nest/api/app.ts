@@ -127,7 +127,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { loadConfig } from '../config/configuration.generated.js';
 import { ProblemFilter } from '../common/errors/problem.filter.generated.js';
 import { VALIDATION } from '../common/validation/validation-options.generated.js';
-import { appLogger, logRequests } from '../observability/logging.generated.js';${hasSystemStatus(m) ? "\nimport { SystemStatusService } from '../observability/system-status.generated.js';" : ''}
+import { appLogger, logRequests } from '../observability/logging.generated.js';${m.messagePack ? "\nimport { useMessagePack } from '../common/messagepack/negotiation.generated.js';" : ''}${hasSystemStatus(m) ? "\nimport { SystemStatusService } from '../observability/system-status.generated.js';" : ''}
 import { requestIdFrom, runWithContext${m.observability.metering ? ', type RequestContext' : ''} } from '../common/request-context/request-context.generated.js';${m.observability.metering ? "\nimport { UsageMeter } from '../observability/usage-meter.generated.js';" : ''}${m.observability.metrics ? "\nimport { labelEnvironment, observeRequest, startMetricsServer, startStatsdExporter } from '../observability/metrics.generated.js';" : ''}${m.observability.tracing ? "\nimport { startTracing, traceRequests } from '../observability/tracing.generated.js';" : ''}
 
 export async function createApp(module: Type<unknown>): Promise<NestFastifyApplication> {
@@ -144,10 +144,13 @@ export async function createApp(module: Type<unknown>): Promise<NestFastifyAppli
   // Object storage (ADR 0050): file uploads are raw bodies, accepted only on PUT /api/<resource>/<id>/<field>.
   // Every other route keeps JSON only, so an unexpected media type is still 415 there.
   const FILE_ROUTE = /${fileRoutePattern(m)}/;
+  const isFile = (request: { method: string; url: string }): boolean => request.method === 'PUT' && FILE_ROUTE.test(request.url.split('?')[0]!);
   fastify.addContentTypeParser('*', { parseAs: 'buffer' }, (request, body, done) => {
-    if (request.method === 'PUT' && FILE_ROUTE.test(request.url.split('?')[0]!)) { done(null, body); return; }
+    if (isFile(request)) { done(null, body); return; }
     done(Object.assign(new Error('Unsupported Media Type'), { statusCode: 415 }), undefined);
-  });` : ''}
+  });` : ''}${m.messagePack ? `
+  // MessagePack next to JSON (ADR 0075).
+  useMessagePack(fastify${m.storage ? ', isFile' : ''});` : ''}
   fastify.addHook('onRequest', (request, reply, done) => {
     const requestId = requestIdFrom(request.headers['x-request-id']);
     void reply.header('x-request-id', requestId);

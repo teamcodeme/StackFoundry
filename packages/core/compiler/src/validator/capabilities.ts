@@ -78,6 +78,8 @@ const nestRules: Record<string, CapabilityRule> = {
   // Read-only GraphQL over the entity services (P5, ADR 0036).
   // Read-only gRPC listener with stable field numbers (P5, ADR 0037).
   'api.graphql': SUPPORTED, 'api.grpc': SUPPORTED,
+  // MessagePack next to JSON for request bodies and answers (P5, ADR 0075).
+  'api.messagepack': SUPPORTED,
   // Helm chart with Pod Security restricted and default-deny NetworkPolicies (P5, ADR 0029).
   'deployment.kubernetes': SUPPORTED,
   // AWS Lambda behind an API Gateway HTTP API (ADR 0054).
@@ -183,6 +185,7 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
         'integration.messaging.mqtt': unsupported('JHipster offers Kafka and Pulsar'),
         'api.grpc': unsupported('no gRPC generation'),
         'api.graphql': unsupported('no GraphQL generation'),
+        'api.messagepack': unsupported('no MessagePack generation'),
       },
     }],
   },
@@ -285,6 +288,7 @@ export function requiredCapabilities(ir: SchemaIR, config: ProjectConfig): Requi
   for (const [k, v] of Object.entries(config.integrations)) if (v) need(`integration.${k}.${v}`, `config integrations.${k}`);
   if (config.api.graphql) need('api.graphql', 'config api.graphql');
   if (config.api.grpc) need('api.grpc', 'config api.grpc');
+  if (config.api.messagepack) need('api.messagepack', 'config api.messagepack');
   if (config.deployment.docker) need('deployment.docker', 'config deployment.docker');
   if (config.deployment.kubernetes) need('deployment.kubernetes', 'config deployment.kubernetes');
   if (config.deployment.serverless) need('deployment.serverless', 'config deployment.serverless');

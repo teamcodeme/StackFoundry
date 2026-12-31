@@ -25,7 +25,7 @@ export const sdkClientName = (e: EntityModel) => `${e.name}Client`;
 /** packages/contracts/src/sdk/client.generated.ts */
 export function sdkClient(m: ProjectModel): string {
   return file(`${GENERATED_TS}
-import type { Page, Problem } from '../index.generated.js';
+import type { Page, Problem } from '../index.generated.js';${m.messagePack ? "\nimport { decodeMessagePack, encodeMessagePack } from './messagepack.generated.js';" : ''}
 
 export type { Page, Problem };
 
@@ -144,7 +144,9 @@ export interface ApiClientOptions {
   readonly onUnauthorized?: () => void;
   /** Extra headers for every API request (for example the selected tenant). */
   readonly headers?: () => Readonly<Record<string, string>>;
-  readonly fetch?: typeof fetch;
+  readonly fetch?: typeof fetch;${m.messagePack ? `
+  /** Talk MessagePack instead of JSON (ADR 0075): smaller messages, not readable in the network panel. Default false. */
+  readonly messagePack?: boolean;` : ''}
 }
 
 /** An API error: HTTP status plus the problem+json body when the API sent one. */
@@ -237,9 +239,10 @@ export class ApiClient {
   }
 
   async request<T>(method: Method, path: string, call: Call = {}): Promise<T> {
-    const response = await this.send(method, path, call, 'application/json, application/problem+json');
+    const response = await this.send(method, path, call, ${m.messagePack ? "this.options.messagePack ? 'application/msgpack, application/problem+json' : " : ''}'application/json, application/problem+json');
     if (response.status === 204 || method === 'DELETE') return undefined as T;
-    return (await response.json()) as T;
+${m.messagePack ? `    if (response.headers.get('content-type')?.startsWith('application/msgpack')) return decodeMessagePack(new Uint8Array(await response.arrayBuffer())) as T;
+` : ''}    return (await response.json()) as T;
   }
 
   /** A file the API makes, such as an export. */
@@ -254,12 +257,12 @@ export class ApiClient {
       const headers: Record<string, string> = { accept, ...(this.options.headers?.() ?? {}), ...(call.headers ?? {}) };
       const token = call.auth === false ? null : this.options.accessToken?.() ?? null;
       if (token) headers['authorization'] = \`Bearer \${token}\`;
-      if (call.body !== undefined) headers['content-type'] = 'application/json';
+      if (call.body !== undefined) headers['content-type'] = ${m.messagePack ? "this.options.messagePack ? 'application/msgpack' : " : ''}'application/json';
       if (call.file) headers['content-type'] = call.file.contentType;
       return this.fetcher(url, {
         method,
         headers,
-        body: call.file ? call.file.data : call.body === undefined ? null : JSON.stringify(call.body),
+        body: call.file ? call.file.data : call.body === undefined ? null : ${m.messagePack ? 'this.options.messagePack ? encodeMessagePack(call.body) : ' : ''}JSON.stringify(call.body),
         // Same origin only: cookies (the HttpOnly refresh token) never go to another site.
         credentials: 'same-origin',
         redirect: 'error',
