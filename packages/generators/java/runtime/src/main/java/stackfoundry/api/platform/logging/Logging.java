@@ -76,6 +76,11 @@ public final class Logging implements AutoCloseable {
             .addKeyValue("ms", Math.round(elapsed.toNanos() / 100_000.0) / 10.0).log("request");
     }
 
+    /** Removes credentials from a text that is shown outside the logs. */
+    public static String withoutSecrets(String text) {
+        return LogLayout.clean(text);
+    }
+
     /** Writes what is left and stops. */
     @Override
     public void close() {

@@ -11,15 +11,17 @@ import stackfoundry.api.platform.query.Sql;
 /** Gives a test a schema of its own, which is gone afterwards. Without TEST_DATABASE_URL, a disposable database, the test is skipped. */
 public final class TestDatabase implements AutoCloseable {
     private final String schema = "test_" + UUID.randomUUID().toString().replace("-", "");
+    private final String address;
     private final Database owner;
     private final Database database;
 
     public TestDatabase() {
-        String address = System.getenv("TEST_DATABASE_URL");
-        Assumptions.assumeTrue(address != null && !address.isEmpty(), "set TEST_DATABASE_URL to a disposable PostgreSQL database");
-        owner = Database.open(settings(address));
+        String server = System.getenv("TEST_DATABASE_URL");
+        Assumptions.assumeTrue(server != null && !server.isEmpty(), "set TEST_DATABASE_URL to a disposable PostgreSQL database");
+        owner = Database.open(settings(server));
         owner.inTx(tx -> tx.update(new Sql("CREATE SCHEMA " + Sql.quote(schema))));
-        database = Database.open(settings(address + (address.contains("?") ? "&" : "?") + "search_path=" + schema));
+        address = server + (server.contains("?") ? "&" : "?") + "search_path=" + schema;
+        database = Database.open(settings(address));
     }
 
     private static Config.Database settings(String address) {
@@ -28,6 +30,11 @@ public final class TestDatabase implements AutoCloseable {
 
     public Database get() {
         return database;
+    }
+
+    /** The value of DATABASE_URL for a service that shall work in the schema. */
+    public String address() {
+        return address;
     }
 
     @Override
