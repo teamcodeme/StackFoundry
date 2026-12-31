@@ -4,7 +4,7 @@ import { hasSystemStatus, systemStatusRoute, systemStatusSchemas } from '../obse
 import { dtoType } from '../entity/types.js';
 import { includableRelations } from '../entity/includes.js';
 import { featureFilters } from '../entity/model-files.js';
-import { EXPORT_MEDIA_TYPES, RECORD_TOOL_SCHEMAS, toolOperations, toolStatus } from '../records/operations.js';
+import { bulkItemSchema, EXPORT_MEDIA_TYPES, RECORD_TOOL_SCHEMAS, toolOperations, toolStatus } from '../records/operations.js';
 
 const ownerSingle = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-one' || r.side === 'one-to-one-owner');
 const ownerMany = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-many-owner');
@@ -55,6 +55,11 @@ function schemas(m: ProjectModel): Record<string, unknown> {
     out[e.name] = { type: 'object', required: Object.keys(resp).filter(k => !hideable.has(k)), properties: resp };
     if (e.actions.includes('create')) out[`Create${e.name}`] = write(true);
     if (e.actions.includes('update')) out[`Update${e.name}`] = write(false);
+    // Items of the bulk changes (ADR 0070): the same bodies with the id of the record.
+    const withId = (body: { readonly required?: string[]; readonly properties: Record<string, unknown> }) =>
+      ({ ...body, required: ['id', ...(body.required ?? [])], properties: { id: { type: 'string', format: 'uuid' }, ...body.properties } });
+    if (e.actions.includes('update')) out[bulkItemSchema('Update', e)] = withId(write(false));
+    if (e.actions.includes('update') && e.actions.includes('create')) out[bulkItemSchema('Replace', e)] = withId(write(true));
     out[`${e.name}Page`] = { type: 'object', required: ['items', 'page', 'size', 'total'], properties: { items: { type: 'array', items: { $ref: `#/components/schemas/${e.name}` } }, page: { type: 'integer' }, size: { type: 'integer' }, total: { type: 'integer' } } };
   }
   if (m.entities.some(e => e.files?.length)) out['StoredFile'] = { type: 'object', required: ['contentType', 'size', 'sha256'], properties: { contentType: { type: 'string' }, size: { type: 'integer', minimum: 0 }, sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' } } };
@@ -152,25 +157,31 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
       requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['ids'], properties: { ids: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', format: 'uuid' } } } } } } },
       responses: { '204': { description: 'Deleted (all or none)' }, '404': problem('One of the records was not found; nothing was deleted'), '409': problem('Still referenced'), ...errs('delete') } } };
     // Record tools (ADR 0069): always for a signed-in caller, also where the plain action is public.
-    for (const op of toolOperations(e, m)) paths[`/api/${e.resource}/${op.path.replace(':id', '{id}')}`] = { [op.method.toLowerCase()]: {
-      tags: [e.name], operationId: `${op.name}${e.name}`, summary: op.summary,
-      parameters: [
-        ...(op.record ? [idParam] : []),
-        ...op.query.map(p => ({ name: p.name, in: 'query', ...(p.required ? { required: true } : {}), schema: p.schema, description: p.description })),
-        ...listParams.slice(op.filters === 'none' ? listParams.length : op.filters === 'filters' ? 3 : 2),
-      ],
-      ...(op.name === 'clone' ? { requestBody: { required: false, description: 'Values that differ from the original', content: json(`Update${e.name}`) } } : {}),
-      responses: {
-        [toolStatus(op)]: {
-          description: op.resultText,
-          content: op.result === 'file' ? Object.fromEntries(EXPORT_MEDIA_TYPES.map(type => [type, { schema: { type: 'string', format: 'binary' } }])) : json(op.result === 'record' ? e.name : op.result),
+    for (const op of toolOperations(e, m)) {
+      const path = `/api/${e.resource}/${op.path.replace(':id', '{id}')}`;
+      // Several methods can share a path (POST, PATCH and PUT /bulk).
+      paths[path] = { ...(paths[path] as object | undefined), [op.method.toLowerCase()]: {
+        tags: [e.name], operationId: `${op.name}${e.name}`, summary: op.summary,
+        parameters: [
+          ...(op.record ? [idParam] : []),
+          ...op.query.map(p => ({ name: p.name, in: 'query', ...(p.required ? { required: true } : {}), schema: p.schema, description: p.description })),
+          ...listParams.slice(op.filters === 'none' ? listParams.length : op.filters === 'filters' ? 3 : 2),
+        ],
+        ...(op.name === 'clone' ? { requestBody: { required: false, description: 'Values that differ from the original', content: json(`Update${e.name}`) } } : {}),
+        ...(op.bulk ? { requestBody: { required: true, content: { 'application/json': { schema: op.bulk.schema } } } } : {}),
+        responses: {
+          [toolStatus(op)]: {
+            description: op.resultText,
+            content: op.result === 'file' ? Object.fromEntries(EXPORT_MEDIA_TYPES.map(type => [type, { schema: { type: 'string', format: 'binary' } }])) : op.result === 'records' ? { 'application/json': { schema: { type: 'array', items: { $ref: `#/components/schemas/${e.name}` } } } } : json(op.result === 'record' ? e.name : op.result),
+          },
+          '400': problem('Invalid input'), '401': problem('Missing or invalid token'), '403': problem('Not allowed'), '429': problem('Too many requests'),
+          ...(op.record ? { '404': problem('Not found') } : {}),
+          ...(op.bulk ? { '404': problem('One of the records was not found; nothing was changed'), '409': problem('A record is in another state or version, or a unique value is taken; nothing was changed') } : {}),
+          ...(op.name === 'clone' ? { '409': problem('A unique value is taken') } : {}),
+          ...(op.name === 'export' ? { '503': problem('Too many exports are running') } : {}),
         },
-        '400': problem('Invalid input'), '401': problem('Missing or invalid token'), '403': problem('Not allowed'), '429': problem('Too many requests'),
-        ...(op.record ? { '404': problem('Not found') } : {}),
-        ...(op.name === 'clone' ? { '409': problem('A unique value is taken') } : {}),
-        ...(op.name === 'export' ? { '503': problem('Too many exports are running') } : {}),
-      },
-    } };
+      } };
+    }
     // Stored files (ADR 0050): raw-body upload, presigned download, delete.
     if (e.actions.includes('update')) for (const f of e.files ?? []) {
       const cap = f.name[0]!.toUpperCase() + f.name.slice(1);

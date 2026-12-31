@@ -56,7 +56,7 @@ import { loadConfig } from '../config/configuration.generated.js';
 import { currentContext } from '../common/request-context/request-context.generated.js';
 import type { AuditLogEntry } from './audit-log.entity.generated.js';${m.observability.metrics ? "\nimport { observeSecurityEvent } from '../observability/metrics.generated.js';" : ''}
 
-export type DataChange = 'create' | 'update' | 'delete' | 'restore' | 'draft' | 'publish' | 'receivers' | 'anonymize';
+export type DataChange = 'create' | 'update' | 'delete' | 'restore' | 'draft' | 'publish' | 'receivers' | 'anonymize' | 'transition';
 
 @Injectable()
 export class AuditService {
@@ -65,9 +65,9 @@ export class AuditService {
 
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
-  /** A data change on an entity (create, update, delete, and the entity features' restore, draft, publish, receivers). */
-  async change(action: DataChange, resource: string, resourceId: string): Promise<void> {
-    await this.write({ action: \`data.\${action}\`, resource, resourceId, outcome: 'success', details: null });
+  /** A data change on an entity. \`details\`: what the change itself says (a status and its remarks), never other field values. */
+  async change(action: DataChange, resource: string, resourceId: string, details: Record<string, unknown> | null = null): Promise<void> {
+    await this.write({ action: \`data.\${action}\`, resource, resourceId, outcome: 'success', details });
   }
 
   /** One record's data changes, newest first (at most 100)${m.tenancy.mode !== 'single' ? ', in the current tenant only' : ''}: the @Audited history endpoints. */

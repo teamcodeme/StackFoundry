@@ -265,13 +265,17 @@ test('record tools (ADR 0069): personal fields must have something to become, an
   const r = generateNest(ir, cfg, options);
   assert.ok(r.ok, r.errors?.join('\n'));
   const controller = entity => r.files.find(f => f.path === `apps/api/src/modules/core/entities/${entity}/controllers/${entity}-tools.controller.generated.ts`).content;
-  const routes = entity => [...controller(entity).matchAll(/@(Get|Post)\('([^']+)'\)/g)].map(m => `${m[1]} ${m[2]}`);
-  assert.deepEqual(routes('customer'), ['Get export', 'Get autocomplete', 'Get check-unique', 'Post :id/clone', 'Get :id/impact', 'Post :id/anonymize']);
-  assert.deepEqual(routes('country'), ['Get export', 'Get autocomplete'], 'a read-only entity has only the reading tools');
+  const routes = entity => [...controller(entity).matchAll(/@(Get|Post|Put|Patch)\('([^']+)'\)/g)].map(m => `${m[1]} ${m[2]}`);
+  assert.deepEqual(routes('customer'), ['Get export', 'Get autocomplete', 'Get check-unique', 'Post :id/clone', 'Get :id/impact', 'Post :id/anonymize', 'Get trends', 'Get pivot', 'Patch bulk', 'Put bulk']);
+  assert.deepEqual(routes('country'), ['Get export', 'Get autocomplete', 'Get pivot'], 'a read-only entity has only the reading tools');
+  // Reports and bulk changes (ADR 0070): a state is an enum field or a flag of an entity feature.
+  assert.ok(routes('product-order').includes('Post bulk-transition'));
+  assert.ok(routes('article').includes('Post bulk-transition'));
+  assert.match(r.files.find(f => f.path.endsWith('dto/bulk-country.dto.generated.ts')).content, /cannot be changed/);
   assert.ok(routes('article').includes('Get :id/timeline'));
   assert.doesNotMatch(controller('customer'), /@Public/);
   const contract = r.files.find(f => f.path === 'packages/contracts/openapi/openapi.generated.yaml').content;
-  for (const id of ['exportCustomer', 'anonymizeCustomer', 'timelineArticle']) assert.ok(contract.includes(`operationId: ${id}\n`), id);
+  for (const id of ['exportCustomer', 'anonymizeCustomer', 'timelineArticle', 'trendsProductOrder', 'pivotProduct', 'updateManyCustomer', 'replaceManyCustomer', 'transitionProductOrder']) assert.ok(contract.includes(`operationId: ${id}\n`), id);
   assert.match(r.files.find(f => f.path === 'disaster-recovery/runbooks/full-restore.md').content, /Repeat those requests before users return/);
 });
 

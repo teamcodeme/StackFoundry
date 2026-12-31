@@ -4,6 +4,7 @@
  */
 import { ACTIVE_FIELD, ARCHIVED_FIELD, AUDIT_COLUMNS, DELETED_COLUMN, DRAFT_COLUMNS, type EntityModel, type FieldModel, type ProjectModel, type RelationModel } from '../model.js';
 import { pgName } from '../database/schema.js';
+import { filterables } from '../entity/model-files.js';
 import { isBinary, ownerMany, ownerSingle } from '../entity/types.js';
 
 export type DependentEffect = 'blocks' | 'clears' | 'unlinks' | 'deletes' | 'keeps';
@@ -48,6 +49,22 @@ export interface RecordToolsModel {
   readonly dependents: readonly DependentModel[];
   readonly timeline: boolean;
   readonly personal: readonly PersonalFieldModel[];
+  /** Reports (ADR 0070): fields a trend runs along, fields a pivot groups by and fields that can be measured. */
+  readonly dates: readonly string[];
+  readonly groups: readonly string[];
+  readonly measures: readonly string[];
+  /** Bulk changes (ADR 0070). */
+  readonly changeMany: boolean;
+  readonly replaceMany: boolean;
+  readonly transitions: readonly TransitionModel[];
+}
+
+/** A field that says which state a record is in: an enum, or the flags of @Archivable and @ActiveStatus. */
+export interface TransitionModel {
+  readonly field: string;
+  readonly values: readonly (string | boolean)[];
+  readonly enumName?: string | undefined;
+  readonly enumKebab?: string | undefined;
 }
 
 const columnKind = (f: FieldModel): ExportColumnModel['kind'] =>
@@ -60,6 +77,8 @@ export function recordToolsOf(e: EntityModel, m: ProjectModel): RecordToolsModel
   const uniqueFields = create ? e.fields.filter(f => f.unique && !f.version) : [];
   const uniqueRefs = create ? singles.filter(r => r.side === 'one-to-one-owner') : [];
   const set = new Set<string>([ARCHIVED_FIELD, ACTIVE_FIELD]);
+  const update = e.actions.includes('update');
+  const ofKind = (...kinds: string[]) => filterables(e).filter(f => kinds.includes(f.kind)).map(f => f.name);
   return {
     columns: exportColumns(e, singles, manys),
     clone: create,
@@ -75,6 +94,16 @@ export function recordToolsOf(e: EntityModel, m: ProjectModel): RecordToolsModel
     dependents: dependentsOf(e, m),
     timeline: m.security.auditLog && (e.features.audited || e.features.trackViews),
     personal: e.actions.includes('delete') ? personalOf(e) : [],
+    dates: ofKind('date', 'instant'),
+    groups: ofKind('string', 'integer', 'boolean', 'date', 'uuid', 'enum').filter(name => name !== 'id'),
+    measures: ofKind('integer', 'number', 'decimal'),
+    changeMany: update,
+    replaceMany: create && update,
+    transitions: update ? e.fields.flatMap((f): TransitionModel[] => {
+      const states = f.enumName ? m.enums.find(x => x.name === f.enumName) : undefined;
+      if (states) return [{ field: f.name, values: states.values.map(v => v.value), enumName: states.name, enumKebab: states.kebab }];
+      return f.kind === 'boolean' && set.has(f.name) ? [{ field: f.name, values: [true, false] }] : [];
+    }) : [],
   };
 }
 

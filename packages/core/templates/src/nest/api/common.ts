@@ -97,7 +97,7 @@ export class ProblemFilter implements ExceptionFilter {
       const code = (exception as QueryFailedError & { driverError?: { code?: string } }).driverError?.code;
       if (code === '23505') { status = HttpStatus.CONFLICT; detail = 'A record with the same unique value already exists.'; }
       else if (code === '23503') { status = HttpStatus.CONFLICT; detail = 'The record is referenced by, or references, another record.'; }
-      else if (code === '22P02' || code === '22003' || code === '23502' || code === '23514') { status = HttpStatus.BAD_REQUEST; detail = 'The request contains an invalid value.'; }
+      else if (code === '22P02' || code === '22023' || code === '22003' || code === '23502' || code === '23514') { status = HttpStatus.BAD_REQUEST; detail = 'The request contains an invalid value.'; }
     } else if (typeof exception === 'object' && exception !== null && 'statusCode' in exception && typeof (exception as { statusCode: unknown }).statusCode === 'number') {
       // Fastify errors (body too large, unsupported media type, malformed JSON).
       const code = (exception as { statusCode: number }).statusCode;
@@ -317,12 +317,19 @@ export function applyListQuery<T extends ObjectLiteral>(qb: SelectQueryBuilder<T
 
 export type AggregateFn = 'count' | 'sum' | 'avg' | 'min' | 'max';
 
-/** GET /api/<resource>/aggregate: one function over the rows a list with the same filters would return. */
-export interface AggregateQuery {
+/** A field of the whitelist, chosen by a parameter. */
+export interface ChosenField { readonly name: string; readonly column: string; readonly kind: ValueKind }
+
+/** What an aggregate, a trend or a pivot computes. */
+export interface Measure {
   readonly fn: AggregateFn;
   /** The measured field (sum, avg, min, max): a numeric field from the whitelist. */
-  readonly field: { readonly name: string; readonly column: string; readonly kind: ValueKind } | undefined;
-  readonly groupBy: { readonly name: string; readonly column: string } | undefined;
+  readonly field: ChosenField | undefined;
+}
+
+/** GET /api/<resource>/aggregate: one function over the rows a list with the same filters would return. */
+export interface AggregateQuery extends Measure {
+  readonly groupBy: ChosenField | undefined;
   readonly where: ListQuery['where'];
 }
 
@@ -333,51 +340,75 @@ const MEASURABLE: readonly ValueKind[] = ['integer', 'number', 'decimal'];
 // Groups by values a person can read in a list; instants and free durations would give one group per row.
 const GROUPABLE: readonly ValueKind[] = ['string', 'integer', 'boolean', 'date', 'uuid', 'enum'];
 
+/** Splits off the parameters in \`names\` (each at most once); the rest are filters, so paging and order are refused. */
+export function takeParameters<N extends string>(raw: Readonly<Record<string, unknown>>, names: readonly N[], subject: string): { own: Partial<Record<N, string>>; filters: Record<string, unknown> } {
+  const own: Partial<Record<N, string>> = {};
+  const filters: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(raw ?? {})) {
+    if ((names as readonly string[]).includes(name)) own[name as N] = single(value, name);
+    else if (name === 'page' || name === 'size' || name === 'sort') bad(\`Parameter '\${name}' does not apply to \${subject}.\`);
+    else filters[name] = value;
+  }
+  return { own, filters };
+}
+
+/** The whitelisted field with this name, when it has one of \`kinds\` and the caller may see it. */
+export function chooseField(name: string | undefined, kinds: readonly ValueKind[], spec: ListSpec, hidden: readonly string[]): ChosenField | undefined {
+  if (name === undefined || hidden.includes(name) || !Object.prototype.hasOwnProperty.call(spec.filters, name)) return undefined;
+  const f = spec.filters[name]!;
+  return kinds.includes(f.kind) ? { name, column: f.column, kind: f.kind } : undefined;
+}
+
+/** Checks \`fn\` (default count) and the \`field\` it measures. */
+export function parseMeasure(fn: string | undefined, field: string | undefined, spec: ListSpec, hidden: readonly string[]): Measure {
+  const name = (fn ?? 'count') as AggregateFn;
+  if (!AGGREGATE_FNS.includes(name)) bad(\`Parameter 'fn' must be one of \${AGGREGATE_FNS.join(', ')}.\`);
+  if (name === 'count') {
+    if (field !== undefined) bad("Parameter 'field' does not apply to fn=count.");
+    return { fn: name, field: undefined };
+  }
+  return { fn: name, field: chooseField(field, MEASURABLE, spec, hidden) ?? bad(\`fn=\${name} needs a numeric 'field'.\`) };
+}
+
+/** The field to group by. */
+export function parseGroup(name: string | undefined, spec: ListSpec, hidden: readonly string[]): ChosenField {
+  return chooseField(name, GROUPABLE, spec, hidden) ?? bad(\`Cannot group by '\${(name ?? '').slice(0, 64)}'.\`);
+}
+
 /**
  * Parses fn, field and groupBy, then the filters exactly as a list does (same whitelist, same hidden fields). Fields
  * the caller may not see cannot be measured or grouped by, so the answer never summarises a hidden value.
  */
 export function parseAggregateQuery(raw: Readonly<Record<string, unknown>>, spec: ListSpec, hidden: readonly string[] = []): AggregateQuery {
-  const rest: Record<string, unknown> = {};
-  let fn: AggregateFn = 'count';
-  let fieldName: string | undefined;
-  let groupName: string | undefined;
-  for (const [name, value] of Object.entries(raw ?? {})) {
-    if (name === 'fn') {
-      const v = single(value, name);
-      if (!AGGREGATE_FNS.includes(v as AggregateFn)) bad(\`Parameter 'fn' must be one of \${AGGREGATE_FNS.join(', ')}.\`);
-      fn = v as AggregateFn;
-    } else if (name === 'field') fieldName = single(value, name);
-    else if (name === 'groupBy') groupName = single(value, name);
-    else if (name === 'page' || name === 'size' || name === 'sort') bad(\`Parameter '\${name}' does not apply to aggregates.\`);
-    else rest[name] = value;
-  }
-  const own = (key: string | undefined) => key !== undefined && Object.prototype.hasOwnProperty.call(spec.filters, key) && !hidden.includes(key) ? spec.filters[key] : undefined;
-  let field: AggregateQuery['field'];
-  if (fn === 'count') {
-    if (fieldName !== undefined) bad("Parameter 'field' does not apply to fn=count.");
-  } else {
-    const f = own(fieldName);
-    if (!f || !MEASURABLE.includes(f.kind)) bad(\`fn=\${fn} needs a numeric 'field'.\`);
-    field = { name: fieldName!, column: f.column, kind: f.kind };
-  }
-  let groupBy: AggregateQuery['groupBy'];
-  if (groupName !== undefined) {
-    const g = own(groupName);
-    if (!g || !GROUPABLE.includes(g.kind)) bad(\`Cannot group by '\${groupName}'.\`);
-    groupBy = { name: groupName, column: g.column };
-  }
-  return { fn, field, groupBy, where: parseListQuery(rest, spec, hidden).where };
+  const { own, filters } = takeParameters(raw, ['fn', 'field', 'groupBy'], 'aggregates');
+  return {
+    ...parseMeasure(own.fn, own.field, spec, hidden),
+    groupBy: own.groupBy === undefined ? undefined : parseGroup(own.groupBy, spec, hidden),
+    where: parseListQuery(filters, spec, hidden).where,
+  };
 }
+
+/** The measure as SQL. Function and column come from the whitelists. */
+export const measureSql = (alias: string, m: Measure): string => (m.fn === 'count' ? \`COUNT(\${alias}.id)\` : \`\${m.fn.toUpperCase()}(\${alias}.\${m.field!.column})\`);
+
+/** A measured value from the database. NUMERIC results stay text, so no precision is lost. */
+export function measuredValue(m: Measure, raw: unknown): number | string | null {
+  if (raw === null || raw === undefined) return null;
+  return m.fn === 'count' || (m.field?.kind !== 'decimal' && m.fn !== 'avg') ? Number(raw) : String(raw);
+}
+
+/** A group's key as SQL: dates as plain dates, whatever the time zone of the server. */
+export const groupKeySql = (alias: string, f: ChosenField): string => (f.kind === 'date' ? \`TO_CHAR(\${alias}.\${f.column}, 'YYYY-MM-DD')\` : \`\${alias}.\${f.column}\`);
+/** A group's key from the database: 64-bit integers arrive as text. */
+export const groupKey = (f: ChosenField, raw: unknown): unknown => (raw === null || raw === undefined ? null : f.kind === 'integer' ? Number(raw) : raw);
 
 /** Adds the aggregate select to a query that already has its scope (owner rows, drafts). Values are bound. */
 export function applyAggregate<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, alias: string, query: AggregateQuery): SelectQueryBuilder<T> {
   applyFilters(qb, alias, query.where);
-  const measure = query.fn === 'count' ? \`COUNT(\${alias}.id)\` : \`\${query.fn.toUpperCase()}(\${alias}.\${query.field!.column})\`;
-  qb.select(measure, 'value');
+  qb.select(measureSql(alias, query), 'value');
   if (query.groupBy) {
     const key = \`\${alias}.\${query.groupBy.column}\`;
-    qb.addSelect(key, 'key').groupBy(key).orderBy('value', 'DESC', 'NULLS LAST').addOrderBy(key, 'ASC').limit(MAX_AGGREGATE_GROUPS + 1);
+    qb.addSelect(groupKeySql(alias, query.groupBy), 'key').groupBy(key).orderBy('value', 'DESC', 'NULLS LAST').addOrderBy(key, 'ASC').limit(MAX_AGGREGATE_GROUPS + 1);
   }
   return qb;
 }

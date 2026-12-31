@@ -88,6 +88,8 @@ function renderSources(m: ProjectModel): Rendered[] {
   put(src + 'common/validation/validation-options.generated.ts', t.validationOptions());
   put(src + 'common/records/record-tools.generated.ts', t.recordTools());
   put(src + 'common/records/record-tools.generated.spec.ts', t.recordToolsSpec());
+  put(src + 'common/records/reports.generated.ts', t.reports());
+  put(src + 'common/records/reports.generated.spec.ts', t.reportsSpec());
   put(src + 'common/records/table-writers.generated.ts', t.tableWriters());
   put(src + 'common/records/table-writers.generated.spec.ts', t.tableWritersSpec());
   put(src + 'audit/audit-history.controller.generated.ts', t.auditHistoryController(m));
@@ -250,6 +252,7 @@ function renderSources(m: ProjectModel): Rendered[] {
     put(`${d}models/${k}.entity.generated.ts`, t.entityFile(e, m));
     put(`${d}dto/create-${k}.dto.generated.ts`, t.requestDto(e, m, 'create'));
     put(`${d}dto/update-${k}.dto.generated.ts`, t.requestDto(e, m, 'update'));
+    put(`${d}dto/bulk-${k}.dto.generated.ts`, t.bulkChangesDto(e, m));
     put(`${d}dto/${k}-response.dto.generated.ts`, t.responseDto(e, m));
     put(`${d}dto/${k}-query.dto.generated.ts`, t.queryDto(e));
     put(`${d}repositories/${k}.repository.generated.ts`, t.repositoryFile(e, m));
@@ -303,6 +306,7 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('tests/generated/support/fixtures.generated.ts', t.fixtures(m));
   for (const e of m.entities) put(`tests/generated/contract/${e.kebab}.contract.test.ts`, t.contractTest(e, m));
   for (const e of m.entities) put(`tests/generated/contract/${e.kebab}.records.test.ts`, t.recordToolsTest(e, m));
+  for (const e of m.entities) put(`tests/generated/contract/${e.kebab}.reports.test.ts`, t.reportsTest(e, m));
   // Entity features (ADR 0025): one suite per entity that declares any.
   for (const e of m.entities.filter(t.hasEntityFeatures)) put(`tests/generated/contract/${e.kebab}.features.test.ts`, t.entityFeaturesTest(e, m));
   put('tests/generated/security/access-control.test.ts', t.accessControlTest(m));

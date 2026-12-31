@@ -397,6 +397,20 @@ export function featureFilters(e: EntityModel): [string, string[], string][] {
   return out;
 }
 
+const FILTER_KINDS: Readonly<Record<string, string>> = {
+  string: 'string', text: 'string', integer: 'integer', long: 'integer', float: 'number', double: 'number', decimal: 'decimal',
+  boolean: 'boolean', date: 'date', time: 'time', instant: 'instant', zonedDateTime: 'instant', duration: 'duration', uuid: 'uuid', enum: 'enum',
+};
+const filterKind = (f: FieldModel): string => FILTER_KINDS[f.kind] ?? 'string';
+
+/** Every property a list can filter on, with its list-query kind. */
+export const filterables = (e: EntityModel): readonly { readonly name: string; readonly kind: string }[] => [
+  { name: 'id', kind: 'uuid' },
+  ...e.fields.filter(f => f.filters.length).map(f => ({ name: f.name, kind: filterKind(f) })),
+  ...e.relations.filter(ownerSingle).map(r => ({ name: r.dtoProperty!, kind: 'uuid' })),
+  ...featureFilters(e).map(([name, , kind]) => ({ name, kind })),
+];
+
 /** Sortable properties: id, sortable fields and the audit dates. */
 export const sortableOf = (e: EntityModel): string[] => ['id', ...e.fields.filter(f => f.sortable).map(f => f.name), ...(e.features.audited ? ['createdDate', 'lastModifiedDate'] : [])];
 
@@ -427,12 +441,8 @@ export function queryDto(e: EntityModel): string {
 
 /** constants/<entity>.constants.generated.ts — permissions and the list query whitelist. */
 export function constantsFile(e: EntityModel, m: ProjectModel): string {
-  const kindOf = (f: FieldModel): string => ({
-    string: 'string', text: 'string', integer: 'integer', long: 'integer', float: 'number', double: 'number', decimal: 'decimal',
-    boolean: 'boolean', date: 'date', time: 'time', instant: 'instant', zonedDateTime: 'instant', duration: 'duration', uuid: 'uuid', enum: 'enum',
-  } as Record<string, string>)[f.kind] ?? 'string';
   const filters = e.fields.filter(f => f.filters.length).map(f =>
-    `    ${f.name}: { column: ${q(f.name)}, kind: ${q(kindOf(f))}, ops: [${f.filters.map(q).join(', ')}]${f.enumName ? `, enumValues: Object.values(${f.enumName})` : ''} },`);
+    `    ${f.name}: { column: ${q(f.name)}, kind: ${q(filterKind(f))}, ops: [${f.filters.map(q).join(', ')}]${f.enumName ? `, enumValues: Object.values(${f.enumName})` : ''} },`);
   for (const r of e.relations.filter(ownerSingle)) filters.push(`    ${r.dtoProperty}: { column: ${q(r.dtoProperty!)}, kind: 'uuid', ops: ['equals', 'in', 'specified'] },`);
   for (const [name, ops, kind] of featureFilters(e)) filters.push(`    ${name}: { column: ${q(name)}, kind: ${q(kind)}, ops: [${ops.map(q).join(', ')}] },`);
   filters.unshift("    id: { column: 'id', kind: 'uuid', ops: ['equals', 'in'] },");

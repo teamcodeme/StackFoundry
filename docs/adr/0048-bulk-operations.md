@@ -29,8 +29,7 @@ Every entity with the `create` action gets `POST /api/<resource>/bulk`, and ever
 - **POST for delete.** `DELETE` with a body is dropped by some proxies and clients, so bulk delete is a
   POST to its own path.
 
-Bulk update is not included: PATCH semantics per item (and `@Version` checks per item) need their own
-design. Documents (MongoDB), GraphQL and gRPC have no bulk writes yet.
+Bulk update came later, with [ADR 0070](0070-reports-and-bulk-changes.md). Documents (MongoDB), GraphQL and gRPC have no bulk writes yet.
 
 ## Security (STRIDE)
 
