@@ -201,13 +201,17 @@ func TestAFailingRunIsTriedAgainAndGivenUp(t *testing.T) {
 	})
 	work.Attempts = 2
 	r := replica(t, db, work)
+	r.Settings.Retry = time.Hour // the test ends the pause, not the clock of a busy machine
 	id := ask(t, r, "report", nil)[0]
 	expect(t, "the first attempt", finish(t, r), retry)
 	if got := status(t, db, id); got != "queued 1 no paper" {
 		t.Errorf("got %q", got)
 	}
 	expect(t, "before its pause is over", finish(t, r))
-	time.Sleep(60 * time.Millisecond)
+	if !dbtest.One[bool](t, db, "SELECT run_after BETWEEN now() + interval '55 minutes' AND now() + interval '1 hour' FROM job_run") {
+		t.Error("the pause is not as long as the setting says")
+	}
+	dbtest.Run(t, db, "UPDATE job_run SET run_after = now()")
 	expect(t, "the last attempt", finish(t, r), failed)
 	if got := status(t, db, id); got != "failed 2 panic: the printer is on fire" || !slices.Equal(ids, []string{id, id}) {
 		t.Errorf("got %q, %v", got, ids)
@@ -229,8 +233,15 @@ func TestAnotherReplicaTakesOverWhenAProcessDies(t *testing.T) {
 	first := begin(t, here)
 	time.Sleep(1200 * time.Millisecond)
 	expect(t, "while the lease is renewed", finish(t, there))
-	dbtest.Run(t, db, "UPDATE job_run SET locked_until = now() - interval '1 second'")
-	expect(t, "after the lease", finish(t, there), succeeded)
+	// The first process still lives here and may renew the lease that this ends, so it is ended until the other one gets it.
+	var taken []outcome
+	for try := 0; len(taken) == 0 && try < 100; try++ {
+		dbtest.Run(t, db, "UPDATE job_run SET locked_until = now() - interval '1 second'")
+		taken = finish(t, there)
+	}
+	if !slices.Equal(taken, []outcome{succeeded}) {
+		t.Fatalf("after the lease: got %v, want %v", taken, []outcome{succeeded})
+	}
 	if ended := <-first[0]; ended != retry {
 		t.Errorf("the first process did not notice that the run is no longer its own: %s", ended)
 	}
