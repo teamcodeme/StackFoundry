@@ -122,9 +122,12 @@ describe('the admin screen in a browser', { skip: GATEWAY && KEYCLOAK ? false : 
   it('gives that client a token that works until its plan is used up, and counts the calls', async () => {
     const res = await fetch(`${KEYCLOAK}/realms/micro-store/protocol/openid-connect/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'client_credentials', client_id: client, client_secret: secret }) });
     const { access_token: token } = await res.json();
-    const statuses = [];
-    for (let i = 0; i < 3; i++) statuses.push((await fetch(`${GATEWAY}/api/compose/screen/${suffix}/products`, { headers: { authorization: `Bearer ${token}` } })).status);
-    assert.deepEqual(statuses, [200, 200, 429]);
+    // The browser and this client call from one address, and the edge limits an address before the plan is asked: let its burst (20 calls, 5 a second) pass.
+    await new Promise(r => { setTimeout(r, 4500); });
+    const answers = [];
+    for (let i = 0; i < 3; i++) answers.push(await fetch(`${GATEWAY}/api/compose/screen/${suffix}/products`, { headers: { authorization: `Bearer ${token}` } }));
+    assert.deepEqual(answers.map(x => x.status), [200, 200, 429]);
+    assert.match(answers[2].headers.get('content-type'), /application\/problem\+json/, 'the plan refused it, not the edge');
     await new Promise(r => { setTimeout(r, 2500); });
     await open('Usage', 'Usage');
     await page.getByRole('row', { name: new RegExp(client) }).waitFor();

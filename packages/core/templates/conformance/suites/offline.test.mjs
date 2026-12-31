@@ -57,7 +57,11 @@ if (entity) describe('offline clients', () => {
 
   it('miss nothing that changes while they fetch', async () => {
     for (let i = 0; i < 4; i += 1) await records.create();
-    const first = (await pull({ resources: entity.resource, size: '1' })).body;
+    let first;
+    await until('a record that no open transaction holds back', async () => {
+      first = (await pull({ resources: entity.resource, size: '1' })).body;
+      return first.changes.length > 0;
+    });
     const { id } = first.changes[0];
     const edited = await records.edit(await records.read(id));
     assert.deepEqual((await changesUntil(id, first.cursor)).filter(x => x.id === id).at(-1).record, edited);
