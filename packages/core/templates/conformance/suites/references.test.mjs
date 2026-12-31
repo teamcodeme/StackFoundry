@@ -26,7 +26,9 @@ if (model.remote && pointing.length) describe('references to records of other se
     it(`asks ${service} for the ${property} of a new ${entity.name} with the token of the caller`, async () => {
       const id = randomUUID();
       const mine = records();
-      const record = await mine.create({ [property]: id });
+      const trace = randomUUID().replaceAll('-', '');
+      const record = await mine.expect(201, 'POST', '', await mine.body({ [property]: id }), { headers: { traceparent: `00-${trace}-b7ad6b7169203331-01` } });
+      api.made.push([mine, record.id]);
       assert.equal(record[property], id);
       const questions = (await asked()).filter(q => q.id === id);
       assert.equal(questions.length, 1);
@@ -34,7 +36,7 @@ if (model.remote && pointing.length) describe('references to records of other se
       assert.deepEqual(question, { path, id });
       assert.equal(headers.authorization, `Bearer ${mine.caller.token}`);
       assert.match(headers.requestId, /^[\w.-]{8,128}$/);
-      if (model.features.tracing) assert.match(headers.traceparent ?? '', /^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$/);
+      if (model.features.tracing) assert.match(headers.traceparent ?? '', new RegExp(`^00-${trace}-[0-9a-f]{16}-01$`));
     });
 
     it(`stores no ${entity.name} without a yes of ${service}`, async () => {
