@@ -25,6 +25,7 @@ import (
 	"stackfoundry/api/internal/platform/audit"
 	"stackfoundry/api/internal/platform/config"
 	"stackfoundry/api/internal/platform/database"
+	"stackfoundry/api/internal/platform/jobs"
 	"stackfoundry/api/internal/platform/logging"
 	"stackfoundry/api/internal/platform/metrics"
 	"stackfoundry/api/internal/platform/policy"
@@ -54,6 +55,8 @@ type Definition struct {
 	Routes func(tools Tools) []web.Route
 	// Messaging is nil in a service without events.
 	Messaging *Messaging
+	// Jobs is nil in a service without scheduled jobs.
+	Jobs func(tools Tools) []jobs.Job
 	// GRPC is nil in a service that only speaks HTTP.
 	GRPC func(api *server.Server) (Remote, error)
 }
@@ -247,6 +250,17 @@ func serve(ctx context.Context, definition Definition) error {
 		tenants = tenant.New(db, trail, records.OfTenants())
 		routes = append(routes, tenants.Routes()...)
 	}
+	var scheduled *jobs.Runner
+	if definition.Jobs != nil {
+		parts := jobs.Parts{Settings: settings.Jobs, Database: db, Audit: trail, Metrics: measured.Jobs(), Logger: logger}
+		if tenants != nil {
+			parts.Tenant = tenants.Active
+		}
+		if scheduled, err = jobs.New(parts, definition.Jobs(tools)); err != nil {
+			return err
+		}
+		routes = append(routes, scheduled.Routes()...)
+	}
 	if definition.Routes != nil {
 		routes = append(routes, definition.Routes(tools)...)
 	}
@@ -277,6 +291,9 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	if eventing != nil {
 		group.Go(func() error { eventing.run(ctx); return nil })
+	}
+	if scheduled != nil {
+		group.Go(func() error { scheduled.Run(ctx); return nil })
 	}
 	if settings.GRPC.Enabled {
 		group.Go(func() error { return remote.Run(ctx, settings.GRPC, shutdownTime, logger) })

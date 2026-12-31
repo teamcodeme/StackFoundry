@@ -4,7 +4,8 @@ Generates a Go (Gin) service: `backend: { language: golang, framework: gin, prov
 The design is [ADR 0078](../../../docs/adr/0078-native-go-backend.md); tenants are [ADR 0079](../../../docs/adr/0079-go-shared-tenancy.md),
 events between services [ADR 0080](../../../docs/adr/0080-go-events-between-services.md),
 gRPC [ADR 0081](../../../docs/adr/0081-go-grpc.md), MessagePack and access rules
-[ADR 0082](../../../docs/adr/0082-go-messagepack-and-access-rules.md).
+[ADR 0082](../../../docs/adr/0082-go-messagepack-and-access-rules.md), scheduled jobs
+[ADR 0083](../../../docs/adr/0083-go-scheduled-jobs.md).
 
 - `src/`: the `Backend` of Go for the shared generator core (`packages/generators/nest/src/generate.ts`): commands, files,
   and `check.ts`, which refuses by name what Go does not offer yet.

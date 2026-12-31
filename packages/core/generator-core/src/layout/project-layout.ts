@@ -487,6 +487,9 @@ const GO_MESSAGING: readonly LayoutEntry[] = [
   c('apps/api/internal/app/sagas.go'),
 ];
 
+/** Scheduled jobs (ADR 0071, 0083): your jobs. The runner is part of the runtime. */
+const GO_JOBS: readonly LayoutEntry[] = [c('apps/api/internal/app/jobs.go'), s('disaster-recovery/runbooks/scheduled-jobs.md')];
+
 /** Read-only gRPC API (ADR 0037, 0081): the contract, and which read of the REST API each method is. */
 const GO_GRPC: readonly LayoutEntry[] = [
   g('apps/api/internal/app/grpc.generated.go'),
@@ -664,7 +667,7 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   const paths: LayoutEntry[] = [...ROOT];
   // External providers own apps/api. Other native targets get paths once their renderer is designed.
   if (backend.ownership === 'native-layout') paths.push(...NATIVE_API, ...(selection.metrics ? ALERT_RULES : []), ...(selection.messagePack ? MESSAGE_PACK : []), ...(selection.accessRules ? ACCESS_RULES : []));
-  if (backend.ownership === 'native-layout' && backend.selection.language === 'golang') paths.push(...GO_API, ...(multiTenant(selection.tenancy) ? [...TENANTS, g('tests/generated/support/')] : []), ...(selection.messaging ? GO_MESSAGING : []), ...(selection.grpc ? GO_GRPC : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.mobile ? NEST_MOBILE : []));
+  if (backend.ownership === 'native-layout' && backend.selection.language === 'golang') paths.push(...GO_API, ...(multiTenant(selection.tenancy) ? [...TENANTS, g('tests/generated/support/')] : []), ...(selection.messaging ? GO_MESSAGING : []), ...(selection.grpc ? GO_GRPC : []), ...(selection.jobs ? GO_JOBS : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.mobile ? NEST_MOBILE : []));
   else if (backend.ownership === 'native-layout') {
     paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? [...NEST_SHARED_TENANCY, ...TENANTS] : []), ...(selection.tenancy === 'hybrid' ? NEST_HYBRID_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' || selection.tenancy === 'hybrid' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.messaging ? NEST_CONSUMERS : []), ...(selection.search ? NEST_SEARCH : []), ...(selection.documents ? NEST_DOCUMENTS : []), ...(selection.storage ? NEST_STORAGE : []), ...(selection.serverless ? NEST_SERVERLESS : NEST_SYSTEM_STATUS), ...(selection.cloudRun ? NEST_CLOUD_RUN : []), ...(selection.sharedRateLimits ? NEST_SHARED_RATE_LIMITS : []), ...(selection.metering ? NEST_METERING : []), ...(selection.jobs ? NEST_JOBS : []), ...(selection.messagePack ? NEST_MESSAGE_PACK : []), ...(selection.ask ? NEST_ASK : []), ...(selection.offline ? NEST_OFFLINE : []), ...(selection.accessRules ? NEST_ACCESS_RULES : []), ...(selection.broadcast ? NEST_BROADCAST : []), ...(selection.mobile ? NEST_MOBILE : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.search && selection.documents ? NEST_DOCUMENT_SEARCH : []), ...(selection.references ? NEST_REFERENCES : []), ...(selection.graphql ? NEST_GRAPHQL : []), ...(selection.grpc ? NEST_GRPC : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []));
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));

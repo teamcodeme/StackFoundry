@@ -237,8 +237,6 @@ func (r *Runner) run(ctx context.Context, i instance, do action, about Instance)
 	return do(ctx, about, []byte(i.data))
 }
 
-const longestError = 500
-
 // keep stores the outcome, unless the lease has gone to another worker.
 func (r *Runner) keep(ctx context.Context, i instance, o outcome) error {
 	var data, failure *string
@@ -247,8 +245,7 @@ func (r *Runner) keep(ctx context.Context, i instance, o outcome) error {
 		data = &text
 	}
 	if o.failure != nil {
-		runes := []rune(o.failure.Error())
-		text := string(runes[:min(len(runes), longestError)])
+		text := task.Failure(o.failure)
 		failure = &text
 	}
 	// The error of a failed step stays while the saga is undone; a step that succeeds clears that of its own attempts.

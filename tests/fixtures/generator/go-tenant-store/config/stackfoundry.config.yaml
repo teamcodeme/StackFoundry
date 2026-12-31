@@ -51,6 +51,8 @@ api:
   grpc: true
   # MessagePack next to JSON (ADR 0075).
   messagepack: true
+# Scheduled jobs (ADR 0071, 0083): apps/api/internal/app/jobs.go, each time runs once over all replicas.
+jobs: true
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

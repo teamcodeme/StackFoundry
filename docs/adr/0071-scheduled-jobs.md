@@ -25,7 +25,8 @@ never overwritten.
    later each time, up to `attempts`. So a run is *at least once*: `runId` stays the same and serves as idempotency key.
 4. **The schedule is plain cron**: five fields with numbers, `*`, ranges, steps and lists, and a time zone name. No names, no
    `@daily`, no `L`. Every backend language then gives it the same meaning. A time that summer time skips runs right after
-   the gap; a time that comes twice runs once. Daily jobs therefore run every day. A wrong schedule stops the start.
+   the gap; a time that comes twice runs once. Daily jobs therefore run every day
+   ([ADR 0083](0083-go-scheduled-jobs.md) has the exact rule, also for several times a day). A wrong schedule stops the start.
    - The parser is `croner` (MIT, no dependencies). Own code for time zones would be a risk without a benefit.
 5. **One run for each tenant** with `forEachTenant`: own row, own attempts, inside the tenant's data in every tenancy mode.
    One failing tenant does not stop the others. A tenant that was suspended meanwhile is `skipped`.

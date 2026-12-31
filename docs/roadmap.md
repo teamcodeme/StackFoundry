@@ -238,6 +238,7 @@ Part 2 ([ADR 0079](adr/0079-go-shared-tenancy.md)): tenants in a shared database
 Part 3 ([ADR 0080](adr/0080-go-events-between-services.md)): events between services over NATS and MQTT, live events and sagas.
 Part 4 ([ADR 0081](adr/0081-go-grpc.md)): the read-only gRPC API and gRPC-Web.
 Part 5 ([ADR 0082](adr/0082-go-messagepack-and-access-rules.md)): MessagePack next to JSON, and access rules at runtime.
+Part 6 ([ADR 0083](adr/0083-go-scheduled-jobs.md)): scheduled jobs.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

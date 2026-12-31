@@ -43,7 +43,7 @@ Design principles:
 
 ### Backend
 
-The following six design profiles are recognized by the Phase 0 selection contract. NestJS is built, and native Go has its first five parts ([ADR 0078](docs/adr/0078-native-go-backend.md): REST; [ADR 0079](docs/adr/0079-go-shared-tenancy.md): tenants in a shared database; [ADR 0080](docs/adr/0080-go-events-between-services.md): events between services; [ADR 0081](docs/adr/0081-go-grpc.md): gRPC; [ADR 0082](docs/adr/0082-go-messagepack-and-access-rules.md): MessagePack and access rules). The rest of Go, then Java and Python follow as native generators for v1.0 ([ADR 0060](docs/adr/0060-v1-backend-languages.md)).
+The following six design profiles are recognized by the Phase 0 selection contract. NestJS is built, and native Go has its first six parts ([ADR 0078](docs/adr/0078-native-go-backend.md): REST; [ADR 0079](docs/adr/0079-go-shared-tenancy.md): tenants in a shared database; [ADR 0080](docs/adr/0080-go-events-between-services.md): events between services; [ADR 0081](docs/adr/0081-go-grpc.md): gRPC; [ADR 0082](docs/adr/0082-go-messagepack-and-access-rules.md): MessagePack and access rules; [ADR 0083](docs/adr/0083-go-scheduled-jobs.md): scheduled jobs). The rest of Go, then Java and Python follow as native generators for v1.0 ([ADR 0060](docs/adr/0060-v1-backend-languages.md)).
 
 | Language | Framework | Generation provider |
 |---|---|---|

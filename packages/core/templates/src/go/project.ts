@@ -1,6 +1,7 @@
 import type { ProjectModel } from '../nest/model.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
+import { jobsRoute } from '../nest/jobs/model.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
 import { accessRulesRoute } from '../nest/security/access-rules.js';
 import { ADMIN_PERMISSIONS, eventReaders, platformPermissions } from '../nest/security/security.js';
@@ -55,6 +56,7 @@ export function appFile(m: ProjectModel): string {
       ['GRPC', when(m.grpc)],
       ['MessagePack', when(m.messagePack)],
       ['AccessRules', when(m.security.accessRules)],
+      ['Jobs', when(m.jobs)],
     ]))],
     ['MultiTenant', when(m.tenancy.mode !== 'single')],
     ['Policies', 'security.Policies()'],
@@ -63,6 +65,7 @@ export function appFile(m: ProjectModel): string {
     ['Contract', 'contract.OpenAPI'],
     ['Routes', 'Routes'],
     ['Messaging', broker && block('&service.Messaging{', pairs([['Connect', `${broker.name}.New`], ['Handlers', 'EventHandlers'], ['Sagas', 'Sagas']]))],
+    ['Jobs', when(m.jobs, 'Jobs')],
     ['GRPC', when(m.grpc, 'remote')],
   ]));
   return `${GENERATED_GO}
@@ -188,18 +191,50 @@ func Sagas(_ service.Tools) []saga.Definition {
 `;
 }
 
+/** internal/app/jobs.go, yours. */
+export function jobsFile(m: ProjectModel): string {
+  const own = modulePath(m);
+  const multi = m.tenancy.mode !== 'single';
+  return `${SCAFFOLD_GO}
+
+package app
+
+${imports(own, [`${own}/internal/platform/jobs`, `${own}/internal/platform/service`])}
+
+// Jobs run on a schedule (ADR 0071). A time runs once over all replicas, but a run can start again after a crash or an
+// error, so doing it twice must do no harm. For example:
+//
+//	{
+${pairs([['Name', str('close-old-orders')], ['Schedule', str('30 2 * * *')], ['TimeZone', str('Asia/Colombo')], ['ForEachTenant', when(multi)]]).map(line => `//		${line}`).join('\n')}
+//		Run: func(ctx context.Context, run *jobs.Run) error {
+//			return run.InTx(ctx, func(tx pgx.Tx) error {
+//				_, err := tx.Exec(ctx, "UPDATE ... WHERE placed_at < $1", run.DueAt)
+//				return err
+//			})
+//		},
+//	},
+//
+// tools.Records reads and changes records with the rules that hold for the Roles of the job.
+func Jobs(_ service.Tools) []jobs.Job {
+	return nil
+}
+`;
+}
+
 /** internal/security/policies.generated.go: the same policies as security/policies/access-policies.generated.yaml. */
 export function policiesFile(m: ProjectModel): string {
   const permission = (open: boolean, roles: readonly string[]) => `{${[open ? 'Public: true' : '', roles.length ? `Roles: ${strings(roles)}` : ''].filter(Boolean).join(', ')}}`;
   const status = systemStatusRoute(m);
   const platform = platformPermissions(m);
   const rules = m.security.accessRules ? accessRulesRoute(m) : undefined;
+  const jobs = jobsRoute(m);
   const permissions: Pair[] = [
     ...m.entities.flatMap(e => e.actions.map((a): Pair => [str(`${e.kebab}:${a}`), permission(e.publicActions.includes(a), e.policy.roles[a] ?? [])])),
     ...ADMIN_PERMISSIONS.map((name): Pair => [str(name), permission(false, ['ROLE_ADMIN'])]),
     ...(platform.includes('platform:tenants') ? [[str('platform:tenants'), permission(false, [m.tenancy.platformRole])] as const] : []),
     ...(m.messaging ? [[str('events:read'), permission(false, eventReaders(m))] as const] : []),
     ...(hasSystemStatus(m) ? [[str(status.permission), permission(false, [status.role])] as const] : []),
+    ...(m.jobs ? [[str(jobs.permission), permission(false, [jobs.role])] as const] : []),
     ...(rules ? [[str(rules.permission), permission(false, [rules.role])] as const] : []),
   ];
   const owned = m.entities.filter(e => e.policy.rows === 'owner').map((e): Pair => [str(e.kebab), `{${e.policy.rowsBypass.length ? `Bypass: ${strings(e.policy.rowsBypass)}` : ''}}`]);

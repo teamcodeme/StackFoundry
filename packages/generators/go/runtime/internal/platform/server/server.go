@@ -187,7 +187,8 @@ func (s *Server) handle(route web.Route) gin.HandlerFunc {
 			s.fail(c, err)
 			return
 		}
-		answer, err := route.Handle(&web.Call{Request: c.Request, Param: c.Param, MessagePack: s.Config.MessagePack})
+		call := &web.Call{Request: c.Request, Param: c.Param, MessagePack: s.Config.MessagePack, Patience: func(most time.Duration) { allow(c.Writer, most) }}
+		answer, err := route.Handle(call)
 		if err != nil {
 			s.fail(c, err)
 			return

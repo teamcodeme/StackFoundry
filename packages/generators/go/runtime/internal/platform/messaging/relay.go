@@ -106,7 +106,7 @@ func (r *Relay) Once(ctx context.Context) (Batch, error) {
 			if err := r.broker.Publish(work, subject, event.ID, payload); err != nil {
 				batch.Failed = true
 				r.metrics.Failed()
-				if _, err := tx.Exec(work, "UPDATE outbox_event SET attempts = attempts + 1, last_error = $2 WHERE id = $1", row.id, short(err)); err != nil {
+				if _, err := tx.Exec(work, "UPDATE outbox_event SET attempts = attempts + 1, last_error = $2 WHERE id = $1", row.id, task.Failure(err)); err != nil {
 					return err
 				}
 				break
@@ -145,12 +145,4 @@ func (r *Relay) measure(ctx context.Context, batch Batch) error {
 func (r *Relay) purge(ctx context.Context) error {
 	_, err := r.db.Pool.Exec(ctx, "DELETE FROM outbox_event WHERE published_at < now() - make_interval(secs => $1)", r.settings.Retention.Seconds())
 	return err
-}
-
-const longestError = 500
-
-// short makes an error fit into its column.
-func short(err error) string {
-	text := []rune(err.Error())
-	return string(text[:min(len(text), longestError)])
 }

@@ -63,6 +63,16 @@ func (r *Register) Select(req *http.Request, need web.Tenant, open bool) error {
 	return nil
 }
 
+// Active returns a tenant for work outside of requests, which has the given roles in it. It is nil when the tenant is gone or
+// suspended.
+func (r *Register) Active(ctx context.Context, id string, roles []string) (*request.Tenant, error) {
+	found, _, err := r.find(ctx, id)
+	if found != nil {
+		found.Roles = roles
+	}
+	return found, err
+}
+
 // find returns an active tenant, or nil, and whether the caller is a member.
 func (r *Register) find(ctx context.Context, id string) (*request.Tenant, bool, error) {
 	found := &request.Tenant{ID: id}
