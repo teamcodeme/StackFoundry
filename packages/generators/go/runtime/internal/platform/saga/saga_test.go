@@ -161,8 +161,9 @@ func TestAStepRunsAgainWhenItsWorkerDied(t *testing.T) {
 func TestAStepMayNotOutliveItsLease(t *testing.T) {
 	r := runner(t, dbtest.Open(t, false), Define("slow", Step[order]{Name: "only", Run: func(ctx context.Context, _ *Work[order]) error { <-ctx.Done(); return ctx.Err() }}))
 	id := start(t, r, "slow", order{}, Options{})
-	if _, err := r.Once(t.Context()); err != nil {
-		t.Fatal(err)
+	// Once would also run the second attempt when that is due by then.
+	if found, err := r.runNext(t.Context()); !found || err != nil {
+		t.Fatal(found, err)
 	}
 	if got := dbtest.One[int](t, r.db, "SELECT attempts FROM saga_instance WHERE id = $1", id); got != 1 {
 		t.Errorf("%d failed attempts", got)

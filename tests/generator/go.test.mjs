@@ -53,7 +53,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
   const files = r => Object.fromEntries(r.files.map(f => [f.path, f.content]));
   const own = files(generateGo(ir, cfg, options));
   const nest = files(generateNest(ir, { ...cfg, backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' } }, options));
-  const shared = Object.keys(own).filter(p => p.startsWith('packages/contracts/openapi/') || p.startsWith('packages/contracts/src/') || p.startsWith('tests/conformance/'));
+  const shared = Object.keys(own).filter(p => p.startsWith('packages/contracts/openapi/') || p.startsWith('packages/contracts/src/') || p.startsWith('packages/contracts/proto/') || p.startsWith('tests/conformance/'));
   assert.ok(shared.length > 20);
   const start = 'tests/conformance/model.generated.json';
   for (const path of shared.filter(p => p !== start)) assert.equal(own[path], nest[path], path);
@@ -67,7 +67,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
 for (const [name, tenancy, messaging] of [['go-store', 'single', 'nats'], ['go-tenant-store', 'shared', 'mqtt']]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateGo(ir, cfg, options);
-  const selection = { mode: 'api', tenancy, messaging, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
+  const selection = { mode: 'api', tenancy, messaging, grpc: true, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
   const planned = planProjectLayout(selection);
   const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
@@ -94,12 +94,25 @@ test('the tests of the runtime use the tables that the generated migrations make
   for (const [name, columns] of Object.entries(own)) assert.equal(columns, made[name], name);
 });
 
+test('the service loads the gRPC contract that its .proto file shows', () => {
+  const files = generated('entity Item { name String, price BigDecimal, count Integer }\nentity Shelf { code String }\nrelationship ManyToOne { Item{shelf(code)} to Shelf }', 'api: { grpc: true }\n');
+  const file = JSON.parse(files['apps/api/internal/contract/grpc.generated.json']);
+  const proto = files['packages/contracts/proto/api.generated.proto'];
+  const short = name => name.replace(`.${file.package}.`, '');
+  const scalar = { TYPE_STRING: 'string', TYPE_INT32: 'int32', TYPE_INT64: 'int64', TYPE_DOUBLE: 'double', TYPE_BOOL: 'bool' };
+  const messages = file.messageType.map(m => `message ${m.name} {\n${m.field.map(f => `  ${f.label === 'LABEL_REPEATED' ? 'repeated ' : f.proto3Optional ? 'optional ' : ''}${scalar[f.type] ?? short(f.typeName)} ${f.name} = ${f.number};\n`).join('')}}\n`);
+  const methods = file.service[0].method.map(m => `  rpc ${m.name}(${short(m.inputType)}) returns (${short(m.outputType)});\n`);
+  assert.equal(proto.slice(proto.indexOf('package ')), `package ${file.package};\n\nservice ${file.service[0].name} {\n${methods.join('')}}\n\n${messages.join('\n')}`);
+  assert.deepEqual([...files['apps/api/internal/app/grpc.generated.go'].matchAll(/"(\w+)": +"\//g)].map(x => x[1]), file.service[0].method.map(m => m.name));
+  assert.equal(generated('entity A { name String }')['apps/api/internal/app/grpc.generated.go'], undefined);
+});
+
 test('what the Go backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
     ['tenancy: { mode: schema }\n', 'tenancy.mode: schema'],
     ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
     ['integrations: { cache: redis }\n', 'integrations.cache'],
-    ['api: { grpc: true }\n', 'api.grpc'],
+    ['api: { graphql: true }\n', 'api.graphql'],
     ['jobs: true\n', 'jobs'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
   ]) {

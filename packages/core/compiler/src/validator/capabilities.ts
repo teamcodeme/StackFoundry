@@ -120,7 +120,7 @@ const goRules: Record<string, CapabilityRule> = {
   'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P5', 'server sessions'),
   // Tenants in one database, kept apart by row-level security (ADR 0079). The other modes and federation come later.
   'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'entity.tenancy': SUPPORTED,
-  'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED,
+  'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED, 'api.grpc': SUPPORTED,
   'deployment.docker': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,

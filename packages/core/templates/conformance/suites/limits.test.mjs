@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomInt } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { model } from '../lib/api.mjs';
+import { Channel, STATUS } from '../lib/grpc.mjs';
 
 const address = () => `10.${randomInt(256)}.${randomInt(256)}.${randomInt(1, 255)}`;
 
@@ -18,5 +19,13 @@ describe('rate limit', { skip: model.rateLimiting ? false : 'the project has no 
     assert.match(refused.headers.get('content-type'), /^application\/problem\+json/);
     assert.ok(Number(refused.headers.get('retry-after')) > 0, 'it says when to come back');
     assert.equal((await visit(address())).status, 200, 'others are not affected');
+  });
+
+  it('counts gRPC calls too, before it looks at their token', { skip: model.grpc ? false : 'the project has no gRPC' }, async () => {
+    const channel = new Channel();
+    const statuses = [];
+    for (let i = 0; i < 6; i += 1) statuses.push((await channel.call(`/${model.grpc.service}/${model.grpc.methods[0].name}`)).status);
+    channel.close();
+    assert.deepEqual(statuses, [...Array(5).fill(STATUS.UNAUTHENTICATED), STATUS.RESOURCE_EXHAUSTED]);
   });
 });

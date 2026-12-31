@@ -53,7 +53,19 @@ type Definition struct {
 	Routes func(tools Tools) []web.Route
 	// Messaging is nil in a service without events.
 	Messaging *Messaging
+	// GRPC is nil in a service that only speaks HTTP.
+	GRPC func(api *server.Server) (Remote, error)
 }
+
+// Remote is the gRPC API. Its package becomes part of the program only where a project has one.
+type Remote interface {
+	// Run serves it on its own port until ctx ends, and then gives the calls that have begun patience to finish.
+	Run(ctx context.Context, settings config.GRPC, patience time.Duration, logger *slog.Logger) error
+	// Web answers browsers on webPath.
+	Web(w http.ResponseWriter, r *http.Request)
+}
+
+const webPath = "/grpc-web/:service/:method"
 
 // Tools are what your own code may work with.
 type Tools struct {
@@ -235,6 +247,15 @@ func serve(ctx context.Context, definition Definition) error {
 	handler := server.New(server.Parts{
 		Config: settings, Logger: logger, Metrics: measured, Verifier: verifier, Policies: definition.Policies, Audit: trail, Monitor: monitor, Tenants: tenants, Contract: definition.Contract,
 	}, routes)
+	var remote Remote
+	if definition.GRPC != nil {
+		if remote, err = definition.GRPC(handler); err != nil {
+			return err
+		}
+		if settings.GRPC.Web {
+			handler.Mount(webPath, remote.Web)
+		}
+	}
 
 	api := listenOn(handler, settings.Host, settings.Port, logger)
 	api.RegisterOnShutdown(handler.Close)
@@ -249,6 +270,9 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	if eventing != nil {
 		group.Go(func() error { eventing.run(ctx); return nil })
+	}
+	if settings.GRPC.Enabled {
+		group.Go(func() error { return remote.Run(ctx, settings.GRPC, shutdownTime, logger) })
 	}
 	for _, listening := range servers {
 		group.Go(func() error { return run(ctx, listening, logger) })

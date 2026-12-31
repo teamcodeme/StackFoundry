@@ -7,6 +7,7 @@ import { includableRelations } from '../nest/entity/includes.js';
 import { type EntityOperation, crudOperations, entityOperations } from '../nest/entity/operations.js';
 import { ownerMany, ownerSingle } from '../nest/entity/types.js';
 import { graphqlDocumentFields, graphqlFields, rootFields } from '../nest/graphql/graphql.js';
+import { grpcContract, grpcPackage, grpcService } from '../nest/grpc/grpc.js';
 import { documentIncludes } from '../nest/documents/documents.js';
 import { recordToolsOf } from '../nest/records/model.js';
 import { exampleValue } from '../nest/shared/code.js';
@@ -107,6 +108,16 @@ function documentEntity(d: DocumentEntityModel, m: ProjectModel) {
   };
 }
 
+/** The messages and methods of the gRPC API (ADR 0037), so that a client needs no compiler for its .proto file. */
+function grpcModel(m: ProjectModel) {
+  const { messages, methods } = grpcContract(m);
+  return {
+    service: `${grpcPackage(m)}.${grpcService(m)}`,
+    messages: Object.fromEntries(messages.map(({ name, fields }) => [name, fields.map(f => ({ name: f.name, property: f.property ?? f.name, type: f.type, id: f.id, repeated: f.repeated === true }))])),
+    methods: methods.map(({ name, request, response, entity, kind }) => ({ name, request, response, entity: entity.name, kind })),
+  };
+}
+
 export function conformanceModel(m: ProjectModel, service: ServiceCommands) {
   return {
     name: m.name,
@@ -122,6 +133,7 @@ export function conformanceModel(m: ProjectModel, service: ServiceCommands) {
       accessRules: m.security.accessRules === true, graphql: m.graphql === true, messagePack: m.messagePack === true, jobs: m.jobs === true,
       offline: m.offline?.entities ?? [], metrics: m.observability.metrics, metering: m.observability.metering === true,
     },
+    ...(m.grpc ? { grpc: grpcModel(m) } : {}),
     entities: [...m.entities.map(e => recordEntity(e, m)), ...(m.documents?.entities ?? []).map(d => documentEntity(d, m))],
   };
 }

@@ -36,6 +36,9 @@ security:
 integrations:
   # Events between services (ADR 0031, 0080): outbox, event handlers, sagas and live events over NATS JetStream.
   messaging: nats
+# Read-only gRPC, and gRPC-Web for browsers (ADR 0037, 0081).
+api:
+  grpc: true
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

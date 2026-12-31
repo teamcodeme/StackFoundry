@@ -44,7 +44,15 @@ export function fieldNumber(name: string): number {
   return n;
 }
 
-interface ProtoField { readonly name: string; readonly type: string; readonly id: number; readonly repeated?: boolean; readonly optional?: boolean }
+interface ProtoField {
+  readonly name: string;
+  readonly type: string;
+  readonly id: number;
+  readonly repeated?: boolean;
+  readonly optional?: boolean;
+  /** Its name in the JSON of the REST API, where that is another one. */
+  readonly property?: string;
+}
 interface ProtoMessage { readonly name: string; readonly fields: readonly ProtoField[] }
 
 /** Messages and methods, shared by the .proto text and the JSON descriptor the server loads. */
@@ -74,16 +82,16 @@ export function grpcContract(m: ProjectModel): { messages: ProtoMessage[]; metho
   };
   for (const e of grpcEntities(m)) {
     const fields: ProtoField[] = [{ name: 'id', type: 'string', id: 1 }];
-    for (const f of grpcFields(e)) fields.push({ name: snake(f.name), type: protoType(f), id: fieldNumber(f.name), optional: true });
+    for (const f of grpcFields(e)) fields.push({ name: snake(f.name), type: protoType(f), id: fieldNumber(f.name), optional: true, property: f.name });
     for (const r of refs(e)) fields.push(r.side === 'many-to-many-owner'
-      ? { name: snake(r.name), type: 'Reference', id: fieldNumber(r.name), repeated: true }
-      : { name: snake(r.name), type: 'Reference', id: fieldNumber(r.name), optional: true });
+      ? { name: snake(r.name), type: 'Reference', id: fieldNumber(r.name), repeated: true, property: r.name }
+      : { name: snake(r.name), type: 'Reference', id: fieldNumber(r.name), optional: true, property: r.name });
     add(e, fields, false);
   }
   for (const d of grpcDocuments(m)) {
     const fields: ProtoField[] = [{ name: 'id', type: 'string', id: 1 }];
-    for (const f of grpcDocumentFields(d)) fields.push({ name: snake(f.name), type: docProtoType(f), id: fieldNumber(f.name), optional: true });
-    for (const [name, type] of documentExtras(d)) fields.push({ name: snake(name), type, id: fieldNumber(name), optional: true });
+    for (const f of grpcDocumentFields(d)) fields.push({ name: snake(f.name), type: docProtoType(f), id: fieldNumber(f.name), optional: true, property: f.name });
+    for (const [name, type] of documentExtras(d)) fields.push({ name: snake(name), type, id: fieldNumber(name), optional: true, property: name });
     add(d, fields, true);
   }
   return { messages, methods, errors };
@@ -110,6 +118,36 @@ export function grpcProto(m: ProjectModel): string {
       '}',
     ]),
   ));
+}
+
+/** protobuf's names of the types in a .proto file. */
+const TYPES: Readonly<Record<string, string>> = { string: 'TYPE_STRING', int32: 'TYPE_INT32', int64: 'TYPE_INT64', double: 'TYPE_DOUBLE', bool: 'TYPE_BOOL' };
+
+/**
+ * The contract as a FileDescriptorProto in JSON, which protobuf libraries of every language load without a compiler. The JSON
+ * name of a field is its name in the REST API.
+ */
+export function grpcFileDescriptor(m: ProjectModel): unknown {
+  const { messages, methods } = grpcContract(m);
+  const named = (message: string) => `.${grpcPackage(m)}.${message}`;
+  return {
+    name: 'api.generated.proto', package: grpcPackage(m), syntax: 'proto3',
+    messageType: messages.map(({ name, fields }) => {
+      // An optional field of proto3 is one that has a group (oneof) to itself.
+      const optional = fields.filter(f => f.optional);
+      return {
+        name,
+        field: fields.map(f => ({
+          name: f.name, number: f.id, label: f.repeated ? 'LABEL_REPEATED' : 'LABEL_OPTIONAL',
+          ...(TYPES[f.type] ? { type: TYPES[f.type] } : { type: 'TYPE_MESSAGE', typeName: named(f.type) }),
+          jsonName: f.property ?? f.name,
+          ...(f.optional ? { proto3Optional: true, oneofIndex: optional.indexOf(f) } : {}),
+        })),
+        ...(optional.length ? { oneofDecl: optional.map(f => ({ name: `_${f.name}` })) } : {}),
+      };
+    }),
+    service: [{ name: grpcService(m), method: methods.map(x => ({ name: x.name, inputType: named(x.request), outputType: named(x.response) })) }],
+  };
 }
 
 /** The protobufjs JSON descriptor (what @grpc/proto-loader's fromJSON takes). */

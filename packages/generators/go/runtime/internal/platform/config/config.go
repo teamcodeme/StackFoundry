@@ -44,6 +44,8 @@ type Defaults struct {
 	// Metrics are offered on a port of their own.
 	Metrics bool
 	Broker  Broker
+	// GRPC is offered as well, on a port of its own.
+	GRPC bool
 }
 
 // RateLimitDefaults come from security.rateLimiting. Without Offered there is no limit, whatever the environment says.
@@ -72,6 +74,7 @@ type Config struct {
 	AuditLog    bool
 	Metrics     Metrics
 	Messaging   Messaging
+	GRPC        GRPC
 }
 
 // Log says what is logged and how (ADR 0064). Environment names the deployment, such as staging.
@@ -155,6 +158,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Auth:        r.auth(defaults, production),
 		Metrics:     r.metrics(defaults.Metrics, production),
 		Messaging:   r.messaging(defaults, production),
+		GRPC:        r.grpc(defaults.GRPC, production),
 	}
 	if production && c.APIDocs {
 		fail("API_DOCS_ENABLED must be false in production")
