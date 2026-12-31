@@ -169,6 +169,8 @@ type Entity struct {
 	// Offline is set when devices may keep the records (ADR 0077). It changes whenever the records of the entity look
 	// different, so that devices fetch them again after such a release.
 	Offline string
+	// Federated is set when those who run the service may read the records of all tenants at once (ADR 0053).
+	Federated bool
 	// Hooks run your own rules. See Rules.
 	Hooks Hooks
 }

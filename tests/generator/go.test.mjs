@@ -69,10 +69,10 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
 const EVERYTHING = { graphql: true, ask: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, search: true, offline: true };
 for (const [name, selected] of [
   ['go-store', { tenancy: 'single', messaging: 'nats', ...EVERYTHING }],
-  ['go-tenant-store', { tenancy: 'shared', messaging: 'mqtt', storage: true, ...EVERYTHING }],
+  ['go-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt', storage: true, ...EVERYTHING }],
   ['go-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['go-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
-  ['go-hybrid-store', { tenancy: 'hybrid', messagePack: true, accessRules: true, jobs: true, metering: true, kubernetes: true }],
+  ['go-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true, kubernetes: true }],
   ['go-run-store', { tenancy: 'shared', messaging: 'nats', storage: true, jobs: true, cloudRun: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
@@ -140,9 +140,9 @@ test('the tests of the runtime use the tables that the generated migrations make
   const schema = read('internal/platform/dbtest/schema.sql', runtime);
   const { note, ...own } = tables(schema);
   assert.ok(note, 'an entity for tests of records');
-  const migration = generated('@Searchable\nentity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats, search: elasticsearch }\nsecurity: { accessRules: true }\njobs: true\noffline: { entities: all }\nobservability: { metering: true, tracing: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql'];
+  const migration = generated('@Searchable\n@Federated\nentity A { name String unique }', 'tenancy: { mode: shared, federation: true }\nintegrations: { messaging: nats, search: elasticsearch }\nsecurity: { accessRules: true }\njobs: true\noffline: { entities: all }\nobservability: { metering: true, tracing: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql'];
   const made = tables(migration);
-  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'audit_log', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'search_queue', 'sync_change', 'sync_state', 'tenant', 'tenant_member', 'usage_counter']);
+  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'audit_log', 'broadcast', 'broadcast_delivery', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'search_queue', 'sync_change', 'sync_state', 'tenant', 'tenant_member', 'usage_counter']);
   for (const [name, columns] of Object.entries(own)) assert.equal(columns, made[name], name);
   const trigger = text => /FUNCTION "sync_record"\(\) RETURNS trigger LANGUAGE plpgsql(?: SET search_path = [\w, ]+)? (AS \$fn\$[^]*?\$fn\$)/.exec(text)[1];
   assert.equal(trigger(schema), trigger(migration));
@@ -291,5 +291,26 @@ test('tenants: the platform is out of reach of their administrators, and a servi
   const files = generated('entity Order { note String }');
   assert.doesNotMatch(files['apps/api/internal/security/policies.generated.go'], /Platform|platform:/);
   assert.doesNotMatch(files['apps/api/internal/app/app.generated.go'], /MultiTenant/);
-  assert.match(errorsOf('@Federated\nentity A { code String unique }', 'tenancy: { mode: shared, federation: true }\n').join('\n'), /tenancy\.federation is not available/);
+});
+
+test('tenants: @Federated opens reads where tables are shared, and broadcasts wherever a unique field says which record is meant', () => {
+  const schema = '@Federated\nentity Item { code String unique, name String }\nentity Shelf { code String unique }\n@Federated\nentity Note { text String }\nrelationship ManyToOne { Item{shelf(code)} to Shelf }';
+  const files = mode => generated(schema, `tenancy: { mode: ${mode}, federation: true }\n`);
+  const own = (all, name) => Object.entries(all).find(([path]) => path.endsWith(`/${name}.generated.go`) && path.includes('modules'))[1];
+  const shared = files('shared');
+  assert.match(own(shared, 'item'), /Federated: +true/);
+  assert.match(own(shared, 'note'), /Federated: +true/);
+  assert.doesNotMatch(own(shared, 'shelf'), /Federated/);
+  assert.match(shared['apps/api/internal/app/app.generated.go'], /Broadcasts: \[\]broadcast\.Target\{\s*\{Entity: "Item", Matches: \[\]string\{"code"\}, Refused: \[\]string\{"shelfId"\}\},\s*\}/);
+  const platform = all => /Permissions: \[\]string\{([^}]*)\}/.exec(all['apps/api/internal/security/policies.generated.go'])[1];
+  assert.match(platform(shared), /"platform:federated", "platform:broadcast"/);
+  assert.match(shared['apps/api/internal/database/migrations/0001-initial-schema.generated.sql'], /FOR SELECT USING \(current_setting\('app\.federated', true\) = 'on'/);
+  assert.ok(shared['disaster-recovery/runbooks/broadcasts.md'].includes('/api/platform/broadcasts'));
+  const hybrid = generated('@Federated\nentity Item { code String unique }', 'tenancy: { mode: hybrid, federation: true }\n');
+  assert.doesNotMatch(own(hybrid, 'item'), /Federated/);
+  assert.match(platform(hybrid), /"platform:broadcast"/);
+  assert.doesNotMatch(platform(hybrid), /platform:federated/);
+  const without = generated('entity Item { code String unique }', 'tenancy: { mode: shared }\n');
+  assert.doesNotMatch(without['apps/api/internal/app/app.generated.go'], /roadcast/);
+  assert.equal(without['disaster-recovery/runbooks/broadcasts.md'], undefined);
 });

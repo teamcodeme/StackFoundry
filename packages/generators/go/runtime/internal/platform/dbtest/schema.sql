@@ -145,6 +145,34 @@ CREATE TABLE "usage_counter" (
 
 CREATE INDEX "ix_usage_counter_tenant_period" ON "usage_counter" ("tenant_id", "period_start");
 
+CREATE TABLE "broadcast" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "resource" varchar(128) NOT NULL,
+  "match_field" varchar(64) NOT NULL,
+  "match_value" varchar(255) NOT NULL,
+  "record" jsonb NOT NULL,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" varchar(255),
+  CONSTRAINT "pk_broadcast" PRIMARY KEY ("id")
+);
+
+CREATE TABLE "broadcast_delivery" (
+  "id" bigint GENERATED ALWAYS AS IDENTITY,
+  "broadcast_id" uuid NOT NULL,
+  "tenant_id" uuid NOT NULL,
+  "target" varchar(64) NOT NULL,
+  "status" varchar(16) NOT NULL DEFAULT 'queued',
+  "attempts" integer NOT NULL DEFAULT 0,
+  "run_after" timestamptz NOT NULL DEFAULT now(),
+  "lock_token" uuid,
+  "locked_until" timestamptz,
+  "finished_at" timestamptz,
+  "last_error" varchar(500),
+  CONSTRAINT "pk_broadcast_delivery" PRIMARY KEY ("id"),
+  CONSTRAINT "uq_broadcast_delivery_tenant" UNIQUE ("broadcast_id", "tenant_id"),
+  CONSTRAINT "ck_broadcast_delivery_status" CHECK ("status" IN ('queued', 'running', 'succeeded', 'failed', 'skipped', 'superseded'))
+);
+
 CREATE TABLE "tenant_member" (
   "tenant_id" uuid NOT NULL,
   "subject" varchar(255) NOT NULL,
@@ -211,4 +239,5 @@ CREATE TABLE "note" (
 );
 ALTER TABLE "note" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "tenant" ON "note" USING ("tenant_id" = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+CREATE POLICY "federated" ON "note" FOR SELECT USING (current_setting('app.federated', true) = 'on' AND "tenant_id" = ANY (string_to_array(NULLIF(current_setting('app.federated_tenants', true), ''), ',')::uuid[]));
 CREATE TRIGGER "sync_note" AFTER INSERT OR UPDATE OR DELETE ON "note" FOR EACH ROW EXECUTE FUNCTION "sync_record"('notes', 'id');

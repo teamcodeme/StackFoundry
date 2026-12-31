@@ -22,6 +22,7 @@ import (
 
 	"stackfoundry/api/internal/platform/admin"
 	"stackfoundry/api/internal/platform/audit"
+	"stackfoundry/api/internal/platform/broadcast"
 	"stackfoundry/api/internal/platform/cache"
 	"stackfoundry/api/internal/platform/config"
 	"stackfoundry/api/internal/platform/database"
@@ -64,6 +65,8 @@ type Definition struct {
 	Messaging *Messaging
 	// Jobs is nil in a service without scheduled jobs.
 	Jobs func(tools Tools) []jobs.Job
+	// Broadcasts are the entities whose records can be saved in many tenants at once; none in a service without them.
+	Broadcasts []broadcast.Target
 	// Tracing connects to the collector of spans; nil in a service without tracing.
 	Tracing func(ctx context.Context, settings config.Tracing, environment string, logger *slog.Logger) (tracing.Exporter, error)
 	// Cache connects to Redis or Valkey; nil in a service without a cache.
@@ -314,6 +317,16 @@ func serve(ctx context.Context, definition Definition) error {
 		}
 		routes = append(routes, scheduled.Routes()...)
 	}
+	var sender *broadcast.Sender
+	if len(definition.Broadcasts) > 0 {
+		parts := broadcast.Parts{
+			Settings: settings.Broadcast, Database: db, Policies: definition.Policies, Audit: trail, Records: records, Tenant: register.Active, Logger: logger,
+		}
+		if sender, err = broadcast.New(parts, definition.Broadcasts); err != nil {
+			return err
+		}
+		routes = append(routes, sender.Routes()...)
+	}
 	var meter *usage.Meter
 	if definition.Defaults.Metering {
 		meter = usage.NewMeter(db, settings.Metering, logger)
@@ -365,6 +378,9 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	if scheduled != nil {
 		group.Go(func() error { scheduled.Run(ctx); return nil })
+	}
+	if sender != nil {
+		group.Go(func() error { sender.Run(ctx); return nil })
 	}
 	if engine != nil && settings.Search.Indexer {
 		indexer := search.NewIndexer(db, engine, records.Indexes(), settings.Search, settings.Project, logger)

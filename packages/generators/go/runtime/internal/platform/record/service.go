@@ -101,17 +101,24 @@ func (s *Service) checkTargets() error {
 	return nil
 }
 
+// Entity describes the records.
+func (s *Service) Entity() *Entity { return s.entity }
+
 func (s *Service) name(action policy.Action) string { return policy.Name(s.entity.Key, action) }
 
 func (s *Service) notFound() error { return problem.NotFound("%s not found.", s.entity.Name) }
 
 // scope limits a statement to the rows that the caller may use: not deleted, and their own when rows have owners.
 func (s *Service) scope(ctx context.Context, statement *query.Statement) []string {
-	var conditions []string
+	return append(s.kept(), s.own(ctx, statement)...)
+}
+
+// kept leaves out the rows that a soft delete has hidden.
+func (s *Service) kept() []string {
 	if s.entity.SoftDelete {
-		conditions = append(conditions, query.Column(deletedAt)+" IS NULL")
+		return []string{query.Column(deletedAt) + " IS NULL"}
 	}
-	return append(conditions, s.own(ctx, statement)...)
+	return nil
 }
 
 // own limits a statement to the caller's own rows, when rows have owners.
@@ -126,9 +133,14 @@ func (s *Service) own(ctx context.Context, statement *query.Statement) []string 
 	return []string{query.Column(ownerColumn.sql) + " = " + statement.Bind(*owner)}
 }
 
-// visible limits a statement to the rows that a list with these filters shows. Drafts are listed only when asked for.
+// visible limits a statement to the rows that a list with these filters shows the caller.
 func (s *Service) visible(ctx context.Context, statement *query.Statement, where []query.Condition) []string {
-	conditions := s.scope(ctx, statement)
+	return append(s.own(ctx, statement), s.meeting(statement, where)...)
+}
+
+// meeting limits a statement to the rows that match these filters. Drafts are listed only when asked for.
+func (s *Service) meeting(statement *query.Statement, where []query.Condition) []string {
+	conditions := s.kept()
 	if s.entity.Draftable && !query.Uses(where, isDraft, draftOf) {
 		conditions = append(conditions, "NOT "+query.Column("is_draft"))
 	}

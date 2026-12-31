@@ -56,6 +56,8 @@ type Defaults struct {
 	AccessRules bool
 	// Jobs run on a schedule (ADR 0071).
 	Jobs bool
+	// Broadcast saves one record in many tenants (ADR 0073).
+	Broadcast bool
 	// Metering counts what callers use (ADR 0055).
 	Metering bool
 	// Tracing sends spans to a collector (ADR 0033).
@@ -106,6 +108,7 @@ type Config struct {
 	// RulesRefresh is how old the access rules may be that a request is decided with; 0 in a service without them.
 	RulesRefresh time.Duration
 	Jobs         Jobs
+	Broadcast    Broadcast
 	Metering     Metering
 	Tracing      Tracing
 	Cache        Cache
@@ -217,6 +220,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Ask:         r.ask(defaults.Ask, production),
 		MessagePack: defaults.MessagePack,
 		Jobs:        r.jobs(defaults.Jobs),
+		Broadcast:   r.broadcast(defaults.Broadcast),
 		Metering:    r.metering(defaults.Metering),
 		Tracing:     r.tracing(defaults.Tracing, defaults.Project, production),
 		Cache:       r.cache(defaults.Cache, defaults.Project, production),
