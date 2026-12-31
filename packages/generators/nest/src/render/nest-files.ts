@@ -220,7 +220,7 @@ export function nestFiles(m: nest.ProjectModel, migrations: readonly RenderedFil
   if (m.tenancy.mode !== 'single') {
     put(src + 'tenancy/tenant.entity.generated.ts', t.tenantEntities(m));
     put(src + 'tenancy/tenant.guard.generated.ts', t.tenantGuard(m));
-    put(src + 'tenancy/tenancy.module.generated.ts', t.tenancyModule());
+    put(src + 'tenancy/tenancy.module.generated.ts', t.tenancyModule(m));
     put(src + 'tenancy/quotas.generated.ts', t.quotasFile());
     put(src + 'platform/platform.controller.generated.ts', t.platformController(m));
     put(src + 'platform/platform.service.generated.ts', t.platformService(m));

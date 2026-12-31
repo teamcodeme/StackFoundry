@@ -189,7 +189,7 @@
   "apps/api/src/security/policies/policy-extensions.ts": "custom ed50f06d0eb389ee55ee4d9c991f43247fc152db5779790109964dfa0dc74685",
   "apps/api/src/security/security.module.generated.ts": "generated 69096b86d463138e297eba6d63596bdfff74a84be8406afbc88fdb3e9a434fbc",
   "apps/api/src/tenancy/quotas.generated.ts": "generated 4f95ec79c082218020c951c9080822cdd9d1767c1029bd085a042da567e03550",
-  "apps/api/src/tenancy/tenancy.module.generated.ts": "generated df363d55fa3e1d4b50acafb8adecd42834263a40dde4dd34650a69a3e1e9877a",
+  "apps/api/src/tenancy/tenancy.module.generated.ts": "generated 86afed5e8a0d13b15d6a5049416acce17d3e7a4dbca00843aec8d5adfeecff39",
   "apps/api/src/tenancy/tenant.entity.generated.ts": "generated 4333c3a5ccc870310d7801429fd4663abc5fd539865fcd90f9be3cff6ce9536b",
   "apps/api/src/tenancy/tenant.guard.generated.ts": "generated 4f6a925d4a9e3592f4ec797df2726d46e8e0448d9a9f6dc2b120c58e6e509544",
   "apps/api/tsconfig.generated.json": "generated 805dce2c6ed3de25704068a62a69722604dda361cd8158212a28999424337f17",
@@ -486,6 +486,6 @@
   "tests/generated/support/fixtures.generated.ts": "generated ea0edee16d335585f53e2b099eead768b133696d3f684d8376e9ec459875260d",
   "tests/generated/support/test-app.ts": "generated e1ae2646899650d8408cbd9499b1fb39c4800e5b7511bd79c031aacc7f43976f",
   "tests/generated/tenancy/platform-api.test.ts": "generated 2c17248e1a76293ae17d5f29cfde1d5264f2f260fb2c17afaa540fc25033061b",
-  "tests/generated/tenancy/row-level-security.test.ts": "generated a1e769a105b418a48ae63acc3dc6019e7522be0143e061817d7e06cb41c5938e",
+  "tests/generated/tenancy/row-level-security.test.ts": "generated 3ea8de12feb29a6111b4c2358ac07865e5ef08a583008ffc040642a306d7e8cc",
   "tests/generated/tenancy/tenant-isolation.test.ts": "generated 7303c3ce43856843bf77598414bf5e2d3cd9e9bb728ec1d7ac5991983d4cc232"
 }

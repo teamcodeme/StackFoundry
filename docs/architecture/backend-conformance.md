@@ -23,7 +23,7 @@ for every language too.
 | Identity | Access rules changed while the service runs | yes | Tested ([ADR 0072](../adr/0072-access-rules-at-runtime.md)) | Not yet |
 | Tenancy | Save one record in many tenants, with a result for each | yes | Tested ([ADR 0073](../adr/0073-broadcasts.md)) | Not yet |
 | Tenancy | Shared database with row-level security: tenant administration, members, quotas, restore and export of one tenant | yes | Tested | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) |
-| Tenancy | The service refuses to run as a database role that gets around row-level security | yes | Not yet | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) |
+| Tenancy | The service refuses to run as a database role that gets around row-level security | yes | Tested | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) |
 | Tenancy | Schema, database and hybrid; federated reads | yes | Tested; Helm for hybrid is deployed in CI | Not yet |
 | Record lifecycle | Audit log, soft delete, drafts, archive, read receipts | yes | Tested | Tested |
 | Events | Transactional outbox, NATS and MQTT, publishing, consumers with an inbox, sagas | yes | Tested | Not yet |
