@@ -1,6 +1,6 @@
 import type { ProjectModel } from '../nest/model.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
-import { ADMIN_PERMISSIONS } from '../nest/security/security.js';
+import { ADMIN_PERMISSIONS, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
 import { GENERATED_JAVA, JavaFile, SCAFFOLD_JAVA, call, indent, str, strings } from './code.js';
 import { entityClasses } from './entity.js';
@@ -38,6 +38,7 @@ export function definitionFile(m: ProjectModel): string {
   const java = new JavaFile(`${own}.app`, ['ServiceDefinition', 'OwnRoutes']);
   const [definition, defaults, auth, policies] = ['platform.service.Definition', 'platform.config.Defaults', 'platform.config.AuthMode', 'security.AccessPolicies'].map(name => java.use(`${own}.${name}`));
   const { security } = m;
+  const { mode } = m.tenancy;
   const settings = [
     `generator(${str(`${m.generator.name} ${m.generator.version}`)})`,
     `signIn(${auth}.${m.auth.mode.toUpperCase()})`,
@@ -57,7 +58,8 @@ public final class ServiceDefinition {
     public static ${definition} create() {
         ${defaults} defaults = new ${defaults}(${str(m.name)})
 ${settings.map(x => `            .${x}`).join('\n')};
-        return new ${definition}(defaults)
+        return new ${definition}(defaults)${mode === 'single' ? '' : `
+            .tenancy(${java.use(`${own}.platform.database.Tenancy`)}.${mode === 'schema' ? 'OWN_SCHEMAS' : 'SHARED_TABLES'})`}
             .policies(${policies}.all())
 ${indent(`.${call('entities', entities)}`, 12)};
     }
@@ -93,10 +95,13 @@ export function policiesFile(m: ProjectModel): string {
   const set = java.use(`${own}.platform.policy.PolicySet`);
   const permission = (name: string, open: boolean, roles: readonly string[]) => `.${open ? 'publicPermission' : 'permission'}(${strings([name, ...roles])})`;
   const status = systemStatusRoute(m);
+  const platform = platformPermissions(m);
   const lines = [
     ...m.entities.flatMap(e => e.actions.map(a => permission(`${e.kebab}:${a}`, e.publicActions.includes(a), e.policy.roles[a] ?? []))),
     ...ADMIN_PERMISSIONS.map(name => permission(name, false, ['ROLE_ADMIN'])),
+    ...(platform.includes('platform:tenants') ? [permission('platform:tenants', false, [m.tenancy.platformRole])] : []),
     ...(hasSystemStatus(m) ? [permission(status.permission, false, [status.role])] : []),
+    ...(platform.length ? [`.platform(${strings([m.tenancy.platformRole, ...platform])})`] : []),
     ...m.entities.filter(e => e.policy.rows === 'owner').map(e => `.ownRows(${strings([e.kebab, ...e.policy.rowsBypass])})`),
     ...m.entities.flatMap(e => e.fields.filter(f => f.access).flatMap(f =>
       // The content type of an image travels with it.

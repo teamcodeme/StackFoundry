@@ -114,8 +114,8 @@ public final class TenantRoutes {
         String name = body.has("name") ? name(body) : null;
         String status = null;
         if (body.has("status")) {
-            status = body.get("status") instanceof JsonNode given && given.isString() ? given.stringValue() : null;
-            if (status == null || !STATUSES.contains(status)) {
+            status = text(body, "status");
+            if (!STATUSES.contains(status)) {
                 body.refuse("status must be one of the following values: " + String.join(", ", STATUSES));
             }
         }
@@ -125,8 +125,14 @@ public final class TenantRoutes {
         return changed;
     }
 
+    /** The text of a field, empty when it is anything else. */
+    private static String text(Fields body, String field) {
+        JsonNode given = body.get(field);
+        return given != null && given.isString() ? given.stringValue() : "";
+    }
+
     private static String name(Fields body) {
-        String name = body.get("name") instanceof JsonNode given && given.isString() ? given.stringValue() : "";
+        String name = text(body, "name");
         if (name.isEmpty() || name.codePointCount(0, name.length()) > LONGEST_NAME) {
             body.refuse("name must be a text of 1 to 200 characters");
         }

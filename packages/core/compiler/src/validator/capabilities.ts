@@ -144,11 +144,11 @@ const javaRules: Record<string, CapabilityRule> = {
   'feature.trackViews': SUPPORTED, 'feature.archiveStatus': SUPPORTED, 'feature.activeStatus': SUPPORTED, 'feature.markedForDeletion': SUPPORTED,
   'feature.skipClient': notApplicable('API-only generation has no client'), 'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
   'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P5', 'server sessions'),
-  'tenancy.single': SUPPORTED,
+  'entity.tenancy': SUPPORTED, 'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'tenancy.schema': SUPPORTED,
   'deployment.docker': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,
-  'dr.*': SUPPORTED, 'dr.backup.mongodb': planned('P5'), 'dr.tenantRestore': planned('P5'),
+  'dr.*': SUPPORTED, 'dr.backup.mongodb': planned('P5'),
 };
 
 /** What the native Angular and React generators (P4) produce and test: the UI-facing capabilities. */

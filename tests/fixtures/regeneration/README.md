@@ -10,13 +10,14 @@ migration rollback test.
 - `java-store`: the same change on the Java backend, in the `generated-java` CI job.
 - `tenant-store`: rename an entity, a field and a relation (`--rename`), add a tenant-owned entity with row-level
   security, remove an enum value (approved).
-- `go-tenant-store`: the same change on the Go backend, in the `generated-go` CI job.
+- `go-tenant-store`, `java-tenant-store`: the same change on the Go and Java backends, in the `generated-go` and `generated-java`
+  CI jobs.
 - `schema-store`: the same renames and new entity with schema tenancy, so every step runs in every tenant schema
   that the first test run created; appends an enum value (its `down()` rebuilds the type across the schemas).
 - `db-store`: the same with database tenancy: the control migration is empty and the tenant migrator applies the
   `[tenant]` steps to every tenant database the first run created (global entities have no tenant relations).
-- `go-schema-store`, `go-db-store`, `go-hybrid-store`: the same renames and new entity on the Go backend. The CI job makes a tenant
-  with its own schema or database first, and looks for the new table in it.
+- `go-schema-store`, `go-db-store`, `go-hybrid-store`, `java-schema-store`: the same renames and new entity on the Go and Java
+  backends. The CI job makes a tenant with its own schema or database first, and looks for the new table in it.
 - `doc-store`: add a column to the relational entity of a project with MongoDB documents (ADR 0044); the document
   collections keep their data and validators.
 - `go-doc-store`: the same change on the Go backend, in the `generated-go` CI job.

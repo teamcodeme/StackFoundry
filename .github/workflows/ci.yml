@@ -517,10 +517,16 @@ jobs:
     # Proves the Java generator (P5, ADR 0100) the same way: generate java-store (the schema of demo-store), then lint, build,
     # unit-test, scan and run the shared conformance suites (ADR 0063) and the recovery drills on PostgreSQL 17, build and
     # start the container image, and regenerate with a schema change. The capability registry marks native-spring-boot as verified
-    # because of this job.
-    name: Generated Java app (java-store, PostgreSQL 17)
+    # because of this job. java-tenant-store has the schema of tenant-store: tenants in one database, kept apart by row-level
+    # security. java-schema-store has a PostgreSQL schema for each tenant, and the schema change must reach the tables of a tenant
+    # that is there already (ADR 0101). The npm test of these two makes the role that the service needs, and runs the suites with it.
+    name: Generated Java app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [java-store, java-tenant-store, java-schema-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -536,7 +542,7 @@ jobs:
           --health-timeout 3s
           --health-retries 20
     env:
-      APP_DIR: /tmp/java-store
+      APP_DIR: /tmp/${{ matrix.fixture }}
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
       DATABASE_SSL: 'false'
@@ -554,9 +560,9 @@ jobs:
           echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
-      - name: Generate java-store
+      - name: Generate ${{ matrix.fixture }}
         run: |
-          cp -R tests/fixtures/generator/java-store "$APP_DIR"
+          cp -R "tests/fixtures/generator/${{ matrix.fixture }}" "$APP_DIR"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
       - name: PostgreSQL 17 tools, age and shellcheck
@@ -588,6 +594,7 @@ jobs:
           # No test of the runtime may be left out for want of a database.
           ! grep -lE '<testsuite [^>]*skipped="[1-9]' apps/api/target/surefire-reports/TEST-*.xml
       - name: The conformance suites as a role that owns nothing (ADR 0063)
+        if: matrix.fixture == 'java-store'
         working-directory: ${{ env.APP_DIR }}
         env:
           TENANT_APP_ROLE: conformance
@@ -604,6 +611,7 @@ jobs:
           DATABASE_URL=postgres://conformance:conformance@localhost:5432/conformance npm run test:conformance 2>&1 | tee /tmp/conformance.log
           grep -Eq '^# pass [1-9][0-9]' /tmp/conformance.log
       - name: Container image (non-root, read-only file system)
+        if: matrix.fixture == 'java-store'
         working-directory: ${{ env.APP_DIR }}
         run: |
           # Java ends with 143 when it is asked to stop and does so in good order.
@@ -620,11 +628,16 @@ jobs:
         run: |
           npm run test:dr 2>&1 | tee /tmp/dr.log
           grep -q '^# skipped 0' /tmp/dr.log
+      - name: A tenant with tables of its own, which the schema change must reach
+        if: matrix.fixture == 'java-schema-store'
+        run: |
+          tenant="$("$PSQL" "$DATABASE_URL" -AtXq -v ON_ERROR_STOP=1 -c "INSERT INTO tenant (slug, name) VALUES ('before', 'Before the change') RETURNING id")"
+          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT provision_tenant_schema('$tenant')"
       - name: Regenerate with a schema change (P3), migrate behind a verified backup and test again
         run: |
-          cp tests/fixtures/regeneration/java-store/store.jdl "$APP_DIR/jdl/store.jdl"
+          cp tests/fixtures/regeneration/${{ matrix.fixture }}/store.jdl "$APP_DIR/jdl/store.jdl"
           # shellcheck disable=SC2046 # one flag per word
-          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" $(cat tests/fixtures/regeneration/java-store/flags)
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" $(cat tests/fixtures/regeneration/${{ matrix.fixture }}/flags)
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
           cd "$APP_DIR"
           npm run lint
@@ -636,6 +649,10 @@ jobs:
             MIGRATION_VERIFY_DATABASE_URL="postgres://postgres:postgres@localhost:5432/migrate_verify" \
             bash disaster-recovery/migrations/safe-migrate.generated.sh 2>&1 | tee /tmp/migrate.log
           grep -q 'backup verified by restore' /tmp/migrate.log && grep -q 'Applied 1 migration' /tmp/migrate.log
+          if [ "${{ matrix.fixture }}" = java-schema-store ]; then
+            tenant="t_$("$PSQL" "$DATABASE_URL" -AtXq -c "SELECT replace(id::text, '-', '') FROM tenant WHERE slug = 'before'")"
+            test "$("$PSQL" "$DATABASE_URL" -AtXq -c "SELECT to_regclass('$tenant.review') IS NOT NULL")" = t
+          fi
           npm test
           npm run test:dr 2>&1 | tee /tmp/dr2.log
           grep -q '^# skipped 0' /tmp/dr2.log

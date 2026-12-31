@@ -35,9 +35,9 @@ function generated(schema, extra = '', name = 'shop') {
 }
 const errorsOf = (schema, extra = '') => generateJava(ok('m.jdl', schema), config(extra), options).errors ?? [];
 
-test('java-store output matches the golden file list and hashes', () => {
-  const goldenFile = new URL('../fixtures/golden/java/java-store.files.json', import.meta.url);
-  const { ir, config: cfg } = project('java-store');
+for (const name of ['java-store', 'java-tenant-store', 'java-schema-store']) test(`${name} output matches the golden file list and hashes`, () => {
+  const goldenFile = new URL(`../fixtures/golden/java/${name}.files.json`, import.meta.url);
+  const { ir, config: cfg } = project(name);
   const r = generateJava(ir, cfg, options);
   assert.ok(r.ok, r.errors?.join('\n'));
   const actual = Object.fromEntries([...r.files].sort((a, b) => a.path.localeCompare(b.path)).map(f => [f.path, `${f.ownership} ${sha256(f.content)}`]));
@@ -48,8 +48,8 @@ test('java-store output matches the golden file list and hashes', () => {
   assert.deepEqual(generateJava(ir, cfg, options).files, r.files, 'a second run is byte-identical');
 });
 
-test('the Java service has the contract, the suites and the tables of the NestJS service', () => {
-  const { ir, config: cfg } = project('java-store');
+for (const name of ['java-store', 'java-tenant-store', 'java-schema-store']) test(`${name} has the contract, the suites and the tables of the NestJS service`, () => {
+  const { ir, config: cfg } = project(name);
   const files = r => Object.fromEntries(r.files.map(f => [f.path, f.content]));
   const own = files(generateJava(ir, cfg, options));
   const nest = files(generateNest(ir, { ...cfg, backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' } }, options));
@@ -59,18 +59,20 @@ test('the Java service has the contract, the suites and the tables of the NestJS
   for (const path of shared.filter(p => p !== start)) assert.equal(own[path], nest[path], path);
   const withoutStart = text => { const model = JSON.parse(text); delete model.service.start; return model; };
   assert.deepEqual(withoutStart(own[start]), withoutStart(nest[start]), 'the suites expect the same of both services');
-  const tables = text => [...text.matchAll(/CREATE TABLE "(\w+)"/g)].map(x => x[1]);
+  // NestJS writes what runs for every tenant apart, so the same tables can stand in another order, or twice.
+  const tables = text => [...new Set([...text.matchAll(/CREATE TABLE "(\w+)"/g)].map(x => x[1]))].sort();
   assert.deepEqual(tables(own['apps/api/src/main/resources/db/migrations/0001-initial-schema.generated.sql']), tables(nest['apps/api/src/database/migrations/0001-initial-schema.generated.ts']));
   assert.deepEqual(Object.keys(own).filter(p => p.startsWith('apps/api/') && p.endsWith('.ts')), [], 'no TypeScript in the service');
 });
 
-test('java-store holds exactly the files that the layout plans', () => {
-  const { ir, config: cfg } = project('java-store');
+for (const [name, tenancy] of [['java-store', 'single'], ['java-tenant-store', 'shared'], ['java-schema-store', 'schema']]) test(`${name} holds exactly the files that the layout plans`, () => {
+  const { ir, config: cfg } = project(name);
   const { files } = generateJava(ir, cfg, options);
-  const selection = { mode: 'api', backend: BACKEND, javaPackage: 'javastore/api' };
+  const root = `${name.replaceAll('-', '')}/api`;
+  const selection = { mode: 'api', backend: BACKEND, tenancy, javaPackage: root };
   const planned = planProjectLayout(selection);
-  const base = 'apps/api/src/main/java/javastore/api/';
-  const unplanned = files.map(f => f.path).filter(p => p.startsWith('apps/api/') && !p.startsWith(`${base}modules/`) && !p.startsWith(`${base}enums/`)
+  const base = `apps/api/src/main/java/${root}/`;
+  const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith(`${base}modules/`) && !p.startsWith(`${base}enums/`)
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
   assert.deepEqual(unplanned, []);
   const entity = planEntityLayout('core', 'product-order', selection, { className: 'ProductOrder' }).filter(x => x.path.startsWith('apps/api/'));
@@ -147,7 +149,8 @@ test('names of the schema that Java uses too do not clash', () => {
 
 test('what the Java backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
-    ['tenancy: { mode: shared }\n', 'tenancy.mode'],
+    ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
+    ['tenancy: { mode: hybrid }\n', 'tenancy.mode: hybrid'],
     ['integrations: { cache: redis }\n', 'integrations.cache'],
     ['integrations: { messaging: nats }\n', 'integrations.messaging'],
     ['jobs: true\n', 'jobs'],
@@ -157,6 +160,29 @@ test('what the Java backend does not offer yet is refused by name, never left ou
     const errors = errorsOf('entity A { name String }', extra);
     assert.ok(errors.some(e => e.startsWith(name)), `${name}: ${errors.join('\n')}`);
   }
+});
+
+test('tenants: the platform is out of reach of their administrators, and a service without tenants has none of it', () => {
+  const schema = '@tenancy(global)\nentity Currency { code String }\nentity Order { note String }';
+  const files = generated(schema, 'tenancy: { mode: shared }\n');
+  const policies = files[`${SHOP}security/AccessPolicies.java`];
+  const [, own] = /\.platform\("ROLE_PLATFORM_ADMIN", ([^)]*)\)/.exec(policies);
+  assert.deepEqual(own.replaceAll('"', '').split(', ').sort(), ['currency:create', 'currency:delete', 'currency:update', 'platform:status', 'platform:tenants']);
+  assert.match(policies, /\.permission\("platform:tenants", "ROLE_PLATFORM_ADMIN"\)/);
+  assert.match(files[`${SHOP}modules/core/currency/CurrencyDescription.java`], /\.global\(\)/);
+  assert.doesNotMatch(files[`${SHOP}modules/core/order/OrderDescription.java`], /\.global\(\)/);
+  assert.match(files[`${SHOP}app/ServiceDefinition.java`], /\.tenancy\(Tenancy\.SHARED_TABLES\)/);
+  assert.match(generated(schema, 'tenancy: { mode: schema }\n')[`${SHOP}app/ServiceDefinition.java`], /\.tenancy\(Tenancy\.OWN_SCHEMAS\)/);
+  const without = generated('entity Order { note String }');
+  assert.doesNotMatch(without[`${SHOP}security/AccessPolicies.java`], /platform\(|platform:/);
+  assert.doesNotMatch(without[`${SHOP}app/ServiceDefinition.java`], /enancy/);
+  assert.match(errorsOf('@Federated\nentity Item { code String unique }', 'tenancy: { mode: shared, federation: true }\n').join('\n'), /tenancy\.federation is not available for the Java backend yet/);
+});
+
+test('the tenant suites start the program with its launcher', () => {
+  const files = generated('entity Order { note String }', 'tenancy: { mode: shared }\n');
+  assert.match(files['tests/generated/support/service-database.ts'], /execFileSync\('java', \['-jar', program, 'migrate'\]/);
+  assert.match(files['tests/generated/tenancy/row-level-security.test.ts'], /spawnSync\('java', \['-jar', program\]/);
 });
 
 test('patterns without a meaning in RE2 are refused, and the others keep theirs', () => {

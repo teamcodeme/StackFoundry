@@ -3,7 +3,7 @@ import { GENERATED_TS, file, q } from '../shared/code.js';
 import { stackOf } from '../shared/stack.js';
 import { tenantCollections, tenantScoped, testedDocument } from '../documents/documents.js';
 import { leafEntity } from './dr-suites.js';
-import { SUPPORT, needs } from './service-parts.js';
+import { SUPPORT, needs, programCall } from './service-parts.js';
 
 /**
  * Tenant suites for a service that is one program, in whatever language: they start the built service on a database of
@@ -73,7 +73,7 @@ ${own ? `  // What makes databases of tenants, and what restores them, gives the
 ` : ''}  const remove = () => { run(server, [${own ? '...tenants().map(tenant => `DROP DATABASE IF EXISTS "${tenant}" WITH (FORCE)`), ' : ''}\`DROP DATABASE IF EXISTS "\${name}" WITH (FORCE)\`, \`DROP ROLE IF EXISTS "\${name}"\`]); };
   try {
     run(server, [\`CREATE DATABASE "\${name}"\`, \`CREATE ROLE "\${name}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '\${password}'\`]);
-    execFileSync(program, ['migrate'], { env: { ...process.env, DATABASE_URL: url, DATABASE_SSL: 'false' }, stdio: 'pipe' });
+    execFileSync(${programCall(m, `'migrate'`)}, { env: { ...process.env, DATABASE_URL: url, DATABASE_SSL: 'false' }, stdio: 'pipe' });
     run(url, [
       \`GRANT USAGE ON SCHEMA public TO "\${name}"\`,
       \`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "\${name}"\`,
@@ -177,7 +177,7 @@ ${own ? `      databaseOf: tenant => ({
         sql: statement => lines(run(databaseOf(url, tenant), [statement])),
         asService: (...statements) => lines(run(databaseOf(serviceUrl, tenant), statements)),
       }),
-      tenants: (...args) => spawnSync(program, ['tenants', ...args], { env: owner, encoding: 'utf8' }),
+      tenants: (...args) => spawnSync(${programCall(m, `'tenants'`, '...args')}, { env: owner, encoding: 'utf8' }),
       platform: (...args) => api.operate(...args),
       createTenant: () => api.createTenant(),
 ` : ''}      script: (path, args, env) => spawnSync('bash', [join(root, 'disaster-recovery', path), ...args], { env: { ...process.env, ...env }, encoding: 'utf8' }),
@@ -229,7 +229,7 @@ describe('row-level security', { ${needs('', [])} }, () => {
       DATABASE_URL: t.url, DATABASE_SSL: 'false', DATABASE_MIGRATIONS_RUN: 'false', JWT_SECRET: 'only-for-this-test-0123456789abcdef0123456789abcdef', JWT_JWKS_URL: '', STORAGE_BUCKET: 'tests',
       JWT_ISSUER: 'https://tests.example', JWT_AUDIENCE: 'tests', OIDC_ISSUER_URL: 'https://tests.example', OIDC_AUDIENCE: 'tests', OIDC_JWKS_URL: 'http://127.0.0.1:1/keys',
     };
-    const refused = spawnSync(program, [], { env: { ...process.env, ...settings }, encoding: 'utf8', timeout: 30_000 });
+    const refused = spawnSync(${programCall(m)}, { env: { ...process.env, ...settings }, encoding: 'utf8', timeout: 30_000 });
     assert.equal(refused.status, 1, refused.stderr);
     assert.match(refused.stderr, /gets around row-level security/);
   });
