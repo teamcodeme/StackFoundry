@@ -2,6 +2,7 @@ import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
 import { sharedRateLimitTest, sharesRateLimits } from '../cache/rate-limit.js';
 import { includableRelations } from '../entity/includes.js';
+import { toolOperations } from '../records/operations.js';
 
 const header = (what: string) => lines(
   GENERATED_TS,
@@ -228,8 +229,10 @@ export function accessControlTest(m: ProjectModel): string {
     if (e.actions.includes('update')) eps.push(['PATCH', `${base}/\${id}`, 'update']);
     if (e.actions.includes('create')) eps.push(['POST', `${base}/bulk`, 'create']);
     if (e.actions.includes('delete')) eps.push(['DELETE', `${base}/\${id}`, 'delete'], ['POST', `${base}/bulk-delete`, 'delete']);
-    for (const [method, path, action] of eps) {
-      const isPublic = e.publicActions.includes(action as never);
+    // Record tools (ADR 0069) need a signed-in caller, also where the plain action is public.
+    const tools = toolOperations(e, m).map((op): [string, string, string] => [op.method, `${base}/${op.path.replace(':id', '${id}')}`, op.action]);
+    for (const [method, path, action] of [...eps, ...tools]) {
+      const isPublic = e.publicActions.includes(action as never) && !tools.some(tool => tool[1] === path);
       const platform = m.tenancy.mode !== 'single' && e.scope === 'global' && action !== 'read';
       const roles = (e.policy.roles[action as 'read'] ?? []).map(q).join(', ');
       cases.push(`  { entity: ${q(e.name)}, method: ${q(method)}, path: (id: string) => \`${path}\`, action: ${q(action)}, public: ${isPublic}, roles: [${roles}]${m.tenancy.mode !== 'single' ? `, platform: ${platform}` : ''} },`);

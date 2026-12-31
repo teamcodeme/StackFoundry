@@ -4,6 +4,7 @@ import { hasSystemStatus, systemStatusRoute, systemStatusSchemas } from '../obse
 import { dtoType } from '../entity/types.js';
 import { includableRelations } from '../entity/includes.js';
 import { featureFilters } from '../entity/model-files.js';
+import { EXPORT_MEDIA_TYPES, RECORD_TOOL_SCHEMAS, toolOperations, toolStatus } from '../records/operations.js';
 
 const ownerSingle = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-one' || r.side === 'one-to-one-owner');
 const ownerMany = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-many-owner');
@@ -82,6 +83,7 @@ function schemas(m: ProjectModel): Record<string, unknown> {
     resource: { type: 'string', nullable: true }, resourceId: { type: 'string', nullable: true }, outcome: { type: 'string', enum: ['success', 'failure'] }, details: { type: 'object', nullable: true },
   } };
   const aggValue = { nullable: true, oneOf: [{ type: 'number' }, { type: 'string' }] };
+  Object.assign(out, RECORD_TOOL_SCHEMAS);
   out['AggregateResult'] = { type: 'object', required: ['fn', 'field', 'groupBy'], properties: { fn: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] }, field: { type: 'string', nullable: true }, groupBy: { type: 'string', nullable: true }, value: aggValue, truncated: { type: 'boolean' }, groups: { type: 'array', items: { type: 'object', required: ['key', 'value'], properties: { key: {}, value: aggValue } } } } };
   if (hasSystemStatus(m)) Object.assign(out, systemStatusSchemas());
   if (m.observability.metering) {
@@ -149,6 +151,26 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
     if (e.actions.includes('delete')) paths[`/api/${e.resource}/bulk-delete`] = { post: { tags: [e.name], operationId: `deleteMany${e.name}`, ...sec('delete'),
       requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['ids'], properties: { ids: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', format: 'uuid' } } } } } } },
       responses: { '204': { description: 'Deleted (all or none)' }, '404': problem('One of the records was not found; nothing was deleted'), '409': problem('Still referenced'), ...errs('delete') } } };
+    // Record tools (ADR 0069): always for a signed-in caller, also where the plain action is public.
+    for (const op of toolOperations(e, m)) paths[`/api/${e.resource}/${op.path.replace(':id', '{id}')}`] = { [op.method.toLowerCase()]: {
+      tags: [e.name], operationId: `${op.name}${e.name}`, summary: op.summary,
+      parameters: [
+        ...(op.record ? [idParam] : []),
+        ...op.query.map(p => ({ name: p.name, in: 'query', ...(p.required ? { required: true } : {}), schema: p.schema, description: p.description })),
+        ...listParams.slice(op.filters === 'none' ? listParams.length : op.filters === 'filters' ? 3 : 2),
+      ],
+      ...(op.name === 'clone' ? { requestBody: { required: false, description: 'Values that differ from the original', content: json(`Update${e.name}`) } } : {}),
+      responses: {
+        [toolStatus(op)]: {
+          description: op.resultText,
+          content: op.result === 'file' ? Object.fromEntries(EXPORT_MEDIA_TYPES.map(type => [type, { schema: { type: 'string', format: 'binary' } }])) : json(op.result === 'record' ? e.name : op.result),
+        },
+        '400': problem('Invalid input'), '401': problem('Missing or invalid token'), '403': problem('Not allowed'), '429': problem('Too many requests'),
+        ...(op.record ? { '404': problem('Not found') } : {}),
+        ...(op.name === 'clone' ? { '409': problem('A unique value is taken') } : {}),
+        ...(op.name === 'export' ? { '503': problem('Too many exports are running') } : {}),
+      },
+    } };
     // Stored files (ADR 0050): raw-body upload, presigned download, delete.
     if (e.actions.includes('update')) for (const f of e.files ?? []) {
       const cap = f.name[0]!.toUpperCase() + f.name.slice(1);

@@ -65,8 +65,11 @@ export const EntityPolicyConfigSchema = z.strictObject({
   rows: z.enum(['all', 'owner']).optional(),
   /** Roles that are not limited by the row policy (default ROLE_ADMIN). */
   rowsBypass: z.array(roleName).max(32).optional(),
-  /** Field policies: who may see (read) and set (write) a field. Others never receive it, and their writes to it are ignored. */
-  fields: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.strictObject({ read: roleList.optional(), write: roleList.optional() })).optional(),
+  /**
+   * Field policies: who may see (read) and set (write) a field. Others never receive it, and their writes to it are ignored.
+   * `personal: true` marks personal data, which POST /<resource>/<id>/anonymize removes (ADR 0069).
+   */
+  fields: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.strictObject({ read: roleList.optional(), write: roleList.optional(), personal: z.boolean().optional() })).optional(),
 });
 
 /**

@@ -26,9 +26,16 @@ security:
       create: [ROLE_USER, ROLE_ADMIN]
       update: [ROLE_USER, ROLE_ADMIN]
       rows: owner
+      # Personal data (ADR 0069): POST /api/customers/<id>/anonymize removes it.
+      fields:
+        firstName: { personal: true }
+        lastName: { personal: true }
+        email: { personal: true }
+        loyaltyPoints: { personal: true }
     Product:
       fields:
         stock: { read: [ROLE_ADMIN] }
+        image: { personal: true }
 # Ionic apps (ADR 0056): packages/sdk-angular and the Capacitor app origins in CORS.
 mobile:
   framework: ionic

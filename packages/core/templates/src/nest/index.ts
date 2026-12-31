@@ -19,6 +19,7 @@ export * from './observability/observability.js';
 export * from './observability/tracing.js';
 export * from './search/search.js';
 export * from './storage/storage.js';
+export * from './records/index.js';
 export * from './serverless/serverless.js';
 export * from './serverless/cloud-run.js';
 export * from './observability/metering.js';

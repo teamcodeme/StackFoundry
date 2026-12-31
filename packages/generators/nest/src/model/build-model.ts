@@ -302,7 +302,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
       // Object storage (ADR 0050): binary fields leave `fields` (DTOs, filters, contracts, tests) and become files.
       fields: config.integrations.storage ? access.fields.filter(f => f.kind !== 'blob' && f.kind !== 'imageBlob') : [...access.fields],
       ...(config.integrations.storage ? { files: access.fields.filter(f => f.kind === 'blob' || f.kind === 'imageBlob').map(f => ({
-        name: f.name, kebab: kebab(f.name), column: f.column, image: f.kind === 'imageBlob', maxBytes: f.maxBytes ?? 10_485_760, doc: f.doc, access: f.access,
+        name: f.name, kebab: kebab(f.name), column: f.column, image: f.kind === 'imageBlob', maxBytes: f.maxBytes ?? 10_485_760, doc: f.doc, access: f.access, personal: f.personal,
       })) } : {}),
       policy: access.policy,
       relations: relations.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),

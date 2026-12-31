@@ -350,6 +350,8 @@ export function agentsMd(m: ProjectModel): string {
     '',
     '- Lists: `?page=&size=&sort=field,asc` and filters `field.operator=value`; unknown parameters are a 400.',
     '- `GET /api/<resource>/aggregate?fn=count|sum|avg|min|max&field=&groupBy=` over the same filters.',
+    '- `GET /api/<resource>/export?format=csv|ndjson|xlsx&fields=`, `/autocomplete?field=&q=` and `/check-unique?field=&value=`;',
+    '  `POST /<id>/clone`, `GET /<id>/impact` and, where the entity has them, `GET /<id>/timeline` and `POST /<id>/anonymize`.',
     '- `POST /api/<resource>/bulk` and `/bulk-delete`: 1 to 100 records, all or nothing.',
     '- `?include=<relation>` on reads expands references into full records.',
     '- Errors are `application/problem+json`. The contract is `packages/contracts/openapi/openapi.generated.yaml`; clients',

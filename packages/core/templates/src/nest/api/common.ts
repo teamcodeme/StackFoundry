@@ -288,7 +288,7 @@ export function parseListQuery(raw: Readonly<Record<string, unknown>>, spec: Lis
 }
 
 /** Filters from the whitelist, as bound parameters. */
-function applyWhere<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, alias: string, where: ListQuery['where']): void {
+export function applyFilters<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, alias: string, where: ListQuery['where']): void {
   where.forEach((w, i) => {
     const col = \`\${alias}.\${w.column}\`;
     const p = \`p\${i}\`;
@@ -308,7 +308,7 @@ function applyWhere<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, alias: s
 
 /** Apply a parsed query. Column names come only from the whitelist; values are always bound parameters. */
 export function applyListQuery<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, alias: string, query: ListQuery): SelectQueryBuilder<T> {
-  applyWhere(qb, alias, query.where);
+  applyFilters(qb, alias, query.where);
   query.sort.forEach((s, i) => (i === 0 ? qb.orderBy(\`\${alias}.\${s.column}\`, s.direction) : qb.addOrderBy(\`\${alias}.\${s.column}\`, s.direction)));
   // A stable tiebreaker keeps pages deterministic.
   if (!query.sort.some(s => s.column === 'id')) qb.addOrderBy(\`\${alias}.id\`, 'ASC');
@@ -372,7 +372,7 @@ export function parseAggregateQuery(raw: Readonly<Record<string, unknown>>, spec
 
 /** Adds the aggregate select to a query that already has its scope (owner rows, drafts). Values are bound. */
 export function applyAggregate<T extends ObjectLiteral>(qb: SelectQueryBuilder<T>, alias: string, query: AggregateQuery): SelectQueryBuilder<T> {
-  applyWhere(qb, alias, query.where);
+  applyFilters(qb, alias, query.where);
   const measure = query.fn === 'count' ? \`COUNT(\${alias}.id)\` : \`\${query.fn.toUpperCase()}(\${alias}.\${query.field!.column})\`;
   qb.select(measure, 'value');
   if (query.groupBy) {

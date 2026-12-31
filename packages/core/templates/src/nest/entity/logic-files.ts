@@ -276,6 +276,12 @@ export function serviceFile(e: EntityModel, m: ProjectModel): string {
     cached ? '    });' : undefined,
     '  }',
     '',
+    '  /** The rows of findAll without the count and the cache: for tools that go through many records (exports). */',
+    `  async findRows(query: ListQuery): Promise<${e.name}ResponseDto[]> {`,
+    `    const [rows] = await this.uow.run(manager => this.repository.findPage(manager, query${ownerArg('read')})${scopeArg});`,
+    `    return rows.map(${present});`,
+    '  }',
+    '',
     '  /**',
     '   * Count, sum, average, minimum or maximum over the rows the caller could list with the same filters (tenant,',
     '   * owner rows and drafts as in findAll). Numbers from NUMERIC columns stay strings, so no precision is lost.',
@@ -974,13 +980,16 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ${entityClasses(e).join(', ')} } from './models/${e.kebab}.entity.generated.js';
 import { ${e.name}Repository } from './repositories/${e.kebab}.repository.generated.js';
 import { ${e.name}Service } from './services/${e.kebab}.service.js';
+import { ${e.name}ToolsService } from './services/${e.kebab}-tools.service.generated.js';
 import { ${e.name}Controller } from './controllers/${e.kebab}.controller.generated.js';
+import { ${e.name}ToolsController } from './controllers/${e.kebab}-tools.controller.generated.js';
 import { UnitOfWork } from '../../../../database/unit-of-work.generated.js';
 
 @Module({
   imports: [TypeOrmModule.forFeature([${entityClasses(e).join(', ')}])],
-  controllers: [${e.name}Controller],
-  providers: [${e.name}Repository, ${e.name}Service, UnitOfWork],
+  // The tools come first: their fixed paths (export, check-unique, ...) must win over /:id on every HTTP adapter.
+  controllers: [${e.name}ToolsController, ${e.name}Controller],
+  providers: [${e.name}Repository, ${e.name}Service, ${e.name}ToolsService, UnitOfWork],
   exports: [${e.name}Repository, ${e.name}Service],
 })
 export class ${e.name}GeneratedModule {}
