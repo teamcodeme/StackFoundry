@@ -62,7 +62,8 @@ const usage = `usage:
   api                       serve the API
   api migrate               apply the pending migrations
   api migrate --status      describe them, and change nothing
-  api migrate --revert n    take back the last n migrations`
+  api migrate --revert n    take back the last n migrations
+  api health                ask the running service whether it is alive`
 
 // Main runs the command of the arguments and returns the exit code.
 func Main(definition Definition) int {
@@ -74,6 +75,8 @@ func Main(definition Definition) int {
 		err = serve(ctx, definition)
 	case args[0] == "migrate":
 		err = migrate(ctx, definition, args[1:], os.Stdout)
+	case len(args) == 1 && args[0] == "health":
+		err = alive(ctx, os.LookupEnv)
 	default:
 		err = errors.New(usage)
 	}
@@ -123,6 +126,29 @@ func migrate(ctx context.Context, definition Definition, args []string, out io.W
 		_, err = fmt.Fprintf(out, "Applied %d migration(s).\n", count)
 		return err
 	}
+}
+
+// alive is the health check of a container whose image has no other program.
+func alive(ctx context.Context, lookup func(string) (string, bool)) error {
+	port, given := lookup("PORT")
+	if !given || port == "" {
+		port = strconv.Itoa(config.DefaultPort)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort("127.0.0.1", port)+"/api/health/live", nil)
+	if err != nil {
+		return err
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("the service answered %s", response.Status)
+	}
+	return nil
 }
 
 const (

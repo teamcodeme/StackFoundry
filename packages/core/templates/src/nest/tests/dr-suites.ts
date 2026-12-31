@@ -1,5 +1,6 @@
 import type { EntityModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
 import { tenantCollections } from '../documents/documents.js';
 
 /**
@@ -275,47 +276,20 @@ function hybridRestoreCases(e: EntityModel, base: string): string {
   });`;
 }
 
-/** tests/generated/disaster-recovery/migration-rollback.test.ts */
-export function migrationRollbackTest(m: ProjectModel): string {
-  return file(`${GENERATED_TS}
-// Tested rollback (P3): every migration's down() works, and safe-migrate takes a verified backup before migrating
-// and leaves the database unchanged when a migration fails. Runs against throwaway databases created next to
-// DATABASE_URL (needs CREATEDB); safe-migrate also needs age, the PostgreSQL client tools and a built API.
-import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { after, describe, it } from 'node:test';
-import { DataSource } from 'typeorm';
+/** What the rollback suite needs to know about the way a language migrates. */
+interface RollbackParts { readonly imports: string; readonly admin: string; readonly test: string; readonly count: string }
+
+const TYPEORM_ROLLBACK: RollbackParts = {
+  imports: `import { DataSource } from 'typeorm';
 import { MIGRATIONS } from '../../../apps/api/src/database/migrations/index.generated.js';
-
-const root = resolve(process.cwd(), '../..');
-const dr = join(root, 'disaster-recovery');
-const url = process.env['DATABASE_URL'];
-const has = (cmd: string) => spawnSync('bash', ['-c', \`command -v "\${cmd}"\`]).status === 0;
-const psql = process.env['PSQL'] ?? 'psql';
-const at = (base: string, db: string) => { const u = new URL(base); u.pathname = '/' + db; return u.toString(); };
-
-describe('migration rollback (${m.name})', () => {
-  const work = mkdtempSync(join(tmpdir(), 'migrate-'));
-  const dbs: string[] = [];
-  const admin = async <T>(fn: (ds: DataSource) => Promise<T>) => {
+`,
+  admin: `  const admin = async (sql: string) => {
     const ds = new DataSource({ type: 'postgres', url: url!, ssl: false });
     await ds.initialize();
-    try { return await fn(ds); } finally { await ds.destroy(); }
+    try { await ds.query(sql); } finally { await ds.destroy(); }
   };
-  const scratch = async (tag: string) => {
-    const name = \`migrate_\${tag}_\${process.pid}_\${dbs.length}\`;
-    await admin(ds => ds.query(\`CREATE DATABASE "\${name}"\`));
-    dbs.push(name);
-    return at(url!, name);
-  };
-  after(async () => {
-    if (url) await admin(async ds => { for (const db of dbs) await ds.query(\`DROP DATABASE IF EXISTS "\${db}" WITH (FORCE)\`); });
-    rmSync(work, { recursive: true, force: true });
-  });
-  const objects = (ds: DataSource) => ds.query(\`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'S', 'p') AND c.relname NOT IN ('migrations', 'migrations_id_seq') ORDER BY 1\`) as Promise<{ relname: string }[]>;
+`,
+  test: `  const objects = (ds: DataSource) => ds.query(\`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'S', 'p') AND c.relname NOT IN ('migrations', 'migrations_id_seq') ORDER BY 1\`) as Promise<{ relname: string }[]>;
 
   it('runs every migration, reverts every one with down(), and runs them again', { skip: url ? false : 'needs DATABASE_URL (CREATEDB)' }, async () => {
     const ds = new DataSource({ type: 'postgres', url: await scratch('down'), ssl: false, migrations: MIGRATIONS, migrationsTransactionMode: 'each' });
@@ -331,7 +305,75 @@ describe('migration rollback (${m.name})', () => {
     } finally { await ds.destroy(); }
   });
 
-  const tools = ['age', 'age-keygen', process.env['PG_DUMP'] ?? 'pg_dump', process.env['PG_RESTORE'] ?? 'pg_restore', psql].every(has) && existsSync(join(root, 'apps/api/dist/database/migrate.generated.js'));
+`,
+  count: 'MIGRATIONS.length',
+};
+
+/** A service that is one program: the suite runs its migrate command and looks at the database with psql. */
+function programRollback(m: ProjectModel): RollbackParts {
+  return {
+    imports: '',
+    admin: `  const program = join(root, '${stackOf(m).migrateProgram}');
+  const migrations = readdirSync(join(root, '${stackOf(m).migrationsDir}')).filter(f => f.endsWith('.sql')).length;
+  const query = (target: string, sql: string) => execFileSync(psql, [target, '-AtXq', '-v', 'ON_ERROR_STOP=1', '-c', sql], { encoding: 'utf8' }).trim();
+  const admin = async (sql: string) => { query(url!, sql); };
+`,
+    test: `  const objects = (target: string) => query(target, "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'S', 'p') AND c.relname NOT IN ('migrations', 'migrations_id_seq') ORDER BY 1");
+
+  it('runs every migration, reverts every one, and runs them again', { skip: url && has(psql) && existsSync(program) ? false : 'needs DATABASE_URL (CREATEDB), psql and a built API (npm run build)' }, async () => {
+    const target = await scratch('down');
+    const migrate = (...args: string[]) => execFileSync(program, ['migrate', ...args], { env: { ...process.env, DATABASE_URL: target, DATABASE_SSL: 'false' }, stdio: 'pipe' });
+    const applied = () => query(target, 'SELECT count(*) FROM migrations');
+    migrate();
+    assert.equal(applied(), String(migrations));
+    assert.notEqual(objects(target), '');
+    migrate('--revert', String(migrations));
+    assert.equal(objects(target), '', 'the way back of every migration must remove what it created');
+    assert.equal(query(target, "SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' AND t.typtype = 'e'"), '', 'enum types are removed too');
+    migrate();
+    assert.equal(applied(), String(migrations), 'the migrations run again after that');
+  });
+
+`,
+    count: 'migrations',
+  };
+}
+
+/** tests/generated/disaster-recovery/migration-rollback.test.ts */
+export function migrationRollbackTest(m: ProjectModel): string {
+  const parts = stackOf(m).language === 'nodejs' ? TYPEORM_ROLLBACK : programRollback(m);
+  return file(`${GENERATED_TS}
+// Tested rollback (P3): every migration's down() works, and safe-migrate takes a verified backup before migrating
+// and leaves the database unchanged when a migration fails. Runs against throwaway databases created next to
+// DATABASE_URL (needs CREATEDB); safe-migrate also needs age, the PostgreSQL client tools and a built API.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { after, describe, it } from 'node:test';
+${parts.imports}
+const root = resolve(process.cwd(), '../..');
+const dr = join(root, 'disaster-recovery');
+const url = process.env['DATABASE_URL'];
+const has = (cmd: string) => spawnSync('bash', ['-c', \`command -v "\${cmd}"\`]).status === 0;
+const psql = process.env['PSQL'] ?? 'psql';
+const at = (base: string, db: string) => { const u = new URL(base); u.pathname = '/' + db; return u.toString(); };
+
+describe('migration rollback (${m.name})', () => {
+  const work = mkdtempSync(join(tmpdir(), 'migrate-'));
+  const dbs: string[] = [];
+${parts.admin}  const scratch = async (tag: string) => {
+    const name = \`migrate_\${tag}_\${process.pid}_\${dbs.length}\`;
+    await admin(\`CREATE DATABASE "\${name}"\`);
+    dbs.push(name);
+    return at(url!, name);
+  };
+  after(async () => {
+    if (url) for (const db of dbs) await admin(\`DROP DATABASE IF EXISTS "\${db}" WITH (FORCE)\`);
+    rmSync(work, { recursive: true, force: true });
+  });
+${parts.test}  const tools = ['age', 'age-keygen', process.env['PG_DUMP'] ?? 'pg_dump', process.env['PG_RESTORE'] ?? 'pg_restore', psql].every(has) && existsSync(join(root, '${stackOf(m).migrateProgram}'));
   it('safe-migrate verifies a backup first, and a failing migration changes nothing', { skip: url && tools ? false : 'needs DATABASE_URL, age, PostgreSQL client tools and a built API (npm run build)', timeout: 180_000 }, async () => {
     const key = join(work, 'key.txt');
     execFileSync('age-keygen', ['-o', key], { stdio: 'ignore' });
@@ -345,7 +387,7 @@ describe('migration rollback (${m.name})', () => {
     const reports = readdirSync(join(work, 'ok')).filter(f => f.endsWith('.migration.json'));
     assert.equal(reports.length, 1);
     assert.equal(JSON.parse(readFileSync(join(work, 'ok', reports[0]!), 'utf8')).outcome, 'applied');
-    assert.equal(execFileSync(psql, [ok, '-AtX', '-c', 'SELECT count(*) FROM migrations'], { encoding: 'utf8' }).trim(), String(MIGRATIONS.length));
+    assert.equal(execFileSync(psql, [ok, '-AtX', '-c', 'SELECT count(*) FROM migrations'], { encoding: 'utf8' }).trim(), String(${parts.count}));
     const again = spawnSync('bash', [join(dr, 'migrations/safe-migrate.generated.sh')], { env: env(ok, await scratch('verify'), join(work, 'ok')), encoding: 'utf8' });
     assert.equal(again.status, 0, again.stderr);
     assert.match(again.stderr, /no pending migrations/);

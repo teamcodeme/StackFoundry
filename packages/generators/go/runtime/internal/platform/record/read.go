@@ -5,6 +5,7 @@ package record
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,13 @@ type stored struct {
 	references map[string]Object
 	// links by name, in the order of the ids.
 	links map[string][]Object
+}
+
+// known returns a copy of the values, with the id.
+func (r *stored) known() Values {
+	out := maps.Clone(r.values)
+	out[idName] = r.id
+	return out
 }
 
 func (r *stored) linked(name string) []string {

@@ -11,12 +11,13 @@ import {
   PROJECT_LAYOUT_VERSION, diffContract, diffSecurity, planWrites, sha256,
   type ContractChange, type GeneratedFile, type Renames, type SecurityChange, type WritePlan,
 } from '@teamcodeme/stackfoundry-generator-core';
-import { MIGRATIONS_DIR, generateNest, type MigrationPlan } from '@teamcodeme/stackfoundry-generator-nest';
+import { generateWith, type MigrationPlan } from '@teamcodeme/stackfoundry-generator-nest';
 import { renderAngularApp } from '@teamcodeme/stackfoundry-generator-angular';
 import { renderNextApp, renderReactApp } from '@teamcodeme/stackfoundry-generator-react';
 import { nest } from '@teamcodeme/stackfoundry-templates';
 import { UsageError } from '../utils/result.js';
 import type { ProjectFs } from '../utils/write-files.js';
+import { backendOf } from './backend.js';
 import { SNAPSHOT, readPrevious, type MigrationHistory } from './state.js';
 
 export const CONFIG_IN_PROJECT = 'config/stackfoundry.config.yaml';
@@ -87,9 +88,10 @@ export function planRegeneration(input: PlanInput): RegenerationPlan {
   const { fs, config } = input;
   if (config.gateway.management && !input.topology) throw new GenerationError(['gateway.management (ADR 0059) manages the gateway of a topology; declare the services with application blocks, or remove it']);
   if (config.gateway.discoverableBy.length && !input.topology) throw new GenerationError(['gateway.discoverableBy (ADR 0068) offers the services of a topology to another gateway; declare the services with application blocks, or remove it']);
-  const previous = readPrevious(fs);
+  const backend = backendOf(config);
+  const previous = readPrevious(fs, backend.migrations);
   const renames = parseRenames(input.renames);
-  const generated = generateNest(input.ir, config, {
+  const generated = generateWith(backend, input.ir, config, {
     generatorVersion: input.version,
     previous: previous.manifest ? { schema: previous.schema, ir: previous.ir, migrations: previous.migrations } : undefined,
     renames: renames.schema,
@@ -97,12 +99,12 @@ export function planRegeneration(input: PlanInput): RegenerationPlan {
   });
   if (!generated.ok) throw new GenerationError(generated.errors);
   const irJson = json(canonicalize(input.ir));
-  const immutable = generated.files.filter(f => f.immutable && f.path.startsWith(MIGRATIONS_DIR));
+  const immutable = generated.files.filter(f => f.immutable && f.path.startsWith(backend.migrations.directory));
   const history: MigrationHistory = {
     historyVersion: 1,
     migrations: generated.migrations.records.map(r => {
-      const file = nest.migrationFileName(r);
-      return { seq: r.seq, slug: r.slug, file, sha256: sha256(immutable.find(f => f.path === MIGRATIONS_DIR + file)!.content) };
+      const file = backend.migrations.fileName(r);
+      return { seq: r.seq, slug: r.slug, file, sha256: sha256(immutable.find(f => f.path === backend.migrations.directory + file)!.content) };
     }),
   };
   // Full-stack mode: the web app is rendered from the same model, so API, contracts and UI always agree.

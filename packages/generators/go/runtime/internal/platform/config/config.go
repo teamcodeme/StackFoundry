@@ -29,6 +29,9 @@ const (
 	AuthKeycloak AuthMode = "keycloak"
 )
 
+// DefaultPort is used when PORT is not set.
+const DefaultPort = 3000
+
 // Defaults come from the project (stackfoundry.config.yaml), not from the environment.
 type Defaults struct {
 	Project        string
@@ -36,9 +39,18 @@ type Defaults struct {
 	AuthMode       AuthMode
 	CORSOrigins    []string
 	BodyLimitBytes int64
-	// RateLimitRequired refuses to start in production without a rate limit (security.level high and above).
-	RateLimitRequired bool
-	AuditLog          bool
+	RateLimit      RateLimitDefaults
+	AuditLog       bool
+	// Metrics are offered on a port of their own.
+	Metrics bool
+}
+
+// RateLimitDefaults come from security.rateLimiting. Without Offered there is no limit, whatever the environment says.
+type RateLimitDefaults struct {
+	Offered bool
+	// Required refuses to start in production without a limit (security.level high).
+	Required  bool
+	PerMinute int
 }
 
 // Config holds every setting of the service.
@@ -131,20 +143,20 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 	c := &Config{
 		Env: env, Project: defaults.Project, Generator: defaults.Generator, AuditLog: defaults.AuditLog, BodyLimit: defaults.BodyLimitBytes,
 		Log:         r.log(env, defaults.Project+"-api"),
-		Port:        r.integer("PORT", 3000, 1, 65535),
+		Port:        r.integer("PORT", DefaultPort, 1, 65535),
 		Host:        r.text("HOST", "0.0.0.0"),
 		TrustProxy:  r.proxies("TRUST_PROXY"),
 		APIDocs:     r.boolean("API_DOCS_ENABLED", !production),
 		CORSOrigins: r.origins("CORS_ORIGINS", defaults.CORSOrigins, production),
-		RateLimit:   RateLimit{Enabled: r.boolean("RATE_LIMIT_ENABLED", true), PerMinute: r.integer("RATE_LIMIT_PER_MINUTE", 300, 1, 100_000)},
+		RateLimit:   r.rateLimit(defaults.RateLimit),
 		Database:    r.database(production),
 		Auth:        r.auth(defaults, production),
-		Metrics:     r.metrics(production),
+		Metrics:     r.metrics(defaults.Metrics, production),
 	}
 	if production && c.APIDocs {
 		fail("API_DOCS_ENABLED must be false in production")
 	}
-	if production && defaults.RateLimitRequired && !c.RateLimit.Enabled {
+	if production && defaults.RateLimit.Required && !c.RateLimit.Enabled {
 		fail("Rate limiting cannot be disabled under this security level")
 	}
 	return c, nil
@@ -350,14 +362,24 @@ func (r reader) auth(defaults Defaults, production bool) Auth {
 	return a
 }
 
-func (r reader) metrics(production bool) Metrics {
+func (r reader) rateLimit(defaults RateLimitDefaults) RateLimit {
+	if !defaults.Offered {
+		return RateLimit{}
+	}
+	return RateLimit{Enabled: r.boolean("RATE_LIMIT_ENABLED", true), PerMinute: r.integer("RATE_LIMIT_PER_MINUTE", defaults.PerMinute, 1, 100_000)}
+}
+
+func (r reader) metrics(offered, production bool) Metrics {
+	if !offered {
+		return Metrics{}
+	}
 	m := Metrics{
 		Enabled: r.boolean("METRICS_ENABLED", true),
 		Host:    r.text("METRICS_HOST", "0.0.0.0"),
 		Port:    r.integer("METRICS_PORT", 9464, 1, 65535),
 		Token:   r.text("METRICS_TOKEN", ""),
 	}
-	if m.Port == r.integer("PORT", 3000, 1, 65535) {
+	if m.Port == r.integer("PORT", DefaultPort, 1, 65535) {
 		fail("METRICS_PORT must differ from PORT: metrics are never served on the API port")
 	}
 	if m.Token != "" && len(m.Token) < 32 {

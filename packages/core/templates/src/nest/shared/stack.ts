@@ -85,6 +85,8 @@ const NODE: Stack = {
   codeRule: '- Validate all input through the DTOs; use the repositories (bound parameters), never string-built SQL.',
 };
 
+/** The Go release that builds the service, in CI and in the container image. */
+export const GO_RELEASE = '1.27';
 const STATICCHECK = 'honnef.co/go/tools/cmd/staticcheck@v0.8.2';
 
 const GO: Stack = {
@@ -141,7 +143,7 @@ const GO_WORDS = new Set([
   'break', 'case', 'chan', 'const', 'continue', 'default', 'defer', 'else', 'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import', 'interface', 'map',
   'package', 'range', 'return', 'select', 'struct', 'switch', 'type', 'var',
   // Names that the generated code uses for its own packages, and folders that Go treats in its own way.
-  'record', 'query', 'app', 'internal', 'testdata', 'vendor', 'main', 'time', 'json', 'string', 'nil', 'any', 'error', 'bool', 'true', 'false',
+  'record', 'query', 'app', 'config', 'contract', 'enums', 'migrations', 'security', 'service', 'internal', 'testdata', 'vendor', 'main', 'time', 'json', 'string', 'nil', 'any', 'error', 'bool', 'true', 'false',
 ]);
 
 export const stackOf = (m: Pick<ProjectModel, 'language'>): Stack => (m.language === 'golang' ? GO : NODE);

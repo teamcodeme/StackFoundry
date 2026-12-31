@@ -64,6 +64,12 @@ type exported struct {
 func (s *Service) exportColumns(hidden []string) []exported {
 	e := s.entity
 	out := []exported{{table.Column{Name: idName, Kind: table.Text}, idName, ""}}
+	var contentTypes []string
+	for _, field := range e.Fields {
+		if field.ContentType != "" {
+			contentTypes = append(contentTypes, field.ContentType)
+		}
+	}
 	for _, field := range e.Fields {
 		kind := table.Text
 		switch field.Kind {
@@ -73,6 +79,9 @@ func (s *Service) exportColumns(hidden []string) []exported {
 			kind = table.Number
 		case Boolean:
 			kind = table.Boolean
+		}
+		if slices.Contains(contentTypes, field.Name) {
+			continue // it says nothing without the bytes
 		}
 		out = append(out, exported{table.Column{Name: field.Name, Kind: kind}, field.Name, ""})
 	}

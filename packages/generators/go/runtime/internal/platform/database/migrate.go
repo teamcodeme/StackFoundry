@@ -3,23 +3,22 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"path"
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Migration is one change of the schema: the files <number>-<name>.up.sql and <number>-<name>.down.sql.
+// Migration is one change of the schema: a file <number>-<name>.generated.sql with a part for each direction.
 type Migration struct {
 	// Name is unique, and is what the table of applied migrations holds.
 	Name string
@@ -32,33 +31,31 @@ type Migration struct {
 // lockKey keeps two instances that start together from migrating at the same time.
 const lockKey = 7_303_014_100_000_001
 
-var header = regexp.MustCompile(`(?m)^-- migration: ([A-Za-z]+(\d{13}))$`)
+var layout = regexp.MustCompile(`(?s)\n-- migration: ([A-Za-z]+(\d{13}))\n.*?\n-- up\n(.*)\n-- down\n(.*)$`)
 
 // Migrations reads the migrations of a folder, oldest first.
 func Migrations(files fs.FS) ([]Migration, error) {
-	names, err := fs.Glob(files, "*.up.sql")
+	names, err := fs.Glob(files, "*.sql")
 	if err != nil {
 		return nil, err
 	}
-	slices.Sort(names)
-	var out []Migration
-	for _, name := range names {
-		up, err := fs.ReadFile(files, name)
+	out := make([]Migration, len(names))
+	for i, name := range names {
+		text, err := fs.ReadFile(files, name)
 		if err != nil {
 			return nil, err
 		}
-		down, err := fs.ReadFile(files, strings.TrimSuffix(name, ".up.sql")+".down.sql")
+		parts := layout.FindStringSubmatch(string(text))
+		if parts == nil {
+			return nil, fmt.Errorf("%s must have the lines '-- migration: <Name><timestamp>', '-- up' and '-- down'", name)
+		}
+		timestamp, err := strconv.ParseInt(parts[2], 10, 64)
 		if err != nil {
 			return nil, err
 		}
-		found := header.FindStringSubmatch(string(up))
-		if found == nil {
-			return nil, fmt.Errorf("%s: the line '-- migration: <Name><timestamp>' is missing", path.Base(name))
-		}
-		timestamp, _ := strconv.ParseInt(found[2], 10, 64)
-		out = append(out, Migration{Name: found[1], Timestamp: timestamp, Up: string(up), Down: string(down)})
+		out[i] = Migration{Name: parts[1], Timestamp: timestamp, Up: parts[3], Down: parts[4]}
 	}
-	slices.SortStableFunc(out, func(a, b Migration) int { return int(a.Timestamp - b.Timestamp) })
+	slices.SortStableFunc(out, func(a, b Migration) int { return cmp.Compare(a.Timestamp, b.Timestamp) })
 	return out, nil
 }
 

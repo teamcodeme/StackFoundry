@@ -7,7 +7,7 @@ import {
   MANIFEST_PATH, baselinePath, isContractSurface, isSecurityPosture, sha256,
   type ContractSurface, type Manifest, type SecurityPosture,
 } from '@teamcodeme/stackfoundry-generator-core';
-import { MIGRATIONS_DIR, type ExistingMigration } from '@teamcodeme/stackfoundry-generator-nest';
+import type { ExistingMigration, MigrationFormat } from '@teamcodeme/stackfoundry-generator-nest';
 import { nest } from '@teamcodeme/stackfoundry-templates';
 import { UsageError } from '../utils/result.js';
 import type { ProjectFs } from '../utils/write-files.js';
@@ -57,7 +57,7 @@ const isManifest = (v: unknown): v is Manifest => {
 const isHistory = (v: unknown): v is MigrationHistory => typeof v === 'object' && v !== null && (v as MigrationHistory).historyVersion === 1 && Array.isArray((v as MigrationHistory).migrations);
 const isIr = (v: unknown): v is SchemaIR => typeof v === 'object' && v !== null && Array.isArray((v as SchemaIR).entities);
 
-export function readPrevious(fs: ProjectFs): PreviousState {
+export function readPrevious(fs: ProjectFs, format: MigrationFormat): PreviousState {
   const readBaseline = (hash: string) => (/^[0-9a-f]{64}$/.test(hash) ? fs.read(baselinePath(hash)) : undefined);
   const manifestText = fs.read(MANIFEST_PATH);
   if (manifestText === undefined) return { migrations: [], errors: [], readBaseline };
@@ -72,11 +72,15 @@ export function readPrevious(fs: ProjectFs): PreviousState {
   const errors: string[] = [];
   const migrations: ExistingMigration[] = [];
   const history = json(fs, SNAPSHOT.migrations, isHistory);
-  const recorded = history?.migrations
-    // Projects generated before P3 have one initial migration and no history file.
-    ?? (manifest.files[MIGRATIONS_DIR + '0001-initial-schema.generated.ts'] ? [{ seq: 1, slug: 'initial-schema', file: '0001-initial-schema.generated.ts', sha256: manifest.files[MIGRATIONS_DIR + '0001-initial-schema.generated.ts']!.sha256 }] : []);
+  const initial = format.fileName({ seq: 1, slug: 'initial-schema' });
+  const first = manifest.files[format.directory + initial];
+  // Projects generated before P3 have one initial migration and no history file.
+  const recorded = history?.migrations ?? (first ? [{ seq: 1, slug: 'initial-schema', file: initial, sha256: first.sha256 }] : []);
+  if (recorded.some(r => r.file !== format.fileName(r))) {
+    throw new UsageError('This project was generated with another backend language. Its migrations are part of its history, so generate the new backend into an empty folder and move your data to it.');
+  }
   for (const r of recorded) {
-    const path = MIGRATIONS_DIR + r.file;
+    const path = format.directory + r.file;
     const content = fs.read(path);
     if (content === undefined) errors.push(`${path}: applied migrations are immutable but this one was deleted; restore it from version control`);
     else if (sha256(content) !== r.sha256) errors.push(`${path}: applied migrations are immutable but this one was edited; restore it from version control and put the change in the model (a new migration is planned for it)`);

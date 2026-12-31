@@ -35,7 +35,7 @@ export const HELP = [
   'stackfoundry.config.yaml (or .yml/.json) in the current directory or its config/ folder are used.',
   '--no-config skips the config (not for generate).',
   '',
-  'generate writes a NestJS API project (stackfoundry-project-v1 layout). Files named *.generated.* are rewritten,',
+  'generate writes a NestJS or Go API project (stackfoundry-project-v1 layout). Files named *.generated.* are rewritten,',
   'your files are never overwritten, shared files keep their stackfoundry-custom zones. If you edited a generated',
   'file, nothing is written until you move the change or pass --force. --dry-run shows the plan only.',
   '',

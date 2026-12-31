@@ -1,5 +1,5 @@
 import { readSelection } from './read-selection.js';
-/** Phase 0 backend selection only. No provider is executable yet. */
+/** The backends a project can choose. NestJS and Go have a native generator (ADR 0078). */
 export const BACKEND_PROFILES = Object.freeze([
   { language: 'nodejs', framework: 'nestjs', provider: 'native' },
   { language: 'golang', framework: 'gin-kratos', provider: 'go-duck' },
@@ -31,7 +31,7 @@ export function planBackend(selection: unknown = DEFAULT_BACKEND): BackendPlan {
     profile.provider === input.provider);
   if (!match) throw new Error('Unsupported backend language/framework/provider combination');
   const external = match.provider !== 'native';
-  const node = match.language === 'nodejs';
+  const designed = !external && (match.language === 'nodejs' || match.language === 'golang');
   const adapter = external ? 'integration-' + match.provider : ({
     nodejs: 'generator-nest',
     golang: 'generator-go',
@@ -41,9 +41,9 @@ export function planBackend(selection: unknown = DEFAULT_BACKEND): BackendPlan {
   return {
     selection: { ...match },
     outputRoot: 'apps/api',
-    ownership: external ? 'external-provider' : node ? 'native-layout' : 'reserved-native-target',
+    ownership: external ? 'external-provider' : designed ? 'native-layout' : 'reserved-native-target',
     adapter,
     requiresVerifiedVersion: external,
-    status: node ? 'layout-only' : 'planned',
+    status: designed ? 'layout-only' : 'planned',
   };
 }

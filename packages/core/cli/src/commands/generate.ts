@@ -66,9 +66,10 @@ export function applyPrepared(p: Prepared, host: Host, version: string, diff: bo
     ...all.flatMap(x => x.plan.writes.writes.filter(w => w.action === 'orphan').map(w => `Left in place: ${prefix(x)}${w.path} (${w.reason})`)),
     ...p.loaded.diagnostics.length ? [diagText(p.loaded.diagnostics)] : [],
   ].join('\n');
+  const api = p.loaded.config?.backend.language === 'golang' ? 'Go' : 'NestJS';
   const stack = p.services.length
     ? `gateway + ${p.services.length} NestJS service${p.services.length > 1 ? 's' : ''}`
-    : p.loaded.config?.mode === 'fullstack' ? `NestJS + ${({ react: 'React', nextjs: 'Next.js' } as Record<string, string>)[p.loaded.config.frontend?.framework ?? ''] ?? 'Angular'}` : 'NestJS';
+    : p.loaded.config?.mode === 'fullstack' ? `NestJS + ${({ react: 'React', nextjs: 'Next.js' } as Record<string, string>)[p.loaded.config.frontend?.framework ?? ''] ?? 'Angular'}` : api;
   const summary = p.services.length ? all.map(x => `${label(x)}: ${fileSummary(x.plan)}`).join('; ') : fileSummary(plan);
   return result(0, [
     `Generated ${p.where} (${stack}, ${PROJECT_LAYOUT_VERSION}): ${summary}.${changed ? '' : ' Nothing changed.'}${next}${migrate}${backups}`,

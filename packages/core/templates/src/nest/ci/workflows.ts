@@ -1,6 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file } from '../shared/code.js';
-import { stackOf } from '../shared/stack.js';
+import { GO_RELEASE, stackOf } from '../shared/stack.js';
 
 // Actions are pinned to full commit SHAs (supply-chain baseline).
 const CHECKOUT = 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4';
@@ -14,7 +14,8 @@ const toolchain = (m: ProjectModel): string => `      - uses: ${SETUP_NODE}
           node-version: 22${stackOf(m).language === 'golang' ? `
       - uses: ${SETUP_GO}
         with:
-          go-version-file: apps/api/go.mod
+          go-version: '${GO_RELEASE}'
+          check-latest: true
           cache-dependency-path: apps/api/go.sum` : ''}`;
 
 const install = `      - name: Install

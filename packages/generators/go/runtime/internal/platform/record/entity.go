@@ -4,13 +4,7 @@
 // the caller, and serves the tools and reports. An Entity says what is particular about one of them.
 package record
 
-import (
-	"context"
-
-	"github.com/jackc/pgx/v5"
-
-	"stackfoundry/api/internal/platform/query"
-)
+import "stackfoundry/api/internal/platform/query"
 
 // Kind is the type of a field.
 type Kind string
@@ -127,19 +121,8 @@ type State struct {
 	Values []any
 }
 
-// Values are the stored properties of a record: its fields, and its references as ids.
+// Values are the stored properties of a record: its id, its fields, and its references as ids.
 type Values map[string]any
-
-// Hooks are the places for rules of your own. Each may be nil.
-type Hooks struct {
-	// BeforeSave runs in the transaction, after every check and before the record is stored. before is nil for a new record.
-	// It may change after. An error undoes everything the request did.
-	BeforeSave func(ctx context.Context, tx pgx.Tx, before, after Values) error
-	// BeforeDelete runs in the transaction. An error undoes everything the request did.
-	BeforeDelete func(ctx context.Context, tx pgx.Tx, stored Values) error
-	// AfterCommit runs once the change is stored. event is the action of the audit log, such as "create".
-	AfterCommit func(ctx context.Context, event, id string)
-}
 
 // Entity describes one kind of record. Everything in it is generated from the schema; names of tables and columns never
 // come from a request.
@@ -178,7 +161,8 @@ type Entity struct {
 	Trends bool
 	Pivot  bool
 	States []State
-	Hooks  Hooks
+	// Hooks run your own rules. See Rules.
+	Hooks Hooks
 }
 
 // Properties and columns that the features add.

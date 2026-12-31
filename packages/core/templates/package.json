@@ -8,8 +8,8 @@
     "node": "^22.14.0 || ^24.0.0"
   },
   "scripts": {
-    "build": "node embed-conformance.mjs && tsc -p tsconfig.json",
-    "typecheck": "node embed-conformance.mjs && tsc -p tsconfig.json --noEmit"
+    "build": "node embed-conformance.mjs && node embed-runtime.mjs && tsc -p tsconfig.json",
+    "typecheck": "node embed-conformance.mjs && node embed-runtime.mjs && tsc -p tsconfig.json --noEmit"
   },
   "exports": {
     ".": {

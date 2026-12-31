@@ -263,11 +263,11 @@ func (s *Service) replace(ctx context.Context, tx pgx.Tx, i item) error {
 
 // save stores the new values of a record that load has locked. Nothing happens when nothing changes.
 func (s *Service) save(ctx context.Context, tx pgx.Tx, record *stored, values Values, links map[string][]string) error {
-	after := maps.Clone(record.values)
+	after := record.known()
 	maps.Copy(after, values)
 	s.stamp(ctx, after, false)
 	if s.entity.Hooks.BeforeSave != nil {
-		if err := s.entity.Hooks.BeforeSave(ctx, tx, maps.Clone(record.values), after); err != nil {
+		if err := s.entity.Hooks.BeforeSave(ctx, tx, record.known(), after); err != nil {
 			return err
 		}
 	}
@@ -411,7 +411,7 @@ func (s *Service) Delete(ctx context.Context, ids ...string) error {
 
 func (s *Service) remove(ctx context.Context, tx pgx.Tx, record *stored) error {
 	if s.entity.Hooks.BeforeDelete != nil {
-		if err := s.entity.Hooks.BeforeDelete(ctx, tx, record.values); err != nil {
+		if err := s.entity.Hooks.BeforeDelete(ctx, tx, record.known()); err != nil {
 			return err
 		}
 	}
