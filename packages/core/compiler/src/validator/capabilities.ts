@@ -80,6 +80,8 @@ const nestRules: Record<string, CapabilityRule> = {
   'api.graphql': SUPPORTED, 'api.grpc': SUPPORTED,
   // MessagePack next to JSON for request bodies and answers (P5, ADR 0075).
   'api.messagepack': SUPPORTED,
+  // Questions in plain language (P5, ADR 0076).
+  'ai.anthropic': SUPPORTED, 'ai.openai-compatible': SUPPORTED,
   // Helm chart with Pod Security restricted and default-deny NetworkPolicies (P5, ADR 0029).
   'deployment.kubernetes': SUPPORTED,
   // AWS Lambda behind an API Gateway HTTP API (ADR 0054).
@@ -186,6 +188,8 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
         'api.grpc': unsupported('no gRPC generation'),
         'api.graphql': unsupported('no GraphQL generation'),
         'api.messagepack': unsupported('no MessagePack generation'),
+        'ai.anthropic': unsupported('no questions in plain language'),
+        'ai.openai-compatible': unsupported('no questions in plain language'),
       },
     }],
   },
@@ -289,6 +293,7 @@ export function requiredCapabilities(ir: SchemaIR, config: ProjectConfig): Requi
   if (config.api.graphql) need('api.graphql', 'config api.graphql');
   if (config.api.grpc) need('api.grpc', 'config api.grpc');
   if (config.api.messagepack) need('api.messagepack', 'config api.messagepack');
+  if (config.ai) need(`ai.${config.ai.provider}`, 'config ai.provider');
   if (config.deployment.docker) need('deployment.docker', 'config deployment.docker');
   if (config.deployment.kubernetes) need('deployment.kubernetes', 'config deployment.kubernetes');
   if (config.deployment.serverless) need('deployment.serverless', 'config deployment.serverless');

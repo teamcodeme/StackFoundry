@@ -52,3 +52,6 @@ integrations:
   messaging: nats
   # Full-text search (ADR 0044 part 11): @Searchable documents are indexed from MongoDB through the same queue.
   search: elasticsearch
+# Questions in plain language (ADR 0076), POST /api/ask, through the Claude API.
+ai:
+  provider: anthropic

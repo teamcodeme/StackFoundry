@@ -6,6 +6,7 @@
  * ids are URL-encoded, list parameters are validated and clamped like the API does, and errors carry the parsed
  * problem+json body but never the raw response text.
  */
+import { ASK_ACTIONS } from '../ask/model.js';
 import type { EntityModel, ProjectModel } from '../model.js';
 import { recordToolsOf } from '../records/model.js';
 import { TREND_INTERVALS } from '../records/reports.js';
@@ -226,7 +227,19 @@ export interface Call {
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-
+${m.ask ? `
+/** The answer to a question (ADR 0076). */
+export interface AskAnswer {
+  readonly answerable: boolean;
+  /** How the question was understood, or why it cannot be answered. Written by a model: show it as text. */
+  readonly note: string;
+  readonly action: ${ASK_ACTIONS.map(a => `'${a}'`).join(' | ')} | null;
+  /** The request that gives the same result without a model. */
+  readonly request: { readonly method: 'GET'; readonly url: string } | null;
+  /** What that request answers. */
+  readonly result: unknown;
+}
+` : ''}
 export class ApiClient {
   private readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
@@ -245,7 +258,12 @@ ${m.messagePack ? `    if (response.headers.get('content-type')?.startsWith('app
 ` : ''}    return (await response.json()) as T;
   }
 
-  /** A file the API makes, such as an export. */
+${m.ask ? `  /** A question in plain language (ADR 0076), answered with a list or a report the caller may read. */
+  ask(question: string, options: { readonly timeZone?: string | undefined; readonly signal?: AbortSignal | undefined } = {}): Promise<AskAnswer> {
+    return this.request('POST', '/api/ask', { body: { question, timeZone: options.timeZone }, signal: options.signal });
+  }
+
+` : ''}  /** A file the API makes, such as an export. */
   async download(path: string, call: Call = {}): Promise<Blob> {
     return (await this.send('GET', path, call, '*/*')).blob();
   }

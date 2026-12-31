@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Questions in plain language (ADR 0076): with `ai.provider` (`anthropic` or `openai-compatible`) `POST /api/ask` turns a question into one list or report of the API and runs it with the permissions of the caller. The model writes no SQL and never sees a record. The answer names the request that gives the same result.
+- Fix: a filter with `in` was refused above 1,000 characters, so it could not take the 100 ids it allows.
 - MessagePack (ADR 0075): with `api.messagepack: true` every route that speaks JSON also takes and answers `application/msgpack` when the caller asks for it, with the same data, validation and permissions. The contract names both formats, and the SDK has the option `messagePack: true`.
 - Postman collection (ADR 0074): `packages/contracts/postman/` holds a collection and a local environment made from the API contract. The requests carry valid bodies, keep the ids they make, and check that each answer is one that the contract names. CI runs it with Newman against running apps.
 - The API contract now names every route: tenant administration, federated reads, MongoDB entities, GraphQL, live events, and the tenant header. A test compares it with the controllers.

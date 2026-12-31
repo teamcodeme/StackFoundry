@@ -1,3 +1,4 @@
+import { askEnvExample } from '../ask/model.js';
 import { hasBroadcast } from '../broadcast/model.js';
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, SCAFFOLD_HASH, file, lines, zone } from '../shared/code.js';
@@ -155,6 +156,7 @@ export function envExample(m: ProjectModel): string {
       '# BROADCAST_RETENTION_DAYS=30',
       '',
     ) : undefined,
+    m.ask ? askEnvExample(m) : undefined,
     m.jobs ? lines(
       '# Scheduled jobs (ADR 0071), written in apps/api/src/jobs/jobs.ts. false: this process starts none.',
       'JOBS_SCHEDULER=true',

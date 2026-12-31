@@ -44,6 +44,8 @@ export interface KubeComponent {
   readonly documents?: boolean | undefined;
   /** Search (ADR 0034): egress to the engine (networkPolicy.search peers and ports). */
   readonly search?: boolean | undefined;
+  /** Questions in plain language (ADR 0076): egress to the model provider (networkPolicy.modelProvider peers and ports). */
+  readonly modelProvider?: boolean | undefined;
   /** Verifies tokens against an external identity provider (keycloak/oidc), so it needs egress to it. */
   readonly identityProvider?: boolean | undefined;
   /** What it offers to gateways of other projects (ADR 0068), as JSON. */

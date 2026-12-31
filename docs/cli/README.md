@@ -111,6 +111,7 @@ integrations:
   cache: redis
   messaging: nats                # nats (outbox + JetStream + SSE, ADR 0031; tenancy single/shared) | mqtt | kafka
 api: { rest: true, graphql: false, grpc: false, messagepack: false }   # graphql: read-only POST /api/graphql (ADR 0036); grpc: read-only listener (ADR 0037); messagepack: next to JSON (ADR 0075)
+ai: { provider: anthropic }      # off by default; anthropic | openai-compatible: questions in plain language, POST /api/ask (ADR 0076)
 observability: { metrics: true, tracing: false } # metrics (default true): Prometheus on METRICS_PORT + alerts (ADR 0032);
                                                  # tracing (default false): OpenTelemetry over OTLP/HTTP (ADR 0033)
 deployment: { docker: true, kubernetes: false }
