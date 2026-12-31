@@ -139,9 +139,9 @@ export function baseSchemaOf(m: ProjectModel): DbSchema {
   const perDatabase = m.tenancy.mode === 'database' || hybrid;
   const tenantOwned = (e: EntityModel) => shared && e.scope === 'tenant';
   // @Federated entities, and the tenant tables their responses join (owner-side references), are readable in a
-  // federated read transaction; nothing else is.
+  // federated read transaction; nothing else is. Only shared tenancy has that transaction, so only there is the policy made.
   const federatedReadable = new Set<string>();
-  for (const e of m.entities) if (shared && e.features.federated) {
+  for (const e of m.entities) if (m.tenancy.mode === 'shared' && e.features.federated) {
     federatedReadable.add(e.name);
     for (const r of e.relations) if (r.writable) federatedReadable.add(r.target);
   }

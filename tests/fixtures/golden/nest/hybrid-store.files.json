@@ -34,7 +34,7 @@
   "apps/api/src/config/configuration.generated.ts": "generated 7d3dc6cba4d858d9b3544e385c894884f06751b59384b05b88dcf17f2c4c56b9",
   "apps/api/src/database/data-source.generated.ts": "generated af18d591ea5a3bb836961595af8f6f5ea7b0bffc8faaafb9e0eb9adaec9f0955",
   "apps/api/src/database/migrate.generated.ts": "generated e4a45dfcb9fd72766b96074e31163cc29a85cea751ad258a4999d856e08ed657",
-  "apps/api/src/database/migrations/0001-initial-schema.generated.ts": "generated 2e843462e0eb1a454f2c5f9ee4bdbd66dad7c1dbec1279bb45a4725bdc94eb72",
+  "apps/api/src/database/migrations/0001-initial-schema.generated.ts": "generated 054015e1333c8bed054634d6d85c456548306bc6e9adf521f958eb417f22bd8a",
   "apps/api/src/database/migrations/index.generated.ts": "generated 6346fe8f435e4afbedfef9fcc140d6fb619b01fe3799817b6a8f9a331398a3b4",
   "apps/api/src/database/tenant-databases.generated.ts": "generated 939030771eb547ea94afb99221110c03d1bbb395f6ee5a438512676dbe846562",
   "apps/api/src/database/tenant-migrator.generated.ts": "generated 155d554fc6fc5e259ba0eeaa34dad895c7b6164ab5b7bbd37feec50c502eafa8",
