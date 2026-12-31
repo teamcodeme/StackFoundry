@@ -51,6 +51,18 @@ class TaskTest {
     }
 
     @Test
+    void theWorkCanSayWhenToLookAgain() throws InterruptedException {
+        Semaphore looked = new Semaphore(0);
+        try (Loop loop = Loop.paced("test", LONG, () -> {
+            looked.release();
+            return Duration.ZERO;
+        })) {
+            loop.start();
+            assertThat(looked.tryAcquire(3, 20, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
     void workThatHasBegunMayFinish() throws InterruptedException {
         CountDownLatch begun = new CountDownLatch(1);
         CountDownLatch goOn = new CountDownLatch(1);

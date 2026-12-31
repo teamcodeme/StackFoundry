@@ -5,6 +5,7 @@ package stackfoundry.api.platform.task;
 import java.time.Duration;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -15,7 +16,7 @@ public final class Loop implements AutoCloseable {
 
     private final String name;
     private final Duration pause;
-    private final Runnable work;
+    private final Supplier<Duration> work;
     private final Logger log;
     private final Semaphore wake = new Semaphore(0);
     private Thread thread;
@@ -24,6 +25,18 @@ public final class Loop implements AutoCloseable {
 
     /** Prepares the work. The name is that of its thread and of its lines in the log. */
     public Loop(String name, Duration pause, Runnable work) {
+        this(name, pause, () -> {
+            work.run();
+            return pause;
+        });
+    }
+
+    /** Work that returns how long to wait before it goes on. After a failure this is the given pause. */
+    public static Loop paced(String name, Duration afterFailure, Supplier<Duration> work) {
+        return new Loop(name, afterFailure, work);
+    }
+
+    private Loop(String name, Duration pause, Supplier<Duration> work) {
         this.name = name;
         this.pause = pause;
         this.work = work;
@@ -37,13 +50,14 @@ public final class Loop implements AutoCloseable {
 
     private void run() {
         while (!stopping()) {
+            Duration next = pause;
             try {
-                work.run();
+                next = work.get();
             } catch (RuntimeException failed) { // such as a database that is away
                 log.atWarn().setCause(failed).log("the work failed and is tried again");
             }
             try {
-                if (wake.tryAcquire(pause.toNanos(), TimeUnit.NANOSECONDS)) {
+                if (wake.tryAcquire(next.toNanos(), TimeUnit.NANOSECONDS)) {
                     wake.drainPermits(); // the next pass sees all that is there
                 }
             } catch (InterruptedException ended) {

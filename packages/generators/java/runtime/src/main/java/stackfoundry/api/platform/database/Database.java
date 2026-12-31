@@ -10,6 +10,8 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.postgresql.PGProperty;
@@ -127,6 +129,28 @@ public final class Database implements AutoCloseable {
             new Tx(connection).script("SELECT pg_advisory_lock(" + key + ")");
             return work.apply(connection);
         });
+    }
+
+    /**
+     * Runs work unless another instance of the service does work of this name, and returns whether it did. The lock belongs to
+     * a connection of its own. The work must end soon after that has gone, because another instance may have taken over.
+     */
+    public boolean alone(String name, Consumer<BooleanSupplier> work) {
+        return apart(null, connection -> {
+            if (!new Tx(connection).one(new Sql("SELECT pg_try_advisory_lock(hashtext(?))", name), row -> row.flag(1))) {
+                return false;
+            }
+            work.accept(() -> lost(connection));
+            return true;
+        });
+    }
+
+    private static boolean lost(Connection connection) {
+        try {
+            return !connection.isValid((int) CONNECT.toSeconds());
+        } catch (SQLException broken) {
+            return true;
+        }
     }
 
     /** How the records of the tenants are kept apart. */

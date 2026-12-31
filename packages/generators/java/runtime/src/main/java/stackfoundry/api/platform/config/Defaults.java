@@ -17,6 +17,7 @@ public final class Defaults {
     private boolean metrics;
     private boolean cloudLogging;
     private boolean broadcast;
+    private BrokerKind messaging;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -78,6 +79,12 @@ public final class Defaults {
         return this;
     }
 
+    /** Tells other services what changes, through this broker (ADR 0031). */
+    public Defaults messaging(BrokerKind broker) {
+        messaging = broker;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -125,5 +132,10 @@ public final class Defaults {
 
     boolean broadcast() {
         return broadcast;
+    }
+
+    /** Null in a project without events. */
+    BrokerKind messaging() {
+        return messaging;
     }
 }

@@ -81,4 +81,19 @@ class DatabaseTest {
         migrator.revert(1);
         assertThat(migrator.status().applied()).isZero();
     }
+
+    @Test
+    void onlyOneInstanceDoesWorkOfAName() {
+        try (TestDatabase test = new TestDatabase()) {
+            assertThat(test.get().alone("reader", lost -> {
+                assertThat(lost.getAsBoolean()).isFalse();
+                assertThat(test.get().alone("reader", again -> { })).isFalse();
+                assertThat(test.get().alone("writer", other -> { })).isTrue();
+            })).isTrue();
+            assertThat(test.get().alone("reader", lost -> {
+                test.script("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND objid::bigint = (hashtext('reader')::bigint & 4294967295)");
+                assertThat(lost.getAsBoolean()).isTrue();
+            })).as("it was given back").isTrue();
+        }
+    }
 }

@@ -25,10 +25,11 @@ public final class Metrics {
     private final PrometheusRegistry registry = new PrometheusRegistry();
     private final Histogram requests;
     private final Counter events;
+    private final Labels labels;
 
     /** The metrics of a project. The environment names the deployment, as in the logs. */
     public Metrics(String project, String environment, String generator) {
-        Labels labels = Labels.of("project", project, "environment", environment);
+        labels = Labels.of("project", project, "environment", environment);
         requests = Histogram.builder().name("http_server_request_duration_seconds").help("API request duration by route template and status class.")
             .classicOnly().classicUpperBounds(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
             .labelNames("method", "route", "status_class").constLabels(labels).register(registry);
@@ -50,6 +51,11 @@ public final class Metrics {
         if (EVENT.matcher(action).matches()) {
             events.labelValues(action, success ? "success" : "failure").inc();
         }
+    }
+
+    /** Adds the metrics of the outbox. Call it once. */
+    public Outbox outbox() {
+        return new Outbox(registry, labels);
     }
 
     /** The values of this moment. */

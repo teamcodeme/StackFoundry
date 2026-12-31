@@ -61,6 +61,46 @@ class ConfigTest {
     }
 
     @Test
+    void aServiceRunsWithoutABrokerInDevelopment() {
+        Messaging messaging = load(shop().messaging(BrokerKind.NATS)).messaging();
+        assertThat(messaging.address()).isNull();
+        assertThat(messaging.prefix()).isEqualTo("sf.shop");
+        assertThat(messaging.stream()).isEqualTo("SF_SHOP_EVENTS");
+        assertThat(messaging.relay()).isEqualTo(new Messaging.Relay(true, Duration.ofMillis(500), 100, Duration.ofDays(7)));
+        assertThat(messaging.live()).isEqualTo(new Messaging.Live(1000, 5, Duration.ofMinutes(15), 1000));
+        assertThat(messaging.consumers()).isEqualTo(new Messaging.Consumers(true, 5, Duration.ofSeconds(1), Duration.ofSeconds(30), Duration.ofDays(14)));
+        assertThat(messaging.sagas()).isEqualTo(new Messaging.Sagas(true, Duration.ofSeconds(1), 5, Duration.ofSeconds(1), Duration.ofMinutes(1), 20, Duration.ofDays(14)));
+        assertThat(load(shop(), "MESSAGING_URL=nats://broker").messaging()).isNull();
+    }
+
+    @Test
+    void theAddressOfTheBroker() {
+        Messaging nats = load(shop().messaging(BrokerKind.NATS), "MESSAGING_URL=tls://api:p%40s+s@broker.example", "MESSAGING_SUBJECT_PREFIX=shop.eu").messaging();
+        assertThat(nats.address()).isEqualTo(new Messaging.Address("broker.example", 4222, true, "api", "p@s+s"));
+        assertThat(nats.stream()).isEqualTo("SHOP_EU_EVENTS");
+        assertThat(load(shop().messaging(BrokerKind.MQTT), "MESSAGING_URL=mqtts://broker.example").messaging().address())
+            .isEqualTo(new Messaging.Address("broker.example", 8883, true, null, null));
+        assertThat(load(shop().messaging(BrokerKind.MQTT), "MESSAGING_URL=mqtt://[::1]:99").messaging().address())
+            .isEqualTo(new Messaging.Address("::1", 99, false, null, null));
+        assertThat(nats.address().toString()).doesNotContain("p@s+s"); // settings can end up in a log
+    }
+
+    @ParameterizedTest
+    @CsvSource({"MESSAGING_URL=, Set MESSAGING_URL", "MESSAGING_URL=tls://broker, user and password", "MESSAGING_URL=nats://api:short-secret@broker, tls://",
+        "MESSAGING_URL=mqtt://api:short-secret@broker, nats:// or tls://", "MESSAGING_URL=tls://api:short-secret@, nats:// or tls://",
+        "MESSAGING_URL=tls://api:short-secret%@broker, nats:// or tls://", "MESSAGING_SUBJECT_PREFIX=Shop.>, MESSAGING_SUBJECT_PREFIX",
+        "MESSAGING_RELAY_BATCH_SIZE=0, MESSAGING_RELAY_BATCH_SIZE"})
+    void badBrokerSettingsStopTheService(String setting, String mentions) {
+        refused(mentions, shop().messaging(BrokerKind.NATS), "NODE_ENV=production", "METRICS_TOKEN=" + SECRET, "MESSAGING_URL=tls://api:pass@broker", setting);
+    }
+
+    @Test
+    void aBrokerOnAPrivateNetworkMayDoWithoutEncryption() {
+        assertThat(load(shop().messaging(BrokerKind.NATS), "NODE_ENV=production", "METRICS_TOKEN=" + SECRET, "MESSAGING_URL=nats://api:pass@broker",
+            "MESSAGING_TLS_EXEMPT_PRIVATE_NETWORK=true").messaging().address().tls()).isFalse();
+    }
+
+    @Test
     void productionStartsWithTheSafeSettings() {
         Config config = load(shop(), "NODE_ENV=production", "METRICS_TOKEN=" + SECRET);
         assertThat(config.apiDocs()).isFalse();

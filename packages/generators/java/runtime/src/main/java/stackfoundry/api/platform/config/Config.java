@@ -15,9 +15,11 @@ import java.util.regex.Pattern;
  *
  * @param trustProxy how many proxies in front of the service are trusted
  * @param broadcast null in a service that cannot save records in many tenants at once
+ * @param messaging null in a service without events
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
-    List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast) {
+    List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
+    Messaging messaging) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -102,7 +104,8 @@ public record Config(boolean production, String project, String generator, Log l
         return new Config(production, defaults.project(), defaults.generator(), log(settings, env, defaults), settings.text("HOST", "0.0.0.0"),
             settings.integer("PORT", DEFAULT_PORT, 1, 65_535), proxies(settings), apiDocs, origins(settings, defaults.corsOrigins(), production),
             rateLimit, defaults.bodyLimit(), database(settings, production), auth(settings, defaults, production), defaults.auditLog(),
-            metrics(settings, defaults.metrics(), production), defaults.broadcast() ? broadcast(settings) : null);
+            metrics(settings, defaults.metrics(), production), defaults.broadcast() ? broadcast(settings) : null,
+            defaults.messaging() == null ? null : Messaging.load(settings, defaults, production));
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */

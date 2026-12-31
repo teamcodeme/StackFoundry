@@ -13,6 +13,8 @@
   <properties>
     <java.version>21</java.version>
     <start-class>stackfoundry.api.Application</start-class>
+    <hivemq-mqtt-client.version>1.4.2</hivemq-mqtt-client.version>
+    <jnats.version>2.27.0</jnats.version>
     <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
     <re2j.version>1.8</re2j.version>
     <swagger-ui.version>5.36.0</swagger-ui.version>
@@ -48,6 +50,16 @@
       <groupId>com.google.re2j</groupId>
       <artifactId>re2j</artifactId>
       <version>${re2j.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.nats</groupId>
+      <artifactId>jnats</artifactId>
+      <version>${jnats.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.hivemq</groupId>
+      <artifactId>hivemq-mqtt-client</artifactId>
+      <version>${hivemq-mqtt-client.version}</version>
     </dependency>
     <dependency>
       <groupId>io.prometheus</groupId>
