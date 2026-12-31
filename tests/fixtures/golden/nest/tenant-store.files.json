@@ -457,7 +457,7 @@
   "tests/generated/security/rate-limit.test.ts": "generated c6c0b3fad1244bb15b592e3a412aa015c9c7ab9a8798a90b47d3b3c4d56fdaf5",
   "tests/generated/security/system-status.test.ts": "generated e379d415f8d08ec65db883e75a7974b2f460873fbbe273a137e52ad8d8b6ea4f",
   "tests/generated/security/trusted-proxy.test.ts": "generated c77d145e921e1caa0a97ecb91690d288c3aaca08bea7fa8def72c791ad7bedee",
-  "tests/generated/serverless/cloud-run.test.ts": "generated d1a238fbadf39114d4079129d2c57601d47907bb2a2ee0fc83617a191cb678f1",
+  "tests/generated/serverless/cloud-run.test.ts": "generated 5d020eaf05f8e145a08a07ef32f349349c7c6e20f89f6fa574ce9991befacad3",
   "tests/generated/storage/object-storage.test.ts": "generated 9e1542d32f1192487092650d85041a6210a308b334efa5f38d976bf37b3cf3b5",
   "tests/generated/support/fixtures.generated.ts": "generated 12bea522fcc3baae39093f1863a3b807cc9188beb408c523157fc1ae8502feb1",
   "tests/generated/support/test-app.ts": "generated af593aafb3cbe8dc7493f0335111799b839d17afce28d73fd3df45273e13effc",

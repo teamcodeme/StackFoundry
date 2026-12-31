@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 13 (ADR 0090): `deployment.serverless: google-cloud-run` works for Go services, with the service, migration job, deploy script and runbook of NestJS services. Log lines carry the severity that Google Cloud Logging reads.
 - Go backend, part 12 (ADR 0089): `deployment.kubernetes: true` and the secret stores work for Go services, with the Helm chart, network rules, kind setup and cluster-loss drill of NestJS services. Pods run as the user of the Go image (65532).
 - Go backend, part 11 (ADR 0088): `api.graphql: true` works for Go services: read-only GraphQL at `POST /api/graphql`, with the schema, permissions, settings, limits and error codes of NestJS services.
 - Security fix for NestJS services with `api.graphql: true`: a short question could keep the service busy without end through fragments that use each other twice, and `GRAPHQL_MAX_ROOT_FIELDS` did not count fields inside a fragment. It needed a signed-in caller who may read something. Generate again to get the fix.

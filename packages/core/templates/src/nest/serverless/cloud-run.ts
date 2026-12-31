@@ -6,6 +6,7 @@
 import { hasBroadcast } from '../broadcast/model.js';
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
 
 /** Work between requests: events, the search index, usage counts, scheduled jobs and broadcasts need an instance that is always running. */
 const worksBetweenRequests = (m: ProjectModel): boolean => Boolean(m.messaging || m.search || m.observability.metering || m.jobs || hasBroadcast(m));
@@ -142,7 +143,7 @@ export function cloudRunMigrateJob(m: ProjectModel): string {
     '          serviceAccountName: __MIGRATE_SERVICE_ACCOUNT__',
     '          containers:',
     '            - image: __IMAGE__',
-    '              command: [node, dist/database/migrate.generated.js]',
+    `              command: [${stackOf(m).migrateInImage.join(', ')}]`,
     '              resources:',
     '                limits:',
     "                  cpu: '1'",
@@ -241,7 +242,7 @@ specific to Cloud Run.
 
 1. **Database**: Cloud SQL for PostgreSQL with a private address, point-in-time recovery and a certificate that names the
    host you connect to. The API checks that name and refuses a certificate that does not match. If your certificate
-   authority is not in Node.js, mount its certificate as a secret and point \`NODE_EXTRA_CA_CERTS\` at it.
+   authority ${stackOf(m).ownAuthority}.
 2. **Two service accounts**: one for the service, one for the migration job. Give each the role *Secret Manager Secret
    Accessor* on its own secrets only. The service must not read \`${secretName(m, OWNER_SECRET)}\`.
 3. **Secrets** (Secret Manager, one value each):
@@ -283,8 +284,44 @@ callers share one rate limit; with one that is too high a caller can make up an 
 `;
 }
 
+interface TestParts {
+  readonly imports: string;
+  readonly root: string;
+  readonly suite: string;
+  readonly fields: string;
+  readonly before: string;
+  readonly close: string;
+  readonly databaseUrl: string;
+  readonly start: string;
+}
+
+/** The test app migrates its database; the compiled service then runs on the same one. */
+const NODE_TEST: TestParts = {
+  imports: "import { fileURLToPath } from 'node:url';\nimport { after, before, describe, it } from 'node:test';\nimport { startTestApp, type TestApp } from '../support/test-app.js';\n\nconst ROOT = fileURLToPath(new URL('../../../../../../', import.meta.url));",
+  root: 'ROOT',
+  suite: '',
+  fields: '  let t: TestApp;\n',
+  before: '  before(async () => { t = await startTestApp(); });\n',
+  close: ' await t?.close();',
+  databaseUrl: "process.env['DATABASE_URL']!",
+  start: "process.execPath, ['dist-test/apps/api/src/main.js'], { cwd: ROOT + 'apps/api', ",
+};
+
+/** A service that is one program gets a database and a role of its own. */
+const PROGRAM_TEST: TestParts = {
+  imports: "import { after, before, describe, it } from 'node:test';\nimport { capable, createServiceDatabase, program, root, type ServiceDatabase } from '../support/service-database.ts';\n",
+  root: 'root',
+  suite: "{ skip: capable() ? false : 'needs DATABASE_URL (CREATEDB, CREATEROLE), psql and a built API (npm run build)' }, ",
+  fields: '  let database: ServiceDatabase;\n',
+  before: '  before(() => { database = createServiceDatabase(); });\n',
+  close: ' database?.remove();',
+  databaseUrl: 'database.serviceUrl',
+  start: 'program, [], { ',
+};
+
 /** tests/generated/serverless/cloud-run.test.ts */
 export function cloudRunTest(m: ProjectModel): string {
+  const parts = stackOf(m).language === 'nodejs' ? NODE_TEST : PROGRAM_TEST;
   const secured = m.tenancy.mode !== 'single' ? '/api/platform/tenants' : '/api/admin/policies';
   return file(`${GENERATED_TS}
 // Google Cloud Run (ADR 0067) for ${m.title}, without Google: the files the deploy script fills in, and the API as its own
@@ -293,26 +330,20 @@ import assert from 'node:assert/strict';
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
-import { fileURLToPath } from 'node:url';
-import { after, before, describe, it } from 'node:test';
-import { startTestApp, type TestApp } from '../support/test-app.js';
-
-const ROOT = fileURLToPath(new URL('../../../../../../', import.meta.url));
+${parts.imports}
 const SCRIPT = 'infrastructure/serverless/deploy.generated.sh';
 const VALUES = {
   PROJECT: 'demo-project', REGION: 'europe-west1', IMAGE: 'europe-west1-docker.pkg.dev/demo-project/api/api@sha256:' + 'a'.repeat(64),
   SERVICE_ACCOUNT: 'api@demo-project.iam.gserviceaccount.com', MIGRATE_SERVICE_ACCOUNT: 'migrate@demo-project.iam.gserviceaccount.com',
   NETWORK: 'default', SUBNETWORK: 'default', OIDC_ISSUER_URL: 'https://id.example.com/realms/demo', STORAGE_BUCKET: 'demo-files',${ownModelServer(m) ? "\n  AI_BASE_URL: 'https://models.example.com/v1', AI_MODEL: 'example-model'," : ''}
 };
-const render = (over: Record<string, string> = {}): string => execFileSync('bash', [SCRIPT, '--render'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env['PATH'], ...VALUES, ...over } });
+const render = (over: Record<string, string> = {}): string => execFileSync('bash', [SCRIPT, '--render'], { cwd: ${parts.root}, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env['PATH'], ...VALUES, ...over } });
 
-describe('serverless (Google Cloud Run)', () => {
-  let t: TestApp;
-  let api: ChildProcess | undefined;
+describe('serverless (Google Cloud Run)', ${parts.suite}() => {
+${parts.fields}  let api: ChildProcess | undefined;
   let base: string;
   let log = '';
-  before(async () => { t = await startTestApp(); });
-  after(async () => { api?.kill('SIGKILL'); await t?.close(); });
+${parts.before}  after(async () => { api?.kill('SIGKILL');${parts.close} });
 
   it('fills in every value, and keeps secrets out of the files', () => {
     const text = render();
@@ -336,8 +367,8 @@ describe('serverless (Google Cloud Run)', () => {
     const port = await new Promise<number>(resolve => { const s = createServer().listen(0, '127.0.0.1', () => { const { port: free } = s.address() as { port: number }; s.close(() => { resolve(free); }); }); });
     base = \`http://127.0.0.1:\${port}\`;
     // Only what needs a real cloud differs: the test database has no TLS, and no broker, cache or engine answers.
-    const secrets = { DATABASE_URL: process.env['DATABASE_URL']!, DATABASE_SSL: 'false', DATABASE_SSL_EXEMPT_PRIVATE_NETWORK: 'true'${m.messaging ? `, MESSAGING_URL: '${m.messaging.provider === 'mqtt' ? 'mqtts' : 'tls'}://api:unused@127.0.0.1:1'` : ''}${m.auth.mode === 'jwt' ? ", JWT_SECRET: randomBytes(48).toString('base64url')" : ''}${m.documents ? ", MONGO_URL: process.env['MONGO_URL']!, MONGO_TLS_EXEMPT_PRIVATE_NETWORK: 'true'" : ''}${m.storage ? ", STORAGE_ACCESS_KEY_ID: 'test', STORAGE_SECRET_ACCESS_KEY: randomBytes(20).toString('hex')" : ''} };
-    api = spawn(process.execPath, ['dist-test/apps/api/src/main.js'], { cwd: ROOT + 'apps/api', env: { PATH: process.env['PATH'], ...settings, ...secrets, PORT: String(port), K_SERVICE: '${m.name}-api' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const secrets = { DATABASE_URL: ${parts.databaseUrl}, DATABASE_SSL: 'false', DATABASE_SSL_EXEMPT_PRIVATE_NETWORK: 'true'${m.messaging ? `, MESSAGING_URL: '${m.messaging.provider === 'mqtt' ? 'mqtts' : 'tls'}://api:unused@127.0.0.1:1'` : ''}${m.auth.mode === 'jwt' ? ", JWT_SECRET: randomBytes(48).toString('base64url')" : ''}${m.documents ? ", MONGO_URL: process.env['MONGO_URL']!, MONGO_TLS_EXEMPT_PRIVATE_NETWORK: 'true'" : ''}${m.storage ? ", STORAGE_ACCESS_KEY_ID: 'test', STORAGE_SECRET_ACCESS_KEY: randomBytes(20).toString('hex')" : ''} };
+    api = spawn(${parts.start}env: { PATH: process.env['PATH'], ...settings, ...secrets, PORT: String(port), K_SERVICE: '${m.name}-api' }, stdio: ['ignore', 'pipe', 'pipe'] });
     api.stdout!.on('data', (d: Buffer) => { log += d.toString(); });
     api.stderr!.on('data', (d: Buffer) => { log += d.toString(); });
     let ready = false;
@@ -349,7 +380,7 @@ describe('serverless (Google Cloud Run)', () => {
     assert.equal((await fetch(base + '${secured}')).status, 401);
     assert.equal((await fetch(base + '/api/docs')).status, 404, 'no API documentation in production');
     const line = JSON.parse(log.split('\\n').find(l => l.includes('"logger":"request"')) ?? '{}') as Record<string, unknown>;
-    assert.deepEqual([line['environment'], line['service']], ['production', '${m.name}-api'], 'JSON logs, which Cloud Logging reads');
+    assert.deepEqual([line['environment'], line['service'], line['severity']], ['production', '${m.name}-api', 'INFO'], 'JSON logs, which Cloud Logging reads');
   });
 
   it('stops within the 10 seconds Cloud Run gives it', async () => {
