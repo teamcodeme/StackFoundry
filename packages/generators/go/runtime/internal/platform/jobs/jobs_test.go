@@ -201,13 +201,17 @@ func TestAFailingRunIsTriedAgainAndGivenUp(t *testing.T) {
 	})
 	work.Attempts = 2
 	r := replica(t, db, work)
+	r.Settings.Retry = time.Hour // the test ends the pause, not the clock of a busy machine
 	id := ask(t, r, "report", nil)[0]
 	expect(t, "the first attempt", finish(t, r), retry)
 	if got := status(t, db, id); got != "queued 1 no paper" {
 		t.Errorf("got %q", got)
 	}
 	expect(t, "before its pause is over", finish(t, r))
-	time.Sleep(60 * time.Millisecond)
+	if !dbtest.One[bool](t, db, "SELECT run_after BETWEEN now() + interval '55 minutes' AND now() + interval '1 hour' FROM job_run") {
+		t.Error("the pause is not as long as the setting says")
+	}
+	dbtest.Run(t, db, "UPDATE job_run SET run_after = now()")
 	expect(t, "the last attempt", finish(t, r), failed)
 	if got := status(t, db, id); got != "failed 2 panic: the printer is on fire" || !slices.Equal(ids, []string{id, id}) {
 		t.Errorf("got %q, %v", got, ids)
