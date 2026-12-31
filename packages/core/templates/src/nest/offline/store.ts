@@ -36,7 +36,7 @@ export class MemoryStore implements OfflineStore {
 interface Request<T> { result: T; error: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null }
 interface OpenRequest extends Request<Database> { onupgradeneeded: (() => void) | null; onblocked: (() => void) | null }
 interface Objects { get(key: string): Request<unknown>; getAll(range: unknown): Request<unknown[]>; put(value: unknown, key: string): unknown; delete(key: string): unknown }
-interface Transaction { objectStore(name: string): Objects; error: unknown; oncomplete: (() => void) | null; onabort: (() => void) | null }
+interface Transaction { objectStore(name: string): Objects; abort(): void; error: unknown; oncomplete: (() => void) | null; onabort: (() => void) | null }
 interface Database { createObjectStore(name: string): unknown; transaction(name: string, mode: 'readonly' | 'readwrite'): Transaction; close(): void; onversionchange: (() => void) | null; onclose: (() => void) | null }
 interface Factory { open(name: string, version: number): OpenRequest; deleteDatabase(name: string): Request<unknown> }
 interface Browser { readonly indexedDB?: Factory; readonly IDBKeyRange?: { bound(from: string, to: string, fromOpen: boolean, toOpen: boolean): unknown } }
@@ -75,7 +75,14 @@ export class IndexedDbStore implements OfflineStore {
       transaction.onabort = () => { reject(transaction.error); };
     });
     const objects = transaction.objectStore(OBJECTS);
-    for (const { key, value } of changes) if (value === undefined) objects.delete(key); else objects.put(value, key);
+    try {
+      for (const { key, value } of changes) if (value === undefined) objects.delete(key); else objects.put(value, key);
+    } catch (err) {
+      // A value that cannot be stored: without this, the changes before it would stay.
+      finished.catch(() => undefined);
+      transaction.abort();
+      throw err;
+    }
     return finished;
   }
 

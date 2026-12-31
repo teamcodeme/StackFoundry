@@ -68,7 +68,7 @@ deployment:
   serverless: google-cloud-run
 # Clients that keep records on the device and work without a connection (ADR 0077).
 offline:
-  entities: [Customer, Product, ProductCategory, ProductOrder, Article, Tag]
+  entities: all
 # Scheduled jobs (ADR 0071): apps/api/src/jobs/jobs.ts, each time runs once over all replicas.
 jobs: true
 api:

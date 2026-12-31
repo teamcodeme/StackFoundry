@@ -19,6 +19,7 @@
     "check:foundation": "node scripts/foundation-guard.mjs"
   },
   "devDependencies": {
+    "fake-indexeddb": "6.2.9",
     "typescript": "5.8.3"
   }
 }
