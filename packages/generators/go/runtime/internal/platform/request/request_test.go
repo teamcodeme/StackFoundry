@@ -31,3 +31,11 @@ func TestWithoutACallerThereIsNoSubjectAndNoTenant(t *testing.T) {
 		t.Error("the caller or the tenant was lost")
 	}
 }
+
+func TestMethodsThatCallersMakeUpAreCountedTogether(t *testing.T) {
+	for sent, want := range map[string]string{"GET": "GET", "DELETE": "DELETE", "BREW-1": "OTHER", "get": "OTHER"} {
+		if got := Method(sent); got != want {
+			t.Errorf("%s: got %s", sent, got)
+		}
+	}
+}

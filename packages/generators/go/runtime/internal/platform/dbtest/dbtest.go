@@ -46,8 +46,9 @@ func Open(t *testing.T, multiTenant bool) *database.DB {
 		_ = owner.Close(ctx)
 	})
 	tables := schema
-	if !multiTenant { // the outbox of a project without tenants knows none
+	if !multiTenant { // the outbox and the usage of a project without tenants know none
 		tables = strings.Replace(schema, "  \"tenant_id\" uuid,\n", "", 1)
+		tables = strings.NewReplacer("  \"tenant_id\" uuid NOT NULL,\n", "", `("period_start", "tenant_id", `, `("period_start", `, `("tenant_id", "period_start")`, `("period_start")`).Replace(tables)
 	}
 	for _, sql := range []string{
 		"DO $$ BEGIN CREATE ROLE " + bound + "; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$",

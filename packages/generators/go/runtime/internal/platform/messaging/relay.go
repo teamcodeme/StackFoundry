@@ -14,6 +14,7 @@ import (
 	"stackfoundry/api/internal/platform/database"
 	"stackfoundry/api/internal/platform/metrics"
 	"stackfoundry/api/internal/platform/task"
+	"stackfoundry/api/internal/platform/tracing"
 )
 
 // Relay publishes the events that wait in the outbox. One instance does it at a time, in the order of the changes. An
@@ -26,12 +27,20 @@ type Relay struct {
 	settings  config.Relay
 	metrics   *metrics.Outbox
 	logger    *slog.Logger
-	backlog   int
+	// tracer is nil in a service without tracing; system is the broker, as spans name it.
+	tracer  *tracing.Tracer
+	system  string
+	backlog int
 }
 
 // NewRelay returns a relay. Run starts it.
 func NewRelay(db *database.DB, broker Broker, catalogue *Catalogue, settings config.Relay, m *metrics.Outbox, logger *slog.Logger) *Relay {
 	return &Relay{db: db, broker: broker, catalogue: catalogue, settings: settings, metrics: m, logger: logger, backlog: -1}
+}
+
+// Trace makes a span for every event that is published. Call it before Run.
+func (r *Relay) Trace(tracer *tracing.Tracer, broker config.Broker) {
+	r.tracer, r.system = tracer, string(broker)
 }
 
 const purgeEvery = 10 * time.Minute
@@ -103,7 +112,7 @@ func (r *Relay) Once(ctx context.Context) (Batch, error) {
 			if err != nil {
 				return err
 			}
-			if err := r.broker.Publish(work, subject, event.ID, payload); err != nil {
+			if err := r.publish(work, row, event, subject, payload); err != nil {
 				batch.Failed = true
 				r.metrics.Failed()
 				if _, err := tx.Exec(work, "UPDATE outbox_event SET attempts = attempts + 1, last_error = $2 WHERE id = $1", row.id, task.Failure(err)); err != nil {
@@ -126,6 +135,13 @@ func (r *Relay) Once(ctx context.Context) (Batch, error) {
 	}
 	r.metrics.Published(batch.Published)
 	return batch, r.measure(work, batch)
+}
+
+func (r *Relay) publish(ctx context.Context, change row, event *Event, subject string, payload []byte) error {
+	ctx, end := r.tracer.Publish(ctx, r.system, r.catalogue.tokens[change.resource]+"."+change.action, event.TraceParent)
+	err := r.broker.Publish(ctx, subject, event.ID, payload)
+	end(err)
+	return err
 }
 
 // measure tells the metrics how much still waits, unless nothing did before and nothing happened.

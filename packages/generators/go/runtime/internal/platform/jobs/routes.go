@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -170,21 +169,6 @@ func (r *Runner) read(ctx context.Context, statement *query.Statement) ([]*RunVi
 	})
 }
 
-// only returns the parameters of an address, each of which may be given once.
-func only(given url.Values, names ...string) (map[string]string, error) {
-	values := map[string]string{}
-	for name, all := range given {
-		if !slices.Contains(names, name) {
-			return nil, problem.BadRequest("Unknown parameter '%s'.", query.Short(name))
-		}
-		if len(all) != 1 {
-			return nil, problem.BadRequest("Parameter '%s' must be given once.", name)
-		}
-		values[name] = all[0]
-	}
-	return values, nil
-}
-
 func (r *Runner) named(c *web.Call) (*planned, error) {
 	if p := r.find(c.Param("name")); p != nil {
 		return p, nil
@@ -198,7 +182,7 @@ func (r *Runner) listRuns(c *web.Call) (*web.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	given, err := only(c.Query(), "limit", "status")
+	given, err := query.Only(c.Query(), "limit", "status")
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +220,7 @@ func (r *Runner) start(c *web.Call) (*web.Answer, error) {
 	if r.Database.MultiTenant {
 		names = append(names, "tenant")
 	}
-	given, err := only(c.Query(), names...)
+	given, err := query.Only(c.Query(), names...)
 	if err != nil {
 		return nil, err
 	}

@@ -37,6 +37,8 @@ import (
 	"stackfoundry/api/internal/platform/status"
 	"stackfoundry/api/internal/platform/tenant"
 	"stackfoundry/api/internal/platform/token"
+	"stackfoundry/api/internal/platform/tracing"
+	"stackfoundry/api/internal/platform/usage"
 	"stackfoundry/api/internal/platform/web"
 )
 
@@ -57,6 +59,8 @@ type Definition struct {
 	Messaging *Messaging
 	// Jobs is nil in a service without scheduled jobs.
 	Jobs func(tools Tools) []jobs.Job
+	// Tracing connects to the collector of spans; nil in a service without tracing.
+	Tracing func(ctx context.Context, settings config.Tracing, environment string, logger *slog.Logger) (tracing.Exporter, error)
 	// GRPC is nil in a service that only speaks HTTP.
 	GRPC func(api *server.Server) (Remote, error)
 }
@@ -82,7 +86,7 @@ type Tools struct {
 	Sagas *saga.Runner
 }
 
-const usage = `usage:
+const manual = `usage:
   api                       serve the API
   api migrate               apply the pending migrations
   api migrate --status      describe them, and change nothing
@@ -102,7 +106,7 @@ func Main(definition Definition) int {
 	case len(args) == 1 && args[0] == "health":
 		err = alive(ctx, os.LookupEnv)
 	default:
-		err = errors.New(usage)
+		err = errors.New(manual)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, logging.WithoutSecrets(err.Error()))
@@ -117,7 +121,7 @@ func migrate(ctx context.Context, definition Definition, args []string, out io.W
 	describe := flags.Bool("status", false, "")
 	revert := flags.Int("revert", 0, "")
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 || (flags.NFlag() > 0 && !*describe && *revert < 1) || (*describe && *revert != 0) {
-		return errors.New(usage)
+		return errors.New(manual)
 	}
 	settings, err := config.LoadDatabase(os.LookupEnv)
 	if err != nil {
@@ -180,6 +184,7 @@ const (
 	requestTime  = time.Minute
 	idleTime     = 75 * time.Second // longer than a load balancer keeps a connection
 	shutdownTime = 25 * time.Second // shorter than the 30 seconds that Kubernetes waits
+	lastFlush    = 3 * time.Second
 	headerBytes  = 32 << 10
 )
 
@@ -203,6 +208,12 @@ func serve(ctx context.Context, definition Definition) error {
 		return err
 	}
 	defer db.Close()
+	tracer, stopTracing, err := traces(ctx, definition, settings, logger)
+	if err != nil {
+		return err
+	}
+	defer stopTracing()
+	db.Traced = tracer != nil && definition.Messaging != nil
 	if settings.Database.MigrationsRun {
 		migrations, err := database.Migrations(definition.Migrations)
 		if err != nil {
@@ -232,7 +243,7 @@ func serve(ctx context.Context, definition Definition) error {
 	var eventing *events
 	if definition.Messaging != nil {
 		tools.Sagas = saga.NewRunner(db, settings.Messaging.Sagas, logger)
-		if eventing, err = newEvents(definition.Messaging, settings, tools, definition.Entities, measured); err != nil {
+		if eventing, err = newEvents(definition.Messaging, settings, tools, definition.Entities, measured, tracer); err != nil {
 			return err
 		}
 		routes = append(routes, eventing.feed.Routes()...)
@@ -261,12 +272,17 @@ func serve(ctx context.Context, definition Definition) error {
 		}
 		routes = append(routes, scheduled.Routes()...)
 	}
+	var meter *usage.Meter
+	if definition.Defaults.Metering {
+		meter = usage.NewMeter(db, settings.Metering, logger)
+		routes = append(routes, meter.Routes(trail)...)
+	}
 	if definition.Routes != nil {
 		routes = append(routes, definition.Routes(tools)...)
 	}
 	handler := server.New(server.Parts{
 		Config: settings, Logger: logger, Metrics: measured, Verifier: verifier, Policies: definition.Policies, Audit: trail, Monitor: monitor, Tenants: tenants, Rules: accessRules,
-		Contract: definition.Contract,
+		Usage: meter, Tracer: tracer, Contract: definition.Contract,
 	}, routes)
 	var remote Remote
 	if definition.GRPC != nil {
@@ -295,6 +311,9 @@ func serve(ctx context.Context, definition Definition) error {
 	if scheduled != nil {
 		group.Go(func() error { scheduled.Run(ctx); return nil })
 	}
+	if meter != nil {
+		group.Go(func() error { meter.Run(ctx); return nil })
+	}
 	if settings.GRPC.Enabled {
 		group.Go(func() error { return remote.Run(ctx, settings.GRPC, shutdownTime, logger) })
 	}
@@ -304,7 +323,34 @@ func serve(ctx context.Context, definition Definition) error {
 	err = group.Wait()
 	handler.Close() // also when a server failed
 	handler.Wait()
+	if meter != nil {
+		last, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastFlush)
+		defer cancel()
+		err = errors.Join(err, meter.Flush(last))
+	}
 	return err
+}
+
+// traces returns a nil tracer for a project without tracing. stop sends the spans that wait.
+func traces(ctx context.Context, definition Definition, settings *config.Config, logger *slog.Logger) (tracer *tracing.Tracer, stop func(), err error) {
+	stop = func() {}
+	if definition.Tracing == nil {
+		return nil, stop, nil
+	}
+	if settings.Tracing.Endpoint == "" {
+		return tracing.New(nil, settings.Project, settings.Tracing.TrustParent), stop, nil
+	}
+	exporter, err := definition.Tracing(ctx, settings.Tracing, settings.Log.Environment, logger)
+	if err != nil {
+		return nil, stop, err
+	}
+	return tracing.New(exporter, settings.Project, settings.Tracing.TrustParent), func() {
+		last, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastFlush)
+		defer cancel()
+		if err := exporter.Shutdown(last); err != nil {
+			logger.WarnContext(last, "the last spans could not be sent", "logger", "tracing", "error", err)
+		}
+	}, nil
 }
 
 func run(ctx context.Context, listening *http.Server, logger *slog.Logger) error {

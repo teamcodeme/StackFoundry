@@ -29,6 +29,8 @@ import (
 	"stackfoundry/api/internal/platform/status"
 	"stackfoundry/api/internal/platform/tenant"
 	"stackfoundry/api/internal/platform/token"
+	"stackfoundry/api/internal/platform/tracing"
+	"stackfoundry/api/internal/platform/usage"
 	"stackfoundry/api/internal/platform/web"
 )
 
@@ -45,6 +47,10 @@ type Parts struct {
 	Tenants *tenant.Register
 	// Rules is nil in a service without access rules.
 	Rules *rules.Store
+	// Usage is nil in a service that does not count what callers use.
+	Usage *usage.Meter
+	// Tracer is nil in a service without tracing.
+	Tracer *tracing.Tracer
 	// Contract is the OpenAPI document that the API docs show.
 	Contract []byte
 }
@@ -85,7 +91,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.engine.Se
 func (s *Server) observe(c *gin.Context) {
 	started := time.Now()
 	info := &request.Info{ID: request.IDFrom(c.GetHeader("X-Request-Id")), IP: clientAddress(c.Request, s.Config.TrustProxy)}
-	c.Request = c.Request.WithContext(request.With(c.Request.Context(), info))
+	ctx, end := s.Tracer.Request(request.With(c.Request.Context(), info), c.Request.Header, request.Method(c.Request.Method), routeOf(c))
+	c.Request = c.Request.WithContext(ctx)
 	c.Header("X-Request-Id", info.ID)
 	defer func() {
 		caught := recover()
@@ -97,6 +104,7 @@ func (s *Server) observe(c *gin.Context) {
 			}
 		}
 		s.note(c, time.Since(started))
+		end(c.Writer.Status())
 		if caught != nil && (aborted || c.Writer.Size() > 0 && c.Writer.Status() < http.StatusInternalServerError) {
 			panic(http.ErrAbortHandler) // part of an answer was sent: break the connection off
 		}
@@ -104,12 +112,21 @@ func (s *Server) observe(c *gin.Context) {
 	c.Next()
 }
 
-func (s *Server) note(c *gin.Context, elapsed time.Duration) {
-	route, code := c.FullPath(), c.Writer.Status()
-	if route == "" {
-		route = metrics.Unmatched
+// routeOf names the route that answers a request.
+func routeOf(c *gin.Context) string {
+	if route := c.FullPath(); route != "" {
+		return route
 	}
-	s.Metrics.Request(c.Request.Method, route, code, elapsed)
+	return metrics.Unmatched
+}
+
+func (s *Server) note(c *gin.Context, elapsed time.Duration) {
+	route, code := routeOf(c), c.Writer.Status()
+	method := request.Method(c.Request.Method)
+	s.Metrics.Request(method, route, code, elapsed)
+	if s.Usage != nil {
+		s.Usage.Count(request.From(c.Request.Context()), method, route, code, elapsed)
+	}
 	if s.Config.Log.Requests {
 		logging.Request(c.Request.Context(), s.Logger, c.Request.Method, route, code, elapsed)
 	}

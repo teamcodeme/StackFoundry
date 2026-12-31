@@ -1,6 +1,6 @@
 # Multi-backend generation and interoperability
 
-Status: NestJS is built, and the first six parts of native Go ([ADR 0078](../adr/0078-native-go-backend.md), [0079](../adr/0079-go-shared-tenancy.md), [0080](../adr/0080-go-events-between-services.md), [0081](../adr/0081-go-grpc.md), [0082](../adr/0082-go-messagepack-and-access-rules.md), [0083](../adr/0083-go-scheduled-jobs.md)). The other profiles are typed, validated and planned only: no renderer or external tool runs for them.
+Status: NestJS is built, and the first seven parts of native Go ([ADR 0078](../adr/0078-native-go-backend.md), [0079](../adr/0079-go-shared-tenancy.md), [0080](../adr/0080-go-events-between-services.md), [0081](../adr/0081-go-grpc.md), [0082](../adr/0082-go-messagepack-and-access-rules.md), [0083](../adr/0083-go-scheduled-jobs.md), [0084](../adr/0084-go-metering-and-tracing.md)). The other profiles are typed, validated and planned only: no renderer or external tool runs for them.
 
 For v1.0 ([ADR 0060](../adr/0060-v1-backend-languages.md)): NestJS (built), then native Go, Java and Python, in that order. .NET is the first candidate after v1.0. PHP is not part of v1.0.
 

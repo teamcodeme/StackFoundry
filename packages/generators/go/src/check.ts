@@ -17,8 +17,6 @@ const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] 
   ['api.graphql', m => m.graphql === true],
   ['ai', m => m.ask !== undefined],
   ['offline', m => m.offline !== undefined],
-  ['observability.tracing', m => m.observability.tracing],
-  ['observability.metering', m => m.observability.metering === true],
   ['deployment.kubernetes', m => m.kubernetes],
   ['deployment.serverless', m => m.serverless !== undefined],
 ];

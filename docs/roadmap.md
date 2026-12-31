@@ -239,6 +239,7 @@ Part 3 ([ADR 0080](adr/0080-go-events-between-services.md)): events between serv
 Part 4 ([ADR 0081](adr/0081-go-grpc.md)): the read-only gRPC API and gRPC-Web.
 Part 5 ([ADR 0082](adr/0082-go-messagepack-and-access-rules.md)): MessagePack next to JSON, and access rules at runtime.
 Part 6 ([ADR 0083](adr/0083-go-scheduled-jobs.md)): scheduled jobs.
+Part 7 ([ADR 0084](adr/0084-go-metering-and-tracing.md)): usage metering and OpenTelemetry traces.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

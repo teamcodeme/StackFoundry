@@ -16,6 +16,7 @@ import (
 
 	"stackfoundry/api/internal/platform/config"
 	"stackfoundry/api/internal/platform/request"
+	"stackfoundry/api/internal/platform/tracing"
 )
 
 const longest = 8192
@@ -64,12 +65,15 @@ func clean(groups []string, a slog.Attr) slog.Attr {
 	return a
 }
 
-// withRequest adds the id of the current request to every line.
+// withRequest adds the id of the current request, and of its trace, to every line.
 type withRequest struct{ slog.Handler }
 
 func (h withRequest) Handle(ctx context.Context, record slog.Record) error {
 	if id := request.From(ctx).ID; id != "" {
 		record.AddAttrs(slog.String("requestId", id))
+	}
+	if id := tracing.ID(ctx); id != "" {
+		record.AddAttrs(slog.String("traceId", id))
 	}
 	return h.Handler.Handle(ctx, record)
 }

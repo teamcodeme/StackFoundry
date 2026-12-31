@@ -68,7 +68,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
 for (const [name, tenancy, messaging] of [['go-store', 'single', 'nats'], ['go-tenant-store', 'shared', 'mqtt']]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateGo(ir, cfg, options);
-  const selection = { mode: 'api', tenancy, messaging, grpc: true, messagePack: true, accessRules: true, jobs: true, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
+  const selection = { mode: 'api', tenancy, messaging, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
   const planned = planProjectLayout(selection);
   const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
@@ -90,8 +90,8 @@ test('the runtime arrives complete, with its tests, under the module path of the
 test('the tests of the runtime use the tables that the generated migrations make', () => {
   const tables = text => Object.fromEntries([...text.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\s*\)/g)].map(x => [x[1], x[2].replace(/\s+/g, ' ').trim()]));
   const own = tables(read('internal/platform/dbtest/schema.sql', runtime));
-  const made = tables(generated('entity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats }\nsecurity: { accessRules: true }\njobs: true\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']);
-  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'tenant']);
+  const made = tables(generated('entity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats }\nsecurity: { accessRules: true }\njobs: true\nobservability: { metering: true, tracing: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']);
+  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'tenant', 'usage_counter']);
   for (const [name, columns] of Object.entries(own)) assert.equal(columns, made[name], name);
 });
 

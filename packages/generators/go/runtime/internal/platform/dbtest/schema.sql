@@ -9,6 +9,7 @@ CREATE TABLE "outbox_event" (
   "published_at" timestamptz,
   "attempts" integer NOT NULL DEFAULT 0,
   "last_error" varchar(500),
+  "traceparent" varchar(55),
   CONSTRAINT "pk_outbox_event" PRIMARY KEY ("id"),
   CONSTRAINT "uq_outbox_event_event_id" UNIQUE ("event_id"),
   CONSTRAINT "ck_outbox_event_action" CHECK ("action" IN ('created', 'updated', 'deleted'))
@@ -118,3 +119,17 @@ CREATE TABLE "tenant" (
   CONSTRAINT "ck_tenant_slug" CHECK ("slug" ~ '^[a-z0-9][a-z0-9-]{1,62}$'),
   CONSTRAINT "ck_tenant_status" CHECK ("status" IN ('active', 'suspended'))
 );
+
+CREATE TABLE "usage_counter" (
+  "period_start" timestamptz NOT NULL,
+  "tenant_id" uuid NOT NULL,
+  "subject" varchar(255) NOT NULL,
+  "route" varchar(255) NOT NULL,
+  "requests" bigint NOT NULL DEFAULT 0,
+  "client_errors" bigint NOT NULL DEFAULT 0,
+  "server_errors" bigint NOT NULL DEFAULT 0,
+  "duration_ms" bigint NOT NULL DEFAULT 0,
+  CONSTRAINT "pk_usage_counter" PRIMARY KEY ("period_start", "tenant_id", "subject", "route")
+);
+
+CREATE INDEX "ix_usage_counter_tenant_period" ON "usage_counter" ("tenant_id", "period_start");

@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"stackfoundry/api/internal/platform/config"
 	"stackfoundry/api/internal/platform/database"
@@ -17,6 +20,7 @@ import (
 	"stackfoundry/api/internal/platform/metrics"
 	"stackfoundry/api/internal/platform/query"
 	"stackfoundry/api/internal/platform/request"
+	"stackfoundry/api/internal/platform/tracing"
 )
 
 type sent struct {
@@ -169,5 +173,27 @@ func TestPublishedEventsAreForgottenInTheEnd(t *testing.T) {
 	}
 	if got := dbtest.One[string](t, db, "SELECT string_agg(action, ' ') FROM outbox_event"); got != "updated" {
 		t.Errorf("left: %s", got)
+	}
+}
+
+func TestAnEventCarriesTheTraceOfItsChange(t *testing.T) {
+	const caller = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	db, broker := dbtest.Open(t, false), &fake{}
+	db.Traced = true
+	tracer := tracing.New(nil, "shop", true)
+	ctx, _ := tracer.Request(t.Context(), http.Header{"Traceparent": {caller}}, http.MethodPost, "/api/products")
+	for _, ctx := range []context.Context{ctx, t.Context()} { // the trigger does this in a project
+		if err := db.InTx(ctx, database.OfAll, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "INSERT INTO outbox_event (resource, action, resource_id, traceparent) VALUES ('Product', 'created', gen_random_uuid(), nullif(current_setting('stackfoundry.traceparent', true), ''))")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	relay := relayOf(db, broker)
+	relay.Trace(tracer, config.NATS)
+	once(t, relay)
+	if len(broker.sent) != 2 || broker.sent[0].event.TraceParent != caller || broker.sent[1].event.TraceParent != "" {
+		t.Errorf("got %+v", broker.sent)
 	}
 }

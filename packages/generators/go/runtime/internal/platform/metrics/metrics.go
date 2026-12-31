@@ -50,13 +50,8 @@ func New(project, environment, generator string) *Metrics {
 // Unmatched is the route of requests that no route answers.
 const Unmatched = "unmatched"
 
-// Request measures one answered request. Unknown methods share a label.
+// Request measures one answered request. The method is one that request.Method returned.
 func (m *Metrics) Request(method, route string, status int, elapsed time.Duration) {
-	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
-	default:
-		method = "OTHER"
-	}
 	m.requests.WithLabelValues(method, route, strconv.Itoa(status/100)+"xx").Observe(elapsed.Seconds())
 }
 
