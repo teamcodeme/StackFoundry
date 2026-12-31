@@ -249,6 +249,8 @@ Part 13 ([ADR 0090](adr/0090-go-cloud-run.md)): Google Cloud Run (fixture `go-ru
 Part 14 ([ADR 0091](adr/0091-go-questions-in-plain-language.md)): questions in plain language.
 Part 15 ([ADR 0092](adr/0092-go-offline-clients.md)): offline clients, with the client of the SDK for every language.
 Part 16 ([ADR 0093](adr/0093-go-schema-per-tenant.md)): a schema for each tenant (fixture `go-schema-store`).
+Part 17 ([ADR 0094](adr/0094-go-tenant-databases.md)): a database for each tenant, and shared tables with databases for some, with moves
+(fixtures `go-db-store` and `go-hybrid-store`).
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

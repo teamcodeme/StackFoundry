@@ -285,14 +285,15 @@ jobs:
     # because of this job. go-tenant-store has the schema of tenant-store: tenants in one database, kept apart by row-level
     # security (ADR 0079). Its npm test makes the database role that the service needs, and runs the suites with it. The one
     # sends its events over NATS, the other over MQTT (ADR 0080). go-schema-store has a PostgreSQL schema for each tenant
-    # (ADR 0093); the schema change must reach the tables of a tenant that is there already.
+    # (ADR 0093), go-db-store a database for each, and go-hybrid-store shared tables with databases for some (ADR 0094); the
+    # schema change must reach the tables of a tenant that is there already.
     name: Generated Go app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        fixture: [go-store, go-tenant-store, go-schema-store]
+        fixture: [go-store, go-tenant-store, go-schema-store, go-db-store, go-hybrid-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -432,9 +433,14 @@ jobs:
           npm run test:dr 2>&1 | tee /tmp/dr.log
           grep -q '^# skipped 0' /tmp/dr.log
       - name: A tenant with tables of its own, which the schema change must reach
-        if: matrix.fixture == 'go-schema-store'
+        if: contains(fromJSON('["go-schema-store", "go-db-store", "go-hybrid-store"]'), matrix.fixture)
         run: |
-          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO tenant (slug, name) VALUES ('before', 'Before the change')" -c "SELECT provision_tenant_schema(id) FROM tenant WHERE slug = 'before'"
+          tenant="$("$PSQL" "$DATABASE_URL" -AtXq -v ON_ERROR_STOP=1 -c "INSERT INTO tenant (slug, name) VALUES ('before', 'Before the change') RETURNING id")"
+          case "${{ matrix.fixture }}" in
+            go-schema-store) "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT provision_tenant_schema('$tenant')" ;;
+            go-db-store) "$APP_DIR/apps/api/bin/api" tenants provision "$tenant" ;;
+            go-hybrid-store) "$APP_DIR/apps/api/bin/api" tenants move "$tenant" dedicated ;;
+          esac
       - name: Regenerate with a schema change (P3), migrate behind a verified backup and test again
         run: |
           cp tests/fixtures/regeneration/${{ matrix.fixture }}/store.jdl "$APP_DIR/jdl/store.jdl"
@@ -451,9 +457,11 @@ jobs:
             MIGRATION_VERIFY_DATABASE_URL="postgres://postgres:postgres@localhost:5432/migrate_verify" \
             bash disaster-recovery/migrations/safe-migrate.generated.sh 2>&1 | tee /tmp/migrate.log
           grep -q 'backup verified by restore' /tmp/migrate.log && grep -q 'Applied 1 migration' /tmp/migrate.log
-          if [ "${{ matrix.fixture }}" = go-schema-store ]; then
-            test "$("$PSQL" "$DATABASE_URL" -AtXq -c "SELECT count(*) FROM pg_tables p JOIN tenant t ON p.schemaname = t.schema_name WHERE t.slug = 'before' AND p.tablename = 'review'")" = 1
-          fi
+          tenant="t_$("$PSQL" "$DATABASE_URL" -AtXq -c "SELECT replace(id::text, '-', '') FROM tenant WHERE slug = 'before'" 2>/dev/null || true)"
+          case "${{ matrix.fixture }}" in
+            go-schema-store) test "$("$PSQL" "$DATABASE_URL" -AtXq -c "SELECT to_regclass('$tenant.review') IS NOT NULL")" = t ;;
+            go-db-store | go-hybrid-store) test "$("$PSQL" "${DATABASE_URL%/*}/$tenant" -AtXq -c "SELECT to_regclass('public.review') IS NOT NULL")" = t ;;
+          esac
           npm test
           npm run test:dr 2>&1 | tee /tmp/dr2.log
           grep -q '^# skipped 0' /tmp/dr2.log
@@ -778,7 +786,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [micro-store, kube-store, go-kube-store, doc-store, hybrid-store]
+        fixture: [micro-store, kube-store, go-kube-store, doc-store, hybrid-store, go-hybrid-store]
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
     steps:

@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 17 (ADR 0094): `tenancy.mode: database` and `hybrid` work for Go services. Every tenant, or each tenant that you choose, has a PostgreSQL database of its own, with the migrations, restore and export of NestJS services. `apps/api/bin/api tenants` makes, lists, upgrades and moves them.
+- The API contract of projects with `tenancy.mode: database` or `hybrid` names the answer 503, which a tenant gets while its database is moved or upgraded.
+- The Helm chart takes the command for databases of tenants from `values.yaml` (`tenantsCommand`). If you keep a values file of your own that replaces a whole component, add it there.
 - Go backend, part 16 (ADR 0093): `tenancy.mode: schema` works for Go services: every tenant has its tables in a PostgreSQL schema of its own, with the migrations, restore and export of NestJS services.
 - Go backend, part 15 (ADR 0092): `offline.entities` works for Go services: `GET /api/sync`, `Idempotency-Key` and `If-Match` on single writes, and `OfflineClient` in the SDK, as for NestJS services. The conformance suite now also checks linked records and another tenant.
 - Conformance runner: it now stops when something else already answers at its port, instead of testing that service.
