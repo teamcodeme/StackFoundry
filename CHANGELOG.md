@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 5 (ADR 0082): `api.messagepack: true` and `security.accessRules: true` work for Go services, with the formats, routes, settings and limits of NestJS services.
 - Go backend, part 4 (ADR 0081): `api.grpc: true` works for Go services: the read-only gRPC API on its own port, with TLS and the standard health check, and gRPC-Web for browsers on the HTTP port. The `.proto` file, settings and rules are those of NestJS services.
 - Conformance suite for gRPC and gRPC-Web, for every language. The runner uses one more port, `CONFORMANCE_PORT` + 3.
 - Go backend, part 3 (ADR 0080): `integrations.messaging: nats | mqtt` works for Go services with one tenant or shared tenancy. Every change is recorded in the outbox and published, with the subjects and the envelope of NestJS services, so both can take part in one flow. Write handlers for the events of other services in `internal/app/event-handlers.go` and sagas in `internal/app/sagas.go`. Live events come over SSE and WebSocket, with resume. A consumer that stops hands back at once what it had not handled, so the next one gets events in order.
