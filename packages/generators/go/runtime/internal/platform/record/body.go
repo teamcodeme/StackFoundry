@@ -34,8 +34,8 @@ const (
 	mostRecords = 100
 )
 
-// members reads a JSON object. Names are compared exactly, unlike in encoding/json.
-func members(body json.RawMessage) (map[string]json.RawMessage, bool) {
+// Members reads a JSON object. Names are compared exactly, unlike in encoding/json.
+func Members(body json.RawMessage) (map[string]json.RawMessage, bool) {
 	var out map[string]json.RawMessage
 	if json.Unmarshal(body, &out) != nil || out == nil {
 		return nil, false
@@ -43,7 +43,8 @@ func members(body json.RawMessage) (map[string]json.RawMessage, bool) {
 	return out, true
 }
 
-func isNull(raw json.RawMessage) bool { return string(raw) == "null" }
+// IsNull tells whether a value was sent as null.
+func IsNull(raw json.RawMessage) bool { return string(raw) == "null" }
 
 // change is a checked body: the properties it names, with their Go values. Links are lists of ids.
 type change struct {
@@ -55,19 +56,33 @@ type change struct {
 	key string
 }
 
-// checker collects every problem of a body, so that the caller can mend them all at once.
-type checker struct {
-	service  *Service
-	mode     mode
-	prefix   string
+// Checks reads the values of a body and collects every problem, so that the caller can mend them all at once.
+type Checks struct {
+	// Prefix comes before the name in each problem.
+	Prefix string
+	// Patterns are those of the fields, by their text.
+	Patterns Patterns
 	problems []string
 }
 
-func (c *checker) refuse(format string, args ...any) {
-	c.problems = append(c.problems, c.prefix+fmt.Sprintf(format, args...))
+// checker checks the body of a request about records.
+type checker struct {
+	Checks
+	service *Service
+	mode    mode
 }
 
-func (c *checker) result() error {
+func (s *Service) checks(m mode) checker {
+	return checker{Checks: Checks{Patterns: s.patterns}, service: s, mode: m}
+}
+
+// Refuse adds a problem.
+func (c *Checks) Refuse(format string, args ...any) {
+	c.problems = append(c.problems, c.Prefix+fmt.Sprintf(format, args...))
+}
+
+// Result is an error that names every problem, or nil without one.
+func (c *Checks) Result() error {
 	if len(c.problems) > 0 {
 		return problem.Invalid(c.problems)
 	}
@@ -76,13 +91,13 @@ func (c *checker) result() error {
 
 // body checks one record.
 func (s *Service) body(raw json.RawMessage, m mode) (*change, error) {
-	c := checker{service: s, mode: m}
-	given, ok := members(raw)
+	c := s.checks(m)
+	given, ok := Members(raw)
 	if !ok {
 		return nil, problem.BadRequest("The body must be an object.")
 	}
 	out := c.record(given)
-	return out, c.result()
+	return out, c.Result()
 }
 
 // record checks the properties of one record. It takes them out of given, so that only unknown ones remain.
@@ -102,29 +117,29 @@ func (c *checker) record(given map[string]json.RawMessage) *change {
 		delete(given, field.Name)
 		if !sent {
 			if c.mode == whole && field.Required && field.Default == nil {
-				c.refuse("%s is required", field.Name)
+				c.Refuse("%s is required", field.Name)
 			}
 			continue
 		}
-		if isNull(raw) {
+		if IsNull(raw) {
 			if field.Required {
-				c.refuse("%s cannot be null", field.Name)
+				c.Refuse("%s cannot be null", field.Name)
 			}
 			out.values[field.Name] = nil
 			continue
 		}
-		if value, valid := c.value(field, raw); valid {
+		if value, valid := c.Value(field, raw); valid {
 			out.values[field.Name] = value
 		}
 	}
 	for i := range e.Fields {
 		if with := e.Fields[i].ContentType; with != "" && out.values[e.Fields[i].Name] != nil && out.values[with] == nil {
-			c.refuse("%s is required with %s", with, e.Fields[i].Name)
+			c.Refuse("%s is required with %s", with, e.Fields[i].Name)
 		}
 	}
 	c.references(given, out)
 	for _, name := range slices.Sorted(maps.Keys(given)) {
-		c.refuse("property %s should not exist", query.Short(name))
+		c.Refuse("property %s should not exist", query.Short(name))
 	}
 	return out
 }
@@ -132,7 +147,7 @@ func (c *checker) record(given map[string]json.RawMessage) *change {
 func (c *checker) version(name string, raw json.RawMessage, out *change) {
 	version, err := strconv.ParseInt(string(raw), 10, 32)
 	if err != nil || version < 1 {
-		c.refuse("%s must be the version of the record that you read", name)
+		c.Refuse("%s must be the version of the record that you read", name)
 		return
 	}
 	out.version = version
@@ -146,15 +161,15 @@ func (c *checker) references(given map[string]json.RawMessage, out *change) {
 		switch {
 		case !sent:
 			if c.mode == whole && reference.Required {
-				c.refuse("%s is required", reference.Property)
+				c.Refuse("%s is required", reference.Property)
 			}
-		case isNull(raw):
+		case IsNull(raw):
 			if reference.Required {
-				c.refuse("%s cannot be null", reference.Property)
+				c.Refuse("%s cannot be null", reference.Property)
 			}
 			out.values[reference.Property] = nil
 		case json.Unmarshal(raw, &id) != nil || !query.IsUUID(id):
-			c.refuse("%s must be a UUID", reference.Property)
+			c.Refuse("%s must be a UUID", reference.Property)
 		default:
 			out.values[reference.Property] = strings.ToLower(id)
 		}
@@ -165,7 +180,7 @@ func (c *checker) references(given map[string]json.RawMessage, out *change) {
 		if !sent {
 			continue
 		}
-		if isNull(raw) {
+		if IsNull(raw) {
 			out.links[links.Property] = []string{}
 			continue
 		}
@@ -177,19 +192,19 @@ func (c *checker) references(given map[string]json.RawMessage, out *change) {
 }
 
 // ids checks a list of ids.
-func (c *checker) ids(name string, raw json.RawMessage, least, most int) ([]string, bool) {
+func (c *Checks) ids(name string, raw json.RawMessage, least, most int) ([]string, bool) {
 	var ids []string
 	if json.Unmarshal(raw, &ids) != nil || ids == nil {
-		c.refuse("%s must be an array of UUIDs", name)
+		c.Refuse("%s must be an array of UUIDs", name)
 		return nil, false
 	}
 	if len(ids) < least || len(ids) > most {
-		c.refuse("%s must contain between %d and %d elements", name, least, most)
+		c.Refuse("%s must contain between %d and %d elements", name, least, most)
 		return nil, false
 	}
 	for i, id := range ids {
 		if !query.IsUUID(id) {
-			c.refuse("each value in %s must be a UUID", name)
+			c.Refuse("each value in %s must be a UUID", name)
 			return nil, false
 		}
 		ids[i] = strings.ToLower(id)
@@ -197,13 +212,14 @@ func (c *checker) ids(name string, raw json.RawMessage, least, most int) ([]stri
 	return ids, true
 }
 
-func (c *checker) value(field *Field, raw json.RawMessage) (any, bool) {
+// Value checks a value that is not null and returns it in the Go type of its kind. ok is false when it has a problem.
+func (c *Checks) Value(field *Field, raw json.RawMessage) (value any, ok bool) {
 	before := len(c.problems)
-	value := c.convert(field, raw)
+	value = c.convert(field, raw)
 	return value, len(c.problems) == before
 }
 
-func (c *checker) convert(field *Field, raw json.RawMessage) any {
+func (c *Checks) convert(field *Field, raw json.RawMessage) any {
 	switch field.Kind {
 	case Integer, Real, Double:
 		return c.number(field, raw)
@@ -211,13 +227,13 @@ func (c *checker) convert(field *Field, raw json.RawMessage) any {
 		if string(raw) == "true" || string(raw) == "false" {
 			return string(raw) == "true"
 		}
-		c.refuse("%s must be a boolean value", field.Name)
+		c.Refuse("%s must be a boolean value", field.Name)
 		return nil
 	case JSON:
 		var compact bytes.Buffer
 		_ = json.Compact(&compact, raw) // the body is valid JSON
 		if compact.Len() > field.MaxBytes {
-			c.refuse("%s must be at most %d bytes of JSON", field.Name, field.MaxBytes)
+			c.Refuse("%s must be at most %d bytes of JSON", field.Name, field.MaxBytes)
 		}
 		return json.RawMessage(compact.Bytes())
 	case List:
@@ -225,20 +241,20 @@ func (c *checker) convert(field *Field, raw json.RawMessage) any {
 	}
 	var text string
 	if json.Unmarshal(raw, &text) != nil {
-		c.refuse("%s must be a string", field.Name)
+		c.Refuse("%s must be a string", field.Name)
 		return nil
 	}
 	return c.text(field, text)
 }
 
-func (c *checker) number(field *Field, raw json.RawMessage) any {
+func (c *Checks) number(field *Field, raw json.RawMessage) any {
 	number, err := strconv.ParseFloat(string(raw), 64)
 	if err != nil {
-		c.refuse("%s must be a number", field.Name)
+		c.Refuse("%s must be a number", field.Name)
 		return nil
 	}
 	if field.Kind == Integer && (number != math.Trunc(number) || math.Abs(number) > 1<<53-1) {
-		c.refuse("%s must be an integer number", field.Name)
+		c.Refuse("%s must be an integer number", field.Name)
 		return nil
 	}
 	c.within(field, new(big.Rat).SetFloat64(number))
@@ -249,50 +265,50 @@ func (c *checker) number(field *Field, raw json.RawMessage) any {
 }
 
 // within checks the limits of a number.
-func (c *checker) within(field *Field, number *big.Rat) {
+func (c *Checks) within(field *Field, number *big.Rat) {
 	if limit, ok := new(big.Rat).SetString(field.Min); ok && number.Cmp(limit) < 0 {
-		c.refuse("%s must not be less than %s", field.Name, field.Min)
+		c.Refuse("%s must not be less than %s", field.Name, field.Min)
 	}
 	if limit, ok := new(big.Rat).SetString(field.Max); ok && number.Cmp(limit) > 0 {
-		c.refuse("%s must not be greater than %s", field.Name, field.Max)
+		c.Refuse("%s must not be greater than %s", field.Name, field.Max)
 	}
 }
 
-func (c *checker) text(field *Field, text string) any {
+func (c *Checks) text(field *Field, text string) any {
 	switch field.Kind {
 	case Enum:
 		if !slices.Contains(field.Values, text) {
-			c.refuse("%s must be one of the following values: %s", field.Name, strings.Join(field.Values, ", "))
+			c.Refuse("%s must be one of the following values: %s", field.Name, strings.Join(field.Values, ", "))
 		}
 	case UUID:
 		if !query.IsUUID(text) {
-			c.refuse("%s must be a UUID", field.Name)
+			c.Refuse("%s must be a UUID", field.Name)
 		}
 		return strings.ToLower(text)
 	case Decimal:
 		if !query.IsDecimal(text) {
-			c.refuse("%s must be a decimal number in a string", field.Name)
+			c.Refuse("%s must be a decimal number in a string", field.Name)
 			return nil
 		}
 		number, _ := new(big.Rat).SetString(text)
 		c.within(field, number)
 	case Date:
 		if !query.IsDate(text) {
-			c.refuse("%s must be a date (YYYY-MM-DD)", field.Name)
+			c.Refuse("%s must be a date (YYYY-MM-DD)", field.Name)
 		}
 	case Time:
 		if !query.IsTime(text) {
-			c.refuse("%s must be a time (HH:mm[:ss])", field.Name)
+			c.Refuse("%s must be a time (HH:mm[:ss])", field.Name)
 		}
 	case Instant:
 		moment, valid := query.ParseInstant(text)
 		if !valid {
-			c.refuse("%s must be a valid ISO 8601 date string", field.Name)
+			c.Refuse("%s must be a valid ISO 8601 date string", field.Name)
 		}
 		return moment
 	case Duration:
 		if !query.IsDuration(text) {
-			c.refuse("%s must be an ISO-8601 duration", field.Name)
+			c.Refuse("%s must be an ISO-8601 duration", field.Name)
 		}
 	case Binary:
 		return c.binary(field, text)
@@ -302,57 +318,57 @@ func (c *checker) text(field *Field, text string) any {
 	return text
 }
 
-func (c *checker) length(field *Field, text string) {
+func (c *Checks) length(field *Field, text string) {
 	length := utf8.RuneCountInString(text)
 	if strings.ContainsRune(text, 0) {
-		c.refuse("%s must not contain the character NUL", field.Name)
+		c.Refuse("%s must not contain the character NUL", field.Name)
 	}
 	if length < field.MinLength {
-		c.refuse("%s must be longer than or equal to %d characters", field.Name, field.MinLength)
+		c.Refuse("%s must be longer than or equal to %d characters", field.Name, field.MinLength)
 	}
 	if field.MaxLength > 0 && length > field.MaxLength {
-		c.refuse("%s must be shorter than or equal to %d characters", field.Name, field.MaxLength)
+		c.Refuse("%s must be shorter than or equal to %d characters", field.Name, field.MaxLength)
 	}
-	if pattern := c.service.patterns[field.Name]; pattern != nil && !pattern.MatchString(text) {
-		c.refuse("%s must match %s regular expression", field.Name, field.Pattern)
+	if pattern := c.Patterns[field.Pattern]; pattern != nil && !pattern.MatchString(text) {
+		c.Refuse("%s must match %s regular expression", field.Name, field.Pattern)
 	}
 }
 
-func (c *checker) binary(field *Field, text string) any {
+func (c *Checks) binary(field *Field, text string) any {
 	content, err := base64.StdEncoding.Strict().DecodeString(text)
 	if err != nil || strings.ContainsAny(text, "\r\n") {
-		c.refuse("%s must be base64 encoded", field.Name)
+		c.Refuse("%s must be base64 encoded", field.Name)
 		return nil
 	}
 	if len(content) < field.MinBytes {
-		c.refuse("%s must be at least %d bytes", field.Name, field.MinBytes)
+		c.Refuse("%s must be at least %d bytes", field.Name, field.MinBytes)
 	}
 	if len(content) > field.MaxBytes {
-		c.refuse("%s must be at most %d bytes", field.Name, field.MaxBytes)
+		c.Refuse("%s must be at most %d bytes", field.Name, field.MaxBytes)
 	}
 	return content
 }
 
-func (c *checker) list(field *Field, raw json.RawMessage) any {
+func (c *Checks) list(field *Field, raw json.RawMessage) any {
 	var items []json.RawMessage
 	if json.Unmarshal(raw, &items) != nil {
-		c.refuse("%s must be an array", field.Name)
+		c.Refuse("%s must be an array", field.Name)
 		return nil
 	}
 	if len(items) > mostItems {
-		c.refuse("%s must contain no more than %d elements", field.Name, mostItems)
+		c.Refuse("%s must contain no more than %d elements", field.Name, mostItems)
 		return nil
 	}
 	element := *field
 	element.Kind = field.Element
 	values := make([]any, len(items))
 	for i, item := range items {
-		value, valid := c.value(&element, item)
+		value, valid := c.Value(&element, item)
 		if !valid {
 			return nil // one problem says enough about the whole list
 		}
-		if isNull(item) {
-			c.refuse("each value in %s must not be null", field.Name)
+		if IsNull(item) {
+			c.Refuse("each value in %s must not be null", field.Name)
 			return nil
 		}
 		values[i] = value
@@ -361,20 +377,20 @@ func (c *checker) list(field *Field, raw json.RawMessage) any {
 	return json.RawMessage(encoded)
 }
 
-// patterns compiles the patterns of the fields. The generator has refused those that RE2 does not know.
-func patterns(e *Entity) (map[string]*regexp.Regexp, error) {
-	out := map[string]*regexp.Regexp{}
-	for _, field := range e.Fields {
-		if field.Pattern == "" {
-			continue
-		}
-		compiled, err := regexp.Compile(field.Pattern)
-		if err != nil {
-			return nil, fmt.Errorf("%s.%s: %w", e.Name, field.Name, err)
-		}
-		out[field.Name] = compiled
+// Patterns are compiled patterns by their text.
+type Patterns map[string]*regexp.Regexp
+
+// Add compiles the pattern of a field, if it has one. The generator has refused those that RE2 does not know.
+func (p Patterns) Add(entity string, field *Field) error {
+	if field.Pattern == "" {
+		return nil
 	}
-	return out, nil
+	compiled, err := regexp.Compile(field.Pattern)
+	if err != nil {
+		return fmt.Errorf("%s.%s: %w", entity, field.Name, err)
+	}
+	p[field.Pattern] = compiled
+	return nil
 }
 
 // item is one record of a bulk change.
@@ -383,65 +399,79 @@ type item struct {
 	*change
 }
 
-// list reads {"<name>": [...]} and nothing else.
-func (c *checker) only(raw json.RawMessage, name string) json.RawMessage {
-	given, ok := members(raw)
+// Only reads a body with one property, {"<name>": ...}, and nothing else.
+func (c *Checks) Only(raw json.RawMessage, name string) json.RawMessage {
+	given, ok := Members(raw)
 	if !ok {
-		c.refuse("the body must be an object")
+		c.Refuse("the body must be an object")
 		return nil
 	}
 	value, sent := given[name]
 	delete(given, name)
 	for _, unknown := range slices.Sorted(maps.Keys(given)) {
-		c.refuse("property %s should not exist", query.Short(unknown))
+		c.Refuse("property %s should not exist", query.Short(unknown))
 	}
 	if !sent {
-		c.refuse("%s is required", name)
+		c.Refuse("%s is required", name)
 	}
 	return value
 }
 
+// Items reads the records of a bulk request, 1 to 100: {"items": [...]}.
+func (c *Checks) Items(body json.RawMessage) []json.RawMessage {
+	var items []json.RawMessage
+	if list := c.Only(body, "items"); list != nil && (json.Unmarshal(list, &items) != nil || len(items) < 1 || len(items) > mostRecords) {
+		c.Refuse("items must be an array of 1 to %d records", mostRecords)
+	}
+	return items
+}
+
 // items checks the body of a bulk request. withID tells whether each item names a record.
 func (s *Service) items(raw json.RawMessage, m mode, withID bool) ([]item, error) {
-	c := checker{service: s, mode: m}
-	var bodies []json.RawMessage
-	if list := c.only(raw, "items"); list != nil && (json.Unmarshal(list, &bodies) != nil || len(bodies) < 1 || len(bodies) > mostRecords) {
-		c.refuse("items must be an array of 1 to %d records", mostRecords)
-	}
-	if err := c.result(); err != nil {
+	c := s.checks(m)
+	bodies := c.Items(raw)
+	if err := c.Result(); err != nil {
 		return nil, err
 	}
 	out := make([]item, 0, len(bodies))
 	seen := map[string]bool{}
 	for i, body := range bodies {
-		c.prefix = fmt.Sprintf("items.%d.", i)
-		given, ok := members(body)
+		c.Prefix = fmt.Sprintf("items.%d.", i)
+		given, ok := Members(body)
 		if !ok {
-			c.refuse("the record must be an object")
+			c.Refuse("the record must be an object")
 			continue
 		}
 		var id string
 		if withID {
 			if json.Unmarshal(given["id"], &id) != nil || !query.IsUUID(id) {
-				c.refuse("id must be a UUID")
+				c.Refuse("id must be a UUID")
 			}
 			delete(given, "id")
 			id = strings.ToLower(id)
 			if seen[id] {
-				c.refuse("items must not name a record twice")
+				c.Refuse("items must not name a record twice")
 			}
 			seen[id] = true
 		}
 		out = append(out, item{id: id, change: c.record(given)})
 	}
-	return out, c.result()
+	return out, c.Result()
 }
 
-// recordIDs checks {"ids": [...]}: 1 to 100 different ids.
-func (c *checker) recordIDs(raw json.RawMessage) []string {
+// RecordIDs checks the ids of a bulk request, 1 to 100 different ones: {"ids": [...]}.
+func (c *Checks) RecordIDs(body json.RawMessage) []string {
+	raw := c.Only(body, "ids")
+	if raw == nil {
+		return nil
+	}
+	return c.differentIDs(raw)
+}
+
+func (c *Checks) differentIDs(raw json.RawMessage) []string {
 	ids, valid := c.ids("ids", raw, 1, mostRecords)
 	if sorted := slices.Sorted(slices.Values(ids)); valid && len(slices.Compact(sorted)) != len(ids) {
-		c.refuse("ids must not name a record twice")
+		c.Refuse("ids must not name a record twice")
 	}
 	return ids
 }

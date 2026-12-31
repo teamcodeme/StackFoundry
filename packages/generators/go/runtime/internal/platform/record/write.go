@@ -523,13 +523,13 @@ type transition struct {
 }
 
 func (s *Service) transitionBody(raw json.RawMessage) (*transition, error) {
-	given, ok := members(raw)
+	given, ok := Members(raw)
 	if !ok {
 		return nil, problem.BadRequest("The body must be an object.")
 	}
-	c := checker{service: s}
+	c := s.checks(whole)
 	out := &transition{}
-	out.ids = c.recordIDs(given["ids"])
+	out.ids = c.differentIDs(given["ids"])
 	var field string
 	_ = json.Unmarshal(given["field"], &field)
 	names := make([]string, len(s.entity.States))
@@ -539,35 +539,35 @@ func (s *Service) transitionBody(raw json.RawMessage) (*transition, error) {
 		}
 	}
 	if out.state == nil {
-		c.refuse("field must be one of the following values: %s", strings.Join(names, ", "))
-		return nil, c.result()
+		c.Refuse("field must be one of the following values: %s", strings.Join(names, ", "))
+		return nil, c.Result()
 	}
 	if to, sent := given["to"]; sent {
 		out.to = c.stateOf(out.state, to)
 	} else {
-		c.refuse("to is required")
+		c.Refuse("to is required")
 	}
-	if from, sent := given["from"]; sent && !isNull(from) {
+	if from, sent := given["from"]; sent && !IsNull(from) {
 		var states []json.RawMessage
 		if json.Unmarshal(from, &states) != nil || len(states) < 1 || len(states) > mostRecords {
-			c.refuse("from must be an array of 1 to %d values", mostRecords)
+			c.Refuse("from must be an array of 1 to %d values", mostRecords)
 		}
 		for _, state := range states {
 			out.from = append(out.from, c.stateOf(out.state, state))
 		}
 	}
-	if remarks, sent := given["remarks"]; sent && !isNull(remarks) {
+	if remarks, sent := given["remarks"]; sent && !IsNull(remarks) {
 		if json.Unmarshal(remarks, &out.remarks) != nil || len([]rune(out.remarks)) > 500 || strings.ContainsRune(out.remarks, 0) {
-			c.refuse("remarks must be a text of at most 500 characters")
+			c.Refuse("remarks must be a text of at most 500 characters")
 		}
 	}
 	for _, known := range []string{"ids", "field", "to", "from", "remarks"} {
 		delete(given, known)
 	}
 	for _, unknown := range slices.Sorted(maps.Keys(given)) {
-		c.refuse("property %s should not exist", query.Short(unknown))
+		c.Refuse("property %s should not exist", query.Short(unknown))
 	}
-	return out, c.result()
+	return out, c.Result()
 }
 
 func (c *checker) stateOf(state *State, raw json.RawMessage) any {
@@ -581,7 +581,7 @@ func (c *checker) stateOf(state *State, raw json.RawMessage) any {
 		encoded, _ := json.Marshal(known)
 		shown[i] = strings.Trim(string(encoded), `"`)
 	}
-	c.refuse("%s must be one of %s", state.Field, strings.Join(shown, ", "))
+	c.Refuse("%s must be one of %s", state.Field, strings.Join(shown, ", "))
 	return nil
 }
 

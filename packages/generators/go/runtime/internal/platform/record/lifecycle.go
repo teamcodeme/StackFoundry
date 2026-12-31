@@ -152,18 +152,18 @@ type Receipt struct {
 const mostReceivers = 1000
 
 func (s *Service) receiversBody(raw json.RawMessage) ([]string, error) {
-	c := checker{service: s}
+	var c Checks
 	var receivers []string
-	if list := c.only(raw, "receivers"); list != nil && (json.Unmarshal(list, &receivers) != nil || len(receivers) < 1 || len(receivers) > mostReceivers) {
-		c.refuse("receivers must be an array of 1 to %d texts", mostReceivers)
+	if list := c.Only(raw, "receivers"); list != nil && (json.Unmarshal(list, &receivers) != nil || len(receivers) < 1 || len(receivers) > mostReceivers) {
+		c.Refuse("receivers must be an array of 1 to %d texts", mostReceivers)
 	}
 	for _, receiver := range receivers {
 		if length := utf8.RuneCountInString(receiver); length < 1 || length > 255 || strings.ContainsRune(receiver, 0) {
-			c.refuse("each value in receivers must be a text of 1 to 255 characters")
+			c.Refuse("each value in receivers must be a text of 1 to 255 characters")
 			break
 		}
 	}
-	return receivers, c.result()
+	return receivers, c.Result()
 }
 
 // assign tracks who should read the record. Receivers who are tracked already keep their status.

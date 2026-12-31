@@ -139,6 +139,9 @@ func (x *Indexer) next(ctx context.Context, tx pgx.Tx) ([]queued, error) {
 
 // read returns the documents of those records that may be found.
 func (x *Indexer) read(ctx context.Context, tx pgx.Tx, of group, ids []string) (map[string]json.RawMessage, error) {
+	if read := x.indexes[of.entity].Read; read != nil {
+		return read(ctx, of.tenant, ids)
+	}
 	if x.db.MultiTenant { // row-level security shows the records of this tenant only
 		if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", of.tenant); err != nil {
 			return nil, err
@@ -147,10 +150,10 @@ func (x *Indexer) read(ctx context.Context, tx pgx.Tx, of group, ids []string) (
 	index := x.indexes[of.entity]
 	columns := maps.Clone(index.Fields)
 	if index.Tenant {
-		columns[tenantField] = tenantField
+		columns[TenantField] = TenantField
 	}
 	if index.Owner {
-		columns[ownerField] = ownerField
+		columns[OwnerField] = OwnerField
 	}
 	var members []string
 	statement := new(query.Statement)

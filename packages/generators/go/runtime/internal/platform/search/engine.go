@@ -36,12 +36,15 @@ type Index struct {
 	Owner  bool
 	// Shown is the SQL condition of the records that may be found.
 	Shown string
+	// Read returns what the engine keeps of those records of a tenant that may be found, by their ids. It is set for records
+	// that PostgreSQL does not have, and then takes the place of Table and Shown.
+	Read func(ctx context.Context, tenant string, ids []string) (map[string]json.RawMessage, error)
 }
 
-// The properties of an index that say whose record it is.
+// TenantField and OwnerField are the properties of an index that say whose record it is.
 const (
-	tenantField = "tenant_id"
-	ownerField  = "owner_subject"
+	TenantField = "tenant_id"
+	OwnerField  = "owner_subject"
 )
 
 // Engine talks to Elasticsearch.
@@ -152,7 +155,7 @@ func (e *Engine) ensure(ctx context.Context, index Index) error {
 	if err := e.call(ctx, http.MethodHead, e.path(index), "", nil, nil); !errors.As(err, &failure) || failure.Status != http.StatusNotFound {
 		return err
 	}
-	fields := map[string]any{tenantField: map[string]any{"type": "keyword"}, ownerField: map[string]any{"type": "keyword"}}
+	fields := map[string]any{TenantField: map[string]any{"type": "keyword"}, OwnerField: map[string]any{"type": "keyword"}}
 	for name := range index.Fields {
 		fields[name] = map[string]any{"type": "text"}
 	}
@@ -253,10 +256,10 @@ func (e *Engine) Find(ctx context.Context, index Index, text string, scope Scope
 		if scope.Tenant == nil {
 			return nil, ErrNoTenant
 		}
-		is(tenantField, *scope.Tenant)
+		is(TenantField, *scope.Tenant)
 	}
 	if index.Owner && scope.Owner != nil {
-		is(ownerField, *scope.Owner)
+		is(OwnerField, *scope.Owner)
 	}
 	names := make([]string, 0, len(index.Fields))
 	for name := range index.Fields {
