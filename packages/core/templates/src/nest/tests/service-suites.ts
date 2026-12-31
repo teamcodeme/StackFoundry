@@ -179,7 +179,7 @@ describe('row-level security', { ${needs('', [])} }, () => {
 
   it('is not left to luck: the service does not start as a role that gets around it', { skip: !ownerIsFree() && 'row-level security binds the role in DATABASE_URL' }, () => {
     const settings = {
-      DATABASE_URL: t.url, DATABASE_SSL: 'false', DATABASE_MIGRATIONS_RUN: 'false', JWT_SECRET: 'only-for-this-test-0123456789abcdef0123456789abcdef', JWT_JWKS_URL: '',
+      DATABASE_URL: t.url, DATABASE_SSL: 'false', DATABASE_MIGRATIONS_RUN: 'false', JWT_SECRET: 'only-for-this-test-0123456789abcdef0123456789abcdef', JWT_JWKS_URL: '', STORAGE_BUCKET: 'tests',
       JWT_ISSUER: 'https://tests.example', JWT_AUDIENCE: 'tests', OIDC_ISSUER_URL: 'https://tests.example', OIDC_AUDIENCE: 'tests', OIDC_JWKS_URL: 'http://127.0.0.1:1/keys',
     };
     const refused = spawnSync(program, [], { env: { ...process.env, ...settings }, encoding: 'utf8', timeout: 30_000 });

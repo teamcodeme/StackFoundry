@@ -301,5 +301,5 @@
   "tests/generated/disaster-recovery/tenant-restore.test.ts": "generated 091b91592b184282a781c38438d37c12b7b33317ac30b27a884dd68b18cf9d77",
   "tests/generated/support/tenant-service.ts": "generated 0e56c954e6d15c960d4c5852c44f60a713c1e3d71e290789b248b7dcb3378060",
   "tests/generated/tenancy/conformance.test.ts": "generated 9465532d2a60d8bf9fa154043f58e94dafc51684948b3767ae66c744f26ffb67",
-  "tests/generated/tenancy/row-level-security.test.ts": "generated 72d7ad5c2b6bce4fa28f7b9accb4f5a20d8ae09ddcaab324351492eba6f28656"
+  "tests/generated/tenancy/row-level-security.test.ts": "generated 68e158ed2d7296b20c3a8381957601d823e34bc043320a4a372a337231640c02"
 }
