@@ -11,7 +11,8 @@ gRPC [ADR 0081](../../../docs/adr/0081-go-grpc.md), MessagePack and access rules
 [ADR 0086](../../../docs/adr/0086-go-file-storage.md), search
 [ADR 0087](../../../docs/adr/0087-go-search.md), GraphQL
 [ADR 0088](../../../docs/adr/0088-go-graphql.md), Kubernetes
-[ADR 0089](../../../docs/adr/0089-go-kubernetes.md).
+[ADR 0089](../../../docs/adr/0089-go-kubernetes.md), Google Cloud Run
+[ADR 0090](../../../docs/adr/0090-go-cloud-run.md).
 
 - `src/`: the `Backend` of Go for the shared generator core (`packages/generators/nest/src/generate.ts`): commands, files,
   and `check.ts`, which refuses by name what Go does not offer yet.

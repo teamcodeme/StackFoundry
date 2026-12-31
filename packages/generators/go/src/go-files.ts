@@ -62,9 +62,18 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
   }
   if (m.security.accessRules) put('disaster-recovery/runbooks/access-rules.md', nest.accessRulesRunbook(m));
 
+  if (m.serverless === 'google-cloud-run') {
+    put('infrastructure/serverless/service.generated.yaml', nest.cloudRunService(m));
+    put('infrastructure/serverless/migrate-job.generated.yaml', nest.cloudRunMigrateJob(m));
+    put('infrastructure/serverless/deploy.generated.sh', nest.cloudRunDeployScript(m), true);
+    put('tests/generated/serverless/cloud-run.test.ts', nest.cloudRunTest(m));
+    put('disaster-recovery/runbooks/serverless-recovery.md', nest.cloudRunRunbook(m));
+  }
+
+  if (m.tenancy.mode !== 'single' || m.serverless === 'google-cloud-run') put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
   if (m.tenancy.mode !== 'single') {
-    put('tests/generated/support/tenant-service.ts', nest.tenantServiceSupport(m));
+    put('tests/generated/support/tenant-service.ts', nest.tenantServiceSupport());
     put('tests/generated/tenancy/row-level-security.test.ts', nest.serviceRowLevelSecurityTest(m));
     put('tests/generated/tenancy/conformance.test.ts', nest.serviceTenantConformanceTest());
     put('tests/generated/disaster-recovery/tenant-restore.test.ts', nest.serviceTenantRestoreTest(m));

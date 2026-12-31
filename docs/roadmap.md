@@ -245,6 +245,7 @@ Part 9 ([ADR 0086](adr/0086-go-file-storage.md)): files of records in an S3-comp
 Part 10 ([ADR 0087](adr/0087-go-search.md)): records found by their text, with Elasticsearch.
 Part 11 ([ADR 0088](adr/0088-go-graphql.md)): the read-only GraphQL API.
 Part 12 ([ADR 0089](adr/0089-go-kubernetes.md)): Kubernetes with the Helm chart of ADR 0029 (fixture `go-kube-store`).
+Part 13 ([ADR 0090](adr/0090-go-cloud-run.md)): Google Cloud Run (fixture `go-run-store`).
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

@@ -63,6 +63,8 @@ type Defaults struct {
 	Storage bool
 	// Search finds records by their text (ADR 0034).
 	Search bool
+	// CloudLogging gives the level of a log line the name that Google Cloud Logging reads (ADR 0067).
+	CloudLogging bool
 }
 
 // RateLimitDefaults come from security.rateLimiting. Without Offered there is no limit, whatever the environment says.
@@ -111,6 +113,8 @@ type Log struct {
 	Requests    bool
 	Service     string
 	Environment string
+	// Cloud adds the severity of a line, which Google Cloud Logging reads instead of the level.
+	Cloud bool
 }
 
 // RateLimit is the number of requests a client may send to a route in a minute.
@@ -174,7 +178,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 	production := env == "production"
 	c := &Config{
 		Env: env, Project: defaults.Project, Generator: defaults.Generator, AuditLog: defaults.AuditLog, BodyLimit: defaults.BodyLimitBytes,
-		Log:         r.log(env, defaults.Project+"-api"),
+		Log:         r.log(env, defaults.Project+"-api", defaults.CloudLogging),
 		Port:        r.integer("PORT", DefaultPort, 1, 65535),
 		Host:        r.text("HOST", "0.0.0.0"),
 		TrustProxy:  r.proxies("TRUST_PROXY"),
@@ -337,7 +341,7 @@ func (r reader) origins(key string, fallback []string, production bool) []string
 	return origins
 }
 
-func (r reader) log(env, service string) Log {
+func (r reader) log(env, service string, cloud bool) Log {
 	format, level := "text", "info"
 	if env == "production" {
 		format = "json"
@@ -351,6 +355,7 @@ func (r reader) log(env, service string) Log {
 		Requests:    r.boolean("LOG_REQUESTS", true),
 		Service:     r.text("OTEL_SERVICE_NAME", service),
 		Environment: r.text("APP_ENVIRONMENT", env),
+		Cloud:       cloud,
 	}
 	if !environmentName.MatchString(log.Environment) {
 		fail("APP_ENVIRONMENT must be a short name such as staging (lower case, digits, dashes)")

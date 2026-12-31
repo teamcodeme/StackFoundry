@@ -32,3 +32,23 @@ func TestSecretsNeverReachTheLog(t *testing.T) {
 		t.Errorf("unexpected line: %v", line)
 	}
 }
+
+func TestCloudLoggingReadsTheLevelAsSeverity(t *testing.T) {
+	lines := func(cloud bool) string {
+		var out strings.Builder
+		logger := New(&out, config.Log{Format: "json", Level: "debug", Cloud: cloud}).With("logger", "test")
+		logger.Debug("a")
+		logger.Info("b")
+		logger.Warn("c")
+		logger.Error("d")
+		return out.String()
+	}
+	for _, severity := range []string{"DEBUG", "INFO", "WARNING", "ERROR"} {
+		if !strings.Contains(lines(true), `"severity":"`+severity+`"`) {
+			t.Errorf("no severity %s: %s", severity, lines(true))
+		}
+	}
+	if strings.Contains(lines(false), "severity") {
+		t.Error("elsewhere the name is level")
+	}
+}

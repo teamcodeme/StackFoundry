@@ -87,7 +87,7 @@ const nestRules: Record<string, CapabilityRule> = {
   // Helm chart with Pod Security restricted and default-deny NetworkPolicies (P5, ADR 0029).
   'deployment.kubernetes': SUPPORTED,
   // AWS Lambda behind an API Gateway HTTP API (ADR 0054).
-  'deployment.serverless': SUPPORTED,
+  'deployment.serverless.*': SUPPORTED,
   // Angular SDK package and Capacitor app origins for Ionic apps (ADR 0056).
   'mobile.ionic': SUPPORTED,
   // Gateway topologies (P5, ADRs 0027 and 0028): an nginx gateway and one NestJS project per service.
@@ -123,7 +123,7 @@ const goRules: Record<string, CapabilityRule> = {
   'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED, 'api.graphql': SUPPORTED, 'api.grpc': SUPPORTED, 'api.messagepack': SUPPORTED,
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED, 'integration.storage.s3': SUPPORTED,
   'feature.searchable': SUPPORTED, 'integration.search.elasticsearch': SUPPORTED,
-  'deployment.docker': SUPPORTED, 'deployment.kubernetes': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
+  'deployment.docker': SUPPORTED, 'deployment.kubernetes': SUPPORTED, 'deployment.serverless.google-cloud-run': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,
   'security.secrets.kubernetes': SUPPORTED, 'security.secrets.vault': SUPPORTED, 'security.secrets.aws-secrets-manager': SUPPORTED,
@@ -329,7 +329,7 @@ export function requiredCapabilities(ir: SchemaIR, config: ProjectConfig): Requi
   if (config.ai) need(`ai.${config.ai.provider}`, 'config ai.provider');
   if (config.deployment.docker) need('deployment.docker', 'config deployment.docker');
   if (config.deployment.kubernetes) need('deployment.kubernetes', 'config deployment.kubernetes');
-  if (config.deployment.serverless) need('deployment.serverless', 'config deployment.serverless');
+  if (config.deployment.serverless) need(`deployment.serverless.${config.deployment.serverless}`, 'config deployment.serverless');
   if (config.mobile) need(`mobile.${config.mobile.framework}`, 'config mobile.framework');
   if (config.mode === 'fullstack') need('mode.fullstack', 'config mode');
   // Security baseline and disaster recovery apply to every generated application (ADR 0013).

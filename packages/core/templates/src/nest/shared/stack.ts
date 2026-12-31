@@ -36,6 +36,8 @@ export interface Stack {
   readonly containerUser: string;
   /** Its numeric id: Pod Security `restricted` accepts only a number that is not 0. */
   readonly containerUid: number;
+  /** For operators: how the service learns about a certificate authority of your own. */
+  readonly ownAuthority: string;
   readonly supplyChain: { readonly lockfile: string; readonly audit: string };
   readonly validation: string;
   readonly policyExtensions: string;
@@ -77,6 +79,7 @@ const NODE: Stack = {
   sonarExclusions: ['**/node_modules/**', '**/dist/**', '**/dist-test/**', '**/coverage/**'],
   containerUser: 'node (non-root)',
   containerUid: 1000,
+  ownAuthority: 'is not in Node.js, mount its certificate as a secret and point `NODE_EXTRA_CA_CERTS` at it',
   supplyChain: { lockfile: 'commit package-lock.json', audit: 'npm audit --audit-level=high in CI' },
   validation: 'class-validator from schema constraints; unknown properties rejected',
   policyExtensions: 'apps/api/src/security/policies/policy-extensions.ts',
@@ -128,6 +131,7 @@ const GO: Stack = {
   sonarExclusions: ['**/node_modules/**', 'apps/api/bin/**', '**/coverage/**'],
   containerUser: 'nonroot (uid 65532, no shell in the image)',
   containerUid: 65532,
+  ownAuthority: 'is not in the image, mount its certificate as a secret and point `SSL_CERT_FILE` at it',
   supplyChain: { lockfile: 'commit apps/api/go.sum and package-lock.json', audit: 'govulncheck and npm audit --audit-level=high in CI' },
   validation: 'record descriptors from schema constraints; unknown properties rejected',
   policyExtensions: 'apps/api/internal/security/policy-extensions.go',

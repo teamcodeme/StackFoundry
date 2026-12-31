@@ -93,6 +93,25 @@ test('serverless: Google Cloud Run runs the container image, with pinned version
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('serverless: a Go service runs on Google Cloud Run with the same files, and commands of its own', () => {
+  const dir = project('go-run-store');
+  try {
+    const r = cli(dir, 'generate');
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(read(dir, 'infrastructure/serverless/service.generated.yaml'), /minScale: '1'/);
+    assert.match(read(dir, 'infrastructure/serverless/migrate-job.generated.yaml'), /command: \[\/app\/api, migrate\]/);
+    assert.ok(statSync(at(dir, 'infrastructure/serverless/deploy.generated.sh')).mode & 0o100, 'the deploy script is executable');
+    assert.match(read(dir, 'apps/api/internal/app/app.generated.go'), /CloudLogging: +true/);
+    const runbook = read(dir, 'disaster-recovery/runbooks/serverless-recovery.md');
+    assert.match(runbook, /SSL_CERT_FILE/);
+    assert.doesNotMatch(runbook, /Node\.js|NODE_EXTRA/);
+    assert.match(read(dir, 'package.json'), /"test": ".*test:serverless/);
+    assert.match(cli(dir, 'generate').stdout, /Nothing changed\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const lambda = project('go-run-store', d => edit(d, s => s.replace('google-cloud-run', 'aws-lambda').replace('gcp-secret-manager', 'aws-secrets-manager').replace(/  messaging: nats\n|  cache: valkey\n|jobs: true\n/g, '')));
+  try { assert.match(cli(lambda, 'generate').stderr, /deployment\.serverless\.aws-lambda/); } finally { rmSync(lambda, { recursive: true, force: true }); }
+});
+
 test('serverless: Google Cloud Run goes down to zero when nothing works between requests', () => {
   const dir = project('schema-store', d => edit(d, s => s.replace('serverless: aws-lambda', 'serverless: google-cloud-run').replace('provider: aws-secrets-manager', 'provider: gcp-secret-manager')));
   try {

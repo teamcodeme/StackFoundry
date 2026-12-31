@@ -37,9 +37,9 @@ func New(w io.Writer, c config.Log) *slog.Logger {
 	level := map[string]slog.Level{"error": slog.LevelError, "warn": slog.LevelWarn, "info": slog.LevelInfo, "debug": slog.LevelDebug}[c.Level]
 	options := &slog.HandlerOptions{Level: level, ReplaceAttr: clean}
 	if c.Format == "text" {
-		return slog.New(withRequest{slog.NewTextHandler(w, options)})
+		return slog.New(lines{Handler: slog.NewTextHandler(w, options)})
 	}
-	return slog.New(withRequest{slog.NewJSONHandler(w, options)}).With("service", c.Service, "environment", c.Environment)
+	return slog.New(lines{slog.NewJSONHandler(w, options), c.Cloud}).With("service", c.Service, "environment", c.Environment)
 }
 
 func clean(groups []string, a slog.Attr) slog.Attr {
@@ -65,10 +65,19 @@ func clean(groups []string, a slog.Attr) slog.Attr {
 	return a
 }
 
-// withRequest adds the id of the current request, and of its trace, to every line.
-type withRequest struct{ slog.Handler }
+// severities are the names that Google Cloud Logging has for the levels.
+var severities = map[slog.Level]string{slog.LevelError: "ERROR", slog.LevelWarn: "WARNING", slog.LevelInfo: "INFO", slog.LevelDebug: "DEBUG"}
 
-func (h withRequest) Handle(ctx context.Context, record slog.Record) error {
+// lines adds the id of the current request, and of its trace, to every line.
+type lines struct {
+	slog.Handler
+	cloud bool
+}
+
+func (h lines) Handle(ctx context.Context, record slog.Record) error {
+	if h.cloud {
+		record.AddAttrs(slog.String("severity", severities[record.Level]))
+	}
 	if id := request.From(ctx).ID; id != "" {
 		record.AddAttrs(slog.String("requestId", id))
 	}
@@ -78,12 +87,12 @@ func (h withRequest) Handle(ctx context.Context, record slog.Record) error {
 	return h.Handler.Handle(ctx, record)
 }
 
-func (h withRequest) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return withRequest{h.Handler.WithAttrs(attrs)}
+func (h lines) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return lines{h.Handler.WithAttrs(attrs), h.cloud}
 }
 
-func (h withRequest) WithGroup(name string) slog.Handler {
-	return withRequest{h.Handler.WithGroup(name)}
+func (h lines) WithGroup(name string) slog.Handler {
+	return lines{h.Handler.WithGroup(name), h.cloud}
 }
 
 // Request writes one line for an answered request. Health checks are left out while they succeed: they would be most of

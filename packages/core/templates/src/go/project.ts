@@ -64,6 +64,7 @@ export function appFile(m: ProjectModel): string {
       ['Cache', m.cache && `config.CacheDefaults{Server: ${str(m.cache.provider)}${m.security.encryptionAtRest ? ', Encrypted: true' : ''}}`],
       ['Storage', when(m.storage !== undefined)],
       ['Search', when(m.search !== undefined)],
+      ['CloudLogging', when(m.serverless === 'google-cloud-run')],
     ]))],
     ['MultiTenant', when(m.tenancy.mode !== 'single')],
     ['Policies', 'security.Policies()'],

@@ -23,7 +23,7 @@ function config(extra = '') {
 function project(name) {
   const base = new URL(`${name}/`, fixtures);
   const parsed = parseConfig(read('config/stackfoundry.config.yaml', base), 'stackfoundry.config.yaml');
-  const gdl = readdirSync(new URL('gdl/', base)).filter(f => f.endsWith('.gdl')).sort();
+  const gdl = readdirSync(base, { recursive: true }).filter(f => /^gdl\/.*\.gdl$/.test(f)).map(f => f.slice(4)).sort();
   const compiled = compile([{ file: 'jdl/store.jdl', source: read('jdl/store.jdl', base) }, ...gdl.map(f => ({ file: `gdl/${f}`, source: read(`gdl/${f}`, base) }))]);
   assert.ok(parsed.ok && compiled.ok);
   return { ir: compiled.ir, config: parsed.config };
@@ -65,12 +65,17 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
   assert.deepEqual(Object.keys(own).filter(p => p.startsWith('apps/api/') && p.endsWith('.ts')), [], 'no TypeScript in the service');
 });
 
-for (const [name, tenancy, messaging] of [['go-store', 'single', 'nats'], ['go-tenant-store', 'shared', 'mqtt']]) test(`${name} holds exactly the files that the layout plans`, () => {
+const EVERYTHING = { graphql: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, search: true };
+for (const [name, selected] of [
+  ['go-store', { tenancy: 'single', messaging: 'nats', ...EVERYTHING }],
+  ['go-tenant-store', { tenancy: 'shared', messaging: 'mqtt', storage: true, ...EVERYTHING }],
+  ['go-run-store', { tenancy: 'shared', messaging: 'nats', storage: true, jobs: true, cloudRun: true }],
+]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateGo(ir, cfg, options);
-  const selection = { mode: 'api', tenancy, messaging, graphql: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, search: true, ...(name === 'go-tenant-store' ? { storage: true } : {}), backend: { language: 'golang', framework: 'gin', provider: 'native' } };
+  const selection = { mode: 'api', ...selected, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
   const planned = planProjectLayout(selection);
-  const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
+  const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery|infrastructure\/serverless)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
   assert.deepEqual(unplanned, []);
   const entity = planEntityLayout('core', 'product-order', selection, { goPackage: 'productorder' }).map(x => x.path).filter(p => p.startsWith('apps/api/'));

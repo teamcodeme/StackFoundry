@@ -8,7 +8,7 @@ import { leafEntity } from './dr-suites.js';
  * their own, make records through its API with the client of the conformance suites, and look at the database with psql.
  */
 
-const SUPPORT = "import { capable, startTenantService, type TenantService } from '../support/tenant-service.ts';";
+const SUPPORT = "import { capable } from '../support/service-database.ts';\nimport { startTenantService, type TenantService } from '../support/tenant-service.ts';";
 /** The option that skips a test where something is missing: the programs it calls, and how to name them. */
 const needs = (programs: string, names: readonly string[]) => `skip: capable(${programs}) ? false : 'needs DATABASE_URL (CREATEDB, CREATEROLE), ${['psql', ...names].join(', ')} and a built API (npm run build)'`;
 
@@ -20,16 +20,14 @@ describe('${title}', () => {
 });
 `);
 
-/** tests/generated/support/tenant-service.ts */
-export function tenantServiceSupport(m: ProjectModel): string {
+/** tests/generated/support/service-database.ts */
+export function serviceDatabaseSupport(m: ProjectModel): string {
   return file(`${GENERATED_TS}
-// The built service on a database of its own, signed in there as a role that owns nothing and cannot get around row-level
+// A migrated database for the built service, and a role for it that owns nothing and cannot get around row-level
 // security. DATABASE_URL names the server and a role with CREATEDB and CREATEROLE.
-import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export const root = resolve(process.cwd(), '../..');
@@ -41,51 +39,21 @@ const psql = process.env['PSQL'] ?? 'psql';
 export const capable = (...tools: string[]): boolean =>
   server !== '' && existsSync(program) && [psql, ...tools].every(tool => spawnSync('bash', ['-c', 'command -v "$1"', '_', tool]).status === 0);
 
-const run = (target: string, statements: readonly string[]): string =>
+export const run = (target: string, statements: readonly string[]): string =>
   execFileSync(psql, [target, '-AtXq', '-v', 'ON_ERROR_STOP=1', ...statements.flatMap(sql => ['-c', sql])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 /** Whether the role in DATABASE_URL gets around row-level security. */
 export const ownerIsFree = (): boolean => capable() && run(server, ['SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user']) === 't';
 
-interface StoredRecord { readonly id: string }
-
-/** What the suites use of the client of the conformance suites (tests/conformance/lib/api.generated.mjs). */
-export interface Records {
-  create(): Promise<StoredRecord>;
-  read(id: string): Promise<StoredRecord>;
-  expect(status: number, method: string, path: string): Promise<unknown>;
-}
-
-export interface TenantDatabase {
+export interface ServiceDatabase {
   /** The database as its owner, and as the role of the service. */
   readonly url: string;
   readonly serviceUrl: string;
   remove(): void;
 }
 
-export interface TenantService {
-  /** The database as its owner. */
-  readonly url: string;
-  /** The first of the two tenants, and another one. */
-  readonly tenant: string;
-  readonly other: string;
-  /** A folder that is removed at the end. */
-  readonly work: string;
-  /** The rows that a statement returns, one per line, as the owner of the database. */
-  sql(statement: string): string[];
-  /** The same as the role of the service. The statements share a connection. */
-  asService(...statements: string[]): string[];
-  records(entity: string, tenant: string): Records;
-  /** Runs a script of disaster-recovery/ with these variables next to those of this process. */
-  script(path: string, args: string[], env: Record<string, string>): { status: number | null; stdout: string; stderr: string };
-  /** An age key: the file with the private half, and the public half. */
-  ageKey(): { identity: string; recipient: string };
-  close(): Promise<void>;
-}
-
-/** A migrated database, and a login role for the service: one that owns nothing and is bound by row-level security. */
-export function createTenantDatabase(): TenantDatabase {
-  const name = \`tenants_\${process.pid}_\${randomBytes(4).toString('hex')}\`;
+export function createServiceDatabase(): ServiceDatabase {
+  const name = \`service_\${process.pid}_\${randomBytes(4).toString('hex')}\`;
   const password = randomBytes(24).toString('hex');
   const at = (user?: string) => {
     const url = new URL(server);
@@ -109,9 +77,51 @@ export function createTenantDatabase(): TenantDatabase {
     throw error;
   }
 }
+`);
+}
+
+/** tests/generated/support/tenant-service.ts */
+export function tenantServiceSupport(): string {
+  return file(`${GENERATED_TS}
+// The built service with two tenants, on a database of its own (service-database.ts).
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServiceDatabase, root, run } from './service-database.ts';
+
+interface StoredRecord { readonly id: string }
+
+/** What the suites use of the client of the conformance suites (tests/conformance/lib/api.generated.mjs). */
+export interface Records {
+  create(): Promise<StoredRecord>;
+  read(id: string): Promise<StoredRecord>;
+  expect(status: number, method: string, path: string): Promise<unknown>;
+}
+
+export interface TenantService {
+  /** The database as its owner. */
+  readonly url: string;
+  /** The first of the two tenants, and another one. */
+  readonly tenant: string;
+  readonly other: string;
+  /** A folder that is removed at the end. */
+  readonly work: string;
+  /** The rows that a statement returns, one per line, as the owner of the database. */
+  sql(statement: string): string[];
+  /** The same as the role of the service. The statements share a connection. */
+  asService(...statements: string[]): string[];
+  records(entity: string, tenant: string): Records;
+  /** Runs a script of disaster-recovery/ with these variables next to those of this process. */
+  script(path: string, args: string[], env: Record<string, string>): { status: number | null; stdout: string; stderr: string };
+  /** An age key: the file with the private half, and the public half. */
+  ageKey(): { identity: string; recipient: string };
+  close(): Promise<void>;
+}
 
 export async function startTenantService(): Promise<TenantService> {
-  const { url, serviceUrl, remove } = createTenantDatabase();
+  const { url, serviceUrl, remove } = createServiceDatabase();
   const work = mkdtempSync(join(tmpdir(), 'tenants-'));
   let stop = async (): Promise<void> => undefined;
   const close = async () => {
@@ -162,7 +172,8 @@ export function serviceRowLevelSecurityTest(m: ProjectModel): string {
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { after, before, describe, it } from 'node:test';
-import { capable, ownerIsFree, program, startTenantService, type TenantService } from '../support/tenant-service.ts';
+import { capable, ownerIsFree, program } from '../support/service-database.ts';
+import { startTenantService, type TenantService } from '../support/tenant-service.ts';
 
 const TENANT_TABLES: readonly string[] = ${JSON.stringify(tables)};
 
@@ -226,10 +237,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { it } from 'node:test';
-import { capable, createTenantDatabase, root } from '../support/tenant-service.ts';
+import { capable, createServiceDatabase, root } from '../support/service-database.ts';
 
 it('passes the conformance suites', { ${needs('', [])}, timeout: 900_000 }, () => {
-  const { url, serviceUrl, remove } = createTenantDatabase();
+  const { url, serviceUrl, remove } = createServiceDatabase();
   try {
     // Without NODE_TEST_CONTEXT, or the suites would report to this test instead of running as tests of their own.
     const { NODE_TEST_CONTEXT: _, ...environment } = process.env;
