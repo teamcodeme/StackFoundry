@@ -23,6 +23,7 @@ import (
 
 	"stackfoundry/api/internal/platform/admin"
 	"stackfoundry/api/internal/platform/audit"
+	"stackfoundry/api/internal/platform/cache"
 	"stackfoundry/api/internal/platform/config"
 	"stackfoundry/api/internal/platform/database"
 	"stackfoundry/api/internal/platform/jobs"
@@ -61,6 +62,8 @@ type Definition struct {
 	Jobs func(tools Tools) []jobs.Job
 	// Tracing connects to the collector of spans; nil in a service without tracing.
 	Tracing func(ctx context.Context, settings config.Tracing, environment string, logger *slog.Logger) (tracing.Exporter, error)
+	// Cache connects to Redis or Valkey; nil in a service without a cache.
+	Cache func(settings config.Cache) (cache.Server, error)
 	// GRPC is nil in a service that only speaks HTTP.
 	GRPC func(api *server.Server) (Remote, error)
 }
@@ -233,13 +236,23 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	measured := metrics.New(settings.Project, settings.Log.Environment, settings.Generator)
 	trail := audit.New(db, measured, logger, settings.AuditLog)
-	records, err := record.New(db, definition.Policies, trail, definition.Entities)
+	dependencies := []status.Dependency{{Name: "database", Kind: "postgresql", Probe: db.Answers}}
+	var answers *cache.Cache
+	if definition.Cache != nil && settings.Cache.URL != "" {
+		connection, err := definition.Cache(settings.Cache)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = connection.Close() }()
+		answers = cache.New(connection, settings.Cache, definition.MultiTenant, logger)
+		dependencies = append(dependencies, status.Dependency{Name: "cache", Kind: settings.Cache.Server, Probe: answers.Answers})
+	}
+	records, err := record.New(db, definition.Policies, trail, answers, definition.Entities)
 	if err != nil {
 		return err
 	}
 	tools := Tools{Database: db, Records: records, Policies: definition.Policies, Audit: trail, Logger: logger}
 	routes := append(health(db), records.Routes()...)
-	dependencies := []status.Dependency{{Name: "database", Kind: "postgresql", Probe: db.Answers}}
 	var eventing *events
 	if definition.Messaging != nil {
 		tools.Sagas = saga.NewRunner(db, settings.Messaging.Sagas, logger)
@@ -282,7 +295,7 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	handler := server.New(server.Parts{
 		Config: settings, Logger: logger, Metrics: measured, Verifier: verifier, Policies: definition.Policies, Audit: trail, Monitor: monitor, Tenants: tenants, Rules: accessRules,
-		Usage: meter, Tracer: tracer, Contract: definition.Contract,
+		Usage: meter, Tracer: tracer, Cache: answers, Contract: definition.Contract,
 	}, routes)
 	var remote Remote
 	if definition.GRPC != nil {

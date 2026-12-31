@@ -108,11 +108,16 @@ test('the service loads the gRPC contract that its .proto file shows', () => {
   assert.equal(generated('entity A { name String }')['apps/api/internal/app/grpc.generated.go'], undefined);
 });
 
+test('the client of the cache is only in the program of a project that has a cache', () => {
+  const app = extra => generated('entity A { name String }', extra)['apps/api/internal/app/app.generated.go'];
+  assert.match(app('integrations: { cache: valkey }\n'), /config\.CacheDefaults\{Server: "valkey", Encrypted: true\}[^]*Cache: +redis\.New/);
+  assert.doesNotMatch(app(''), /cache/i);
+});
+
 test('what the Go backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
     ['tenancy: { mode: schema }\n', 'tenancy.mode: schema'],
     ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
-    ['integrations: { cache: redis }\n', 'integrations.cache'],
     ['api: { graphql: true }\n', 'api.graphql'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
   ]) {

@@ -217,13 +217,53 @@ func TestClientAddress(t *testing.T) {
 	}
 }
 
+// replicas is a shared count that can be out of reach.
+type replicas struct {
+	wait  time.Duration
+	err   error
+	asked []string
+}
+
+func (r *replicas) Count(_ context.Context, who string, _ time.Duration, _ int) (time.Duration, error) {
+	r.asked = append(r.asked, who)
+	return r.wait, r.err
+}
+
+func TestTheLimitIsSharedByTheReplicasWhileTheyCanCountTogether(t *testing.T) {
+	shared, now := &replicas{}, time.Now()
+	l := newLimiter(config.RateLimit{Enabled: true, PerMinute: 1}, shared)
+	refuse := func() (string, bool) { return l.refuse(t.Context(), "GET /a", "2001:db8::1", now) }
+	for range 3 {
+		if _, no := refuse(); no {
+			t.Fatal("the others did not refuse")
+		}
+	}
+	shared.wait = 1500 * time.Millisecond
+	if wait, no := refuse(); !no || wait != "2" {
+		t.Errorf("got %v, wait %q", no, wait)
+	}
+	if shared.asked[0] != "2001:db8::/64 GET /a" {
+		t.Errorf("counted for %q", shared.asked[0])
+	}
+	shared.err = errors.New("out of reach")
+	if _, no := refuse(); no {
+		t.Error("refused the first request that this replica counts")
+	}
+	if wait, no := refuse(); !no || wait != "60" {
+		t.Errorf("no limit while the others are out of reach: %v, wait %q", no, wait)
+	}
+}
+
 func TestTheLimitCountsPerClientRouteAndMinute(t *testing.T) {
-	l, now := newLimiter(config.RateLimit{Enabled: true, PerMinute: 2}), time.Unix(1_700_000_000, 0)
-	refused := func(route, address string, at time.Time) bool { _, no := l.refuse(route, address, at); return no }
+	l, now := newLimiter(config.RateLimit{Enabled: true, PerMinute: 2}, nil), time.Unix(1_700_000_000, 0)
+	refused := func(route, address string, at time.Time) bool {
+		_, no := l.refuse(t.Context(), route, address, at)
+		return no
+	}
 	if refused("GET /a", "2001:db8::1", now) || refused("GET /a", "2001:db8::2", now) {
 		t.Fatal("refused too early")
 	}
-	if wait, no := l.refuse("GET /a", "2001:db8::3", now.Add(30*time.Second)); !no || wait != "30" {
+	if wait, no := l.refuse(t.Context(), "GET /a", "2001:db8::3", now.Add(30*time.Second)); !no || wait != "30" {
 		t.Errorf("one network counts as one client: %v, wait %q", no, wait)
 	}
 	if refused("GET /b", "2001:db8::1", now) || refused("GET /a", "2001:db8:0:1::1", now) {

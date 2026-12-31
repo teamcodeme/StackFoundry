@@ -311,12 +311,23 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
+      # The cache of the fixtures (ADR 0085): the service, its unit tests and the conformance suites use it.
+      valkey:
+        image: valkey/valkey:8.1-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
       DATABASE_SSL: 'false'
       # The tests of internal/platform make themselves a schema here, and check the broker of the project.
+      TEST_CACHE_URL: redis://localhost:6379
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test?sslmode=disable
       TEST_MESSAGING_URL: ${{ matrix.fixture == 'go-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
       MESSAGING_URL: ${{ matrix.fixture == 'go-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}

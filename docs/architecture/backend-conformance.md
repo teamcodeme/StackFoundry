@@ -1,10 +1,10 @@
 # Backend conformance: the features every language must have
 
 The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a language is not supported in v1.0 without
-it. Go has its first four parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
+it. Go has its first eight parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
 [ADR 0080](../adr/0080-go-events-between-services.md), [ADR 0081](../adr/0081-go-grpc.md),
 [ADR 0082](../adr/0082-go-messagepack-and-access-rules.md), [ADR 0083](../adr/0083-go-scheduled-jobs.md),
-[ADR 0084](../adr/0084-go-metering-and-tracing.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
+[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
 
 "Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
 `npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects and two Go projects; ADR 0063 lists its
@@ -37,10 +37,10 @@ for every language too.
 | Search | Elasticsearch through a queue table | yes | Tested | Not yet |
 | Files | One storage interface over the S3 API: AWS S3 and self-hosted stores | yes | Tested on SeaweedFS | Not yet |
 | Files | Google Cloud Storage through its S3-compatible API | yes | Not tested on a real bucket | Not yet |
-| Cache | Redis or Valkey, keys per tenant and service | yes | Tested | Not yet |
+| Cache | Redis or Valkey, keys per tenant and service | yes | Tested | Tested ([ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md)) |
 | Performance | Connection pools, limits on page size, statement timeouts | yes | Tested | Tested |
 | Performance | Rate limit for each address or user | yes | Tested | Tested |
-| Performance | Rate limit counted over all replicas when a cache is configured | yes | Tested ([ADR 0065](../adr/0065-shared-rate-limits.md)); client plans in the managed gateway have their own count (ADR 0061) | Not yet |
+| Performance | Rate limit counted over all replicas when a cache is configured | yes | Tested ([ADR 0065](../adr/0065-shared-rate-limits.md)); client plans in the managed gateway have their own count (ADR 0061) | Tested ([ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md)) |
 | Observability | Prometheus metrics, alert rules, OpenTelemetry traces | yes | Tested | Tested ([ADR 0084](../adr/0084-go-metering-and-tracing.md)) |
 | Observability | Datadog and StatsD push | yes | Tested against a stand-in agent | Unit-tested |
 | Observability | Usage metering per tenant, caller and route | yes | Tested | Tested ([ADR 0084](../adr/0084-go-metering-and-tracing.md)) |

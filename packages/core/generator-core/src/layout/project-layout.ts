@@ -52,8 +52,8 @@ const ROOT: readonly LayoutEntry[] = [
 /** One black-box suite for a service in any language (ADR 0063). */
 const CONFORMANCE: readonly LayoutEntry[] = [
   'run.generated.mjs', 'model.generated.json', 'contract.generated.json',
-  ...['api', 'contract', 'grpc', 'messagepack', 'service'].map(name => `lib/${name}.generated.mjs`),
-  ...['access', 'events', 'graphql', 'grpc', 'http', 'lifecycle', 'limits', 'messagepack', 'offline', 'operations', 'records', 'reports', 'rules', 'tenancy', 'tools'].map(name => `suites/${name}.generated.test.mjs`),
+  ...['api', 'contract', 'grpc', 'messagepack', 'redis', 'service'].map(name => `lib/${name}.generated.mjs`),
+  ...['access', 'cache', 'events', 'graphql', 'grpc', 'http', 'lifecycle', 'limits', 'messagepack', 'offline', 'operations', 'records', 'reports', 'rules', 'tenancy', 'tools'].map(name => `suites/${name}.generated.test.mjs`),
 ].map(name => g(`tests/conformance/${name}`));
 
 /** High security by default (ADR 0013): resolved baseline, IR policies, threat model and security runbooks. */

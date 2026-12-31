@@ -59,6 +59,7 @@ export function appFile(m: ProjectModel): string {
       ['Jobs', when(m.jobs)],
       ['Metering', when(m.observability.metering)],
       ['Tracing', when(m.observability.tracing)],
+      ['Cache', m.cache && `config.CacheDefaults{Server: ${str(m.cache.provider)}${m.security.encryptionAtRest ? ', Encrypted: true' : ''}}`],
     ]))],
     ['MultiTenant', when(m.tenancy.mode !== 'single')],
     ['Policies', 'security.Policies()'],
@@ -69,6 +70,7 @@ export function appFile(m: ProjectModel): string {
     ['Messaging', broker && block('&service.Messaging{', pairs([['Connect', `${broker.name}.New`], ['Handlers', 'EventHandlers'], ['Sagas', 'Sagas']]))],
     ['Jobs', when(m.jobs, 'Jobs')],
     ['Tracing', when(m.observability.tracing, 'otlp.New')],
+    ['Cache', when(m.cache !== undefined, 'redis.New')],
     ['GRPC', when(m.grpc, 'remote')],
   ]));
   return `${GENERATED_GO}
@@ -78,6 +80,7 @@ package app
 
 ${imports(own, [
     ...['contract', 'database/migrations', 'platform/config', 'platform/record', 'platform/service', 'security'].map(name => `${own}/internal/${name}`),
+    ...(m.cache ? [`${own}/internal/platform/cache/redis`] : []),
     ...(broker ? [`${own}/internal/platform/messaging/${broker.name}`] : []),
     ...(m.observability.tracing ? [`${own}/internal/platform/tracing/otlp`] : []),
     ...packages.map(name => `${own}/internal/modules/${m.domain}/${name}`),

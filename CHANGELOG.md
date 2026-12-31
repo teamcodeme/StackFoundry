@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 8 (ADR 0085): `integrations.cache: redis | valkey` works for Go services. Pages and records are kept for a short time, apart per tenant and encrypted, and all replicas count one rate limit, with the settings of NestJS services.
+- Conformance suite for the cache, for every language: changes show at once, nobody gets the answer of somebody else, and values are encrypted. It uses `CACHE_URL` or `TEST_CACHE_URL`.
 - Go backend, part 7 (ADR 0084): `observability.metering: true` and `observability.tracing: true` work for Go services, with the table, reports, spans and settings of NestJS services. The conformance suites now check that an event carries the trace of its change, in every language.
 - Go backend, part 6 (ADR 0083): `jobs: true` works for Go services. Jobs are written in `apps/api/internal/app/jobs.go`; tables, routes, settings and schedules are those of NestJS services.
 - Go backend, part 5 (ADR 0082): `api.messagepack: true` and `security.accessRules: true` work for Go services, with the formats, routes, settings and limits of NestJS services.
