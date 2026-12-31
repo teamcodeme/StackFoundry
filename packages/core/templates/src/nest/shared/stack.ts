@@ -195,6 +195,7 @@ const GO_WORDS = new Set([
   'break', 'case', 'chan', 'const', 'continue', 'default', 'defer', 'else', 'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import', 'interface', 'map',
   'package', 'range', 'return', 'select', 'struct', 'switch', 'type', 'var',
   // Names that the generated code uses for its own packages, and folders that Go treats in its own way.
+  'ask', 'broadcast', 'chat', 'claude', 'database', 'document', 'graphql', 'jobs', 'messaging', 'mqttbroker', 'natsbroker', 'otlp', 'policy', 'redis', 'rpc', 's3', 'saga', 'server', 'web',
   'record', 'query', 'app', 'config', 'contract', 'enums', 'migrations', 'security', 'service', 'internal', 'testdata', 'vendor', 'main', 'time', 'json', 'string', 'nil', 'any', 'error', 'bool', 'true', 'false',
 ]);
 
