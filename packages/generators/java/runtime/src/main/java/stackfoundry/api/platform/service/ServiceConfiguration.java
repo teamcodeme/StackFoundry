@@ -86,13 +86,16 @@ class ServiceConfiguration {
 
     @Bean
     Features features(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit, Metrics metrics,
-        ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas) {
+        ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas, ObjectProvider<Server> server) {
         Features features = new Features();
         if (config.broadcast() != null) {
             features.broadcasts(definition, config, database, records, tenants, policies, audit);
         }
         if (config.messaging() != null) {
             features.events(new Events(definition, config, database, policies, metrics, sagas.getObject(), new Events.Own(handlers, ownSagas)));
+        }
+        if (config.grpc() != null) {
+            features.grpc(definition.remote((path, address, headers) -> server.getObject().ask(path, address, headers)), config.grpc().web());
         }
         return features;
     }

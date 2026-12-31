@@ -11,7 +11,6 @@ const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] 
   ['integrations.storage', m => m.storage !== undefined],
   ['persistence.document', m => m.documents !== undefined],
   ['api.graphql', m => m.graphql === true],
-  ['api.grpc', m => m.grpc === true],
   ['api.messagepack', m => m.messagePack === true],
   ['ai', m => m.ask !== undefined],
   ['offline', m => m.offline !== undefined],

@@ -27,6 +27,7 @@ import stackfoundry.api.platform.request.Tenant;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Json;
 import stackfoundry.api.platform.web.Route;
+import stackfoundry.api.platform.web.Sent;
 import stackfoundry.api.platform.web.TenantNeed;
 import tools.jackson.databind.JsonNode;
 
@@ -94,7 +95,7 @@ class TenantRecordsTest {
     private JsonNode ask(String operation, String id) {
         Route route = records.routes().stream().filter(known -> (known.method() + " " + known.path()).equals(operation)).findFirst().orElseThrow();
         try {
-            return Json.tree(route.handler().handle(new Call(new MockHttpServletRequest(), id == null ? Map.of() : Map.of("id", id), 1 << 20)).body());
+            return Json.tree(route.handler().handle(new Call(Sent.over(new MockHttpServletRequest()), id == null ? Map.of() : Map.of("id", id), 1 << 20)).body());
         } catch (RuntimeException refused) {
             throw refused;
         } catch (Exception impossible) {

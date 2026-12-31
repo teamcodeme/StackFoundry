@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.core.io.ClassPathResource;
 import stackfoundry.api.platform.broadcast.Target;
@@ -16,6 +17,8 @@ import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.messaging.Broker;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.record.Entity;
+import stackfoundry.api.platform.web.Reads;
+import stackfoundry.api.platform.web.Remote;
 
 /** What makes this service different from every other one. */
 public final class Definition {
@@ -28,6 +31,7 @@ public final class Definition {
     private List<Entity<?>> entities = List.of();
     private List<Target> broadcasts = List.of();
     private BiFunction<Messaging, String, Broker> broker;
+    private Function<Reads, Remote> remote;
     private Supplier<List<Migration>> migrations = Migration::all;
 
     /** A service with these defaults, and without entities. */
@@ -71,6 +75,12 @@ public final class Definition {
         return this;
     }
 
+    /** What makes the gRPC API, which reads from the REST API (ADR 0037). */
+    public Definition grpc(Function<Reads, Remote> made) {
+        remote = made;
+        return this;
+    }
+
     /** Uses these migrations instead of the files of the program. */
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
@@ -99,6 +109,10 @@ public final class Definition {
 
     Broker connect(Messaging settings, String name) {
         return broker.apply(settings, name);
+    }
+
+    Remote remote(Reads api) {
+        return remote.apply(api);
     }
 
     List<Migration> migrations() {

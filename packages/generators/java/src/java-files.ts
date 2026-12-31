@@ -37,6 +37,11 @@ export function javaFiles(m: nest.ProjectModel): RenderedFile[] {
     put('tests/generated/disaster-recovery/replay-events.test.ts', nest.replayEventsTest(m));
     put('disaster-recovery/runbooks/messaging-recovery.md', nest.messagingRunbook(m));
   }
+  if (m.grpc) {
+    source(`${own}.app`, 'RemoteMethods', java.remoteMethodsFile(m));
+    put(`${api}src/main/resources/contract/grpc.generated.json`, java.grpcDocument(m));
+    put('packages/contracts/proto/api.generated.proto', nest.grpcProto(m));
+  }
   if (nest.hasBroadcast(m)) put('disaster-recovery/runbooks/broadcasts.md', nest.broadcastRunbook(m));
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
   if (m.tenancy.mode !== 'single') {

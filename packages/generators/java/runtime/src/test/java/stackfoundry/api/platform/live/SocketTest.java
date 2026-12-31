@@ -37,6 +37,7 @@ import stackfoundry.api.platform.web.Event;
 import stackfoundry.api.platform.web.EventStream;
 import stackfoundry.api.platform.web.Json;
 import stackfoundry.api.platform.web.Route;
+import stackfoundry.api.platform.web.Sent;
 import tools.jackson.databind.JsonNode;
 
 /** Talks to the routes of the feed through a real server. */
@@ -56,7 +57,7 @@ class SocketTest {
             Route route = routes.all().stream().filter(one -> one.method().equals(request.getMethod()) && one.path().equals(request.getRequestURI())).findFirst().orElseThrow();
             LiveBench.caller("ann", null).run(() -> {
                 try {
-                    answer(route.handler().handle(new Call(request, Map.of(), 1000)), request, response);
+                    answer(route.handler().handle(new Call(Sent.over(request), Map.of(), 1000)), request, response);
                 } catch (Problem refused) {
                     response.setStatus(refused.status());
                 } catch (Exception failed) {

@@ -66,8 +66,8 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 });
 
 for (const [name, selected] of [
-  ['java-store', { tenancy: 'single', messaging: 'nats' }],
-  ['java-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt' }],
+  ['java-store', { tenancy: 'single', messaging: 'nats', grpc: true }],
+  ['java-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt', grpc: true }],
   ['java-schema-store', { tenancy: 'schema' }],
   ['java-db-store', { tenancy: 'database' }],
   ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true }],
@@ -103,8 +103,8 @@ test('the runtime arrives complete, with its tests, in the packages of the proje
   const files = generated('entity A { name String }');
   const sources = readdirSync(new URL('src/', runtime), { recursive: true }).filter(p => p.endsWith('.java'));
   assert.ok(sources.some(p => p.endsWith('Test.java')));
-  const ofBrokers = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$/.test(path); // only a project with events has one
-  for (const path of sources) assert.equal(`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}` in files, !ofBrokers(path), path);
+  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\//.test(path); // only a project with events or gRPC has them
+  for (const path of sources) assert.equal(`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}` in files, !optional(path), path);
   assert.match(files['apps/api/pom.xml'], /<groupId>shop<\/groupId>/);
   assert.match(files['apps/api/pom.xml'], /<start-class>shop\.api\.Application<\/start-class>/);
   assert.deepEqual(Object.entries(files).filter(([p, text]) => p.startsWith('apps/api/') && /stackfoundry[./]api/.test(p + text)).map(([p]) => p), []);
@@ -157,7 +157,7 @@ test('names of the schema that Java uses too do not clash', () => {
 test('what the Java backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
     ['integrations: { cache: redis }\n', 'integrations.cache'],
-    ['api: { grpc: true }\n', 'api.grpc'],
+    ['api: { graphql: true }\n', 'api.graphql'],
     ['jobs: true\n', 'jobs'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
     ['mode: fullstack\nfrontend: { framework: react }\n', 'mode: fullstack'],
@@ -224,6 +224,27 @@ test('a service has the connection and the library of its own broker, and your h
   assert.ok(nats[`${SHOP}app/OwnSagas.java`]);
   assert.doesNotMatch(none[`${SHOP}app/ServiceDefinition.java`] + none[`${SHOP}security/AccessPolicies.java`], /messaging|events:read/);
   assert.ok(!(`${SHOP}app/OwnSagas.java` in none));
+});
+
+test('gRPC: the service loads the contract that its .proto file shows, and others have none of it', () => {
+  const schema = 'entity Item { name String, price BigDecimal, count Integer }\nentity Shelf { code String }\nrelationship ManyToOne { Item{shelf(code)} to Shelf }';
+  const files = generated(schema, 'api: { grpc: true }\n');
+  const { service: [service], messageType } = JSON.parse(files['apps/api/src/main/resources/contract/grpc.generated.json']);
+  const proto = files['packages/contracts/proto/api.generated.proto'];
+  for (const { name } of messageType) assert.match(proto, new RegExp(`message ${name} \\{`));
+  for (const { name } of service.method) assert.match(proto, new RegExp(`rpc ${name}\\(`));
+  const methods = files[`${SHOP}app/RemoteMethods.java`];
+  assert.deepEqual([...methods.matchAll(/entry\("(\w+)", "\//g)].map(x => x[1]), service.method.map(m => m.name));
+  assert.match(methods, /entry\("GetItem", "\/items\/:id"\)/);
+  assert.match(files[`${SHOP}app/ServiceDefinition.java`], /\.grpc\(true\)[^]*\.grpc\(api -> new Rpc\(Contract\.ofProgram\(RemoteMethods\.routes\(\)\), api\)\)/);
+  assert.ok(files[`${SHOP}platform/rpc/Rpc.java`]);
+  const libraries = text => [...text.matchAll(/<artifactId>(grpc-\w+|protobuf-[\w-]+)</g)].map(x => x[1]);
+  assert.deepEqual(libraries(files['apps/api/pom.xml']), ['grpc-netty', 'grpc-protobuf', 'grpc-services', 'protobuf-java-util']);
+  assert.match(files['apps/api/Dockerfile.generated'], /^EXPOSE 3000$/m);
+  const without = generated(schema);
+  assert.deepEqual(libraries(without['apps/api/pom.xml']), []);
+  assert.deepEqual(Object.keys(without).filter(path => /grpc|\/rpc\/|\.proto$|RemoteMethods/.test(path) && !path.startsWith('tests/conformance/')), []);
+  assert.doesNotMatch(without[`${SHOP}app/ServiceDefinition.java`], /grpc/);
 });
 
 test('only a service whose tenants move knows their tables, those that others point at first', () => {

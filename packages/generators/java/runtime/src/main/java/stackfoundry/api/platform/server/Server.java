@@ -11,7 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -37,14 +36,16 @@ import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Event;
 import stackfoundry.api.platform.web.EventStream;
 import stackfoundry.api.platform.web.Json;
+import stackfoundry.api.platform.web.Reads;
 import stackfoundry.api.platform.web.Route;
+import stackfoundry.api.platform.web.Sent;
 
 /**
  * Serves the routes of the API with the security baseline (ADR 0013): security headers, strict CORS, limits on bodies and
  * requests, request ids, no caching, and access that is denied unless a rule grants it. It is the only servlet of the
  * service, so nothing can be reached without these checks.
  */
-public final class Server extends HttpServlet implements AutoCloseable {
+public final class Server extends HttpServlet implements Reads, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger("server");
     private static final Logger REQUESTS = LoggerFactory.getLogger("request");
     private static final String EVENT_STREAM = "text/event-stream";
@@ -94,33 +95,54 @@ public final class Server extends HttpServlet implements AutoCloseable {
     }
 
     @Override
-    protected void service(HttpServletRequest sent, HttpServletResponse response) throws ServletException {
+    protected void service(HttpServletRequest request, HttpServletResponse response) throws ServletException {
+        Throwable unfinished = serve(Sent.over(request), new HttpReply(response), upgrade -> upgrade.run(request, response));
+        if (unfinished != null) {
+            throw new ServletException("the answer was cut off", unfinished); // breaks the connection off
+        }
+    }
+
+    @Override
+    public Read ask(String path, String address, Map<String, List<String>> headers) {
+        KeptReply reply = new KeptReply();
+        serve(Question.of(path, address, headers), reply, upgrade -> {
+            throw new IllegalStateException("there is no connection to go on with");
+        });
+        return new Read(reply.status(), reply.body());
+    }
+
+    /** Goes on in another protocol. */
+    @FunctionalInterface
+    private interface Change {
+        void to(Answer.Upgrade upgrade) throws IOException;
+    }
+
+    /** Answers a request. It returns an error when the caller has got only a part of the answer. */
+    private Throwable serve(Sent sent, Reply response, Change change) {
         long started = System.nanoTime();
-        Request request = new Request(Request.idFrom(sent.getHeader("X-Request-Id")),
-            Clients.address(sent.getRemoteAddr(), Collections.list(sent.getHeaders("X-Forwarded-For")), parts.config.trustProxy()));
-        Router.Match match = router.find(sent.getMethod(), sent.getRequestURI());
+        Request request = new Request(Request.idFrom(sent.header("X-Request-Id")),
+            Clients.address(sent.address(), sent.headers("X-Forwarded-For"), parts.config.trustProxy()));
+        Router.Match match = router.find(sent.method(), sent.path());
         String route = match == null ? Metrics.UNMATCHED : Router.PREFIX + match.route().path();
         Throwable[] unfinished = new Throwable[1];
         request.run(() -> {
             try {
-                response.setHeader("X-Request-Id", request.id());
+                response.header("X-Request-Id", request.id());
                 protect(response);
                 if (!answersPreflight(sent, response)) {
-                    answer(sent, response, match);
+                    answer(sent, response, change, match);
                 }
             } catch (Throwable error) {
                 unfinished[0] = fail(response, route, error);
             }
             note(sent, response, route, Duration.ofNanos(System.nanoTime() - started));
         });
-        if (unfinished[0] != null) {
-            throw new ServletException("the answer was cut off", unfinished[0]); // breaks the connection off
-        }
+        return unfinished[0];
     }
 
-    private void protect(HttpServletResponse response) {
-        PROTECTION.forEach(response::setHeader);
-        response.setHeader("Content-Security-Policy",
+    private void protect(Reply response) {
+        PROTECTION.forEach(response::header);
+        response.header("Content-Security-Policy",
             (parts.config.apiDocs() ? DOCS_LOAD : NOTHING_LOADS) + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     }
 
@@ -128,40 +150,41 @@ public final class Server extends HttpServlet implements AutoCloseable {
      * Lets the listed websites read answers, and no other. Tokens travel in a header, so cookies are not needed. It returns
      * whether the request was only the question of a browser what it may send.
      */
-    private boolean answersPreflight(HttpServletRequest sent, HttpServletResponse response) {
+    private boolean answersPreflight(Sent sent, Reply response) {
         if (parts.config.corsOrigins().isEmpty()) {
             return false;
         }
-        response.setHeader("Vary", "Origin");
-        String origin = sent.getHeader("Origin");
+        response.header("Vary", "Origin");
+        String origin = sent.header("Origin");
         parts.config.corsOrigins().stream().filter(listed -> listed.equals(origin)).findFirst().ifPresent(listed -> {
-            response.setHeader("Access-Control-Allow-Origin", listed);
-            response.setHeader("Access-Control-Expose-Headers", "x-request-id");
+            response.header("Access-Control-Allow-Origin", listed);
+            response.header("Access-Control-Expose-Headers", "x-request-id");
         });
-        if (!sent.getMethod().equals("OPTIONS") || sent.getHeader("Access-Control-Request-Method") == null) {
+        if (!sent.method().equals("OPTIONS") || sent.header("Access-Control-Request-Method") == null) {
             return false;
         }
-        response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE");
-        response.setHeader("Access-Control-Allow-Headers", "authorization, content-type, x-request-id" + (parts.tenants == null ? "" : ", x-tenant-id"));
-        response.setHeader("Access-Control-Max-Age", "600");
-        response.setStatus(HttpServletResponse.SC_NO_CONTENT);
+        response.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE");
+        response.header("Access-Control-Allow-Headers", "authorization, content-type, x-request-id" + (parts.tenants == null ? "" : ", x-tenant-id")
+            + (parts.config.grpc() != null && parts.config.grpc().web() ? ", x-grpc-web, x-user-agent" : ""));
+        response.header("Access-Control-Max-Age", "600");
+        response.status(HttpServletResponse.SC_NO_CONTENT);
         return true;
     }
 
     /** Checks who calls and what they may do, and only then runs the route. */
-    private void answer(HttpServletRequest sent, HttpServletResponse response, Router.Match match) throws Exception {
+    private void answer(Sent sent, Reply response, Change change, Router.Match match) throws Exception {
         limit(sent, response, match);
         if (match == null) {
             throw Problem.notFound("There is nothing at this address.");
         }
-        if (sent.getContentLengthLong() > parts.config.bodyLimit()) {
+        if (sent.length() > parts.config.bodyLimit()) {
             throw Problem.tooLarge();
         }
         admit(sent, match.route());
-        send(sent, response, match.route().handler().handle(new Call(sent, match.segments(), parts.config.bodyLimit())));
+        send(response, change, match.route().handler().handle(new Call(sent, match.segments(), parts.config.bodyLimit())));
     }
 
-    private void limit(HttpServletRequest sent, HttpServletResponse response, Router.Match match) {
+    private void limit(Sent sent, Reply response, Router.Match match) {
         if (!parts.config.rateLimit().enabled()) {
             return;
         }
@@ -169,20 +192,21 @@ public final class Server extends HttpServlet implements AutoCloseable {
         int limit = match == null || match.route().perMinute() == 0 ? parts.config.rateLimit().perMinute() : match.route().perMinute();
         long wait = limiter.wait(route, Request.current().address(), limit, Instant.now());
         if (wait > 0) {
-            response.setHeader("Retry-After", Long.toString(wait));
+            response.header("Retry-After", Long.toString(wait));
             throw Problem.tooManyRequests("Too many requests. Try again later.");
         }
     }
 
     /** Checks the token of a request, then the tenant it names, and then the permission: the membership may give it. */
-    private void admit(HttpServletRequest sent, Route route) {
-        if (!route.isOpen()) {
-            identify(sent.getHeader("Authorization"));
+    private void admit(Sent sent, Route route) {
+        boolean open = route.isOpen() && !(sent instanceof Question && route.permission() != null);
+        if (!open) {
+            identify(sent.header("Authorization"));
         }
         if (parts.tenants != null) {
-            parts.tenants.select(Collections.list(sent.getHeaders(Tenants.HEADER)), route.tenant(), route.isOpen());
+            parts.tenants.select(sent.headers(Tenants.HEADER), route.tenant(), open);
         }
-        if (!route.isOpen() && route.permission() != null && !parts.policies.allows(route.permission())) {
+        if (!open && route.permission() != null && !parts.policies.allows(route.permission())) {
             parts.audit.security("authorization.denied", false, Map.of("permission", route.permission()));
             throw Problem.forbidden("You do not have permission to perform this action.");
         }
@@ -202,11 +226,11 @@ public final class Server extends HttpServlet implements AutoCloseable {
         }
     }
 
-    private void send(HttpServletRequest sent, HttpServletResponse response, Answer answer) throws IOException {
+    private void send(Reply response, Change change, Answer answer) throws IOException {
         if (answer.file() != null) {
-            response.setContentType(answer.file().type());
-            response.setHeader("Content-Disposition", "attachment; filename=\"" + answer.file().name() + "\"");
-            answer.file().content().write(response.getOutputStream());
+            response.type(answer.file().type());
+            response.header("Content-Disposition", "attachment; filename=\"" + answer.file().name() + "\"");
+            answer.file().content().write(response.out());
             return;
         }
         if (answer.events() != null) {
@@ -216,27 +240,27 @@ public final class Server extends HttpServlet implements AutoCloseable {
             return;
         }
         if (answer.upgrade() != null) {
-            answer.upgrade().run(sent, response);
+            change.to(answer.upgrade());
             return;
         }
         // Written before the status, so that a value without a JSON form becomes an error and not half an answer.
         byte[] body = switch (answer.body()) {
             case null -> null;
-            case Answer.Text text -> text.content().getBytes(StandardCharsets.UTF_8);
+            case Answer.Raw raw -> raw.content();
             default -> Json.bytes(answer.body());
         };
-        response.setStatus(answer.status());
+        response.status(answer.status());
         if (body != null) {
-            response.setContentType(answer.body() instanceof Answer.Text text ? text.type() : "application/json; charset=utf-8");
-            response.setContentLength(body.length);
-            response.getOutputStream().write(body);
+            response.type(answer.body() instanceof Answer.Raw raw ? raw.type() : "application/json; charset=utf-8");
+            response.length(body.length);
+            response.out().write(body);
         }
     }
 
-    private void sendEvents(HttpServletResponse response, Answer.Events events) throws IOException {
-        response.setContentType(EVENT_STREAM);
-        response.setHeader("X-Accel-Buffering", "no"); // a proxy must pass events on at once
-        response.flushBuffer();
+    private void sendEvents(Reply response, Answer.Events events) throws IOException {
+        response.type(EVENT_STREAM);
+        response.header("X-Accel-Buffering", "no"); // a proxy must pass events on at once
+        response.flush();
         events.run(new EventStream() {
             @Override
             public void send(Event event) throws IOException {
@@ -249,8 +273,8 @@ public final class Server extends HttpServlet implements AutoCloseable {
             }
 
             private void write(String text) throws IOException {
-                response.getOutputStream().write(text.getBytes(StandardCharsets.UTF_8));
-                response.flushBuffer();
+                response.out().write(text.getBytes(StandardCharsets.UTF_8));
+                response.flush();
             }
 
             @Override
@@ -275,28 +299,28 @@ public final class Server extends HttpServlet implements AutoCloseable {
      * Answers with an error. What went wrong inside the service is logged and never told. It returns the error when part of
      * another answer has been sent already: the caller must not take that for the whole.
      */
-    private static Throwable fail(HttpServletResponse response, String route, Throwable error) {
+    private static Throwable fail(Reply response, String route, Throwable error) {
         if (callerHasGone(error)) {
-            return response.isCommitted() ? null : error;
+            return response.committed() ? null : error;
         }
         Problem shown = Problem.from(error);
         if (shown.status() >= HttpServletResponse.SC_INTERNAL_SERVER_ERROR) {
             LOG.atError().setCause(error).addKeyValue("route", route).log("request failed");
         }
-        if (response.isCommitted()) {
+        if (response.committed()) {
             return error;
         }
-        response.resetBuffer();
-        response.setHeader("Content-Disposition", null);
+        response.reset();
+        response.header("Content-Disposition", null);
         if (shown.status() == HttpServletResponse.SC_UNAUTHORIZED) {
-            response.setHeader("WWW-Authenticate", "Bearer");
+            response.header("WWW-Authenticate", "Bearer");
         }
         byte[] body = Json.bytes(shown.document(Request.current().id()));
-        response.setStatus(shown.status());
-        response.setContentType("application/problem+json; charset=utf-8");
-        response.setContentLength(body.length);
+        response.status(shown.status());
+        response.type("application/problem+json; charset=utf-8");
+        response.length(body.length);
         try {
-            response.getOutputStream().write(body);
+            response.out().write(body);
             return null;
         } catch (IOException gone) {
             return gone;
@@ -313,15 +337,15 @@ public final class Server extends HttpServlet implements AutoCloseable {
     }
 
     /** Metrics and logs name the route, never the address with its ids. */
-    private void note(HttpServletRequest sent, HttpServletResponse response, String route, Duration elapsed) {
-        String method = Request.method(sent.getMethod());
-        parts.metrics.request(method, route, response.getStatus(), elapsed);
+    private void note(Sent sent, Reply response, String route, Duration elapsed) {
+        String method = Request.method(sent.method());
+        parts.metrics.request(method, route, response.status(), elapsed);
         if (parts.config.log().requests()) {
-            Logging.request(REQUESTS, method, route, response.getStatus(), elapsed);
+            Logging.request(REQUESTS, method, route, response.status(), elapsed);
         }
-        boolean stream = response.getContentType() != null && response.getContentType().startsWith(EVENT_STREAM);
+        boolean stream = response.type() != null && response.type().startsWith(EVENT_STREAM);
         if (parts.monitor != null && !stream) { // a stream lasts minutes and is not a slow answer
-            parts.monitor.record(response.getStatus(), elapsed);
+            parts.monitor.record(response.status(), elapsed);
         }
     }
 }

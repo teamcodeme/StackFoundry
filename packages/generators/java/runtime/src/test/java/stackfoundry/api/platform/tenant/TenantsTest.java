@@ -36,6 +36,7 @@ import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Json;
 import stackfoundry.api.platform.web.Route;
+import stackfoundry.api.platform.web.Sent;
 import stackfoundry.api.platform.web.TenantNeed;
 import tools.jackson.databind.JsonNode;
 
@@ -102,7 +103,7 @@ class TenantsTest {
             sent.setContent(body.getBytes(StandardCharsets.UTF_8));
         }
         try {
-            Answer answer = route.handler().handle(new Call(sent, segments, 1 << 20));
+            Answer answer = route.handler().handle(new Call(Sent.over(sent), segments, 1 << 20));
             return answer.body() == null ? null : Json.read(Json.write(answer.body()));
         } catch (RuntimeException refused) {
             throw refused;

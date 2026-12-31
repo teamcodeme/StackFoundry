@@ -2,12 +2,12 @@
 
 package stackfoundry.api.platform.web;
 
-import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Locale;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.SortedMap;
 import org.springframework.util.InvalidMimeTypeException;
 import org.springframework.util.MimeTypeUtils;
@@ -18,12 +18,12 @@ import tools.jackson.databind.JsonNode;
 
 /** One request, as a handler sees it. */
 public final class Call {
-    private final HttpServletRequest request;
+    private final Sent request;
     private final Map<String, String> segments;
     private final long bodyLimit;
 
     /** The segments are those that the path of the route names. */
-    public Call(HttpServletRequest request, Map<String, String> segments, long bodyLimit) {
+    public Call(Sent request, Map<String, String> segments, long bodyLimit) {
         this.request = request;
         this.segments = segments;
         this.bodyLimit = bodyLimit;
@@ -31,7 +31,12 @@ public final class Call {
 
     /** A header; null when the caller sent none. */
     public String header(String name) {
-        return request.getHeader(name);
+        return request.header(name);
+    }
+
+    /** All values of a header; empty when the caller sent none. */
+    public List<String> headers(String name) {
+        return request.headers(name);
     }
 
     /** A segment of the path. */
@@ -54,7 +59,7 @@ public final class Call {
 
     /** The parameters of the address, sorted by name. */
     public SortedMap<String, List<String>> query() {
-        return Parameters.parse(request.getQueryString());
+        return Parameters.parse(request.query());
     }
 
     /** The body. */
@@ -68,7 +73,7 @@ public final class Call {
 
     /** The body of a request that works without one too: null then. */
     public JsonNode optionalJson() {
-        byte[] body = body();
+        byte[] body = bytes(bodyLimit).orElseThrow(Problem::tooLarge);
         if (body.length == 0) {
             return null;
         }
@@ -90,17 +95,17 @@ public final class Call {
         }
     }
 
-    /** Reads at most one byte more than the limit, whatever length the caller announced. */
-    private byte[] body() {
-        if (request.getContentLengthLong() > bodyLimit) {
-            throw Problem.tooLarge();
+    /**
+     * The body as it was sent; empty when it has more bytes than this. At most one byte more is read, whatever length the caller
+     * announced.
+     */
+    public Optional<byte[]> bytes(long most) {
+        if (request.length() > most) {
+            return Optional.empty();
         }
         try {
-            byte[] body = request.getInputStream().readNBytes((int) Math.min(bodyLimit + 1, Integer.MAX_VALUE - 8));
-            if (body.length > bodyLimit) {
-                throw Problem.tooLarge();
-            }
-            return body;
+            byte[] body = request.body().readNBytes((int) Math.min(most + 1, Integer.MAX_VALUE - 8));
+            return body.length > most ? Optional.empty() : Optional.of(body);
         } catch (IOException gone) {
             throw new UncheckedIOException(gone);
         }

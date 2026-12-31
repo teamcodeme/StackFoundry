@@ -15,6 +15,7 @@ import stackfoundry.api.platform.record.Records;
 import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.task.Loop;
 import stackfoundry.api.platform.tenant.Tenants;
+import stackfoundry.api.platform.web.Remote;
 import stackfoundry.api.platform.web.Route;
 
 /** What only some projects have: operations, and work beside the requests. */
@@ -24,6 +25,8 @@ final class Features {
     final List<Dependency> dependencies = new ArrayList<>();
     /** Null in a project without events. */
     Events events;
+    /** Null in a project without gRPC. */
+    Remote remote;
 
     /** Saving records in many tenants at once (ADR 0073). */
     void broadcasts(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit) {
@@ -39,5 +42,13 @@ final class Features {
         routes.addAll(all.routes());
         loops.addAll(all.loops());
         dependencies.addAll(all.dependencies());
+    }
+
+    /** Reads over gRPC (ADR 0037), for browsers too when the environment says so (ADR 0051). */
+    void grpc(Remote offered, boolean web) {
+        remote = offered;
+        if (web) {
+            routes.add(Route.post("/grpc-web/:service/:method").open().noTenant().handle(offered::browse));
+        }
     }
 }

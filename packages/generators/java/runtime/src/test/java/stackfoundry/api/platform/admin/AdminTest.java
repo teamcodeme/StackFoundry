@@ -22,6 +22,7 @@ import stackfoundry.api.platform.status.Monitor;
 import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Route;
+import stackfoundry.api.platform.web.Sent;
 import stackfoundry.api.platform.web.TenantNeed;
 
 class AdminTest {
@@ -37,7 +38,7 @@ class AdminTest {
         request.setContentType("application/json");
         request.setContent(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         Route route = admin.routes(true).stream().filter(known -> known.path().endsWith("/simulate")).findFirst().orElseThrow();
-        return route.handler().handle(new Call(request, Map.of(), 1000));
+        return route.handler().handle(new Call(Sent.over(request), Map.of(), 1000));
     }
 
     @Test

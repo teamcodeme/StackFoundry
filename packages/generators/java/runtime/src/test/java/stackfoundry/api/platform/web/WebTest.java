@@ -19,7 +19,7 @@ class WebTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/echo");
         request.setContent(body.getBytes(StandardCharsets.UTF_8));
         request.addHeader("Content-Type", type);
-        return new Call(request, Map.of("id", "0190B0C4-7a5e-7c3b-8f00-000000000001"), 64);
+        return new Call(Sent.over(request), Map.of("id", "0190B0C4-7a5e-7c3b-8f00-000000000001"), 64);
     }
 
     @ParameterizedTest

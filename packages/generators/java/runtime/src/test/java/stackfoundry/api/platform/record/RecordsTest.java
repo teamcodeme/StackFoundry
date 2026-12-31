@@ -32,6 +32,7 @@ import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Json;
 import stackfoundry.api.platform.web.Route;
+import stackfoundry.api.platform.web.Sent;
 import tools.jackson.databind.JsonNode;
 
 /** Works with real tables: a product with every feature, its category and its tags, and notes that belong to their authors. */
@@ -168,7 +169,7 @@ class RecordsTest {
         Object[] out = new Object[1];
         request.run(() -> {
             try {
-                Answer answer = routes.get(route).handler().handle(new Call(sent, id == null ? Map.of() : Map.of("id", id), 1 << 20));
+                Answer answer = routes.get(route).handler().handle(new Call(Sent.over(sent), id == null ? Map.of() : Map.of("id", id), 1 << 20));
                 if (answer.file() == null) {
                     out[0] = Json.read(Json.write(answer.body()));
                 } else {

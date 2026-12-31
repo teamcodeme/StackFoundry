@@ -34,6 +34,7 @@ import stackfoundry.api.platform.request.Request;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Json;
 import stackfoundry.api.platform.web.Route;
+import stackfoundry.api.platform.web.Sent;
 import stackfoundry.api.platform.web.TenantNeed;
 import tools.jackson.databind.JsonNode;
 
@@ -92,7 +93,7 @@ class FederatedTest {
         List<JsonNode> out = new ArrayList<>();
         request.run(() -> {
             try {
-                out.add(Json.tree(route.handler().handle(new Call(sent, Map.of(), 1 << 20)).body()));
+                out.add(Json.tree(route.handler().handle(new Call(Sent.over(sent), Map.of(), 1 << 20)).body()));
             } catch (RuntimeException refused) {
                 throw refused;
             } catch (Exception impossible) {

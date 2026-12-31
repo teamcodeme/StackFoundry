@@ -6,11 +6,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 
 /**
  * What a handler answers: a value, a file, events or another protocol.
  *
- * @param body is written as JSON, or as it is when it is a {@link Text}; null without one
+ * @param body is written as JSON, or as it is when it is {@link Raw}; null without one
  */
 public record Answer(int status, Object body, File file, Events events, Upgrade upgrade) {
     /** A file that is written while it is made. */
@@ -18,7 +19,7 @@ public record Answer(int status, Object body, File file, Events events, Upgrade 
     }
 
     /** A body that is no JSON, such as a page. */
-    public record Text(String type, String content) {
+    public record Raw(String type, byte[] content) {
     }
 
     /** Writes a file. */
@@ -70,7 +71,12 @@ public record Answer(int status, Object body, File file, Events events, Upgrade 
 
     /** 200 with a text that is no JSON. */
     public static Answer text(String type, String content) {
-        return ok(new Text(type, content));
+        return raw(type, content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** 200 with bytes that are no JSON. */
+    public static Answer raw(String type, byte[] content) {
+        return ok(new Raw(type, content));
     }
 
     /** A download. */

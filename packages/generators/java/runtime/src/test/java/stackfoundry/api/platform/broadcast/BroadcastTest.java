@@ -49,6 +49,7 @@ import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Json;
 import stackfoundry.api.platform.web.Route;
+import stackfoundry.api.platform.web.Sent;
 import stackfoundry.api.platform.web.TenantNeed;
 import tools.jackson.databind.JsonNode;
 
@@ -155,7 +156,7 @@ class BroadcastTest {
         List<Answer> out = new ArrayList<>();
         request.run(() -> {
             try {
-                Answer answer = route.handler().handle(new Call(sent, id == null ? Map.of() : Map.of("id", id), 1 << 20));
+                Answer answer = route.handler().handle(new Call(Sent.over(sent), id == null ? Map.of() : Map.of("id", id), 1 << 20));
                 out.add(Answer.of(answer.status(), Json.tree(answer.body())));
             } catch (RuntimeException refused) {
                 throw refused;

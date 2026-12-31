@@ -28,11 +28,13 @@ import stackfoundry.api.platform.metrics.StatsD;
 import stackfoundry.api.platform.server.Server;
 import stackfoundry.api.platform.status.Monitor;
 import stackfoundry.api.platform.task.Loop;
+import stackfoundry.api.platform.web.Remote;
 
 /** Opens the ports and starts the work beside the requests when everything else is ready, and ends both before anything else. */
 final class Listener implements SmartLifecycle {
     /** Shorter than the 30 seconds that Kubernetes waits. */
     static final Duration LONGEST_STOP = Duration.ofSeconds(25);
+    private static final Duration PATIENCE = LONGEST_STOP.minusSeconds(1);
     private static final Duration HEADER_TIME = Duration.ofSeconds(10);
     /** Longer than a load balancer keeps a connection. */
     private static final Duration IDLE_TIME = Duration.ofSeconds(75);
@@ -47,7 +49,10 @@ final class Listener implements SmartLifecycle {
     private final List<Loop> loops;
     /** Null in a project without events. */
     private final Events events;
+    /** Null in a project without gRPC. */
+    private final Remote remote;
     private WebServer api;
+    private Remote.Port remotePort;
     private Thread watching;
     private MetricsServer metricsServer;
     private StatsD statsD;
@@ -60,6 +65,7 @@ final class Listener implements SmartLifecycle {
         this.monitor = monitor;
         loops = features.loops;
         events = features.events;
+        remote = features.remote;
     }
 
     @Override
@@ -76,6 +82,9 @@ final class Listener implements SmartLifecycle {
             }
             api = tomcat();
             api.start();
+            if (remote != null && config.grpc().enabled()) {
+                remotePort = remote.open(config.grpc());
+            }
             if (events != null) {
                 events.open();
             }
@@ -95,16 +104,22 @@ final class Listener implements SmartLifecycle {
         if (events != null) {
             events.endStreams();
         }
+        Thread remotely = Thread.ofVirtual().start(this::closeRemotePort);
         if (api != null) {
             CountDownLatch finished = new CountDownLatch(1);
             api.shutDownGracefully(result -> finished.countDown());
             try {
-                finished.await(LONGEST_STOP.toSeconds() - 1, TimeUnit.SECONDS);
+                finished.await(PATIENCE.toSeconds(), TimeUnit.SECONDS);
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
             }
             api.stop();
             api.destroy();
+        }
+        try {
+            remotely.join();
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
         }
         loops.forEach(Loop::close);
         if (events != null) {
@@ -118,6 +133,12 @@ final class Listener implements SmartLifecycle {
         }
         watching.interrupt();
         running = false;
+    }
+
+    private void closeRemotePort() {
+        if (remotePort != null) {
+            remotePort.close(PATIENCE);
+        }
     }
 
     @Override

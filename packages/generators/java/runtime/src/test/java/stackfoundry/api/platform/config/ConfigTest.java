@@ -101,6 +101,21 @@ class ConfigTest {
     }
 
     @Test
+    void gRpcIsOffUnlessTheEnvironmentTurnsItOn() {
+        assertThat(load(shop().grpc(true)).grpc()).isEqualTo(new Grpc(false, false, "127.0.0.1", 50_051, null, null));
+        assertThat(load(shop(), "GRPC_ENABLED=true", "GRPC_WEB_ENABLED=true").grpc()).as("a project without gRPC").isNull();
+    }
+
+    @Test
+    void gRpcNeedsEncryptionInProduction() {
+        String[] production = {"NODE_ENV=production", "METRICS_TOKEN=" + SECRET, "GRPC_ENABLED=true", "GRPC_TLS_CERT_FILE=cert.pem", "GRPC_TLS_KEY_FILE=key.pem"};
+        assertThat(load(shop().grpc(true), production).grpc()).isEqualTo(new Grpc(true, false, "0.0.0.0", 50_051, "cert.pem", "key.pem"));
+        refused("GRPC_TLS_CERT_FILE and GRPC_TLS_KEY_FILE in production", shop().grpc(true), production[0], production[1], production[2]);
+        refused("or neither", shop().grpc(true), production[0], production[1], production[2], production[3]);
+        assertThat(load(shop().grpc(true), production[0], production[1], production[2], "GRPC_TLS_EXEMPT_PRIVATE_NETWORK=true").grpc().certificate()).isNull();
+    }
+
+    @Test
     void productionStartsWithTheSafeSettings() {
         Config config = load(shop(), "NODE_ENV=production", "METRICS_TOKEN=" + SECRET);
         assertThat(config.apiDocs()).isFalse();

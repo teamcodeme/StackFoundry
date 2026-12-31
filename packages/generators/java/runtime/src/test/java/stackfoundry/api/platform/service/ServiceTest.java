@@ -26,6 +26,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +37,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import stackfoundry.api.platform.config.Defaults;
+import stackfoundry.api.platform.config.Grpc;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.Migration;
 import stackfoundry.api.platform.database.Tenancy;
@@ -43,7 +45,10 @@ import stackfoundry.api.platform.database.TestDatabase;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.query.Sql;
 import stackfoundry.api.platform.web.Answer;
+import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Event;
+import stackfoundry.api.platform.web.Reads;
+import stackfoundry.api.platform.web.Remote;
 import stackfoundry.api.platform.web.Route;
 import stackfoundry.api.platform.web.Routes;
 
@@ -79,7 +84,11 @@ class ServiceTest {
     private int port;
 
     private static Definition shop() {
-        return new Definition(new Defaults("shop").metrics(true)).policies(new PolicySet().permission("shelf:read", "clerk")).migrations(List.of(
+        return shop(new Defaults("shop").metrics(true));
+    }
+
+    private static Definition shop(Defaults defaults) {
+        return new Definition(defaults).policies(new PolicySet().permission("shelf:read", "clerk")).migrations(List.of(
             new Migration("Shelves1700000000001", 1_700_000_000_001L, "CREATE TABLE shelf (id integer)", "DROP TABLE shelf"),
             new Migration("Boxes1700000000002", 1_700_000_000_002L, "CREATE TABLE box (id integer)", "DROP TABLE box")));
     }
@@ -104,7 +113,11 @@ class ServiceTest {
     }
 
     private ConfigurableApplicationContext start() {
-        return Service.start(Application.class, shop(), settings::get, new PrintStream(out, true, StandardCharsets.UTF_8));
+        return start(shop());
+    }
+
+    private ConfigurableApplicationContext start(Definition definition) {
+        return Service.start(Application.class, definition, settings::get, new PrintStream(out, true, StandardCharsets.UTF_8));
     }
 
     private int run(String... args) {
@@ -168,6 +181,55 @@ class ServiceTest {
             assertThat(slow.get().body()).isEqualTo("\"done\"");
             assertThat(new String(events.readAllBytes(), StandardCharsets.UTF_8)).doesNotContain("again");
         }
+    }
+
+    /** Stands in for the gRPC API: it shows what it was asked to do. */
+    private static final class Remotely implements Remote {
+        private final List<String> done = new CopyOnWriteArrayList<>();
+        private Reads api;
+
+        @Override
+        public Answer browse(Call call) {
+            return Answer.text("text/plain", call.segment("service") + " " + new String(api.ask("/health/live", "", Map.of()).body(), StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public Port open(Grpc settings) {
+            done.add("open " + settings.port());
+            return new Port() {
+                @Override
+                public int number() {
+                    return settings.port();
+                }
+
+                @Override
+                public void close(Duration patience) {
+                    done.add("closed");
+                }
+            };
+        }
+    }
+
+    @Test
+    void gRpcHasAPortOfItsOwnAndAnswersBrowsersOnThatOfTheApi() throws Exception {
+        Remotely remote = new Remotely();
+        Definition definition = shop(new Defaults("shop").grpc(true)).grpc(api -> {
+            remote.api = api;
+            return remote;
+        });
+        HttpRequest browse = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/grpc-web/shop.v1.Shop/Get")).POST(HttpRequest.BodyPublishers.noBody()).build();
+        try (ConfigurableApplicationContext running = start(definition)) {
+            assertThat(running.isRunning()).isTrue();
+            assertThat(client.send(browse, HttpResponse.BodyHandlers.ofString()).statusCode()).as("off unless the environment turns it on").isEqualTo(404);
+        }
+        assertThat(remote.done).isEmpty();
+        settings.putAll(Map.of("GRPC_ENABLED", "true", "GRPC_WEB_ENABLED", "true", "GRPC_PORT", "50099"));
+        try (ConfigurableApplicationContext running = start(definition)) {
+            assertThat(running.isRunning()).isTrue();
+            assertThat(client.send(browse, HttpResponse.BodyHandlers.ofString()).body()).isEqualTo("shop.v1.Shop {\"status\":\"up\"}");
+            assertThat(remote.done).containsExactly("open 50099");
+        }
+        assertThat(remote.done).containsExactly("open 50099", "closed");
     }
 
     @Test

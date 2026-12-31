@@ -18,6 +18,7 @@ public final class Defaults {
     private boolean cloudLogging;
     private boolean broadcast;
     private BrokerKind messaging;
+    private boolean grpc;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -85,6 +86,12 @@ public final class Defaults {
         return this;
     }
 
+    /** Offers reads over gRPC on a port of their own, and to browsers (ADR 0037). */
+    public Defaults grpc(boolean offered) {
+        grpc = offered;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -137,5 +144,9 @@ public final class Defaults {
     /** Null in a project without events. */
     BrokerKind messaging() {
         return messaging;
+    }
+
+    boolean grpc() {
+        return grpc;
     }
 }

@@ -41,7 +41,7 @@ final class Docs {
             throw Problem.notFound("There is nothing at this address.");
         }
         try (InputStream file = Docs.class.getResourceAsStream("/META-INF/resources/webjars/swagger-ui/" + version() + "/" + name)) {
-            return Answer.text(type, new String(file.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            return Answer.raw(type, file.readAllBytes());
         } catch (IOException unreadable) {
             throw new UncheckedIOException(unreadable);
         }

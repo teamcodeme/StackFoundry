@@ -47,7 +47,7 @@ class ServerTest {
     private static Server start(Config.RateLimit limit, boolean withTenants, Route... more) {
         Config.Log log = new Config.Log(true, "error", false, "shop-api", "test", false);
         Config config = new Config(false, "shop", "dev", log, "127.0.0.1", 0, 0, true, List.of("https://shop.example"), limit, 64, null,
-            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null);
+            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null);
         Metrics metrics = new Metrics("shop", "test", "dev");
         List<Route> routes = new java.util.ArrayList<>(List.of(
             Route.get("/open").open().handle(call -> Answer.ok(Map.of("ip", Request.current().address()))),
@@ -129,6 +129,24 @@ class ServerTest {
                 .contains("x-tenant-id");
         }
         assertThat(get("/api/open").getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void aReadOfTheServiceItselfPassesEveryCheck() throws Exception {
+        try (Server own = start(new Config.RateLimit(true, 3), Route.get("/goods").open().permission("order:read").handle(call -> Answer.ok(call.query())))) {
+            Map<String, List<String>> admin = Map.of("Authorization", List.of(bearer("admin").substring("Authorization: ".length())));
+            assertThat(own.ask("/open", "10.1.2.3", Map.of())).satisfies(read -> assertThat(new String(read.body(), StandardCharsets.UTF_8)).isEqualTo("{\"ip\":\"10.1.2.3\"}"));
+            assertThat(own.ask("/orders/1", "10.0.0.1", Map.of()).status()).isEqualTo(401);
+            assertThat(own.ask("/orders/1", "10.0.0.1", Map.of("authorization", List.of(bearer("customer").substring("Authorization: ".length())))).status()).isEqualTo(403);
+            assertThat(own.ask("/orders/1", "10.0.0.1", admin).status()).isEqualTo(200);
+            assertThat(own.ask("/orders/1", "10.0.0.1", admin).status()).as("the limit of this address").isEqualTo(429);
+            assertThat(ask(own, "GET", "/api/goods", null).getStatus()).isEqualTo(200);
+            assertThat(own.ask("/goods", "10.0.0.2", Map.of()).status()).as("what everybody may read needs a caller here").isEqualTo(401);
+            assertThat(new String(own.ask("/goods?sort=a%2Cb", "10.0.0.2", admin).body(), StandardCharsets.UTF_8)).isEqualTo("{\"sort\":[\"a,b\"]}");
+            assertThat(own.ask("/missing", "10.0.0.3", admin).status()).isEqualTo(404);
+            assertThat(own.ask("/broken", "10.0.0.4", admin).status()).isEqualTo(500);
+            assertThat(own.ask("/half", "10.0.0.4", admin)).satisfies(cut -> assertThat(cut.status()).isEqualTo(500)).satisfies(cut -> assertThat(new String(cut.body(), StandardCharsets.UTF_8)).startsWith("{").doesNotContain("half"));
+        }
     }
 
     @Test

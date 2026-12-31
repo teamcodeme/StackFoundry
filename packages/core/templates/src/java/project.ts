@@ -1,6 +1,7 @@
 import type { ProjectModel } from '../nest/model.js';
 import { BROADCAST_PERMISSION, type BroadcastTarget, broadcastTargets, hasBroadcast } from '../nest/broadcast/model.js';
 import { movableTables } from '../nest/disaster-recovery/scripts.js';
+import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
 import { ADMIN_PERMISSIONS, eventReaders, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
@@ -18,16 +19,20 @@ type BrokerName = keyof typeof BROKERS;
 
 const brokersWithout = (m: ProjectModel): readonly BrokerName[] => (Object.keys(BROKERS) as BrokerName[]).filter(name => name !== m.messaging?.provider);
 
+/** What only gRPC needs (ADR 0105). */
+const GRPC_LIBRARIES = ['grpc-netty', 'grpc-protobuf', 'grpc-services', 'protobuf-java-util'];
+
 /** Whether a file of the runtime is of no use to the project. */
 function superfluous(m: ProjectModel): (path: string) => boolean {
-  const packages = brokersWithout(m).map(name => `/platform/messaging/${name}/`);
+  const packages = [...brokersWithout(m).map(name => `/platform/messaging/${name}/`), ...(m.grpc ? [] : ['/platform/rpc/', '/test/resources/grpc/'])];
   return path => packages.some(folder => path.includes(folder)) || (!m.messaging && path.endsWith('/platform/messaging/BrokerContract.java'));
 }
 
-/** pom.xml with the group of the project, and without the libraries of the brokers that it does not use. */
+/** pom.xml with the group of the project, and without the libraries that it does not use. */
 function pom(m: ProjectModel, text: string, group: string): string {
   const own = text.replace('<groupId>stackfoundry</groupId>', `<groupId>${group}</groupId>`);
-  return brokersWithout(m).map(name => BROKERS[name].library).reduce((left, library) => left
+  const unused = [...brokersWithout(m).map(name => BROKERS[name].library), ...(m.grpc ? [] : GRPC_LIBRARIES)];
+  return unused.reduce((left, library) => left
     .replace(new RegExp(` *<${library}\\.version>.*\\n`), '')
     .replace(new RegExp(` *<dependency>\\n *<groupId>[^<]*</groupId>\\n *<artifactId>${library}</artifactId>[^]*?</dependency>\\n`), ''), own);
 }
@@ -63,7 +68,7 @@ const TENANCY = { shared: 'SHARED_TABLES', schema: 'OWN_SCHEMAS', database: 'OWN
 /** <package>/app/ServiceDefinition.java */
 export function definitionFile(m: ProjectModel): string {
   const own = basePackage(m);
-  const java = new JavaFile(`${own}.app`, ['ServiceDefinition', 'OwnRoutes']);
+  const java = new JavaFile(`${own}.app`, ['ServiceDefinition', 'OwnRoutes', 'RemoteMethods']);
   const [definition, defaults, auth, policies] = ['platform.service.Definition', 'platform.config.Defaults', 'platform.config.AuthMode', 'security.AccessPolicies'].map(name => java.use(`${own}.${name}`));
   const { security } = m;
   const { mode } = m.tenancy;
@@ -78,6 +83,7 @@ export function definitionFile(m: ProjectModel): string {
     `metrics(${m.observability.metrics})`,
     ...(hasBroadcast(m) ? ['broadcast(true)'] : []),
     ...(broker ? [`messaging(${java.use(`${own}.platform.config.BrokerKind`)}.${broker.kind})`] : []),
+    ...(m.grpc ? ['grpc(true)'] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
@@ -91,6 +97,7 @@ export function definitionFile(m: ProjectModel): string {
     `.${call('entities', entities)}`,
     ...(hasBroadcast(m) ? [`.${call('broadcasts', broadcastTargets(m).map(target))}`] : []),
     ...(broker ? [`.messaging(${java.use(`${own}.platform.messaging.${m.messaging!.provider}.${broker.name}`)}::new)`] : []),
+    ...(m.grpc ? [`.grpc(api -> new ${java.use(`${own}.platform.rpc.Rpc`)}(${java.use(`${own}.platform.rpc.Contract`)}.ofProgram(RemoteMethods.routes()), api))`] : []),
   ];
   return java.text(GENERATED_JAVA, `/** Puts this service together. */
 public final class ServiceDefinition {
@@ -106,6 +113,26 @@ ${indent(parts.join('\n'), 12)};
     }
 }`);
 }
+
+/** <package>/app/RemoteMethods.java */
+export function remoteMethodsFile(m: ProjectModel): string {
+  const java = new JavaFile(`${basePackage(m)}.app`, ['RemoteMethods']);
+  const map = java.use('java.util.Map');
+  const routes = grpcContract(m).methods.map(x => `${map}.entry(${strings([x.name, `/${x.entity.resource}${x.kind === 'get' ? '/:id' : ''}`])})`);
+  return java.text(GENERATED_JAVA, `/** The methods of packages/contracts/proto/api.generated.proto (ADR 0037), and which read of the REST API each of them is. */
+final class RemoteMethods {
+    private RemoteMethods() {
+    }
+
+    static ${map}<String, String> routes() {
+        return ${map}.ofEntries(
+${indent(routes.join(',\n'), 12)});
+    }
+}`);
+}
+
+/** The .proto file as the service loads it: src/main/resources/contract/grpc.generated.json. */
+export const grpcDocument = (m: ProjectModel): string => `${JSON.stringify(grpcFileDescriptor(m), null, 2)}\n`;
 
 /** <package>/app/OwnRoutes.java, yours. */
 export function routesFile(m: ProjectModel): string {
