@@ -1,0 +1,77 @@
+/** A product in the catalogue. */
+@paginate(infinite-scroll)
+entity Product (store_product) {
+  /** Display name */
+  name String required minlength(2) maxlength(100)
+  description TextBlob
+  price BigDecimal required min(0)
+  size Size required
+  image ImageBlob maxbytes(500000)
+  sku String pattern(/^[A-Z0-9-]+$/) unique
+  stock Integer min(0) max(100000)
+  weight Double
+  rating Float min(0) max(5)
+  releasedOn LocalDate
+  availableFrom Instant
+  warranty Duration
+  externalRef UUID
+  active Boolean
+  attributes Json
+}
+
+enum Size {
+  S, M, L, XL (extraLarge)
+}
+
+entity ProductCategory {
+  name String required unique maxlength(60)
+  description String
+}
+
+entity Customer {
+  firstName String required
+  lastName String required
+  email String required unique pattern(/^[^@\s]+@[^@\s]+$/)
+  phone String
+  registeredAt ZonedDateTime
+  opensAt LocalTime
+  loyaltyPoints Long min(0)
+}
+
+entity ProductOrder {
+  placedDate Instant required
+  status OrderStatus required
+  code String required unique maxlength(32)
+  quantity Integer required min(1) max(1000)
+}
+
+enum OrderStatus {
+  COMPLETED, PENDING, CANCELLED
+}
+
+entity Tag {
+  label String required unique maxlength(40)
+}
+
+entity Country {
+  code String required unique pattern(/^[A-Z]{2}$/)
+  name String required
+}
+
+relationship OneToMany {
+  Customer{orders} to ProductOrder{customer(email) required}
+  ProductCategory{products} to Product{productCategory(name)}
+}
+
+relationship ManyToOne {
+  ProductOrder{product(name) required} to Product
+  Customer{country(name)} to Country
+}
+
+relationship ManyToMany {
+  Product{tags(label)} to Tag{products}
+}
+
+paginate Customer, ProductOrder with pagination
+filter Product
+readOnly Country

@@ -101,7 +101,7 @@ export function recordToolsOf(e: EntityModel, m: ProjectModel): RecordToolsModel
     replaceMany: create && update,
     transitions: update ? e.fields.flatMap((f): TransitionModel[] => {
       const states = f.enumName ? m.enums.find(x => x.name === f.enumName) : undefined;
-      if (states) return [{ field: f.name, values: states.values.map(v => v.value), enumName: states.name, enumKebab: states.kebab }];
+      if (states) return [{ field: f.name, values: states.values.map(v => v.name), enumName: states.name, enumKebab: states.kebab }];
       return f.kind === 'boolean' && set.has(f.name) ? [{ field: f.name, values: [true, false] }] : [];
     }) : [],
   };

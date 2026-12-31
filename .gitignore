@@ -9,3 +9,4 @@ coverage/
 .DS_Store
 dump.rdb
 packages/core/templates/src/conformance/embedded.ts
+packages/core/templates/src/go/runtime/embedded.ts

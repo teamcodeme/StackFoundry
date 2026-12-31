@@ -15,6 +15,7 @@ import type { ContractPart } from './openapi-parts.js';
 import { dtoType } from '../entity/types.js';
 import { includableRelations } from '../entity/includes.js';
 import { featureFilters } from '../entity/model-files.js';
+import { stackOf } from '../shared/stack.js';
 import { bulkItemSchema, EXPORT_MEDIA_TYPES, RECORD_TOOL_SCHEMAS, toolOperations, toolStatus } from '../records/operations.js';
 
 const ownerSingle = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-one' || r.side === 'one-to-one-owner');
@@ -422,6 +423,9 @@ export function contractsIndex(m: ProjectModel): string {
   ));
 }
 
+/** The same version as in the catalogue of the NestJS service (generator-nest). */
+const TYPESCRIPT = '6.0.3';
+
 export function contractsPackageJson(m: ProjectModel): string {
   return file(JSON.stringify({
     name: `@${m.name}/contracts`,
@@ -431,6 +435,8 @@ export function contractsPackageJson(m: ProjectModel): string {
     type: 'module',
     types: './src/index.generated.ts',
     exports: { '.': './src/index.generated.ts', './openapi.yaml': './openapi/openapi.generated.yaml' },
+    // The NestJS service brings the compiler for its own code.
+    ...(stackOf(m).language === 'nodejs' ? {} : { scripts: { typecheck: 'tsc -p tsconfig.generated.json' }, devDependencies: { typescript: TYPESCRIPT } }),
   }, null, 2));
 }
 

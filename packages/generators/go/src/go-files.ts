@@ -1,0 +1,32 @@
+import { FileList, type RenderedFile } from '@teamcodeme/stackfoundry-generator-nest';
+import { go, nest } from '@teamcodeme/stackfoundry-templates';
+
+/** The files of a Go API: its code, the runtime below internal/platform, and the test of its migrations. */
+export function goFiles(m: nest.ProjectModel): RenderedFile[] {
+  const { files, put } = new FileList();
+  const api = 'apps/api/';
+
+  // The program and what puts it together
+  for (const [path, content] of Object.entries(go.runtimeFiles(m))) put(api + path, content);
+  put(`${api}cmd/api/main.go`, go.mainFile(m));
+  put(`${api}internal/app/app.generated.go`, go.appFile(m));
+  put(`${api}internal/app/extensions.go`, go.extensionsFile(m));
+  put(`${api}internal/contract/contract.generated.go`, go.contractPackage());
+  put(`${api}internal/contract/openapi.generated.json`, go.contractDocument(m));
+  put(`${api}internal/security/policies.generated.go`, go.policiesFile(m));
+  put(`${api}internal/security/policy-extensions.go`, go.policyExtensionsFile(m));
+  put(`${api}Dockerfile.generated`, go.dockerfile());
+  put(`${api}Dockerfile.generated.dockerignore`, go.dockerignore());
+
+  // Domain enums and entities
+  const names = go.enumNames(m.enums);
+  for (const e of m.enums) put(`${api}internal/enums/${e.kebab}.generated.go`, go.enumFile(e, names));
+  for (const e of m.entities) {
+    const folder = nest.stackOf(m).entityFolder(m.domain, e.kebab);
+    put(`${folder}${e.kebab}.generated.go`, go.entityFile(e, m));
+    put(`${folder}${e.kebab}.go`, go.entityRules(e, m));
+  }
+
+  put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
+  return files;
+}

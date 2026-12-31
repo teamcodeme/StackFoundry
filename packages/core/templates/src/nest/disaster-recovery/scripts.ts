@@ -5,6 +5,7 @@ import { GENERATED_HASH, file } from '../shared/code.js';
 import { pgName } from '../database/schema.js';
 import { TENANT_DDL_LOCK } from '../database/schema-diff.js';
 import { tenantCollections } from '../documents/documents.js';
+import { stackOf } from '../shared/stack.js';
 
 /** Tables a restore must bring back (entity tables, join tables, audit log, migration history). */
 export function expectedTables(m: ProjectModel): string[] {
@@ -873,11 +874,11 @@ export function safeMigrateScript(m: ProjectModel): string {
 #        MIGRATION_VERIFY=restore|checksum   restore (default) or checksum-only verification (not for production)
 #        MIGRATION_ON_FAILURE=revert|restore|none   revert (default) runs down() of the migrations this run applied;
 #                                       restore puts the verified backup back (RESTORE_CONFIRM=<db name> required)
-#        MIGRATE_CMD  command that applies migrations (default: node <project>/apps/api/dist/database/migrate.generated.js)
+#        MIGRATE_CMD  command that applies migrations (default: ${stackOf(m).migrateInCheckout.replace('$ROOT', '<project>')})
 : "\${DATABASE_URL:?DATABASE_URL is required}"
 : "\${BACKUP_AGE_RECIPIENT:?BACKUP_AGE_RECIPIENT (age public key) is required}"
 ROOT="$(cd "$DR_DIR/.." && pwd)"
-MIGRATE_CMD="\${MIGRATE_CMD:-node $ROOT/apps/api/dist/database/migrate.generated.js}"
+MIGRATE_CMD="\${MIGRATE_CMD:-${stackOf(m).migrateInCheckout}}"
 VERIFY="\${MIGRATION_VERIFY:-restore}"
 ON_FAILURE="\${MIGRATION_ON_FAILURE:-revert}"
 case "$VERIFY" in restore|checksum) ;; *) die "MIGRATION_VERIFY must be restore or checksum" ;; esac
@@ -967,7 +968,7 @@ export function rollbackMigrationScript(m: ProjectModel): string {
 # Env:   DATABASE_URL; for restore also BACKUP_AGE_IDENTITY and RESTORE_CONFIRM=<database name>
 : "\${DATABASE_URL:?DATABASE_URL is required}"
 ROOT="$(cd "$DR_DIR/.." && pwd)"
-MIGRATE_CMD="\${MIGRATE_CMD:-node $ROOT/apps/api/dist/database/migrate.generated.js}"
+MIGRATE_CMD="\${MIGRATE_CMD:-${stackOf(m).migrateInCheckout}}"
 [ $# -eq 2 ] || die "usage: $0 revert <n> | restore <backup.age>"
 case "$1" in
   revert)

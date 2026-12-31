@@ -31,7 +31,7 @@ export interface ModelOptions {
   readonly topology?: nest.TopologyModel | undefined;
 }
 
-/** Build the NestJS view model from validated IR and config. Never throws on user input; returns errors instead. */
+/** Build the view model from validated IR and config. Never throws on user input; returns errors instead. */
 /** The config decides how secrets are delivered, so Kubernetes is switched on there, not only in JDL (ADR 0029). */
 export const KUBERNETES_IN_CONFIG = 'the JDL declares a kubernetes deployment: set deployment.kubernetes: true (and security.secrets.provider) in the config to generate the Helm chart';
 
@@ -49,7 +49,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     const taken = new Set(['Query', 'Mutation', 'Subscription', 'Reference', 'String', 'Int', 'Float', 'Boolean', 'ID']);
     for (const e of ir.entities) if (taken.has(e.name) || ir.entities.some(o => o.name + 'Page' === e.name)) errors.push(`${e.name}: the name is taken in the GraphQL schema (api.graphql); rename the entity`);
   }
-  if (config.backend.language !== 'nodejs' || config.backend.framework !== 'nestjs' || config.backend.provider !== 'native') errors.push('the NestJS generator needs backend nodejs/nestjs/native');
+  if (config.backend.provider !== 'native' || !['nodejs', 'golang'].includes(config.backend.language)) errors.push('there is a generator for the backends nodejs/nestjs/native and golang/gin/native');
   const frontend = config.mode === 'fullstack' ? config.frontend : undefined;
   if (frontend && frontend.framework !== 'angular' && frontend.framework !== 'react' && frontend.framework !== 'nextjs') errors.push(`frontend.framework ${frontend.framework} is not supported; use angular, react or nextjs, or mode: api`);
   if (frontend && frontend.provider === 'crudforge') errors.push('frontend.provider crudforge is not available yet: CRUDForge 1.0.4 needs numeric ids (issue #51); use provider: native');
@@ -358,6 +358,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     description: config.project.description ?? '',
     generator: { name: 'stackfoundry', version: options.generatorVersion, layoutVersion: PROJECT_LAYOUT_VERSION, entityLayoutVersion: LAYOUT_VERSION },
     domain: DOMAIN,
+    ...(config.backend.language === 'golang' ? { language: 'golang' as const } : {}),
     auth: { mode: config.auth.mode as nest.AuthMode },
     tenancy: { mode: config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid' ? config.tenancy.mode : shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: PLATFORM_ROLE },
     security: {

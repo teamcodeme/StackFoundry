@@ -12,6 +12,7 @@ import { composer as cmp, gateway as gw, kubernetes as k8s, nest } from '@teamco
 import { COMPOSER, composerReads, gatewayCatalog, loadCompositions, managedEntity } from './compositions.js';
 import { ProjectFs } from '../utils/write-files.js';
 import { CONFIG_IN_PROJECT, GenerationError, planRegeneration, type PlanInput, type RegenerationPlan } from './pipeline.js';
+import { backendOf } from './backend.js';
 import { SNAPSHOT, readPrevious } from './state.js';
 
 // Same pins as the NestJS services (one dependency catalog).
@@ -341,7 +342,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
     { path: CONFIG_IN_PROJECT, ownership: 'custom', content: input.configText },
     { path: SNAPSHOT.ir, ownership: 'state', content: irJson },
   ];
-  const previous = readPrevious(input.fs);
+  const previous = readPrevious(input.fs, backendOf(input.config).migrations);
   const writes = planWrites(files, p => input.fs.read(p), previous.manifest, {
     layoutVersion: PROJECT_LAYOUT_VERSION,
     generator: { name: 'stackfoundry', version: input.version },

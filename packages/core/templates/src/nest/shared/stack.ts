@@ -1,0 +1,149 @@
+/**
+ * What the files around the API say about its language: how it is built, started, tested and migrated. Everything else in a
+ * project (contracts, compose, security, recovery, conformance suites) is the same for every backend (ADR 0078).
+ */
+import type { ProjectModel } from '../model.js';
+
+export type BackendLanguage = 'nodejs' | 'golang';
+
+export interface Stack {
+  readonly language: BackendLanguage;
+  /** For documents: "NestJS (Fastify) API with TypeORM on PostgreSQL". */
+  readonly summary: string;
+  /** Command in the container image, in its working directory. */
+  readonly migrateInImage: readonly string[];
+  /** Command from a checkout with a built API. `$ROOT` is the project folder. */
+  readonly migrateInCheckout: string;
+  /** The built program that migrates, below the project folder. */
+  readonly migrateProgram: string;
+  readonly migrationsDir: string;
+  /** npm scripts of the project root. The names are the same in every language. */
+  readonly scripts: {
+    readonly build: string;
+    readonly typecheckContracts: string;
+    readonly lint: string;
+    readonly test: string;
+    readonly unit: string;
+    readonly recovery: string;
+    readonly migrate: string;
+    readonly start: string;
+  };
+  /** Folders and programs that a build leaves behind. */
+  readonly buildOutput: readonly string[];
+  readonly sonarExclusions: readonly string[];
+  readonly containerUser: string;
+  readonly supplyChain: { readonly lockfile: string; readonly audit: string };
+  readonly validation: string;
+  readonly policyExtensions: string;
+  readonly runtimeMetrics: string;
+  /** Lines for AGENTS.md and the architecture page. */
+  readonly customFiles: (domain: string) => readonly string[];
+  readonly entityFolder: (domain: string, kebab: string) => string;
+  readonly folders: (domain: string) => readonly string[];
+  readonly requestPath: readonly string[];
+  readonly codeRule: string;
+}
+
+const NODE: Stack = {
+  language: 'nodejs',
+  summary: 'NestJS (Fastify) API with TypeORM on PostgreSQL',
+  migrateInImage: ['node', 'dist/database/migrate.generated.js'],
+  migrateInCheckout: 'node $ROOT/apps/api/dist/database/migrate.generated.js',
+  migrateProgram: 'apps/api/dist/database/migrate.generated.js',
+  migrationsDir: 'apps/api/src/database/migrations/',
+  scripts: {
+    build: 'npm run build -w apps/api',
+    typecheckContracts: 'npm exec -w apps/api -- tsc -p ../../packages/contracts/tsconfig.generated.json',
+    lint: 'npm run lint -w apps/api',
+    test: 'npm test -w apps/api',
+    unit: 'npm run test:unit -w apps/api',
+    recovery: 'npm run test:dr -w apps/api',
+    migrate: 'npm run migration:run -w apps/api',
+    start: 'npm start -w apps/api',
+  },
+  buildOutput: ['dist/', 'dist-test/', 'coverage/'],
+  sonarExclusions: ['**/node_modules/**', '**/dist/**', '**/dist-test/**', '**/coverage/**'],
+  containerUser: 'node (non-root)',
+  supplyChain: { lockfile: 'commit package-lock.json', audit: 'npm audit --audit-level=high in CI' },
+  validation: 'class-validator from schema constraints; unknown properties rejected',
+  policyExtensions: 'apps/api/src/security/policies/policy-extensions.ts',
+  runtimeMetrics: '`process_*`, `nodejs_*`',
+  customFiles: domain => [
+    `- Change behaviour in the custom files next to them: \`apps/api/src/modules/${domain}/entities/<entity>/services/<entity>.service.ts\` (extends the`,
+    '  generated service), `<entity>.module.ts`, `security/policies/custom/`, `tests/custom/`.',
+  ],
+  entityFolder: (domain, kebab) => `apps/api/src/modules/${domain}/entities/${kebab}/`,
+  folders: domain => [
+    `- \`apps/api/src/modules/${domain}/entities/<entity>/\`: models, dto, repositories, services, controllers, mappers, validators, constants, testing`,
+    '- `apps/api/src/{config,security,audit,database,health,common,bootstrap}/`: cross-cutting code',
+  ],
+  requestPath: [
+    'Fastify assigns a request id and applies body limits; Helmet sets security headers',
+    'Guards run in order',
+    'DTOs are validated (unknown properties rejected), then the entity service runs the use case in a transaction.',
+  ],
+  codeRule: '- Validate all input through the DTOs; use the repositories (bound parameters), never string-built SQL.',
+};
+
+/** The Go release that builds the service, in CI and in the container image. */
+export const GO_RELEASE = '1.27';
+const STATICCHECK = 'honnef.co/go/tools/cmd/staticcheck@v0.8.2';
+
+const GO: Stack = {
+  language: 'golang',
+  summary: 'Go API with Gin and pgx on PostgreSQL',
+  migrateInImage: ['/app/api', 'migrate'],
+  migrateInCheckout: '$ROOT/apps/api/bin/api migrate',
+  migrateProgram: 'apps/api/bin/api',
+  migrationsDir: 'apps/api/internal/database/migrations/',
+  scripts: {
+    build: 'go build -C apps/api -trimpath -o bin/api ./cmd/api',
+    typecheckContracts: 'npm run typecheck -w packages/contracts',
+    lint: `test -z "$(gofmt -l apps/api)" && go vet -C apps/api ./... && go run -C apps/api ${STATICCHECK} ./...`,
+    test: 'npm run test:unit && npm run test:conformance',
+    unit: 'go test -C apps/api ./...',
+    recovery: 'cd apps/api && node --test --test-concurrency=1 "../../tests/generated/disaster-recovery/**/*.test.ts"',
+    migrate: 'apps/api/bin/api migrate',
+    start: 'apps/api/bin/api',
+  },
+  buildOutput: ['apps/api/bin/', 'coverage/'],
+  sonarExclusions: ['**/node_modules/**', 'apps/api/bin/**', '**/coverage/**'],
+  containerUser: 'nonroot (uid 65532, no shell in the image)',
+  supplyChain: { lockfile: 'commit apps/api/go.sum and package-lock.json', audit: 'govulncheck and npm audit --audit-level=high in CI' },
+  validation: 'record descriptors from schema constraints; unknown properties rejected',
+  policyExtensions: 'apps/api/internal/security/policy-extensions.go',
+  runtimeMetrics: '`process_*`, `go_*`',
+  customFiles: domain => [
+    `- Change behaviour in the custom files next to them: \`apps/api/internal/modules/${domain}/<entity>/<entity>.go\` (rules that run`,
+    '  before a record is saved or deleted, and after the change is stored), `apps/api/internal/app/extensions.go` (your own',
+    '  routes), `apps/api/internal/security/policy-extensions.go`, `security/policies/custom/`, `tests/custom/`.',
+  ],
+  entityFolder: (domain, kebab) => `apps/api/internal/modules/${domain}/${goPackage(kebab)}/`,
+  folders: domain => [
+    '- `apps/api/cmd/api/`: the program; `api` serves, `api migrate` changes the database',
+    `- \`apps/api/internal/modules/${domain}/<entity>/\`: one package per entity with its type, its description and your rules`,
+    '- `apps/api/internal/platform/`: what every entity uses: records, queries, policies, audit log, HTTP server (generated)',
+    '- `apps/api/internal/{app,security,database,contract}/`: how this project puts it together',
+  ],
+  requestPath: [
+    'The server assigns a request id, applies body limits and sets security headers',
+    'Checks run in order',
+    'The body is checked against the description of the entity (unknown properties rejected), then the change runs in a transaction.',
+  ],
+  codeRule: '- Validate all input before you use it, and pass values to SQL as parameters, never inside its text.',
+};
+
+/** The Go package of an entity: lower-case letters and digits, and never a word of the language. */
+export function goPackage(kebab: string): string {
+  const name = kebab.replaceAll('-', '');
+  return GO_WORDS.has(name) ? `${name}entity` : name;
+}
+
+const GO_WORDS = new Set([
+  'break', 'case', 'chan', 'const', 'continue', 'default', 'defer', 'else', 'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import', 'interface', 'map',
+  'package', 'range', 'return', 'select', 'struct', 'switch', 'type', 'var',
+  // Names that the generated code uses for its own packages, and folders that Go treats in its own way.
+  'record', 'query', 'app', 'config', 'contract', 'enums', 'migrations', 'security', 'service', 'internal', 'testdata', 'vendor', 'main', 'time', 'json', 'string', 'nil', 'any', 'error', 'bool', 'true', 'false',
+]);
+
+export const stackOf = (m: Pick<ProjectModel, 'language'>): Stack => (m.language === 'golang' ? GO : NODE);

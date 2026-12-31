@@ -6,6 +6,7 @@
 import type { ProjectModel } from '../model.js';
 import { loggingDoc } from './logging.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
 import { tracingDoc } from './tracing.js';
 
 /** apps/api/src/observability/metrics.generated.ts */
@@ -231,7 +232,7 @@ encrypted); the push works even with \`METRICS_ENABLED=false\`.
 | \`stackfoundry_outbox_pending_events\`, \`stackfoundry_outbox_oldest_pending_age_seconds\` | Change events waiting to be published |
 | \`stackfoundry_outbox_published_total\`, \`stackfoundry_outbox_publish_failures_total\` | Relay throughput and failures |` : ''}
 | \`stackfoundry_backup_*\` | Written by each backup to \`$BACKUP_DIR/backup.prom\` (node_exporter textfile collector) |
-| \`process_*\`, \`nodejs_*\` | Process and runtime |
+| ${stackOf(m).runtimeMetrics} | Process and runtime |
 
 Every series carries \`project="${m.name}"\` and \`environment\` (from APP_ENVIRONMENT). Labels never hold ids, tenants, users or URLs.
 

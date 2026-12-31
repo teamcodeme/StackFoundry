@@ -401,7 +401,7 @@ const FILTER_KINDS: Readonly<Record<string, string>> = {
   string: 'string', text: 'string', integer: 'integer', long: 'integer', float: 'number', double: 'number', decimal: 'decimal',
   boolean: 'boolean', date: 'date', time: 'time', instant: 'instant', zonedDateTime: 'instant', duration: 'duration', uuid: 'uuid', enum: 'enum',
 };
-const filterKind = (f: FieldModel): string => FILTER_KINDS[f.kind] ?? 'string';
+export const filterKind = (f: FieldModel): string => FILTER_KINDS[f.kind] ?? 'string';
 
 /** Every property a list can filter on, with its list-query kind. */
 export const filterables = (e: EntityModel): readonly { readonly name: string; readonly kind: string }[] => [

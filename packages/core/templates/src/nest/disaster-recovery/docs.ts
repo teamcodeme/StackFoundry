@@ -1,5 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file, lines, yaml, zone } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
 import { expectedTables } from './scripts.js';
 
 /** disaster-recovery/backup/backup-policy.generated.yaml */
@@ -221,7 +222,7 @@ export function migrationRollbackRunbook(m: ProjectModel): string {
     '',
     '1. Stop writes if the failure affects users (scale the API to zero).',
     '2. Look at the report in `disaster-recovery/backups/*.migration.json` and the migration header in',
-    '   `apps/api/src/database/migrations/`: each step is listed with its safety class; `down()` cannot bring back data',
+    '   `' + stackOf(m).migrationsDir + '`: each step is listed with its safety class; `down()` cannot bring back data',
     '   removed by a destructive step (the header says which).',
     '3. No data was lost (safe and may-fail steps): `bash disaster-recovery/migrations/rollback-migration.generated.sh revert <n>`',
     '   runs `down()` of the last n migrations. Every `down()` is tested by `tests/generated/disaster-recovery/migration-rollback.test.ts`.',

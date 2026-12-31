@@ -92,7 +92,7 @@ operate: security runbooks in `security/runbooks/`, recovery runbooks in `disast
 | Profile | `apps/api` layout | Planner today |
 |---|---|---|
 | NestJS (native) | `src/{main.ts, app.module(.generated).ts, config/, security/, audit/, database/{data-source,migrations}/, health/, common/, modules/<domain>/entities/<entity>/}`, `Dockerfile.generated` | Full project and entity paths |
-| Go Gin (native) | `cmd/server/main.go`, `internal/{app,security,audit,platform/database}/`, `internal/modules/<domain>/<entity>/`, `migrations/`, `go.mod` | Reserved: no paths until the renderer is designed |
+| Go Gin (native) | `cmd/api/main.go`, `internal/{app,security,contract,enums,database/migrations}/`, `internal/platform/` (the runtime), `internal/modules/<domain>/<entity>/`, `go.mod`, `Dockerfile.generated` | Full project and entity paths ([ADR 0078](../adr/0078-native-go-backend.md)) |
 | Java Spring Boot (native) | `src/main/java/<pkg>/{config,security,audit,modules/<domain>/<entity>}/`, `src/main/resources/db/migration/`, `src/test/java/` | Reserved |
 | Python FastAPI (native) | `app/{main.py,core,security,audit,db,modules/<domain>/<entity>}/`, `migrations/`, `tests/` | Reserved |
 | GO-DUCK, JHipster (external) | The provider's native tree | `apps/api/` as one `external-provider` entry |

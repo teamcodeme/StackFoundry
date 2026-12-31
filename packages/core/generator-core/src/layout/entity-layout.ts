@@ -22,6 +22,8 @@ function checkSegment(value: string): void {
 /** Per-entity planning options. `route` is the entity's URL segment (Next.js pages live under it); default: entity. */
 export interface EntityLayoutOptions {
   readonly route?: string;
+  /** The Go package of the entity; default: its name without dashes. */
+  readonly goPackage?: string;
 }
 
 /** Pure path contract, not a file writer. Domain/module and entity names are normalized upstream. */
@@ -39,7 +41,11 @@ export function planEntityLayout(domain: string, entity: string, value: unknown,
   const web = (frontend === 'angular' ? 'apps/web/src/app/features/' : 'apps/web/src/features/') + domain + '/entities/' + entity;
   const g = (base: string, file: string): LayoutEntry => ({ path: base + '/' + file, ownership: 'generated' });
   const c = (base: string, file: string): LayoutEntry => ({ path: base + '/' + file, ownership: 'custom' });
-  const paths: LayoutEntry[] = backend.ownership === 'native-layout' ? [
+  const go = 'apps/api/internal/modules/' + domain + '/' + (options.goPackage ?? entity.replaceAll('-', ''));
+  const paths: LayoutEntry[] = backend.ownership !== 'native-layout' ? [] : backend.selection.language === 'golang' ? [
+    g(go, entity + '.generated.go'),
+    c(go, entity + '.go'),
+  ] : [
     g(api, 'models/' + entity + '.entity.generated.ts'),
     g(api, 'dto/create-' + entity + '.dto.generated.ts'),
     g(api, 'dto/update-' + entity + '.dto.generated.ts'),
@@ -58,7 +64,7 @@ export function planEntityLayout(domain: string, entity: string, value: unknown,
     g(api, 'testing/' + entity + '.generated.spec.ts'),
     g(api, entity + '.module.generated.ts'),
     c(api, entity + '.module.ts'),
-  ] : [];
+  ];
   // Backend providers own their actual paths. Shared TypeScript API client contracts are independent.
   paths.push(g('packages/contracts/src/' + domain, entity + '.contract.generated.ts'));
   paths.push(g('packages/contracts/src/sdk/' + domain, entity + '.client.generated.ts'));
@@ -111,14 +117,17 @@ export function planEntityLayout(domain: string, entity: string, value: unknown,
   return paths;
 }
 
-/** Domain-level enum files: one TypeScript enum for the API and one string-union contract for clients. */
+/** Domain-level enum files: one enum for the API and one string-union contract for clients. */
 export function planEnumLayout(domain: string, enumName: string, value: unknown): readonly LayoutEntry[] {
   const selection = validateSelection(value);
   const backend = planBackend(selection.backend);
   checkSegment(domain);
   checkSegment(enumName);
   const paths: LayoutEntry[] = [];
-  if (backend.ownership === 'native-layout') paths.push({ path: 'apps/api/src/modules/' + domain + '/enums/' + enumName + '.enum.generated.ts', ownership: 'generated' });
+  if (backend.ownership === 'native-layout') {
+    const path = backend.selection.language === 'golang' ? 'apps/api/internal/enums/' + enumName + '.generated.go' : 'apps/api/src/modules/' + domain + '/enums/' + enumName + '.enum.generated.ts';
+    paths.push({ path, ownership: 'generated' });
+  }
   paths.push({ path: 'packages/contracts/src/' + domain + '/' + enumName + '.enum.contract.generated.ts', ownership: 'generated' });
   return paths;
 }

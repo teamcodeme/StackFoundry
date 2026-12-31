@@ -4,6 +4,7 @@ import { COMPOSER_NAME, COMPOSER_PORT, upstreamVariable } from '../gateway/gatew
 import type { ProjectModel } from '../nest/model.js';
 import { grpcReferences, referenceGrpcVariable, referenceUrlVariable, referencedServices } from '../nest/federation/references.js';
 import type { KubeComponent, KubernetesModel } from './model.js';
+import { stackOf } from '../nest/shared/stack.js';
 import { composerUpstreamVariable } from '../composer/model.js';
 
 const API_PROBES = { live: '/api/health/live', ready: '/api/health/ready' } as const;
@@ -53,7 +54,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     env: apiEnv(m),
     secretKeys: apiSecretKeys(m),
     database: over.database ?? m.name,
-    migrateCommand: ['node', 'dist/database/migrate.generated.js'],
+    migrateCommand: [...stackOf(m).migrateInImage],
     tenantProvisioner: m.tenancy.mode === 'database',
     ...(m.tenancy.mode === 'hybrid' ? { tenantMoves: true } : {}),
     cache: m.cache?.provider,

@@ -43,7 +43,7 @@ Design principles:
 
 ### Backend
 
-The following six design profiles are recognized by the Phase 0 selection contract. NestJS is built. Go, Java and Python follow, in that order, as native generators for v1.0 ([ADR 0060](docs/adr/0060-v1-backend-languages.md)).
+The following six design profiles are recognized by the Phase 0 selection contract. NestJS is built, and native Go has its first part ([ADR 0078](docs/adr/0078-native-go-backend.md): REST, one tenant). The rest of Go, then Java and Python follow as native generators for v1.0 ([ADR 0060](docs/adr/0060-v1-backend-languages.md)).
 
 | Language | Framework | Generation provider |
 |---|---|---|

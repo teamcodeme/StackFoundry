@@ -5,6 +5,7 @@
  */
 import type { GeneratedFile } from '@teamcodeme/stackfoundry-generator-core';
 import { nest } from '@teamcodeme/stackfoundry-templates';
+import type { MigrationFormat } from '../backend.js';
 
 export interface ExistingMigration {
   readonly seq: number;
@@ -31,13 +32,11 @@ export interface MigrationPlan {
   readonly markedForDeletion?: readonly string[];
 }
 
-export const MIGRATIONS_DIR = 'apps/api/src/database/migrations/';
-
-export function planMigrations(schema: nest.DbSchema, input: MigrationInput): { plan: MigrationPlan; files: GeneratedFile[] } {
+export function planMigrations(format: MigrationFormat, schema: nest.DbSchema, input: MigrationInput): { plan: MigrationPlan; files: GeneratedFile[] } {
   const files: GeneratedFile[] = [];
   const existing = [...input.existing].sort((a, b) => a.seq - b.seq);
   existing.forEach((x, i) => { if (x.seq !== i + 1) throw new Error(`migration history has a gap before ${x.seq}`); });
-  for (const x of existing) files.push({ path: MIGRATIONS_DIR + nest.migrationFileName(x), ownership: 'generated', content: x.content, immutable: true });
+  for (const x of existing) files.push({ path: format.directory + format.fileName(x), ownership: 'generated', content: x.content, immutable: true });
   const records: nest.MigrationRecord[] = existing.map(x => ({ seq: x.seq, slug: x.slug }));
   const before = input.previousSchema ?? { ...nest.EMPTY_SCHEMA, tenancy: schema.tenancy };
   if (!input.previousSchema && existing.length) throw new Error('migrations exist but there is no previous schema snapshot');
@@ -45,11 +44,11 @@ export function planMigrations(schema: nest.DbSchema, input: MigrationInput): { 
   let added: MigrationPlan['added'];
   if (!diff.errors.length && diff.steps.length) {
     const record = { seq: existing.length + 1, slug: existing.length ? 'schema-update' : 'initial-schema' };
-    const path = MIGRATIONS_DIR + nest.migrationFileName(record);
-    files.push({ path, ownership: 'generated', content: nest.migrationFile(record, diff.steps, schema.tenancy === 'database' || schema.tenancy === 'hybrid' ? schema.tenancy : 'schema'), immutable: true });
+    const path = format.directory + format.fileName(record);
+    files.push({ path, ownership: 'generated', content: format.file(record, diff.steps, schema.tenancy), immutable: true });
     records.push(record);
     added = { ...record, path };
   }
-  files.push({ path: MIGRATIONS_DIR + 'index.generated.ts', ownership: 'generated', content: nest.migrationsIndex(records) });
+  if (format.index) files.push({ path: format.directory + format.index.name, ownership: 'generated', content: format.index.file(records) });
   return { plan: { added, steps: diff.steps, errors: diff.errors, hints: diff.hints, records }, files };
 }

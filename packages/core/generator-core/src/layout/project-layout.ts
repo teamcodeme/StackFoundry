@@ -112,6 +112,21 @@ const CI: readonly LayoutEntry[] = [
   g('.github/workflows/dr-drill.generated.yml'),
 ];
 
+/** What every native backend shares: the workspace, the contracts package and the image of the API. */
+const NATIVE_API: readonly LayoutEntry[] = [
+  s('package.json'),
+  g('apps/api/Dockerfile.generated'),
+  g('apps/api/Dockerfile.generated.dockerignore'),
+  s('packages/contracts/package.json'),
+  g('packages/contracts/tsconfig.generated.json'),
+  g('infrastructure/docker/postgres-init.generated.sh'),
+  g('infrastructure/docker/postgres-standby-init.generated.sh'),
+  g('docs/observability.generated.md'),
+];
+
+/** Alert rules for the metrics (ADR 0032). */
+const ALERT_RULES: readonly LayoutEntry[] = [g('infrastructure/monitoring/alerts.generated.yaml')];
+
 /** NestJS reference backend: project-level wiring around apps/api/src/modules (entity paths come from planEntityLayout).
  * `.generated` files are rewritten; `tsconfig.json`, `eslint.config.mjs`, `main.ts`, `app.module.ts` and
  * `policy-extensions.ts` are yours and extend or import their generated counterpart. */
@@ -258,20 +273,14 @@ const NEST_CLOUD_RUN: readonly LayoutEntry[] = [
   s('disaster-recovery/runbooks/serverless-recovery.md'),
 ];
 
-/** Observability (ADR 0032): Prometheus metrics on their own port and alert rules. */
+/** Observability (ADR 0032): Prometheus metrics on their own port. */
 const NEST_OBSERVABILITY: readonly LayoutEntry[] = [
   g('apps/api/src/observability/metrics.generated.ts'),
-  g('infrastructure/monitoring/alerts.generated.yaml'),
 ];
 
 /** Tracing (ADR 0033): OpenTelemetry spans exported over OTLP/HTTP. */
 const NEST_TRACING: readonly LayoutEntry[] = [
   g('apps/api/src/observability/tracing.generated.ts'),
-];
-
-/** Documentation of the logs, and of metrics and tracing when they are on. */
-const NEST_OBSERVABILITY_DOC: readonly LayoutEntry[] = [
-  g('docs/observability.generated.md'),
 ];
 
 /** Messaging (ADR 0031): NATS broker, outbox relay, live events, AsyncAPI contract, replay script and runbook. */
@@ -380,14 +389,7 @@ const NEST_HYBRID_TENANCY: readonly LayoutEntry[] = [s('disaster-recovery/runboo
 const KUBERNETES_TENANT_MOVES: readonly LayoutEntry[] = [g('deploy/kubernetes/move-tenant.generated.sh')];
 
 const NEST_API: readonly LayoutEntry[] = [
-  s('package.json'),
-  g('apps/api/Dockerfile.generated.dockerignore'),
-  s('packages/contracts/package.json'),
-  g('packages/contracts/tsconfig.generated.json'),
-  g('infrastructure/docker/postgres-init.generated.sh'),
-  g('infrastructure/docker/postgres-standby-init.generated.sh'),
   s('apps/api/package.json'),
-  g('apps/api/Dockerfile.generated'),
   g('apps/api/tsconfig.generated.json'),
   c('apps/api/tsconfig.json'),
   g('apps/api/tsconfig.test.generated.json'),
@@ -445,6 +447,24 @@ const NEST_IDENTITY: readonly LayoutEntry[] = [
   g('apps/api/src/identity/identity.controller.generated.ts'),
   g('apps/api/src/identity/identity.module.generated.ts'),
   g('apps/api/src/identity/manage-users.generated.ts'),
+];
+
+/**
+ * Go backend (ADR 0078). `internal/platform` is the runtime every Go service shares; `internal/app` puts this service
+ * together. `cmd/api/main.go`, `extensions.go` and `policy-extensions.go` are yours. Entity paths come from planEntityLayout.
+ */
+const GO_API: readonly LayoutEntry[] = [
+  s('apps/api/go.mod'),
+  s('apps/api/go.sum'),
+  c('apps/api/cmd/api/main.go'),
+  g('apps/api/internal/platform/'),
+  g('apps/api/internal/app/app.generated.go'),
+  c('apps/api/internal/app/extensions.go'),
+  g('apps/api/internal/contract/contract.generated.go'),
+  g('apps/api/internal/contract/openapi.generated.json'),
+  g('apps/api/internal/database/migrations/'),
+  g('apps/api/internal/security/policies.generated.go'),
+  c('apps/api/internal/security/policy-extensions.go'),
 ];
 
 /** Every frontend: the app manifest, container image, browser E2E tests against the generated API. */
@@ -614,10 +634,11 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   const backend = planBackend(selection.backend);
   const delegation = delegateFrontend(selection);
   const paths: LayoutEntry[] = [...ROOT];
-  // Native NestJS is the only backend with a designed renderer layout. External providers own apps/api; other
-  // native targets keep their documented framework idioms and get paths once their renderer is designed.
-  if (backend.ownership === 'native-layout') {
-    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'hybrid' ? NEST_HYBRID_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' || selection.tenancy === 'hybrid' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.messaging ? NEST_CONSUMERS : []), ...(selection.search ? NEST_SEARCH : []), ...(selection.documents ? NEST_DOCUMENTS : []), ...(selection.storage ? NEST_STORAGE : []), ...(selection.serverless ? NEST_SERVERLESS : NEST_SYSTEM_STATUS), ...(selection.cloudRun ? NEST_CLOUD_RUN : []), ...(selection.sharedRateLimits ? NEST_SHARED_RATE_LIMITS : []), ...(selection.metering ? NEST_METERING : []), ...(selection.jobs ? NEST_JOBS : []), ...(selection.messagePack ? NEST_MESSAGE_PACK : []), ...(selection.ask ? NEST_ASK : []), ...(selection.offline ? NEST_OFFLINE : []), ...(selection.accessRules ? NEST_ACCESS_RULES : []), ...(selection.broadcast ? NEST_BROADCAST : []), ...(selection.mobile ? NEST_MOBILE : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.search && selection.documents ? NEST_DOCUMENT_SEARCH : []), ...(selection.references ? NEST_REFERENCES : []), ...(selection.graphql ? NEST_GRAPHQL : []), ...(selection.grpc ? NEST_GRPC : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []), ...NEST_OBSERVABILITY_DOC);
+  // External providers own apps/api. Other native targets get paths once their renderer is designed.
+  if (backend.ownership === 'native-layout') paths.push(...NATIVE_API, ...(selection.metrics ? ALERT_RULES : []));
+  if (backend.ownership === 'native-layout' && backend.selection.language === 'golang') paths.push(...GO_API, ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.mobile ? NEST_MOBILE : []));
+  else if (backend.ownership === 'native-layout') {
+    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'hybrid' ? NEST_HYBRID_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' || selection.tenancy === 'hybrid' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.messaging ? NEST_CONSUMERS : []), ...(selection.search ? NEST_SEARCH : []), ...(selection.documents ? NEST_DOCUMENTS : []), ...(selection.storage ? NEST_STORAGE : []), ...(selection.serverless ? NEST_SERVERLESS : NEST_SYSTEM_STATUS), ...(selection.cloudRun ? NEST_CLOUD_RUN : []), ...(selection.sharedRateLimits ? NEST_SHARED_RATE_LIMITS : []), ...(selection.metering ? NEST_METERING : []), ...(selection.jobs ? NEST_JOBS : []), ...(selection.messagePack ? NEST_MESSAGE_PACK : []), ...(selection.ask ? NEST_ASK : []), ...(selection.offline ? NEST_OFFLINE : []), ...(selection.accessRules ? NEST_ACCESS_RULES : []), ...(selection.broadcast ? NEST_BROADCAST : []), ...(selection.mobile ? NEST_MOBILE : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.search && selection.documents ? NEST_DOCUMENT_SEARCH : []), ...(selection.references ? NEST_REFERENCES : []), ...(selection.graphql ? NEST_GRAPHQL : []), ...(selection.grpc ? NEST_GRPC : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []));
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));
   }
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));

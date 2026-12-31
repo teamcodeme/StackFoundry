@@ -6,6 +6,7 @@
  */
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
 import { runbook } from './docs.js';
 
 export const STANDBY_SLOT = 'standby_1';
@@ -170,7 +171,7 @@ echo "Promoted in $(( $(date +%s) - started ))s (RTO ${m.dr.rto})." >&2
 cat >&2 <<'NEXT'
 Next:
   1. Point DATABASE_URL (api) and the migration owner URL at the promoted server, then restart the api.
-  2. Check: node dist/database/migrate.generated.js --status (same version as before), then the smoke checks.
+  2. Check: ${stackOf(m).migrateInImage.join(' ')} --status (same version as before), then the smoke checks.
   3. The old primary must not come back as a primary: rebuild it as the new standby (empty volume, new base backup).
   4. Take a fresh backup from the new primary: disaster-recovery/backup/backup.generated.sh.
 NEXT
