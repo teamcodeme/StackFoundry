@@ -53,7 +53,8 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
   const files = r => Object.fromEntries(r.files.map(f => [f.path, f.content]));
   const own = files(generateGo(ir, cfg, options));
   const nest = files(generateNest(ir, { ...cfg, backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' } }, options));
-  const shared = Object.keys(own).filter(p => p.startsWith('packages/contracts/openapi/') || p.startsWith('packages/contracts/src/') || p.startsWith('packages/contracts/proto/') || p.startsWith('tests/conformance/'));
+  const shared = Object.keys(own).filter(p => p.startsWith('packages/contracts/openapi/') || p.startsWith('packages/contracts/src/') || p.startsWith('packages/contracts/proto/') || p.startsWith('tests/conformance/') || p === 'disaster-recovery/runbooks/access-rules.md');
+  assert.ok(shared.includes('packages/contracts/src/sdk/messagepack.generated.ts') && shared.includes('disaster-recovery/runbooks/access-rules.md'));
   assert.ok(shared.length > 20);
   const start = 'tests/conformance/model.generated.json';
   for (const path of shared.filter(p => p !== start)) assert.equal(own[path], nest[path], path);
@@ -67,7 +68,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
 for (const [name, tenancy, messaging] of [['go-store', 'single', 'nats'], ['go-tenant-store', 'shared', 'mqtt']]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateGo(ir, cfg, options);
-  const selection = { mode: 'api', tenancy, messaging, grpc: true, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
+  const selection = { mode: 'api', tenancy, messaging, grpc: true, messagePack: true, accessRules: true, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
   const planned = planProjectLayout(selection);
   const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
@@ -89,8 +90,8 @@ test('the runtime arrives complete, with its tests, under the module path of the
 test('the tests of the runtime use the tables that the generated migrations make', () => {
   const tables = text => Object.fromEntries([...text.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\s*\)/g)].map(x => [x[1], x[2].replace(/\s+/g, ' ').trim()]));
   const own = tables(read('internal/platform/dbtest/schema.sql', runtime));
-  const made = tables(generated('entity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']);
-  assert.deepEqual(Object.keys(own).sort(), ['event_ticket', 'inbox_event', 'outbox_event', 'saga_instance']);
+  const made = tables(generated('entity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats }\nsecurity: { accessRules: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']);
+  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'event_ticket', 'inbox_event', 'outbox_event', 'saga_instance']);
   for (const [name, columns] of Object.entries(own)) assert.equal(columns, made[name], name);
 });
 

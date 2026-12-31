@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 
+	"stackfoundry/api/internal/platform/msgpack"
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/query"
 )
@@ -50,6 +51,8 @@ type Call struct {
 	*http.Request
 	// Param returns a segment of the path.
 	Param func(name string) string
+	// MessagePack lets the body be MessagePack as well. Handlers never notice: they get JSON.
+	MessagePack bool
 }
 
 // ID is the record of the path.
@@ -82,10 +85,17 @@ func (c *Call) OptionalJSON() (json.RawMessage, error) {
 	if len(body) == 0 {
 		return nil, nil
 	}
-	if kind, _, err := mime.ParseMediaType(c.Header.Get("Content-Type")); err != nil || kind != "application/json" {
+	kind, _, err := mime.ParseMediaType(c.Header.Get("Content-Type"))
+	switch {
+	case err == nil && c.MessagePack && msgpack.IsType(kind):
+		text, err := msgpack.ToJSON(body)
+		if err != nil {
+			return nil, problem.BadRequest("The body is not valid MessagePack: %v.", err)
+		}
+		return text, nil
+	case err != nil || kind != "application/json":
 		return nil, &problem.Error{Status: http.StatusUnsupportedMediaType, Detail: "The body must be application/json."}
-	}
-	if !json.Valid(body) {
+	case !json.Valid(body):
 		return nil, problem.BadRequest("The body is not valid JSON.")
 	}
 	return body, nil
@@ -94,7 +104,7 @@ func (c *Call) OptionalJSON() (json.RawMessage, error) {
 // Answer is a success.
 type Answer struct {
 	Status int
-	// Body is written as JSON.
+	// Body is written as JSON, or as MessagePack where the caller prefers it.
 	Body any
 	// File is written instead of Body.
 	File *File

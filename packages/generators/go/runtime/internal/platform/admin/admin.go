@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"stackfoundry/api/internal/platform/audit"
 	"stackfoundry/api/internal/platform/policy"
@@ -64,6 +65,7 @@ func (a *Admin) trail(c *web.Call) (*web.Answer, error) {
 const (
 	mostRoles       = 50
 	mostPermissions = 200
+	longestSubject  = 255
 )
 
 var (
@@ -85,6 +87,7 @@ func (a *Admin) simulate(c *web.Call) (*web.Answer, error) {
 		Roles       []string `json:"roles"`
 		TenantRoles []string `json:"tenantRoles"`
 		Permissions []string `json:"permissions"`
+		Subject     *string  `json:"subject"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -104,6 +107,11 @@ func (a *Admin) simulate(c *web.Call) (*web.Answer, error) {
 	if len(body.Permissions) > mostPermissions || !eachMatches(body.Permissions, permissionName) {
 		problems = append(problems, "permissions must be an array of at most 200 names such as product:read")
 	}
+	if body.Subject != nil && a.policies.ManageRules() == "" {
+		problems = append(problems, "property subject should not exist")
+	} else if body.Subject != nil && (*body.Subject == "" || utf8.RuneCountInString(*body.Subject) > longestSubject) {
+		problems = append(problems, "subject must be a text of 1 to 255 characters")
+	}
 	if problems != nil {
 		return nil, problem.Invalid(problems)
 	}
@@ -111,9 +119,15 @@ func (a *Admin) simulate(c *web.Call) (*web.Answer, error) {
 	if permissions == nil {
 		permissions = a.policies.Names()
 	}
+	// The person of the question in the tenant of the one who asks. Without a person only rules about roles count.
+	about := policy.CallerOf(c.Context())
+	about.Subject = ""
+	if body.Subject != nil {
+		about.Subject = *body.Subject
+	}
 	decisions := make([]policy.Decision, len(permissions))
 	for i, permission := range permissions {
-		decisions[i] = a.policies.Simulate(permission, body.Roles, body.TenantRoles)
+		decisions[i] = a.policies.Simulate(permission, body.Roles, body.TenantRoles, about)
 	}
 	a.audit.Security(c.Context(), "policy.simulated", true, audit.Details{"roles": body.Roles, "permissions": len(permissions)})
 	return web.OK(decisions), nil

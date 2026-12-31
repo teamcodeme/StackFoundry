@@ -150,7 +150,6 @@ export function nestFiles(m: nest.ProjectModel, migrations: readonly RenderedFil
   if (m.messagePack) {
     put(src + 'common/messagepack/codec.generated.ts', t.messagePackCodec());
     put(src + 'common/messagepack/negotiation.generated.ts', t.messagePackNegotiation());
-    put('packages/contracts/src/sdk/messagepack.generated.ts', t.messagePackCodec());
     put('tests/generated/contract/messagepack.test.ts', t.messagePackTest(m));
   }
   if (m.jobs) {

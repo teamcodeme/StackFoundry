@@ -30,6 +30,7 @@ import (
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/record"
+	"stackfoundry/api/internal/platform/rules"
 	"stackfoundry/api/internal/platform/saga"
 	"stackfoundry/api/internal/platform/server"
 	"stackfoundry/api/internal/platform/status"
@@ -236,6 +237,11 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	monitor := status.New(settings.Log, dependencies...)
 	routes = append(routes, admin.New(definition.Policies, trail, monitor, definition.MultiTenant).Routes(settings.AuditLog)...)
+	var accessRules *rules.Store
+	if definition.Policies.ManageRules() != "" {
+		accessRules = rules.New(db, definition.Policies, trail, logger, settings.RulesRefresh)
+		routes = append(routes, accessRules.Routes()...)
+	}
 	var tenants *tenant.Register
 	if definition.MultiTenant {
 		tenants = tenant.New(db, trail, records.OfTenants())
@@ -245,7 +251,8 @@ func serve(ctx context.Context, definition Definition) error {
 		routes = append(routes, definition.Routes(tools)...)
 	}
 	handler := server.New(server.Parts{
-		Config: settings, Logger: logger, Metrics: measured, Verifier: verifier, Policies: definition.Policies, Audit: trail, Monitor: monitor, Tenants: tenants, Contract: definition.Contract,
+		Config: settings, Logger: logger, Metrics: measured, Verifier: verifier, Policies: definition.Policies, Audit: trail, Monitor: monitor, Tenants: tenants, Rules: accessRules,
+		Contract: definition.Contract,
 	}, routes)
 	var remote Remote
 	if definition.GRPC != nil {

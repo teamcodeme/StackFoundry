@@ -5,6 +5,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const secret = "0123456789abcdef0123456789abcdef"
@@ -116,5 +117,21 @@ func TestMigrationsNeedNoApplicationSecrets(t *testing.T) {
 	settings := map[string]string{"DATABASE_URL": "postgres://owner@db/shop"}
 	if _, err := LoadDatabase(func(name string) (string, bool) { value, ok := settings[name]; return value, ok }); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestAccessRulesAreReadAgainWithinAMinute(t *testing.T) {
+	defaults := shop
+	if c, err := load(defaults, "ACCESS_RULES_REFRESH_MS=1"); err != nil || c.RulesRefresh != 0 {
+		t.Errorf("a project without rules reads the setting: %v, %v", c, err)
+	}
+	defaults.AccessRules = true
+	if c, err := load(defaults); err != nil || c.RulesRefresh != 5*time.Second {
+		t.Errorf("got %v, %v", c, err)
+	}
+	for _, setting := range []string{"99", "60001", "soon"} {
+		if _, err := load(defaults, "ACCESS_RULES_REFRESH_MS="+setting); err == nil {
+			t.Errorf("%s was accepted", setting)
+		}
 	}
 }

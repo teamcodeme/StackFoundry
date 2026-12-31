@@ -91,6 +91,13 @@ if (model.features.accessRules) describe('access rules', () => {
     assert.equal((await send('GET')).status, 200, '* does not cover the rules themselves');
   });
 
+  if (!multiTenant) it('leave a trace', async () => {
+    const { id } = await add({ effect: 'deny', role: outsider, reason: 'an investigation' });
+    const { body } = await api.request('GET', '/api/admin/audit?action=access-rule.created', { token: await api.admin() });
+    const { details } = body.items.find(entry => entry.details.id === id);
+    assert.deepEqual([details.permission, details.effect, details.role, details.reason], [permission, 'deny', outsider, 'an investigation']);
+  });
+
   it('are for operators only, and one change does not undo another', async () => {
     const { id, version } = await add({ effect: 'deny', role: outsider });
     const change = { permission, effect: 'deny', role: outsider, reason: 'came back', active: false, version };
