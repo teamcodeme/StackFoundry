@@ -41,3 +41,10 @@ func TestAKeptRecordIsWhatItWas(t *testing.T) {
 		}
 	}
 }
+
+func TestTheIDsOfAPage(t *testing.T) {
+	page := Page{Items: []Object{{{Name: "id", Value: "a"}}, {{Name: "id", Value: json.RawMessage(`"b"`)}}}}
+	if got := strings.Join(page.IDs(), ","); got != "a,b" {
+		t.Errorf("got %q", got)
+	}
+}

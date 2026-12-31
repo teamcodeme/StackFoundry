@@ -30,7 +30,10 @@ type Route struct {
 	Open bool
 	// Tenant says whether the route is about a tenant. It makes no difference in a service without them.
 	Tenant Tenant
-	Handle Handler
+	// PerMinute is how often one caller may use the route, where the usual limit of the service does not fit. It is 0 for
+	// the usual one, and counts only in a service that limits requests.
+	PerMinute int
+	Handle    Handler
 }
 
 // Tenant is what a route needs to know of the tenant that the caller selects.

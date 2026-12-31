@@ -33,11 +33,48 @@ func (r *Records) Many(ctx context.Context, entity string, parameters url.Values
 	if err != nil {
 		return nil, err
 	}
+	return s.asked(ctx, parameters)
+}
+
+// View is an entity as one caller may read it.
+type View struct {
+	Entity *Entity
+	// Hidden are the fields that the caller may not see.
+	Hidden []string
+	// List returns the page that the parameters ask for, Report one of the reports: aggregate, trends or pivot.
+	List   func(ctx context.Context, parameters url.Values) (*Page, error)
+	Report func(ctx context.Context, name string, parameters url.Values) (any, error)
+}
+
+// Readable returns what the caller may read, in the order of the schema.
+func (r *Records) Readable(ctx context.Context) []View {
+	var out []View
+	for _, s := range r.order {
+		if r.policies.MayRead(ctx, s.entity.Key) {
+			out = append(out, View{Entity: s.entity, Hidden: s.hidden(ctx), List: s.asked, Report: s.report})
+		}
+	}
+	return out
+}
+
+func (s *Service) asked(ctx context.Context, parameters url.Values) (*Page, error) {
 	list, err := query.ParseList(parameters, &s.entity.List, s.hidden(ctx))
 	if err != nil {
 		return nil, err
 	}
 	return s.keptPage(ctx, parameters.Encode(), list)
+}
+
+func (s *Service) report(ctx context.Context, name string, parameters url.Values) (any, error) {
+	switch name {
+	case "aggregate":
+		return s.aggregate(ctx, parameters)
+	case "trends":
+		return s.trends(ctx, parameters)
+	case "pivot":
+		return s.pivot(ctx, parameters)
+	}
+	return nil, problem.NotFound("There is no report '%s'.", query.Short(name))
 }
 
 func (r *Records) readable(ctx context.Context, entity string) (*Service, error) {

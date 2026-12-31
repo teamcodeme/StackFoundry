@@ -65,7 +65,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
   assert.deepEqual(Object.keys(own).filter(p => p.startsWith('apps/api/') && p.endsWith('.ts')), [], 'no TypeScript in the service');
 });
 
-const EVERYTHING = { graphql: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, search: true };
+const EVERYTHING = { graphql: true, ask: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, search: true };
 for (const [name, selected] of [
   ['go-store', { tenancy: 'single', messaging: 'nats', ...EVERYTHING }],
   ['go-tenant-store', { tenancy: 'shared', messaging: 'mqtt', storage: true, ...EVERYTHING }],
@@ -126,6 +126,24 @@ test('the service answers GraphQL with the schema that its documentation shows, 
   assert.doesNotMatch(without['apps/api/internal/app/app.generated.go'], /GraphQL/);
 });
 
+test('the service sends the instructions that every language sends, and holds the client of its own provider only', () => {
+  const schema = '/** What we sell. */ entity Item { name String, /** Before `tax`. */ price BigDecimal }\nentity Shelf { code String }';
+  const claude = generated(schema, 'ai: { provider: anthropic }\n');
+  const nest = Object.fromEntries(generateNest(ok('m.jdl', schema), { ...config('ai: { provider: anthropic }\n'), backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' } }, options).files.map(f => [f.path, f.content]));
+  const between = (text, start) => text.slice(text.indexOf(start) + start.length).split('`')[0];
+  assert.equal(between(claude['apps/api/internal/contract/ask.generated.go'], 'const AskInstructions = `'), between(nest['apps/api/src/ask/ask.plan.generated.ts'], 'export const INSTRUCTIONS = `'));
+  const app = claude['apps/api/internal/app/ask.generated.go'];
+  assert.match(app, /"Item": \{About: "What we sell\.", Fields: map\[string\]string\{"price": "Before `tax`\."\}\}/);
+  assert.doesNotMatch(app, /"Shelf"/);
+  assert.match(app, /platform\/ask\/claude"[^]*claude\.New\(settings\)/);
+  assert.match(claude['apps/api/internal/app/app.generated.go'], /Ask: +config\.Claude,[^]*Ask: +plainQuestions,/);
+  assert.match(claude['apps/api/internal/security/policies.generated.go'], /"ask:query"/);
+  const own = generated(schema, 'ai: { provider: openai-compatible }\n')['apps/api/internal/app/ask.generated.go'];
+  assert.match(own, /chat\.New\(settings\)/);
+  assert.doesNotMatch(own, /claude/);
+  assert.equal(generated(schema)['apps/api/internal/app/ask.generated.go'], undefined);
+});
+
 test('the client of the cache is only in the program of a project that has a cache', () => {
   const app = extra => generated('entity A { name String }', extra)['apps/api/internal/app/app.generated.go'];
   assert.match(app('integrations: { cache: valkey }\n'), /config\.CacheDefaults\{Server: "valkey", Encrypted: true\}[^]*Cache: +redis\.New/);
@@ -136,7 +154,6 @@ test('what the Go backend does not offer yet is refused by name, never left out 
   for (const [extra, name] of [
     ['tenancy: { mode: schema }\n', 'tenancy.mode: schema'],
     ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
-    ['ai: { provider: anthropic }\n', 'ai'],
   ]) {
     const errors = errorsOf('entity A { name String }', extra).join('\n');
     assert.ok(errors.includes(name) && errors.includes('not available for the Go backend yet'), `${extra}: ${errors}`);

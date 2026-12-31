@@ -4,6 +4,7 @@ import { createHmac, generateKeyPairSync, randomBytes, sign as signBytes } from 
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { providerSettings } from './provider.mjs';
 import { searchAt, searchSettings } from './search.mjs';
 import { storageAt, storageSettings } from './s3.mjs';
 
@@ -72,8 +73,8 @@ export function createSecrets(shared) {
 }
 
 /**
- * Starts the built service of the project in `root` on CONFORMANCE_PORT, with its signing key, its metrics and gRPC on the
- * next three ports. `suites` are the variables that lib/api reads.
+ * Starts the built service of the project in `root` on CONFORMANCE_PORT, with its signing key, its metrics, gRPC and the
+ * stand-in for a model provider on the next four ports. `suites` are the variables that lib/api reads.
  */
 export async function startProject(root, model, secrets, settings = {}) {
   const port = Number(process.env.CONFORMANCE_PORT || 3997);
@@ -90,12 +91,13 @@ export async function startProject(root, model, secrets, settings = {}) {
         ...(model.features.cache && secrets.cache.url ? { CACHE_URL: secrets.cache.url, CACHE_KEY_PREFIX: secrets.cache.prefix, CACHE_ENCRYPTION_KEY: secrets.cache.key } : {}),
         ...(model.features.storage && secrets.storage ? storageSettings(secrets.storage) : {}),
         ...(model.features.search && secrets.search ? searchSettings(secrets.search) : {}),
+        ...(model.ask ? providerSettings(model.ask.provider, port + 4) : {}),
         GRPC_ENABLED: 'true', GRPC_WEB_ENABLED: 'true', GRPC_HOST: '127.0.0.1', GRPC_PORT: String(port + 3),
         ...keys.env, JWT_ISSUER: secrets.issuer, JWT_AUDIENCE: secrets.audience, OIDC_ISSUER_URL: secrets.issuer, OIDC_AUDIENCE: secrets.audience, ...settings,
       },
     });
     return {
-      suites: { CONFORMANCE_URL: url, CONFORMANCE_METRICS_URL: `http://127.0.0.1:${port + 2}/metrics`, CONFORMANCE_GRPC_URL: `http://127.0.0.1:${port + 3}`, CONFORMANCE_SECRETS: JSON.stringify(secrets) },
+      suites: { CONFORMANCE_URL: url, CONFORMANCE_METRICS_URL: `http://127.0.0.1:${port + 2}/metrics`, CONFORMANCE_GRPC_URL: `http://127.0.0.1:${port + 3}`, CONFORMANCE_PROVIDER_PORT: String(port + 4), CONFORMANCE_SECRETS: JSON.stringify(secrets) },
       stop: () => stop().finally(keys.close),
     };
   } catch (error) {

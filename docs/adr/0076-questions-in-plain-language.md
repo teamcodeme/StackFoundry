@@ -65,3 +65,5 @@ No new store.
 A stand-in server takes the place of the provider in the tests of three generated applications: what is sent, that results are
 those of the API, that hidden fields and closed resources stay out, 20 kinds of wrong plans, provider failures, the time limit
 and the limit on questions at the same time.
+
+Since [ADR 0091](0091-go-questions-in-plain-language.md) the `ask` suite holds every language to this contract, and Go services have the feature.

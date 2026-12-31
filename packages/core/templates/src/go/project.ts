@@ -1,4 +1,6 @@
 import type { EntityModel, ProjectModel } from '../nest/model.js';
+import { ASK_PERMISSION, askEntities, askRoles } from '../nest/ask/model.js';
+import { INSTRUCTIONS } from '../nest/ask/instructions.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
 import { graphqlSdl } from '../nest/graphql/graphql.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
@@ -55,6 +57,7 @@ export function appFile(m: ProjectModel): string {
       ['Metrics', when(m.observability.metrics)],
       ['Broker', broker && `config.${broker.setting}`],
       ['GraphQL', when(m.graphql)],
+      ['Ask', m.ask && (m.ask.provider === 'anthropic' ? 'config.Claude' : 'config.ChatCompletions')],
       ['GRPC', when(m.grpc)],
       ['MessagePack', when(m.messagePack)],
       ['AccessRules', when(m.security.accessRules)],
@@ -78,6 +81,7 @@ export function appFile(m: ProjectModel): string {
     ['Cache', when(m.cache !== undefined, 'redis.New')],
     ['Storage', when(m.storage !== undefined, 's3.New')],
     ['GraphQL', when(m.graphql, 'questions')],
+    ['Ask', when(m.ask !== undefined, 'plainQuestions')],
     ['GRPC', when(m.grpc, 'remote')],
   ]));
   return `${GENERATED_GO}
@@ -134,6 +138,39 @@ ${imports(own, ['log/slog', ...['contract', 'platform/config', 'platform/graphql
 func questions(settings config.GraphQL, records *record.Records, logger *slog.Logger) (web.Route, error) {
 	return graphql.Route(contract.GraphQL, settings, records, logger)
 }
+`;
+}
+
+/** internal/app/ask.generated.go: only the client of the chosen provider is in the program. */
+export function askFile(m: ProjectModel): string {
+  const own = modulePath(m);
+  const client = m.ask!.provider === 'anthropic' ? 'claude' : 'chat';
+  const words = askEntities(m).flatMap((e): Pair[] => {
+    const fields = e.fields.filter(f => f.doc).map((f): Pair => [str(f.name), str(f.doc!)]);
+    const known = [...(e.doc ? [`About: ${str(e.doc)}`] : []), ...(fields.length ? [`Fields: map[string]string{${fields.map(([name, text]) => `${name}: ${text}`).join(', ')}}`] : [])];
+    return known.length ? [[str(e.name), `{${known.join(', ')}}`]] : [];
+  });
+  return `${GENERATED_GO}
+
+package app
+
+${imports(own, ['log/slog', ...['contract', 'platform/ask', `platform/ask/${client}`, 'platform/config', 'platform/record', 'platform/web'].map(name => `${own}/internal/${name}`)])}
+
+// plainQuestions answers questions in plain language (ADR 0076): the model chooses a read of the REST API, which runs as
+// the caller.
+func plainQuestions(settings config.Ask, records *record.Records, logger *slog.Logger) web.Route {
+	return ask.Route(ask.Parts{
+		Settings:     settings,
+		Instructions: contract.AskInstructions,
+		Words:        words,
+		Records:      records,
+		Model:        ${client}.New(settings),
+		Logger:       logger,
+	})
+}
+
+// words are what the schema says about the records. The model reads them.
+var words = ${block('map[string]ask.Words{', pairs(words))}
 `;
 }
 
@@ -268,6 +305,7 @@ export function policiesFile(m: ProjectModel): string {
     ...(platform.includes('platform:tenants') ? [[str('platform:tenants'), permission(false, [m.tenancy.platformRole])] as const] : []),
     ...(m.messaging ? [[str('events:read'), permission(false, eventReaders(m))] as const] : []),
     ...(m.graphql ? [[str('graphql:query'), permission(false, graphqlReaders(m))] as const] : []),
+    ...(m.ask ? [[str(ASK_PERMISSION), permission(false, askRoles(m))] as const] : []),
     ...(hasSystemStatus(m) ? [[str(status.permission), permission(false, [status.role])] as const] : []),
     ...(m.jobs ? [[str(jobs.permission), permission(false, [jobs.role])] as const] : []),
     ...(m.observability.metering ? [[str('admin:usage'), permission(false, ['ROLE_ADMIN'])] as const] : []),
@@ -354,6 +392,17 @@ import _ "embed" // for the directive below
 //
 //go:embed graphql.generated.graphql
 var GraphQL string
+`;
+}
+
+/** internal/contract/ask.generated.go */
+export function askContractFile(): string {
+  return `${GENERATED_GO}
+
+package contract
+
+// AskInstructions tell the model what to do with a question. Services in every language send this text.
+const AskInstructions = \`${INSTRUCTIONS}\`
 `;
 }
 

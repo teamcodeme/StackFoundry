@@ -58,6 +58,7 @@ func start(t *testing.T, change func(*config.Config)) *Server {
 			body, err := call.JSON()
 			return web.OK(body), err
 		}},
+		{Method: http.MethodPost, Path: "/dear", Open: true, PerMinute: 2, Handle: func(*web.Call) (*web.Answer, error) { return web.NoContent(), nil }},
 		{Method: http.MethodGet, Path: "/panic", Open: true, Handle: func(*web.Call) (*web.Answer, error) { panic("the secret plan") }},
 		{Method: http.MethodGet, Path: "/broken", Open: true, Handle: func(*web.Call) (*web.Answer, error) { return nil, errors.New("the secret plan") }},
 		{Method: http.MethodGet, Path: "/half", Open: true, Handle: func(*web.Call) (*web.Answer, error) {
@@ -232,7 +233,7 @@ func (r *replicas) Count(_ context.Context, who string, _ time.Duration, _ int) 
 func TestTheLimitIsSharedByTheReplicasWhileTheyCanCountTogether(t *testing.T) {
 	shared, now := &replicas{}, time.Now()
 	l := newLimiter(config.RateLimit{Enabled: true, PerMinute: 1}, shared)
-	refuse := func() (string, bool) { return l.refuse(t.Context(), "GET /a", "2001:db8::1", now) }
+	refuse := func() (string, bool) { return l.refuse(t.Context(), "GET /a", "2001:db8::1", 1, now) }
 	for range 3 {
 		if _, no := refuse(); no {
 			t.Fatal("the others did not refuse")
@@ -257,13 +258,13 @@ func TestTheLimitIsSharedByTheReplicasWhileTheyCanCountTogether(t *testing.T) {
 func TestTheLimitCountsPerClientRouteAndMinute(t *testing.T) {
 	l, now := newLimiter(config.RateLimit{Enabled: true, PerMinute: 2}, nil), time.Unix(1_700_000_000, 0)
 	refused := func(route, address string, at time.Time) bool {
-		_, no := l.refuse(t.Context(), route, address, at)
+		_, no := l.refuse(t.Context(), route, address, 2, at)
 		return no
 	}
 	if refused("GET /a", "2001:db8::1", now) || refused("GET /a", "2001:db8::2", now) {
 		t.Fatal("refused too early")
 	}
-	if wait, no := l.refuse(t.Context(), "GET /a", "2001:db8::3", now.Add(30*time.Second)); !no || wait != "30" {
+	if wait, no := l.refuse(t.Context(), "GET /a", "2001:db8::3", 2, now.Add(30*time.Second)); !no || wait != "30" {
 		t.Errorf("one network counts as one client: %v, wait %q", no, wait)
 	}
 	if refused("GET /b", "2001:db8::1", now) || refused("GET /a", "2001:db8:0:1::1", now) {
@@ -336,5 +337,18 @@ func TestStoppingWaitsForSockets(t *testing.T) {
 	s.Wait()
 	if !ended {
 		t.Error("the socket was cut off")
+	}
+}
+
+func TestARouteMayHaveALimitOfItsOwn(t *testing.T) {
+	s := start(t, func(c *config.Config) { c.RateLimit = config.RateLimit{Enabled: true, PerMinute: 3} })
+	count := func(method, path string) (passed int) {
+		for ask(s, method, path, "").Code != http.StatusTooManyRequests {
+			passed++
+		}
+		return passed
+	}
+	if dear, usual := count(http.MethodPost, "/api/dear"), count(http.MethodGet, "/api/open"); dear != 2 || usual != 3 {
+		t.Errorf("got %d and %d", dear, usual)
 	}
 }

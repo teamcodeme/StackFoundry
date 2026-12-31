@@ -11,7 +11,6 @@ const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] 
   ['tenancy.federation', m => m.entities.some(e => e.features.federated)],
   ['a gateway topology', m => m.topology !== undefined],
   ['persistence.document', m => m.documents !== undefined],
-  ['ai', m => m.ask !== undefined],
   ['offline', m => m.offline !== undefined],
   ['deployment.serverless: aws-lambda', m => m.serverless === 'aws-lambda'],
 ];

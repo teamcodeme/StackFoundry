@@ -53,6 +53,8 @@ export class AskModel {
     }, { signal }).catch((err: unknown) => {
       throw new ModelError(err instanceof Anthropic.APIError ? \`\${err.name} \${err.status ?? ''}\`.trim() : 'no connection');
     });
+    // The types promise a message; something else that answers on this address does not.
+    if (!Array.isArray((answer as Partial<typeof answer> | null)?.content) || !answer.usage) throw new ModelError('answer is no message');
     const usage = { model: answer.model, inputTokens: answer.usage.input_tokens + (answer.usage.cache_read_input_tokens ?? 0) + (answer.usage.cache_creation_input_tokens ?? 0), outputTokens: answer.usage.output_tokens };
     if (answer.stop_reason === 'refusal') return { text: null, ...usage };
     if (answer.stop_reason !== 'end_turn') throw new ModelError(\`stopped: \${answer.stop_reason}\`);

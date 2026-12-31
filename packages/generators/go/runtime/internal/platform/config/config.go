@@ -48,6 +48,8 @@ type Defaults struct {
 	GRPC bool
 	// GraphQL answers questions about the records, next to REST (ADR 0036).
 	GraphQL bool
+	// Ask names the provider of the model that reads questions in plain language (ADR 0076).
+	Ask AskProvider
 	// MessagePack is understood and spoken next to JSON (ADR 0075).
 	MessagePack bool
 	// AccessRules can be made while the service runs (ADR 0072).
@@ -95,6 +97,7 @@ type Config struct {
 	Messaging   Messaging
 	GRPC        GRPC
 	GraphQL     GraphQL
+	Ask         Ask
 	MessagePack bool
 	// RulesRefresh is how old the access rules may be that a request is decided with; 0 in a service without them.
 	RulesRefresh time.Duration
@@ -191,6 +194,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Messaging:   r.messaging(defaults, production),
 		GRPC:        r.grpc(defaults.GRPC, production),
 		GraphQL:     r.graphQL(defaults.GraphQL, production),
+		Ask:         r.ask(defaults.Ask, production),
 		MessagePack: defaults.MessagePack,
 		Jobs:        r.jobs(defaults.Jobs),
 		Metering:    r.metering(defaults.Metering),

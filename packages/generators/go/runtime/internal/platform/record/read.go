@@ -324,6 +324,20 @@ type Page struct {
 	Total int64    `json:"total"`
 }
 
+// IDs returns the ids of the records.
+func (p *Page) IDs() []string {
+	ids := make([]string, len(p.Items))
+	for i, item := range p.Items {
+		switch id := item.Get(idName).(type) {
+		case string:
+			ids[i] = id
+		case json.RawMessage: // from the cache
+			_ = json.Unmarshal(id, &ids[i])
+		}
+	}
+	return ids
+}
+
 // Page returns the records that match, as the caller may see them.
 func (s *Service) Page(ctx context.Context, list query.List) (*Page, error) {
 	items, err := s.list(ctx, list)

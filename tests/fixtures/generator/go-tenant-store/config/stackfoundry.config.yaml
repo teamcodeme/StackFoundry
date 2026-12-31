@@ -68,3 +68,6 @@ observability:
 disasterRecovery:
   tier: standard
   restoreDrill: weekly
+# Questions in plain language (ADR 0076, 0091), POST /api/ask, through a server with the OpenAI chat completions API.
+ai:
+  provider: openai-compatible

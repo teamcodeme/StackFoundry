@@ -54,10 +54,10 @@ command in `model.generated.json`, or with `CONFORMANCE_COMMAND`, and talks to i
 | files | what may be uploaded, who may read it and through which links, and that nothing is left behind or missing |
 | search | that a record is found soon after a change, never by those who may not see it, and again after the index is lost |
 | graphql | the read API: the records and rules of REST, references, fragments, variables, and what one question may cost |
+| ask | questions in plain language, with a stand-in for the provider: what it is told, what a plan may do, and what one question may cost ([ADR 0091](0091-go-questions-in-plain-language.md)) |
 | messagepack, offline, operations | the second format, sync and safe writes, metrics, jobs, status, usage |
 
-**Not in it yet:** event consumers and sagas, questions in plain
-language, and services that refer to another service. Their tests still start NestJS in process. Each moves here before the
+**Not in it yet:** event consumers and sagas, and services that refer to another service. Their tests still start NestJS in process. Each moves here before the
 first other backend claims the feature. That a job runs once over several replicas cannot be seen from outside with one
 service; each backend tests it itself.
 
