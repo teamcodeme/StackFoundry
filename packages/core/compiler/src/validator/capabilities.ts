@@ -126,7 +126,7 @@ const goRules: Record<string, CapabilityRule> = {
   'feature.searchable': SUPPORTED, 'integration.search.elasticsearch': SUPPORTED,
   'mode.fullstack': SUPPORTED,
   'topology.gateway': SUPPORTED, 'topology.microservice': SUPPORTED,
-  'deployment.docker': SUPPORTED, 'deployment.kubernetes': SUPPORTED, 'deployment.serverless.google-cloud-run': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
+  'deployment.docker': SUPPORTED, 'deployment.kubernetes': SUPPORTED, 'deployment.serverless.*': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,
   'security.secrets.kubernetes': SUPPORTED, 'security.secrets.vault': SUPPORTED, 'security.secrets.aws-secrets-manager': SUPPORTED,

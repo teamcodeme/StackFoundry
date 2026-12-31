@@ -20,10 +20,11 @@ gRPC [ADR 0081](../../../docs/adr/0081-go-grpc.md), MessagePack and access rules
 reads and broadcasts across tenants [ADR 0095](../../../docs/adr/0095-go-reads-and-broadcasts-across-tenants.md), documents in MongoDB
 [ADR 0096](../../../docs/adr/0096-go-mongodb-documents.md), several services behind the gateway
 [ADR 0097](../../../docs/adr/0097-go-several-services.md), full-stack projects
-[ADR 0098](../../../docs/adr/0098-go-full-stack.md).
+[ADR 0098](../../../docs/adr/0098-go-full-stack.md), AWS Lambda
+[ADR 0099](../../../docs/adr/0099-go-aws-lambda.md).
 
 - `src/`: the `Backend` of Go for the shared generator core (`packages/generators/nest/src/generate.ts`): commands, files,
-  and `check.ts`, which refuses by name what Go does not offer yet.
+  and `check.ts`, which refuses names and patterns that Go cannot hold.
 - `runtime/`: a Go module with the behaviour that all services share, and its tests. It is copied into each project as
   `apps/api/internal/platform/`. Change it here, never in a generated project.
 - The templates for entities, enums, migrations and the start of the program are in `packages/core/templates/src/go/`.

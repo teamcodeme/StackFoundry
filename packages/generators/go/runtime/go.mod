@@ -5,10 +5,12 @@ go 1.26.0
 require (
 	github.com/MicahParks/keyfunc/v3 v3.9.2
 	github.com/anthropics/anthropic-sdk-go v1.84.0
+	github.com/aws/aws-lambda-go v1.55.1
 	github.com/aws/aws-sdk-go-v2 v1.51.5
 	github.com/aws/aws-sdk-go-v2/config v1.34.6
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.6
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.6
+	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.6
 	github.com/coder/websocket v1.8.17
 	github.com/eclipse/paho.golang v0.24.0
 	github.com/gin-gonic/gin v1.13.0

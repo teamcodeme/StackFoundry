@@ -43,7 +43,8 @@ type Parts struct {
 	Verifier *token.Verifier
 	Policies *policy.Policies
 	Audit    *audit.Log
-	Monitor  *status.Monitor
+	// Monitor is nil in a service without a live status.
+	Monitor *status.Monitor
 	// Tenants is nil in a service without them.
 	Tenants *tenant.Register
 	// Rules is nil in a service without access rules.
@@ -144,7 +145,9 @@ func (s *Server) note(c *gin.Context, elapsed time.Duration) {
 	}
 	// A stream lasts minutes and is not a slow answer.
 	if code != http.StatusSwitchingProtocols && !strings.HasPrefix(c.Writer.Header().Get("Content-Type"), eventStream) {
-		s.Monitor.Record(code, elapsed)
+		if s.Monitor != nil {
+			s.Monitor.Record(code, elapsed)
+		}
 	}
 }
 

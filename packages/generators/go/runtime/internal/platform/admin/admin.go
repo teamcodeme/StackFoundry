@@ -34,7 +34,7 @@ type Admin struct {
 	streams     atomic.Int32
 }
 
-// New returns the operations. Log is nil when the project keeps no audit log.
+// New returns the operations. Log is nil when the project keeps no audit log, and monitor without a live status.
 func New(policies *policy.Policies, log *audit.Log, monitor *status.Monitor, multiTenant bool) *Admin {
 	return &Admin{policies: policies, audit: log, monitor: monitor, multiTenant: multiTenant}
 }
@@ -48,8 +48,11 @@ func (a *Admin) Routes(withTrail bool) []web.Route {
 	routes := []web.Route{
 		{Method: http.MethodGet, Path: "/admin/policies", Permission: "admin:policies", Handle: func(*web.Call) (*web.Answer, error) { return web.OK(a.policies.Matrix()), nil }},
 		{Method: http.MethodPost, Path: "/admin/policies/simulate", Permission: "admin:policies", Handle: a.simulate},
-		{Method: http.MethodGet, Path: "/" + area + "/status", Permission: area + ":status", Tenant: tenant, Handle: func(c *web.Call) (*web.Answer, error) { return web.OK(a.monitor.Read(c.Context())), nil }},
-		{Method: http.MethodGet, Path: "/" + area + "/status/stream", Permission: area + ":status", Tenant: tenant, Handle: a.stream},
+	}
+	if a.monitor != nil {
+		routes = append(routes,
+			web.Route{Method: http.MethodGet, Path: "/" + area + "/status", Permission: area + ":status", Tenant: tenant, Handle: func(c *web.Call) (*web.Answer, error) { return web.OK(a.monitor.Read(c.Context())), nil }},
+			web.Route{Method: http.MethodGet, Path: "/" + area + "/status/stream", Permission: area + ":status", Tenant: tenant, Handle: a.stream})
 	}
 	if withTrail {
 		routes = append(routes, web.Route{Method: http.MethodGet, Path: "/admin/audit", Permission: "admin:audit", Handle: a.trail})

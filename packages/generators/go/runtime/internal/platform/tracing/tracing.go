@@ -25,6 +25,8 @@ type Tracer struct {
 // Exporter sends spans. Shutdown sends those that wait.
 type Exporter interface {
 	trace.TracerProvider
+	// ForceFlush sends the spans that wait.
+	ForceFlush(ctx context.Context) error
 	Shutdown(ctx context.Context) error
 }
 

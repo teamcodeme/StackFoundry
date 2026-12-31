@@ -64,6 +64,9 @@ type Definition struct {
 	Contract []byte
 	// Routes adds operations of your own.
 	Routes func(tools Tools) []web.Route
+	// Host takes the requests in place of a port of the service, where it started the program; nil in a service that always
+	// listens itself. Such a service does nothing between requests, so it has no live status.
+	Host Host
 	// Account tells a web application who its caller is and what they may do.
 	Account bool
 	// Messaging is nil in a service without events.
@@ -88,6 +91,16 @@ type Definition struct {
 	References func(settings config.References) (reference.Reader, error)
 	// GRPC is nil in a service that only speaks HTTP.
 	GRPC func(api *server.Server) (Remote, error)
+}
+
+// Host runs a service that does not listen itself, such as AWS Lambda.
+type Host interface {
+	// Here tells whether the host started this program.
+	Here(lookup func(string) (string, bool)) bool
+	// Settings adds what the host keeps secret.
+	Settings(ctx context.Context, lookup func(string) (string, bool)) (func(string) (string, bool), error)
+	// Serve has handler answer requests until ctx ends. It calls sent before each answer leaves.
+	Serve(ctx context.Context, handler http.Handler, sent func(ctx context.Context)) error
 }
 
 // Remote is the gRPC API. Its package becomes part of the program only where a project has one.
@@ -227,7 +240,14 @@ func listenOn(handler http.Handler, host string, port int, logger *slog.Logger) 
 
 // serve runs the API until ctx ends, and then lets the requests that have begun finish.
 func serve(ctx context.Context, definition Definition) error {
-	settings, err := config.Load(os.LookupEnv, definition.Defaults)
+	lookup, hosted := os.LookupEnv, definition.Host != nil && definition.Host.Here(os.LookupEnv)
+	if hosted {
+		var err error
+		if lookup, err = definition.Host.Settings(ctx, lookup); err != nil {
+			return err
+		}
+	}
+	settings, err := config.Load(lookup, definition.Defaults)
 	if err != nil {
 		return err
 	}
@@ -237,7 +257,7 @@ func serve(ctx context.Context, definition Definition) error {
 		return err
 	}
 	defer db.Close()
-	tracer, stopTracing, err := traces(ctx, definition, settings, logger)
+	tracer, sendSpans, stopTracing, err := traces(ctx, definition, settings, logger)
 	if err != nil {
 		return err
 	}
@@ -331,7 +351,10 @@ func serve(ctx context.Context, definition Definition) error {
 		routes = append(routes, eventing.feed.Routes()...)
 		dependencies = append(dependencies, eventing.dependencies()...)
 	}
-	monitor := status.New(settings.Log, dependencies...)
+	var monitor *status.Monitor
+	if definition.Host == nil {
+		monitor = status.New(settings.Log, dependencies...)
+	}
 	routes = append(routes, admin.New(definition.Policies, trail, monitor, db.MultiTenant).Routes(settings.AuditLog)...)
 	if definition.Account {
 		routes = append(routes, account.New(definition.Policies, db, db.MultiTenant).Routes()...)
@@ -411,6 +434,11 @@ func serve(ctx context.Context, definition Definition) error {
 		}
 	}
 
+	if hosted {
+		defer handler.Wait()
+		defer handler.Close()
+		return definition.Host.Serve(ctx, handler, sendSpans)
+	}
 	api := listenOn(handler, settings.Host, settings.Port, logger)
 	api.RegisterOnShutdown(handler.Close)
 	servers := []*http.Server{api}
@@ -418,7 +446,9 @@ func serve(ctx context.Context, definition Definition) error {
 		servers = append(servers, listenOn(measured.Handler(settings.Metrics.Token), settings.Metrics.Host, settings.Metrics.Port, logger))
 	}
 	group, ctx := errgroup.WithContext(ctx)
-	group.Go(func() error { monitor.Watch(ctx); return nil })
+	if monitor != nil {
+		group.Go(func() error { monitor.Watch(ctx); return nil })
+	}
 	if settings.Metrics.StatsD != nil {
 		group.Go(func() error { return measured.PushStatsD(ctx, *settings.Metrics.StatsD) })
 	}
@@ -458,26 +488,29 @@ func serve(ctx context.Context, definition Definition) error {
 	return err
 }
 
-// traces returns a nil tracer for a project without tracing. stop sends the spans that wait.
-func traces(ctx context.Context, definition Definition, settings *config.Config, logger *slog.Logger) (tracer *tracing.Tracer, stop func(), err error) {
-	stop = func() {}
+// traces returns a nil tracer for a project without tracing. send sends the spans that wait, and stop the last ones.
+func traces(ctx context.Context, definition Definition, settings *config.Config, logger *slog.Logger) (tracer *tracing.Tracer, send func(ctx context.Context), stop func(), err error) {
+	send, stop = func(context.Context) {}, func() {}
 	if definition.Tracing == nil {
-		return nil, stop, nil
+		return nil, send, stop, nil
 	}
 	if settings.Tracing.Endpoint == "" {
-		return tracing.New(nil, settings.Project, settings.Tracing.TrustParent), stop, nil
+		return tracing.New(nil, settings.Project, settings.Tracing.TrustParent), send, stop, nil
 	}
 	exporter, err := definition.Tracing(ctx, settings.Tracing, settings.Log.Environment, logger)
 	if err != nil {
-		return nil, stop, err
+		return nil, send, stop, err
 	}
-	return tracing.New(exporter, settings.Project, settings.Tracing.TrustParent), func() {
-		last, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastFlush)
+	within := func(ctx context.Context, send func(context.Context) error) {
+		limited, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastFlush)
 		defer cancel()
-		if err := exporter.Shutdown(last); err != nil {
-			logger.WarnContext(last, "the last spans could not be sent", "logger", "tracing", "error", err)
+		if err := send(limited); err != nil {
+			logger.WarnContext(limited, "the last spans could not be sent", "logger", "tracing", "error", err)
 		}
-	}, nil
+	}
+	return tracing.New(exporter, settings.Project, settings.Tracing.TrustParent),
+		func(ctx context.Context) { within(ctx, exporter.ForceFlush) },
+		func() { within(ctx, exporter.Shutdown) }, nil
 }
 
 func run(ctx context.Context, listening *http.Server, logger *slog.Logger) error {

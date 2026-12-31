@@ -39,6 +39,7 @@ test('serverless: handler, SAM template, packaging script, runbook and test', ()
     assert.match(sam, /ThrottlingRateLimit: 100/);
     assert.match(sam, /Default: 'https:\/\/shop\.example\.com'/);
     assert.doesNotMatch(sam, /DATABASE_URL:|JWT_SECRET:/, 'no secret in the function configuration');
+    assert.match(sam, /NODE_EXTRA_CA_CERTS: !If \[HasOwnAuthority, /, 'the authority of Amazon RDS is not in Node.js');
     const pkg = 'infrastructure/serverless/package.generated.sh';
     assert.match(read(dir, pkg), /npm install --omit=dev --ignore-scripts/);
     assert.ok(statSync(at(dir, pkg)).mode & 0o100, 'packaging script is executable');
@@ -108,8 +109,29 @@ test('serverless: a Go service runs on Google Cloud Run with the same files, and
     assert.match(read(dir, 'package.json'), /"test": ".*test:serverless/);
     assert.match(cli(dir, 'generate').stdout, /Nothing changed\./);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-  const lambda = project('go-run-store', d => edit(d, s => s.replace('google-cloud-run', 'aws-lambda').replace('gcp-secret-manager', 'aws-secrets-manager').replace(/  messaging: nats\n|  cache: valkey\n|jobs: true\n/g, '')));
-  try { assert.match(cli(lambda, 'generate').stderr, /deployment\.serverless\.aws-lambda/); } finally { rmSync(lambda, { recursive: true, force: true }); }
+});
+
+test('serverless: a Go service runs on AWS Lambda as one program, with the template of every language', () => {
+  const dir = project('go-lambda-store');
+  try {
+    const r = cli(dir, 'generate');
+    assert.equal(r.exitCode, 0, r.stderr);
+    const sam = read(dir, 'infrastructure/serverless/template.generated.yaml');
+    assert.match(sam, /Runtime: provided\.al2023\n {4}Architectures: \[arm64\]/);
+    assert.match(sam, /Handler: bootstrap/);
+    assert.match(sam, /METRICS_ENABLED: 'false'/, 'nothing can read a second port');
+    assert.match(sam, /S3CrudPolicy:\n {12}BucketName: !Ref StorageBucket/, 'the role of the function may use the bucket');
+    assert.match(sam, /SSL_CERT_DIR: !If \[HasOwnAuthority, \/var\/task\/certificates, !Ref AWS::NoValue\]/);
+    assert.doesNotMatch(sam, /DATABASE_URL:|JWT_SECRET:/, 'no secret in the function configuration');
+    const pkg = 'infrastructure/serverless/package.generated.sh';
+    assert.match(read(dir, pkg), /GOOS=linux GOARCH=arm64 go build .* -o "\$out\/bootstrap" \.\/cmd\/api/);
+    assert.doesNotMatch(read(dir, pkg), /npm/);
+    assert.ok(statSync(at(dir, pkg)).mode & 0o100, 'packaging script is executable');
+    assert.match(read(dir, 'disaster-recovery/runbooks/serverless-recovery.md'), /## Region loss/);
+    assert.match(read(dir, '.gitignore'), /^infrastructure\/serverless\/\.build\/$/m);
+    assert.match(read(dir, 'package.json'), /"test": ".*test:serverless/);
+    assert.match(cli(dir, 'generate').stdout, /Nothing changed\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('serverless: Google Cloud Run goes down to zero when nothing works between requests', () => {

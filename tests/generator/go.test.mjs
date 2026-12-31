@@ -76,6 +76,7 @@ for (const [name, selected] of [
   ['go-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true, kubernetes: true }],
   ['go-doc-store', { tenancy: 'shared', messaging: 'nats', documents: true, graphql: true, ask: true, grpc: true, search: true, kubernetes: true }],
   ['go-fullstack-store', { mode: 'fullstack', frontend: 'angular', frontendGenerator: 'native', auth: 'jwt', tenancy: 'shared' }],
+  ['go-lambda-store', { tenancy: 'shared', storage: true, graphql: true, messagePack: true, accessRules: true, offline: true, tracing: true, serverless: true }],
   ['go-run-store', { tenancy: 'shared', messaging: 'nats', storage: true, jobs: true, cloudRun: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
@@ -240,13 +241,14 @@ test('a full-stack service with its own sign-in has the account, the users and w
   assert.doesNotMatch(app(api), /Identity:|Account:/);
 });
 
-test('what the Go backend does not offer yet is refused by name, never left out silently', () => {
-  for (const [extra, name] of [
-    ['deployment: { serverless: aws-lambda }\nsecurity: { secrets: { provider: aws-secrets-manager } }\n', 'deployment.serverless: aws-lambda'],
-  ]) {
-    const errors = errorsOf('entity A { name String }', extra).join('\n');
-    assert.ok(errors.includes(name) && errors.includes('not available for the Go backend yet'), `${extra}: ${errors}`);
-  }
+test('only a project for AWS Lambda has its client in the program, and there it has no live status', () => {
+  const files = extra => generated('entity A { name String }', extra);
+  const lambda = files('deployment: { serverless: aws-lambda }\nsecurity: { secrets: { provider: aws-secrets-manager } }\n');
+  assert.match(lambda['apps/api/internal/app/app.generated.go'], /Host: +awslambda\.Lambda\{\}/);
+  assert.doesNotMatch(lambda['apps/api/internal/contract/openapi.generated.json'], /\/admin\/status/);
+  const other = files('');
+  assert.doesNotMatch(other['apps/api/internal/app/app.generated.go'], /awslambda|Host:/);
+  assert.match(other['apps/api/internal/contract/openapi.generated.json'], /\/admin\/status/);
 });
 
 test('names that Go cannot hold are refused; keywords and clashing names are not a problem', () => {

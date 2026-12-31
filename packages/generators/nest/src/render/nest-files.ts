@@ -170,7 +170,7 @@ export function nestFiles(m: nest.ProjectModel, migrations: readonly RenderedFil
   if (m.serverless === 'aws-lambda') {
     put(src + 'serverless/lambda.generated.ts', t.lambdaHandler(m));
     put('infrastructure/serverless/template.generated.yaml', t.samTemplate(m));
-    put('infrastructure/serverless/package.generated.sh', t.serverlessPackageScript(), true);
+    put('infrastructure/serverless/package.generated.sh', t.serverlessPackageScript(m), true);
     put('tests/generated/serverless/lambda.test.ts', t.lambdaTest(m));
     put('disaster-recovery/runbooks/serverless-recovery.md', t.serverlessRunbook(m));
   }

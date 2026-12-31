@@ -14,6 +14,7 @@ import (
 	"stackfoundry/api/internal/platform/metrics"
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/problem"
+	"stackfoundry/api/internal/platform/status"
 	"stackfoundry/api/internal/platform/web"
 )
 
@@ -23,7 +24,7 @@ func operations(multiTenant bool) *Admin {
 		set.Platform = &policy.Platform{Role: "operator"}
 	}
 	log := audit.New(nil, metrics.New("shop", "test", "dev"), slog.New(slog.DiscardHandler), false)
-	return New(policy.New(set, nil), log, nil, multiTenant)
+	return New(policy.New(set, nil), log, new(status.Monitor), multiTenant)
 }
 
 func simulate(a *Admin, body string) (*web.Answer, error) {
@@ -73,12 +74,28 @@ func TestTheSimulationTakesAPersonWhereThereAreRules(t *testing.T) {
 	}
 }
 
+func TestAServiceWithoutALiveStatusOffersNone(t *testing.T) {
+	for _, route := range New(policy.New(policy.Set{}, nil), nil, nil, true).Routes(true) {
+		if strings.Contains(route.Path, "/status") {
+			t.Errorf("%s has nothing to say", route.Path)
+		}
+	}
+}
+
 func TestTheStatusBelongsToThoseWhoRunTheService(t *testing.T) {
 	for multiTenant, want := range map[bool]string{true: "platform:status", false: "admin:status"} {
+		found := 0
 		for _, route := range operations(multiTenant).Routes(true) {
-			if strings.Contains(route.Path, "/status") && (route.Permission != want || (route.Tenant == web.NoTenant) != multiTenant) {
+			if !strings.Contains(route.Path, "/status") {
+				continue
+			}
+			found++
+			if route.Permission != want || (route.Tenant == web.NoTenant) != multiTenant {
 				t.Errorf("with tenants %v: %+v", multiTenant, route)
 			}
+		}
+		if found != 2 {
+			t.Errorf("with tenants %v: %d routes for the status", multiTenant, found)
 		}
 	}
 }

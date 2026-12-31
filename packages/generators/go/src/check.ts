@@ -2,14 +2,8 @@ import { go, nest } from '@teamcodeme/stackfoundry-templates';
 
 type Model = nest.ProjectModel;
 
-/** What the Go backend does not offer yet. Nothing is left out silently: a project that asks for it is refused. */
-const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] = [
-  ['deployment.serverless: aws-lambda', m => m.serverless === 'aws-lambda'],
-];
-
 export function problemsOf(m: Model): string[] {
   return [
-    ...LATER.filter(([, asked]) => asked(m)).map(([name]) => `${name} is not available for the Go backend yet; use backend nodejs/nestjs/native, or remove it`),
     ...go.patternProblems(m),
     ...go.documentPatternProblems(m),
     ...sharedPackages(m),

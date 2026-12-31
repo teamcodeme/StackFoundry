@@ -42,4 +42,4 @@ script refuses to migrate without a backup.
 ## Testing
 
 `tests/cli/serverless.test.mjs` checks the files of the fixture `go-run-store` (tenants, Keycloak, events, cache, files and jobs).
-The CI job `generated-go-cloud-run` builds the service and runs the generated test.
+The CI job `generated-go-serverless` builds the service and runs the generated test.

@@ -75,3 +75,7 @@ The generator refuses these combinations with a message:
   needed at scale (the runbook says so).
 - Other providers (Google Cloud Functions, Azure Functions) and the refused integrations can follow the same
   pattern later.
+
+## Later
+
+[ADR 0099](0099-go-aws-lambda.md) adds Go services, the rights to the bucket of file fields, and the authority of the database certificate.

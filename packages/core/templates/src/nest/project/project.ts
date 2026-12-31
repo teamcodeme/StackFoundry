@@ -13,7 +13,7 @@ export function rootPackageJson(m: ProjectModel): string {
   const { language, scripts } = stackOf(m);
   const node = language === 'nodejs';
   // The tests of NestJS services include it already.
-  const cloudRun = !node && m.serverless === 'google-cloud-run';
+  const serverless = !node && m.serverless ? { 'aws-lambda': 'lambda', 'google-cloud-run': 'cloud-run' }[m.serverless] : undefined;
   return file(JSON.stringify({
     name: m.name,
     version: '0.1.0',
@@ -28,14 +28,14 @@ export function rootPackageJson(m: ProjectModel): string {
       'typecheck:contracts': scripts.typecheckContracts,
       lint: scripts.lint,
       // With tenants the conformance suites need a role that row-level security binds; test:tenancy makes one for them.
-      test: (node || m.tenancy.mode === 'single' ? scripts.test : 'npm run test:unit && npm run test:tenancy') + (cloudRun ? ' && npm run test:serverless' : ''),
+      test: (node || m.tenancy.mode === 'single' ? scripts.test : 'npm run test:unit && npm run test:tenancy') + (serverless ? ' && npm run test:serverless' : ''),
       'test:unit': scripts.unit,
       ...(node ? { 'test:contract': 'npm run test:contract -w apps/api' } : {}),
       'test:conformance': 'node tests/conformance/run.generated.mjs',
       ...(node ? { 'test:security': 'npm run test:security -w apps/api' } : {}),
       'test:dr': scripts.recovery,
       ...(m.tenancy.mode !== 'single' ? { 'test:tenancy': scripts.tenancy } : {}),
-      ...(cloudRun ? { 'test:serverless': 'cd apps/api && node --test ../../tests/generated/serverless/cloud-run.test.ts' } : {}),
+      ...(serverless ? { 'test:serverless': `cd apps/api && node --test ../../tests/generated/serverless/${serverless}.test.ts` } : {}),
       ...(m.messaging ? { 'test:messaging': node ? 'npm run test:messaging -w apps/api' : 'npm run test:conformance events' } : {}),
       ...(m.search ? { 'test:search': node ? 'npm run test:search -w apps/api' : 'npm run test:conformance search' } : {}),
       ...(m.documents ? { 'test:documents': node ? 'npm run test:documents -w apps/api' : 'npm run test:conformance documents' } : {}),
@@ -64,6 +64,7 @@ export function gitignore(m?: ProjectModel): string {
     '!.env.example',
     '*.pem',
     '*.key',
+    m?.serverless === 'aws-lambda' ? '# The bundle for AWS Lambda. The certificate of an authority is public.\ninfrastructure/serverless/.build/\n!infrastructure/serverless/certificates/authority.pem' : undefined,
     '.stackfoundry/logs/',
     '# Your versions of files overwritten by `stackfoundry generate --force` (local recovery copies).',
     '.stackfoundry/backups/',

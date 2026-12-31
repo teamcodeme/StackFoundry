@@ -513,12 +513,17 @@ jobs:
           npm run test:dr 2>&1 | tee /tmp/dr2.log
           grep -q '^# skipped 0' /tmp/dr2.log
 
-  generated-go-cloud-run:
-    # Google Cloud Run with the Go backend (P5, ADR 0090): generate go-run-store, lint and build it, and run its service
-    # with exactly the settings that the deploy script fills in. Its other features are tested in generated-go.
-    name: Generated Go app on Google Cloud Run (go-run-store)
+  generated-go-serverless:
+    # The Go backend without a server (P5): generate go-run-store for Google Cloud Run (ADR 0090) and go-lambda-store for AWS
+    # Lambda (ADR 0099), lint and build them, and run each with exactly the settings of its deployment. The Lambda function
+    # also answers the conformance suites, as events from a stand-in for the runtime API of Lambda.
+    name: Generated Go app without a server (${{ matrix.fixture }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [go-run-store, go-lambda-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -534,7 +539,7 @@ jobs:
           --health-timeout 3s
           --health-retries 20
     env:
-      APP_DIR: /tmp/go-run-store
+      APP_DIR: /tmp/${{ matrix.fixture }}
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified v4 ref
@@ -551,9 +556,9 @@ jobs:
           cache-dependency-path: packages/generators/go/runtime/go.sum
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
-      - name: Generate go-run-store
+      - name: Generate ${{ matrix.fixture }}
         run: |
-          cp -R tests/fixtures/generator/go-run-store "$APP_DIR"
+          cp -R tests/fixtures/generator/${{ matrix.fixture }} "$APP_DIR"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
           shellcheck -S warning "$APP_DIR"/infrastructure/serverless/*.sh
@@ -565,6 +570,36 @@ jobs:
           npm run build
           npm run test:serverless 2>&1 | tee /tmp/serverless.log
           grep -q '^# skipped 0' /tmp/serverless.log
+      - name: The AWS template
+        if: matrix.fixture == 'go-lambda-store'
+        run: |
+          pipx run cfn-lint==1.64.0 -r eu-west-1 -t "$APP_DIR/infrastructure/serverless/template.generated.yaml"
+      - name: The conformance suites through AWS Lambda, as a role that owns nothing (ADR 0063)
+        if: matrix.fixture == 'go-lambda-store'
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          NODE_ENV: test
+          DATABASE_SSL: 'false'
+          TENANT_APP_ROLE: conformance
+          TEST_STORAGE_URL: http://ci:ci-only-password@localhost:8333
+          CONFORMANCE_OWNER_DATABASE_URL: ${{ env.DATABASE_URL }}
+          CONFORMANCE_COMMAND: node tests/generated/support/lambda-runtime.ts apps/api/bin/api
+        run: |
+          docker run -d --name storage -p 127.0.0.1:8333:8333 --entrypoint sh chrislusf/seaweedfs:3.97 -c 'printf "{\"identities\":[{\"name\":\"ci\",\"credentials\":[{\"accessKey\":\"ci\",\"secretKey\":\"ci-only-password\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" > /tmp/s3.json && mkdir -p /tmp/data && exec weed server -dir=/tmp/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=64 -volume.max=100'
+          for i in $(seq 1 90); do curl -fsS http://127.0.0.1:8333/healthz >/dev/null 2>&1 && break; sleep 2; done
+          npm run migration:run
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE conformance LOGIN PASSWORD 'conformance' NOSUPERUSER NOBYPASSRLS;
+          GRANT USAGE ON SCHEMA public TO conformance;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO conformance;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO conformance;
+          SQL
+          export DATABASE_URL=postgres://conformance:conformance@localhost:5432/app_test
+          # Lambda has no second port, so the suite that reads the metrics there is left out.
+          suites="$(ls tests/conformance/suites | sed 's/\..*//' | sort -u | grep -v '^operations$')"
+          # shellcheck disable=SC2086 # one word per suite
+          node tests/conformance/run.generated.mjs $suites 2>&1 | tee /tmp/conformance.log
+          grep -Eq '^# pass [1-9][0-9]' /tmp/conformance.log
 
   generated-microservices:
     # Proves gateway topologies (P5, ADRs 0027 and 0028): generate micro-store (a gateway and two NestJS services from

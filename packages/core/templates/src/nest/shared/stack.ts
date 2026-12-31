@@ -42,6 +42,8 @@ export interface Stack {
   readonly containerUser: string;
   /** Its numeric id: Pod Security `restricted` accepts only a number that is not 0. */
   readonly containerUid: number;
+  /** AWS Lambda (ADR 0054): the runtime and what it starts, and how a script in the project folder fills `$out`. */
+  readonly lambda: { readonly runtime: string; readonly handler: string; readonly contents: string; readonly build: readonly string[]; readonly ownAuthority: readonly [setting: string, value: string] };
   /** For operators: how the service learns about a certificate authority of your own. */
   readonly ownAuthority: string;
   readonly supplyChain: { readonly lockfile: string; readonly audit: string };
@@ -97,6 +99,22 @@ const NODE: Stack = {
   sonarExclusions: ['**/node_modules/**', '**/dist/**', '**/dist-test/**', '**/coverage/**'],
   containerUser: 'node (non-root)',
   containerUid: 1000,
+  lambda: {
+    runtime: 'nodejs22.x',
+    handler: 'dist/serverless/lambda.generated.handler',
+    contents: 'with its production dependencies only',
+    build: [
+      'npm ci --no-audit --no-fund',
+      'npm run build -w apps/api',
+      'rm -rf "$out"',
+      'mkdir -p "$out"',
+      'cp -R apps/api/dist "$out/dist"',
+      'cp apps/api/package.json "$out/package.json"',
+      '# Exact versions come from the package.json; install scripts never run.',
+      '(cd "$out" && npm install --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock)',
+    ],
+    ownAuthority: ['NODE_EXTRA_CA_CERTS', '/var/task/certificates/authority.pem'],
+  },
   ownAuthority: 'is not in Node.js, mount its certificate as a secret and point `NODE_EXTRA_CA_CERTS` at it',
   supplyChain: { lockfile: 'commit package-lock.json', audit: 'npm audit --audit-level=high in CI' },
   validation: 'class-validator from schema constraints; unknown properties rejected',
@@ -160,6 +178,18 @@ const GO: Stack = {
   sonarExclusions: ['**/node_modules/**', 'apps/api/bin/**', '**/coverage/**'],
   containerUser: 'nonroot (uid 65532, no shell in the image)',
   containerUid: 65532,
+  lambda: {
+    runtime: 'provided.al2023',
+    handler: 'bootstrap',
+    contents: 'one program without dependencies',
+    build: [
+      'rm -rf "$out"',
+      'mkdir -p "$out"',
+      'CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -C apps/api -trimpath -tags lambda.norpc -ldflags="-s -w" -o "$out/bootstrap" ./cmd/api',
+    ],
+    // The authorities of Amazon Linux are in a file, which Go reads next to this folder.
+    ownAuthority: ['SSL_CERT_DIR', '/var/task/certificates'],
+  },
   ownAuthority: 'is not in the image, mount its certificate as a secret and point `SSL_CERT_FILE` at it',
   supplyChain: { lockfile: 'commit apps/api/go.sum and package-lock.json', audit: 'govulncheck and npm audit --audit-level=high in CI' },
   validation: 'record descriptors from schema constraints; unknown properties rejected',
@@ -203,7 +233,7 @@ const GO_WORDS = new Set([
   'break', 'case', 'chan', 'const', 'continue', 'default', 'defer', 'else', 'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import', 'interface', 'map',
   'package', 'range', 'return', 'select', 'struct', 'switch', 'type', 'var',
   // Names that the generated code uses for its own packages, and folders that Go treats in its own way.
-  'ask', 'broadcast', 'chat', 'claude', 'database', 'document', 'graphql', 'jobs', 'messaging', 'mqttbroker', 'natsbroker', 'otlp', 'policy', 'redis', 'reference', 'rpc', 's3', 'saga', 'server', 'web',
+  'ask', 'awslambda', 'broadcast', 'chat', 'claude', 'database', 'document', 'graphql', 'jobs', 'messaging', 'mqttbroker', 'natsbroker', 'otlp', 'policy', 'redis', 'reference', 'rpc', 's3', 'saga', 'server', 'web',
   'record', 'query', 'app', 'config', 'contract', 'enums', 'migrations', 'security', 'service', 'internal', 'testdata', 'vendor', 'main', 'time', 'json', 'string', 'nil', 'any', 'error', 'bool', 'true', 'false',
 ]);
 

@@ -95,7 +95,14 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
     put('disaster-recovery/runbooks/serverless-recovery.md', nest.cloudRunRunbook(m));
   }
 
-  if (m.tenancy.mode !== 'single' || m.serverless === 'google-cloud-run' || m.documents) put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));
+  if (m.serverless === 'aws-lambda') {
+    put('infrastructure/serverless/template.generated.yaml', nest.samTemplate(m));
+    put('infrastructure/serverless/package.generated.sh', nest.serverlessPackageScript(m), true);
+    put('tests/generated/support/lambda-runtime.ts', nest.lambdaRuntimeSupport());
+    put('tests/generated/serverless/lambda.test.ts', nest.lambdaProgramTest(m));
+    put('disaster-recovery/runbooks/serverless-recovery.md', nest.serverlessRunbook(m));
+  }
+  if (m.tenancy.mode !== 'single' || m.serverless || m.documents) put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
   if (m.tenancy.mode !== 'single') {
     put('tests/generated/support/tenant-service.ts', nest.tenantServiceSupport(m));
