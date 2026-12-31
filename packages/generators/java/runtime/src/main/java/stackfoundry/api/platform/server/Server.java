@@ -216,9 +216,6 @@ public final class Server extends HttpServlet implements AutoCloseable {
             default -> Json.bytes(answer.body());
         };
         response.setStatus(answer.status());
-        if (answer.location() != null) {
-            response.setHeader("Location", answer.location());
-        }
         if (body != null) {
             response.setContentType(answer.body() instanceof Answer.Text text ? text.type() : "application/json; charset=utf-8");
             response.setContentLength(body.length);

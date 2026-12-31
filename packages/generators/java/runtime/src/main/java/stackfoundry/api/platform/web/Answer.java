@@ -9,9 +9,8 @@ import java.io.OutputStream;
  * What a handler answers: a value, a file or events.
  *
  * @param body is written as JSON, or as it is when it is a {@link Text}; null without one
- * @param location the address of a new record; null without one
  */
-public record Answer(int status, Object body, String location, File file, Events events) {
+public record Answer(int status, Object body, File file, Events events) {
     /** A file that is written while it is made. */
     public record File(String name, String type, Content content) {
     }
@@ -39,9 +38,9 @@ public record Answer(int status, Object body, String location, File file, Events
         return of(200, body);
     }
 
-    /** 201 with the new record and its address. */
-    public static Answer created(String location, Object body) {
-        return new Answer(201, body, location, null, null);
+    /** 201 with the new record. */
+    public static Answer created(Object body) {
+        return of(201, body);
     }
 
     /** 204. */
@@ -51,7 +50,7 @@ public record Answer(int status, Object body, String location, File file, Events
 
     /** Any other status, with a value. */
     public static Answer of(int status, Object body) {
-        return new Answer(status, body, null, null, null);
+        return new Answer(status, body, null, null);
     }
 
     /** 200 with a text that is no JSON. */
@@ -61,11 +60,11 @@ public record Answer(int status, Object body, String location, File file, Events
 
     /** A download. */
     public static Answer file(String name, String type, Content content) {
-        return new Answer(200, null, null, new File(name, type, content), null);
+        return new Answer(200, null, new File(name, type, content), null);
     }
 
     /** A stream of server-sent events. */
     public static Answer events(Events events) {
-        return new Answer(200, null, null, null, events);
+        return new Answer(200, null, null, events);
     }
 }

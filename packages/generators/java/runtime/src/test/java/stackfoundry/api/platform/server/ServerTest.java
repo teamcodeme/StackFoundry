@@ -49,7 +49,7 @@ class ServerTest {
             Route.get("/orders/count").open().handle(call -> Answer.ok("count")),
             Route.get("/orders/:id").permission("order:read").handle(call -> Answer.ok(call.segment("id"))),
             Route.get("/orders/:id/lines").open().handle(call -> Answer.ok(call.segment("id") + " lines")),
-            Route.post("/orders").open().handle(call -> Answer.created("/api/orders/1", Map.of("id", 1))),
+            Route.post("/orders").open().handle(call -> Answer.created(Map.of("id", 1))),
             Route.post("/echo").open().handle(call -> Answer.ok(call.json())),
             Route.post("/dear").open().perMinute(2).handle(call -> Answer.noContent()),
             Route.get("/broken").open().handle(call -> {
@@ -134,7 +134,6 @@ class ServerTest {
         assertThat(ask(server, "POST", "/api/echo", "\"" + "a".repeat(64) + "\"", json).getStatus()).isEqualTo(413);
         MockHttpServletResponse made = ask(server, "POST", "/api/orders", null);
         assertThat(made.getStatus()).isEqualTo(201);
-        assertThat(made.getHeader("Location")).isEqualTo("/api/orders/1");
     }
 
     @Test
