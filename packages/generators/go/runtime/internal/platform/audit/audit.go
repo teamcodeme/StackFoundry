@@ -14,6 +14,7 @@ import (
 
 	"stackfoundry/api/internal/platform/database"
 	"stackfoundry/api/internal/platform/metrics"
+	"stackfoundry/api/internal/platform/query"
 	"stackfoundry/api/internal/platform/request"
 )
 
@@ -63,9 +64,12 @@ func (l *Log) write(ctx context.Context, action string, resource, id *string, su
 	// The change is done: a caller who has gone must not keep it out of the trail.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	_, err := l.db.Pool.Exec(ctx, `INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		orNull(info.ID), request.Subject(ctx), orNull(info.IP), action, resource, id, outcome, written)
-	if err != nil {
+	columns, marks := "request_id, actor, ip, action, resource, resource_id, outcome, details", "$1, $2, $3, $4, $5, $6, $7, $8"
+	args := []any{orNull(info.ID), request.Subject(ctx), orNull(info.IP), action, resource, id, outcome, written}
+	if l.db.MultiTenant {
+		columns, marks, args = columns+", tenant_id", marks+", $9", append(args, request.TenantID(ctx))
+	}
+	if _, err := l.db.Pool.Exec(ctx, "INSERT INTO audit_log ("+columns+") VALUES ("+marks+")", args...); err != nil {
 		// A lost record must be visible: log it, without its content, and let the monitoring raise an alarm.
 		l.logger.ErrorContext(ctx, "audit write failed", "logger", "audit", "action", action)
 	}
@@ -78,6 +82,15 @@ func orNull(text string) *string {
 	return &text
 }
 
+// inTenant limits a statement to what happened in the selected tenant, or outside all of them. The table has no
+// row-level security, because events also happen before a tenant is known.
+func (l *Log) inTenant(ctx context.Context, where *query.Statement) []string {
+	if !l.db.MultiTenant {
+		return nil
+	}
+	return []string{"tenant_id IS NOT DISTINCT FROM " + where.Bind(request.TenantID(ctx)) + "::uuid"}
+}
+
 // Entry is one change in the history of a record.
 type Entry struct {
 	OccurredAt string  `json:"occurredAt"`
@@ -87,8 +100,18 @@ type Entry struct {
 
 // History returns the last 100 changes of a record, newest first.
 func (l *Log) History(ctx context.Context, resource, id string) ([]Entry, error) {
-	rows, err := l.db.Pool.Query(ctx, `SELECT to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), actor, action
-		FROM audit_log WHERE resource = $1 AND resource_id = $2 AND action LIKE 'data.%' ORDER BY occurred_at DESC, id DESC LIMIT 100`, resource, id)
+	return l.changes(ctx, "MS", resource, id, nil, 100)
+}
+
+// changes returns what happened to a record, newest first, with times to the milli- or microsecond (MS or US).
+func (l *Log) changes(ctx context.Context, precision, resource, id string, before *string, limit int) ([]Entry, error) {
+	statement := new(query.Statement).Add(`SELECT to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.`, precision, `"Z"'), actor, action FROM audit_log`)
+	conditions := []string{"resource = " + statement.Bind(resource), "resource_id = " + statement.Bind(id), "action LIKE 'data.%'"}
+	if before != nil {
+		conditions = append(conditions, "occurred_at < "+statement.Bind(*before)+"::timestamptz")
+	}
+	statement.Where(append(conditions, l.inTenant(ctx, statement)...)).Add(" ORDER BY occurred_at DESC, id DESC LIMIT ", statement.Bind(limit))
+	rows, err := l.db.Pool.Query(ctx, statement.String(), statement.Args...)
 	if err != nil {
 		return nil, err
 	}
@@ -98,13 +121,7 @@ func (l *Log) History(ctx context.Context, resource, id string) ([]Entry, error)
 // Timeline returns one page of a record's changes, newest first, with times to the microsecond, so that `before` finds
 // its place again. more tells whether older changes follow.
 func (l *Log) Timeline(ctx context.Context, resource, id string, limit int, before *string) (page []Entry, more bool, err error) {
-	rows, err := l.db.Pool.Query(ctx, `SELECT to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), actor, action
-		FROM audit_log WHERE resource = $1 AND resource_id = $2 AND action LIKE 'data.%' AND ($3::timestamptz IS NULL OR occurred_at < $3::timestamptz)
-		ORDER BY occurred_at DESC, id DESC LIMIT $4`, resource, id, before, limit+1)
-	if err != nil {
-		return nil, false, err
-	}
-	page, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Entry])
+	page, err = l.changes(ctx, "US", resource, id, before, limit+1)
 	if len(page) > limit {
 		return page[:limit], true, err
 	}

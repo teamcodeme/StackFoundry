@@ -108,7 +108,7 @@ describe('point-in-time recovery (RPO ${m.dr.rpo}, RTO ${m.dr.rto})', () => {
 }
 
 /** A tenant-owned entity no other entity points at (safe to delete over REST in a test). */
-function leafEntity(m: ProjectModel): EntityModel | undefined {
+export function leafEntity(m: ProjectModel): EntityModel | undefined {
   const referenced = new Set(m.entities.flatMap(e => e.relations.filter(r => r.joinColumn || r.joinTable).map(r => r.target)));
   return m.entities.find(e => e.scope === 'tenant' && !e.exampleBlocker && e.actions.includes('create') && e.actions.includes('delete') && !referenced.has(e.name));
 }

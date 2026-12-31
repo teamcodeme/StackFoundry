@@ -95,7 +95,7 @@ func (l *Log) Search(ctx context.Context, raw url.Values) (*Page, error) {
 		}
 		used = append(used, name)
 	}
-	if err := l.search(ctx, page, where.Where(conditions)); err != nil {
+	if err := l.search(ctx, page, where.Where(append(conditions, l.inTenant(ctx, &where)...))); err != nil {
 		return nil, err
 	}
 	l.Security(ctx, "audit.read", true, Details{"filters": append([]string{}, used...)})

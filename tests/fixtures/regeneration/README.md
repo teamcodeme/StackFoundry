@@ -9,6 +9,7 @@ migration rollback test.
 - `go-store`: the same change on the Go backend, in the `generated-go` CI job.
 - `tenant-store`: rename an entity, a field and a relation (`--rename`), add a tenant-owned entity with row-level
   security, remove an enum value (approved).
+- `go-tenant-store`: the same change on the Go backend, in the `generated-go` CI job.
 - `schema-store`: the same renames and new entity with schema tenancy, so every step runs in every tenant schema
   that the first test run created; appends an enum value (its `down()` rebuilds the type across the schemas).
 - `db-store`: the same with database tenancy: the control migration is empty and the tenant migrator applies the

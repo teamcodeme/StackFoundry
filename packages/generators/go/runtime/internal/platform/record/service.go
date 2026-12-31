@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -173,9 +174,56 @@ func (o Object) MarshalJSON() ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// OfTenants returns the resources that a tenant's quotas can limit.
+func (r *Records) OfTenants() []string {
+	var out []string
+	for _, s := range r.order {
+		if !s.entity.Global && !s.entity.ReadOnly {
+			out = append(out, s.entity.Resource)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (s *Service) belongsTo() database.Scope {
+	if s.entity.Global {
+		return database.OfAll
+	}
+	return database.OfTenant
+}
+
 // inTx runs a change in one transaction: all of it, or nothing.
 func (s *Service) inTx(ctx context.Context, work func(tx pgx.Tx) error) error {
-	return s.records.db.InTx(ctx, work)
+	return s.records.db.InTx(ctx, s.belongsTo(), work)
+}
+
+// read runs statements that change nothing.
+func (s *Service) read(ctx context.Context, work func(q database.Querier) error) error {
+	return s.records.db.Read(ctx, s.belongsTo(), work)
+}
+
+// collect runs a statement and turns each of its rows into a value.
+func collect[T any](ctx context.Context, s *Service, statement *query.Statement, convert pgx.RowToFunc[T]) ([]T, error) {
+	var out []T
+	err := s.read(ctx, func(q database.Querier) error {
+		rows, err := q.Query(ctx, statement.String(), statement.Args...)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, convert)
+		return err
+	})
+	return out, err
+}
+
+// scalar runs a statement with one row and one column.
+func scalar[T any](ctx context.Context, s *Service, statement *query.Statement) (T, error) {
+	var out T
+	err := s.read(ctx, func(q database.Querier) error {
+		return q.QueryRow(ctx, statement.String(), statement.Args...).Scan(&out)
+	})
+	return out, err
 }
 
 // committed records a stored change and tells the hook about it.

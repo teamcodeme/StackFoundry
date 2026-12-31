@@ -21,6 +21,7 @@ import (
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/request"
 	"stackfoundry/api/internal/platform/status"
+	"stackfoundry/api/internal/platform/tenant"
 	"stackfoundry/api/internal/platform/token"
 	"stackfoundry/api/internal/platform/web"
 )
@@ -98,6 +99,23 @@ func TestARouteNeedsATokenAndItsPermission(t *testing.T) {
 	w := ask(s, http.MethodGet, "/api/orders/1", "")
 	if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") != "Bearer" {
 		t.Errorf("without a token: %d %v", w.Code, w.Header())
+	}
+}
+
+func TestTheTenantComesAfterTheTokenAndBeforeThePermission(t *testing.T) {
+	s := start(t, nil)
+	s.Tenants = tenant.New(nil, s.Audit, nil)
+	if w := ask(s, http.MethodGet, "/api/orders/1", ""); w.Code != http.StatusUnauthorized {
+		t.Errorf("a caller without a token hears about tenants: %d", w.Code)
+	}
+	for _, role := range []string{"admin", "customer"} {
+		if w := ask(s, http.MethodGet, "/api/orders/1", "", bearerOf(t, role)); w.Code != http.StatusBadRequest {
+			t.Errorf("without a tenant, %s got %d", role, w.Code)
+		}
+	}
+	preflight := ask(s, http.MethodOptions, "/api/orders/1", "", "Origin: https://shop.example", "Access-Control-Request-Method: GET")
+	if allowed := preflight.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(allowed, "x-tenant-id") {
+		t.Errorf("a website cannot select a tenant: %q", allowed)
 	}
 }
 

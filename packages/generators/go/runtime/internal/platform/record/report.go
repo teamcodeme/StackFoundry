@@ -28,20 +28,16 @@ func (s *Service) aggregate(ctx context.Context, raw url.Values) (Object, error)
 	statement := new(query.Statement).Add("SELECT ", q.SQL())
 	if q.GroupBy == nil {
 		statement.Add(s.from()).Where(s.visible(ctx, statement, q.Where))
-		var value *string
-		if err := s.records.db.Pool.QueryRow(ctx, statement.String(), statement.Args...).Scan(&value); err != nil {
+		total, err := scalar[*string](ctx, s, statement)
+		if err != nil {
 			return nil, err
 		}
-		return append(out, Member{"value", q.Value(value)}), nil
+		return append(out, Member{"value", q.Value(total)}), nil
 	}
 	key := query.Column(q.GroupBy.Column)
 	statement.Add(", ", q.GroupBy.KeySQL(), s.from()).Where(s.visible(ctx, statement, q.Where))
 	statement.Add(" GROUP BY ", key, " ORDER BY ", q.Expression(), " DESC NULLS LAST, ", key, " LIMIT ", strconv.Itoa(query.MostGroups+1))
-	rows, err := s.records.db.Pool.Query(ctx, statement.String(), statement.Args...)
-	if err != nil {
-		return nil, err
-	}
-	groups, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Group, error) {
+	groups, err := collect(ctx, s, statement, func(row pgx.CollectableRow) (Group, error) {
 		var value, key *string
 		err := row.Scan(&value, &key)
 		return Group{Key: q.GroupBy.Key(key), Value: q.Value(value)}, err
@@ -65,11 +61,7 @@ func (s *Service) trends(ctx context.Context, raw url.Values) (*query.TrendResul
 	statement.Where(append(s.visible(ctx, statement, q.Where), query.Column(q.Date.Column)+" IS NOT NULL"))
 	// By position: repeating the expression would bind the time zone twice, as two expressions.
 	statement.Add(" GROUP BY 1 ORDER BY 1 LIMIT ", strconv.Itoa(query.MostPoints+1))
-	rows, err := s.records.db.Pool.Query(ctx, statement.String(), statement.Args...)
-	if err != nil {
-		return nil, err
-	}
-	periods, err := pgx.CollectRows(rows, pgx.RowToStructByPos[query.Period])
+	periods, err := collect(ctx, s, statement, pgx.RowToStructByPos[query.Period])
 	if err != nil {
 		return nil, err
 	}
@@ -86,11 +78,7 @@ func (s *Service) pivot(ctx context.Context, raw url.Values) (*query.PivotResult
 	statement := new(query.Statement).Add("SELECT GROUPING(", row, ", ", column, "), ", q.Row.KeySQL(), ", ", q.Column.KeySQL(), ", ", q.SQL(), s.from())
 	statement.Where(s.visible(ctx, statement, q.Where))
 	statement.Add(" GROUP BY CUBE (", row, ", ", column, ") ORDER BY ", row, " NULLS LAST, ", column, " NULLS LAST LIMIT ", strconv.Itoa(query.MostCells+1))
-	rows, err := s.records.db.Pool.Query(ctx, statement.String(), statement.Args...)
-	if err != nil {
-		return nil, err
-	}
-	cells, err := pgx.CollectRows(rows, pgx.RowToStructByPos[query.Cell])
+	cells, err := collect(ctx, s, statement, pgx.RowToStructByPos[query.Cell])
 	if err != nil {
 		return nil, err
 	}

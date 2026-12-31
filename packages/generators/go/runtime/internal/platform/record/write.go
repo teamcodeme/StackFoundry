@@ -99,6 +99,9 @@ func (s *Service) create(ctx context.Context, tx pgx.Tx, c *change) (string, err
 
 // insert stores a new row and its links. Properties without a value get what the database gives them.
 func (s *Service) insert(ctx context.Context, tx pgx.Tx, values Values, links map[string][]string) (string, error) {
+	if err := s.withinQuota(ctx, tx); err != nil {
+		return "", err
+	}
 	if s.entity.Version != "" {
 		values[s.entity.Version] = int64(1)
 	}
@@ -130,6 +133,34 @@ func (s *Service) insert(ctx context.Context, tx pgx.Tx, values Values, links ma
 		return "", err
 	}
 	return id, s.link(ctx, tx, id, links)
+}
+
+// withinQuota refuses one more record when the tenant has as many as it may. The lock lets no two requests count at the
+// same time; it ends with the transaction.
+func (s *Service) withinQuota(ctx context.Context, tx pgx.Tx) error {
+	tenant := request.From(ctx).Tenant
+	if tenant == nil || s.entity.Global {
+		return nil
+	}
+	limit, limited := tenant.Quotas[s.entity.Resource]
+	if !limited {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", "quota:"+tenant.ID+":"+s.entity.Resource); err != nil {
+		return err
+	}
+	statement := new(query.Statement).Add("SELECT count(*)", s.from())
+	if s.entity.SoftDelete {
+		statement.Where([]string{query.Column(deletedAt) + " IS NULL"})
+	}
+	var used int64
+	if err := tx.QueryRow(ctx, statement.String()).Scan(&used); err != nil {
+		return err
+	}
+	if used >= limit {
+		return problem.Conflict("This tenant has reached its quota for %s (%d records).", s.entity.Resource, limit)
+	}
+	return nil
 }
 
 // encode gives a value the form that the driver sends to a column of its kind.

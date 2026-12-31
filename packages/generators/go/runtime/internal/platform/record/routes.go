@@ -22,7 +22,14 @@ func (r *Records) Routes() []web.Route {
 
 // route is an operation of the entity. Only plain ones may be open to callers without a token, where the schema says so.
 func (s *Service) route(method, path string, action policy.Action, handle web.Handler) web.Route {
-	return web.Route{Method: method, Path: "/" + s.entity.Resource + path, Permission: s.name(action), Handle: handle}
+	return web.Route{Method: method, Path: "/" + s.entity.Resource + path, Permission: s.name(action), Tenant: s.selects(), Handle: handle}
+}
+
+func (s *Service) selects() web.Tenant {
+	if s.entity.Global {
+		return web.AnyTenant
+	}
+	return web.OneTenant
 }
 
 // plain are the operations that every entity has.

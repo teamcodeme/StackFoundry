@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,10 +17,29 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"stackfoundry/api/internal/platform/config"
+	"stackfoundry/api/internal/platform/request"
 )
 
-// DB is the pool of connections.
-type DB struct{ Pool *pgxpool.Pool }
+// DB is the pool of connections. Statements about records go through InTx and Read, which select the tenant.
+type DB struct {
+	Pool *pgxpool.Pool
+	// MultiTenant is set when the tables hold the records of several tenants, kept apart by row-level security.
+	MultiTenant bool
+	// confined is set once row-level security is known to bind the role of this service.
+	confined atomic.Bool
+}
+
+// ErrUnconfined means that the service would see and change the records of every tenant, whichever is selected.
+var ErrUnconfined = errors.New("the role in DATABASE_URL gets around row-level security, so tenants would see each other's records: use a role without SUPERUSER and BYPASSRLS")
+
+// Scope says whose rows a piece of work is about. It makes no difference in a service without tenants.
+type Scope int
+
+// OfTenant needs a tenant, and sees its rows only. OfAll is about reference data that all tenants share.
+const (
+	OfTenant Scope = iota
+	OfAll
+)
 
 // Querier is a transaction, or anything else that runs statements.
 type Querier interface {
@@ -29,7 +49,7 @@ type Querier interface {
 }
 
 // Open prepares the pool. It connects when the first statement runs.
-func Open(ctx context.Context, c config.Database) (*DB, error) {
+func Open(ctx context.Context, c config.Database, multiTenant bool) (*DB, error) {
 	pool, err := pgxpool.ParseConfig(c.URL)
 	if err != nil {
 		return nil, errors.New("DATABASE_URL is not a valid PostgreSQL address") // the error of the driver may hold the password
@@ -49,19 +69,66 @@ func Open(ctx context.Context, c config.Database) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
 	}
-	return &DB{Pool: opened}, nil
+	return &DB{Pool: opened, MultiTenant: multiTenant}, nil
 }
 
 // Close waits for the connections in use and closes them all.
 func (db *DB) Close() { db.Pool.Close() }
 
-// Answers tells whether the database can be reached.
+// Answers tells whether the database can be reached and is safe to use.
 func (db *DB) Answers(ctx context.Context) error {
 	var one int
-	return db.Pool.QueryRow(ctx, "SELECT 1").Scan(&one)
+	if err := db.Pool.QueryRow(ctx, "SELECT 1").Scan(&one); err != nil {
+		return err
+	}
+	return db.Confined(ctx, db.Pool)
+}
+
+// Confined returns ErrUnconfined when row-level security does not bind the role of this service. PostgreSQL gives no
+// other sign of it. A role that was found to be bound is not looked at again.
+func (db *DB) Confined(ctx context.Context, q Querier) error {
+	if !db.MultiTenant || db.confined.Load() {
+		return nil
+	}
+	var free bool
+	if err := q.QueryRow(ctx, "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user").Scan(&free); err != nil {
+		return err
+	}
+	if free {
+		return ErrUnconfined
+	}
+	db.confined.Store(true)
+	return nil
 }
 
 // InTx runs work in one transaction: all of it, or nothing.
-func (db *DB) InTx(ctx context.Context, work func(tx pgx.Tx) error) error {
-	return pgx.BeginFunc(ctx, db.Pool, work)
+func (db *DB) InTx(ctx context.Context, scope Scope, work func(tx pgx.Tx) error) error {
+	return db.inTx(ctx, scope, pgx.TxOptions{}, work)
+}
+
+// Read runs statements that change nothing. With tenants they share a read-only transaction, because the tenant is
+// selected for a transaction and never for a connection, which the next request may get.
+func (db *DB) Read(ctx context.Context, scope Scope, work func(q Querier) error) error {
+	if !db.MultiTenant {
+		return work(db.Pool)
+	}
+	return db.inTx(ctx, scope, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error { return work(tx) })
+}
+
+func (db *DB) inTx(ctx context.Context, scope Scope, options pgx.TxOptions, work func(tx pgx.Tx) error) error {
+	tenant := request.TenantID(ctx)
+	if db.MultiTenant && scope == OfTenant && tenant == nil {
+		return errors.New("no tenant is selected") // a mistake in the service: every route about tenants selects one
+	}
+	return pgx.BeginTxFunc(ctx, db.Pool, options, func(tx pgx.Tx) error {
+		if err := db.Confined(ctx, tx); err != nil {
+			return err
+		}
+		if db.MultiTenant && tenant != nil {
+			if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", *tenant); err != nil {
+				return err
+			}
+		}
+		return work(tx)
+	})
 }

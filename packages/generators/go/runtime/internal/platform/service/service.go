@@ -32,6 +32,7 @@ import (
 	"stackfoundry/api/internal/platform/record"
 	"stackfoundry/api/internal/platform/server"
 	"stackfoundry/api/internal/platform/status"
+	"stackfoundry/api/internal/platform/tenant"
 	"stackfoundry/api/internal/platform/token"
 	"stackfoundry/api/internal/platform/web"
 )
@@ -41,6 +42,8 @@ type Definition struct {
 	Defaults config.Defaults
 	Policies *policy.Policies
 	Entities []*record.Entity
+	// MultiTenant: the records belong to tenants, and row-level security keeps them apart (ADR 0016).
+	MultiTenant bool
 	// Migrations is the folder with the files of the schema.
 	Migrations fs.FS
 	// Contract is the OpenAPI document.
@@ -99,7 +102,7 @@ func migrate(ctx context.Context, definition Definition, args []string, out io.W
 	if err != nil {
 		return err
 	}
-	db, err := database.Open(ctx, settings)
+	db, err := database.Open(ctx, settings, definition.MultiTenant)
 	if err != nil {
 		return err
 	}
@@ -174,7 +177,7 @@ func serve(ctx context.Context, definition Definition) error {
 		return err
 	}
 	logger := logging.New(os.Stdout, settings.Log)
-	db, err := database.Open(ctx, settings.Database)
+	db, err := database.Open(ctx, settings.Database, definition.MultiTenant)
 	if err != nil {
 		return err
 	}
@@ -188,6 +191,10 @@ func serve(ctx context.Context, definition Definition) error {
 			return err
 		}
 	}
+	// While the database cannot be reached the service starts and is not ready; every transaction looks again.
+	if err := db.Confined(ctx, db.Pool); errors.Is(err, database.ErrUnconfined) {
+		return err
+	}
 	verifier, err := token.NewVerifier(ctx, settings.Auth)
 	if err != nil {
 		return err
@@ -200,12 +207,17 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	monitor := status.New(settings.Log, status.Dependency{Name: "database", Kind: "postgresql", Probe: db.Answers})
 	routes := append(health(db), records.Routes()...)
-	routes = append(routes, admin.New(definition.Policies, trail, monitor).Routes(settings.AuditLog)...)
+	routes = append(routes, admin.New(definition.Policies, trail, monitor, definition.MultiTenant).Routes(settings.AuditLog)...)
+	var tenants *tenant.Register
+	if definition.MultiTenant {
+		tenants = tenant.New(db, trail, records.OfTenants())
+		routes = append(routes, tenants.Routes()...)
+	}
 	if definition.Routes != nil {
 		routes = append(routes, definition.Routes(Tools{Database: db, Records: records, Policies: definition.Policies, Audit: trail, Logger: logger})...)
 	}
 	handler := server.New(server.Parts{
-		Config: settings, Logger: logger, Metrics: measured, Verifier: verifier, Policies: definition.Policies, Audit: trail, Monitor: monitor, Contract: definition.Contract,
+		Config: settings, Logger: logger, Metrics: measured, Verifier: verifier, Policies: definition.Policies, Audit: trail, Monitor: monitor, Tenants: tenants, Contract: definition.Contract,
 	}, routes)
 
 	api := listenOn(handler, settings.Host, settings.Port, logger)
@@ -243,8 +255,8 @@ func run(ctx context.Context, listening *http.Server, logger *slog.Logger) error
 func health(db *database.DB) []web.Route {
 	up := web.OK(map[string]string{"status": "up"})
 	return []web.Route{
-		{Method: http.MethodGet, Path: "/health/live", Open: true, Handle: func(*web.Call) (*web.Answer, error) { return up, nil }},
-		{Method: http.MethodGet, Path: "/health/ready", Open: true, Handle: func(c *web.Call) (*web.Answer, error) {
+		{Method: http.MethodGet, Path: "/health/live", Open: true, Tenant: web.NoTenant, Handle: func(*web.Call) (*web.Answer, error) { return up, nil }},
+		{Method: http.MethodGet, Path: "/health/ready", Open: true, Tenant: web.NoTenant, Handle: func(c *web.Call) (*web.Answer, error) {
 			ctx, cancel := context.WithTimeout(c.Context(), 2*time.Second)
 			defer cancel()
 			if err := db.Answers(ctx); err != nil {

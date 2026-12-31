@@ -28,21 +28,27 @@ type Admin struct {
 	policies *policy.Policies
 	audit    *audit.Log
 	monitor  *status.Monitor
-	streams  atomic.Int32
+	// multiTenant: administrators belong to a tenant, and the live status to those who run the service.
+	multiTenant bool
+	streams     atomic.Int32
 }
 
 // New returns the operations. Log is nil when the project keeps no audit log.
-func New(policies *policy.Policies, log *audit.Log, monitor *status.Monitor) *Admin {
-	return &Admin{policies: policies, audit: log, monitor: monitor}
+func New(policies *policy.Policies, log *audit.Log, monitor *status.Monitor, multiTenant bool) *Admin {
+	return &Admin{policies: policies, audit: log, monitor: monitor, multiTenant: multiTenant}
 }
 
 // Routes returns the operations. withTrail adds the one that reads the audit log.
 func (a *Admin) Routes(withTrail bool) []web.Route {
+	area, tenant := "admin", web.OneTenant
+	if a.multiTenant {
+		area, tenant = "platform", web.NoTenant
+	}
 	routes := []web.Route{
 		{Method: http.MethodGet, Path: "/admin/policies", Permission: "admin:policies", Handle: func(*web.Call) (*web.Answer, error) { return web.OK(a.policies.Matrix()), nil }},
 		{Method: http.MethodPost, Path: "/admin/policies/simulate", Permission: "admin:policies", Handle: a.simulate},
-		{Method: http.MethodGet, Path: "/admin/status", Permission: "admin:status", Handle: func(c *web.Call) (*web.Answer, error) { return web.OK(a.monitor.Read(c.Context())), nil }},
-		{Method: http.MethodGet, Path: "/admin/status/stream", Permission: "admin:status", Handle: a.stream},
+		{Method: http.MethodGet, Path: "/" + area + "/status", Permission: area + ":status", Tenant: tenant, Handle: func(c *web.Call) (*web.Answer, error) { return web.OK(a.monitor.Read(c.Context())), nil }},
+		{Method: http.MethodGet, Path: "/" + area + "/status/stream", Permission: area + ":status", Tenant: tenant, Handle: a.stream},
 	}
 	if withTrail {
 		routes = append(routes, web.Route{Method: http.MethodGet, Path: "/admin/audit", Permission: "admin:audit", Handle: a.trail})
@@ -77,6 +83,7 @@ func (a *Admin) simulate(c *web.Call) (*web.Answer, error) {
 	}
 	var body struct {
 		Roles       []string `json:"roles"`
+		TenantRoles []string `json:"tenantRoles"`
 		Permissions []string `json:"permissions"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -85,6 +92,12 @@ func (a *Admin) simulate(c *web.Call) (*web.Answer, error) {
 		return nil, problem.BadRequest("The body must hold roles and, if you like, permissions: lists of texts.")
 	}
 	var problems []string
+	if body.TenantRoles != nil && !a.multiTenant {
+		problems = append(problems, "property tenantRoles should not exist")
+	}
+	if len(body.TenantRoles) > mostRoles || !eachMatches(body.TenantRoles, roleName) {
+		problems = append(problems, "tenantRoles must be an array of at most 50 role names")
+	}
 	if body.Roles == nil || len(body.Roles) > mostRoles || !eachMatches(body.Roles, roleName) {
 		problems = append(problems, "roles must be an array of at most 50 role names")
 	}
@@ -100,7 +113,7 @@ func (a *Admin) simulate(c *web.Call) (*web.Answer, error) {
 	}
 	decisions := make([]policy.Decision, len(permissions))
 	for i, permission := range permissions {
-		decisions[i] = a.policies.Simulate(permission, body.Roles)
+		decisions[i] = a.policies.Simulate(permission, body.Roles, body.TenantRoles)
 	}
 	a.audit.Security(c.Context(), "policy.simulated", true, audit.Details{"roles": body.Roles, "permissions": len(permissions)})
 	return web.OK(decisions), nil

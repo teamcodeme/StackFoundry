@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { createHmac, generateKeyPairSync, randomBytes, sign as signBytes } from 'node:crypto';
 import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const START_LIMIT_MS = 120_000;
@@ -55,4 +56,40 @@ export async function startService(command, url, options) {
   }
   await stop();
   throw new Error(`The service was not ready after ${START_LIMIT_MS / 1000} seconds.`);
+}
+
+/** What the suites and the service must agree on for one run. `shared`: the tokens are signed with a shared secret. */
+export function createSecrets(shared) {
+  return {
+    key: createKey(shared), issuer: 'https://conformance.example', audience: 'conformance-api',
+    metrics: randomBytes(32).toString('hex'), jobs: randomBytes(32).toString('hex'),
+  };
+}
+
+/**
+ * Starts the built service of the project in `root` on CONFORMANCE_PORT, with its signing key and its metrics on the next
+ * two ports. `suites` are the variables that lib/api reads.
+ */
+export async function startProject(root, model, secrets, settings = {}) {
+  const port = Number(process.env.CONFORMANCE_PORT || 3997);
+  const url = `http://127.0.0.1:${port}`;
+  const own = process.env.CONFORMANCE_COMMAND?.split(' ');
+  const keys = await publishKey(secrets.key, port + 1);
+  try {
+    const stop = await startService(own ?? model.service.start, url, {
+      cwd: join(root, own ? '.' : model.service.directory),
+      env: {
+        NODE_ENV: 'test', LOG_LEVEL: 'error', DATABASE_SSL: 'false', DATABASE_MIGRATIONS_RUN: 'false', ...process.env,
+        PORT: String(port), METRICS_PORT: String(port + 2), METRICS_TOKEN: secrets.metrics, JOBS_TRIGGER_TOKEN: secrets.jobs,
+        ...keys.env, JWT_ISSUER: secrets.issuer, JWT_AUDIENCE: secrets.audience, OIDC_ISSUER_URL: secrets.issuer, OIDC_AUDIENCE: secrets.audience, ...settings,
+      },
+    });
+    return {
+      suites: { CONFORMANCE_URL: url, CONFORMANCE_METRICS_URL: `http://127.0.0.1:${port + 2}/metrics`, CONFORMANCE_SECRETS: JSON.stringify(secrets) },
+      stop: () => stop().finally(keys.close),
+    };
+  } catch (error) {
+    keys.close();
+    throw error;
+  }
 }

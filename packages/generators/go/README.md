@@ -1,7 +1,7 @@
 # Native Go generator
 
 Generates a Go (Gin) service: `backend: { language: golang, framework: gin, provider: native }`.
-The design is [ADR 0078](../../../docs/adr/0078-native-go-backend.md).
+The design is [ADR 0078](../../../docs/adr/0078-native-go-backend.md); tenants are [ADR 0079](../../../docs/adr/0079-go-shared-tenancy.md).
 
 - `src/`: the `Backend` of Go for the shared generator core (`packages/generators/nest/src/generate.ts`): commands, files,
   and `check.ts`, which refuses by name what Go does not offer yet.
@@ -12,7 +12,7 @@ The design is [ADR 0078](../../../docs/adr/0078-native-go-backend.md).
 Work on the runtime: `cd runtime && gofmt -l . && go vet ./... && go test -race ./...`. Building the templates package puts
 its files into the CLI (`packages/core/templates/embed-runtime.mjs`).
 
-Then generate the fixture and test it as a whole:
+Then generate a fixture (`go-store`, or `go-tenant-store` with tenants) and test it as a whole:
 
 ```sh
 npm run build

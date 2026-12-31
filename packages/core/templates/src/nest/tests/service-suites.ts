@@ -1,0 +1,346 @@
+import { auxiliaryTables, type EntityModel, type ProjectModel } from '../model.js';
+import { GENERATED_TS, file, q } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
+import { leafEntity } from './dr-suites.js';
+
+/**
+ * Tenant suites for a service that is one program, in whatever language: they start the built service on a database of
+ * their own, make records through its API with the client of the conformance suites, and look at the database with psql.
+ */
+
+const SUPPORT = "import { capable, startTenantService, type TenantService } from '../support/tenant-service.ts';";
+/** The option that skips a test where something is missing: the programs it calls, and how to name them. */
+const needs = (programs: string, names: readonly string[]) => `skip: capable(${programs}) ? false : 'needs DATABASE_URL (CREATEDB, CREATEROLE), ${['psql', ...names].join(', ')} and a built API (npm run build)'`;
+
+const empty = (title: string) => file(`${GENERATED_TS}
+import { describe, it } from 'node:test';
+
+describe('${title}', () => {
+  it.skip('no tenant-owned leaf entity with a valid example to probe with', () => {});
+});
+`);
+
+/** tests/generated/support/tenant-service.ts */
+export function tenantServiceSupport(m: ProjectModel): string {
+  return file(`${GENERATED_TS}
+// The built service on a database of its own, signed in there as a role that owns nothing and cannot get around row-level
+// security. DATABASE_URL names the server and a role with CREATEDB and CREATEROLE.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+export const root = resolve(process.cwd(), '../..');
+export const program = join(root, '${stackOf(m).migrateProgram}');
+const server = process.env['DATABASE_URL'] ?? '';
+const psql = process.env['PSQL'] ?? 'psql';
+
+/** Whether this machine has what a suite needs: a server, a built service and these programs. */
+export const capable = (...tools: string[]): boolean =>
+  server !== '' && existsSync(program) && [psql, ...tools].every(tool => spawnSync('bash', ['-c', 'command -v "$1"', '_', tool]).status === 0);
+
+const run = (target: string, statements: readonly string[]): string =>
+  execFileSync(psql, [target, '-AtXq', '-v', 'ON_ERROR_STOP=1', ...statements.flatMap(sql => ['-c', sql])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+/** Whether the role in DATABASE_URL gets around row-level security. */
+export const ownerIsFree = (): boolean => capable() && run(server, ['SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user']) === 't';
+
+interface StoredRecord { readonly id: string }
+
+/** What the suites use of the client of the conformance suites (tests/conformance/lib/api.generated.mjs). */
+export interface Records {
+  create(): Promise<StoredRecord>;
+  read(id: string): Promise<StoredRecord>;
+  expect(status: number, method: string, path: string): Promise<unknown>;
+}
+
+export interface TenantDatabase {
+  /** The database as its owner, and as the role of the service. */
+  readonly url: string;
+  readonly serviceUrl: string;
+  remove(): void;
+}
+
+export interface TenantService {
+  /** The database as its owner. */
+  readonly url: string;
+  /** The first of the two tenants, and another one. */
+  readonly tenant: string;
+  readonly other: string;
+  /** A folder that is removed at the end. */
+  readonly work: string;
+  /** The rows that a statement returns, one per line, as the owner of the database. */
+  sql(statement: string): string[];
+  /** The same as the role of the service. The statements share a connection. */
+  asService(...statements: string[]): string[];
+  records(entity: string, tenant: string): Records;
+  /** Runs a script of disaster-recovery/ with these variables next to those of this process. */
+  script(path: string, args: string[], env: Record<string, string>): { status: number | null; stdout: string; stderr: string };
+  /** An age key: the file with the private half, and the public half. */
+  ageKey(): { identity: string; recipient: string };
+  close(): Promise<void>;
+}
+
+/** A migrated database, and a login role for the service: one that owns nothing and is bound by row-level security. */
+export function createTenantDatabase(): TenantDatabase {
+  const name = \`tenants_\${process.pid}_\${randomBytes(4).toString('hex')}\`;
+  const password = randomBytes(24).toString('hex');
+  const at = (user?: string) => {
+    const url = new URL(server);
+    url.pathname = '/' + name;
+    if (user) [url.username, url.password] = [user, password];
+    return url.toString();
+  };
+  const url = at();
+  const remove = () => { run(server, [\`DROP DATABASE IF EXISTS "\${name}" WITH (FORCE)\`, \`DROP ROLE IF EXISTS "\${name}"\`]); };
+  try {
+    run(server, [\`CREATE DATABASE "\${name}"\`, \`CREATE ROLE "\${name}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '\${password}'\`]);
+    execFileSync(program, ['migrate'], { env: { ...process.env, DATABASE_URL: url, DATABASE_SSL: 'false' }, stdio: 'pipe' });
+    run(url, [
+      \`GRANT USAGE ON SCHEMA public TO "\${name}"\`,
+      \`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "\${name}"\`,
+      \`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "\${name}"\`,
+    ]);
+    return { url, serviceUrl: at(name), remove };
+  } catch (error) {
+    remove();
+    throw error;
+  }
+}
+
+export async function startTenantService(): Promise<TenantService> {
+  const { url, serviceUrl, remove } = createTenantDatabase();
+  const work = mkdtempSync(join(tmpdir(), 'tenants-'));
+  let stop = async (): Promise<void> => undefined;
+  const close = async () => {
+    await stop();
+    rmSync(work, { recursive: true, force: true });
+    remove();
+  };
+  try {
+    const suites = join(root, 'tests/conformance');
+    const { createSecrets, startProject } = await import(join(suites, 'lib/service.generated.mjs'));
+    const model = JSON.parse(readFileSync(join(suites, 'model.generated.json'), 'utf8'));
+    const service = await startProject(root, model, createSecrets(model.auth === 'jwt'), { DATABASE_URL: serviceUrl, RATE_LIMIT_PER_MINUTE: '100000' });
+    stop = service.stop;
+    Object.assign(process.env, service.suites);
+    const { Api } = await import(join(suites, 'lib/api.generated.mjs'));
+    const api = await Api.connect();
+    const lines = (text: string) => text.split('\\n').filter(Boolean);
+    return {
+      url, work, close, tenant: api.tenant, other: await api.createTenant(),
+      sql: statement => lines(run(url, [statement])),
+      asService: (...statements) => lines(run(serviceUrl, statements)),
+      records: (entity, tenant) => api.records(entity, tenant),
+      script: (path, args, env) => spawnSync('bash', [join(root, 'disaster-recovery', path), ...args], { env: { ...process.env, ...env }, encoding: 'utf8' }),
+      ageKey: () => {
+        const identity = join(work, 'key.txt');
+        if (!existsSync(identity)) execFileSync('age-keygen', ['-o', identity], { stdio: 'ignore' });
+        const recipient = /^# public key: (\\S+)$/m.exec(readFileSync(identity, 'utf8'))?.[1];
+        assert.ok(recipient);
+        return { identity, recipient };
+      },
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+`);
+}
+
+/** tests/generated/tenancy/row-level-security.test.ts */
+export function serviceRowLevelSecurityTest(m: ProjectModel): string {
+  const owned = m.entities.filter(e => e.scope === 'tenant');
+  const tables = [...owned.map(e => e.table), ...owned.flatMap(auxiliaryTables)].sort();
+  const probe = leafEntity(m);
+  return file(`${GENERATED_TS}
+// Row-level security, checked in PostgreSQL itself through the login role of the service. What callers of the API see of
+// it is up to the suite tests/conformance/suites/tenancy.generated.test.mjs.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { after, before, describe, it } from 'node:test';
+import { capable, ownerIsFree, program, startTenantService, type TenantService } from '../support/tenant-service.ts';
+
+const TENANT_TABLES: readonly string[] = ${JSON.stringify(tables)};
+
+describe('row-level security', { ${needs('', [])} }, () => {
+  let t: TenantService;
+  before(async () => { t = await startTenantService(); });
+  after(async () => t?.close());
+
+  it('is enabled and forced, with a policy, on every table that holds records of tenants', () => {
+    const guarded = t.sql(\`SELECT DISTINCT c.relname FROM pg_class c JOIN pg_policies p ON p.tablename = c.relname AND p.schemaname = 'public'
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relrowsecurity AND c.relforcerowsecurity ORDER BY 1\`);
+    assert.deepEqual(TENANT_TABLES.filter(table => !guarded.includes(table)), []);
+  });
+
+  it('is not left to luck: the service does not start as a role that gets around it', { skip: !ownerIsFree() && 'row-level security binds the role in DATABASE_URL' }, () => {
+    const settings = {
+      DATABASE_URL: t.url, DATABASE_SSL: 'false', DATABASE_MIGRATIONS_RUN: 'false', JWT_SECRET: 'only-for-this-test-0123456789abcdef0123456789abcdef', JWT_JWKS_URL: '',
+      JWT_ISSUER: 'https://tests.example', JWT_AUDIENCE: 'tests', OIDC_ISSUER_URL: 'https://tests.example', OIDC_AUDIENCE: 'tests', OIDC_JWKS_URL: 'http://127.0.0.1:1/keys',
+    };
+    const refused = spawnSync(program, [], { env: { ...process.env, ...settings }, encoding: 'utf8', timeout: 30_000 });
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(refused.stderr, /gets around row-level security/);
+  });
+
+  it('binds the service, which owns nothing and cannot bypass it', () => {
+    assert.deepEqual(t.asService('SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user'), ['f|f']);
+    assert.deepEqual(t.asService("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user"), []);
+  });
+${probe ? isolation(probe) : ''}
+  it('forgets the tenant when the transaction ends', () => {
+    const select = \`SELECT set_config('app.tenant_id', '\${t.tenant}', true)\`;
+    const current = "SELECT coalesce(current_tenant_id()::text, 'none')";
+    assert.deepEqual(t.asService('BEGIN', select, current, 'COMMIT', current), [t.tenant, t.tenant, 'none']);
+  });
+});
+`);
+}
+
+function isolation(e: EntityModel): string {
+  const table = `"${e.table}"`;
+  return `
+  it('shows and changes nothing without a tenant, and only its own rows with one', async () => {
+    const mine = await t.records(${q(e.name)}, t.tenant).create();
+    const theirs = await t.records(${q(e.name)}, t.other).create();
+    const within = (statement: string) => t.asService('BEGIN', \`SELECT set_config('app.tenant_id', '\${t.tenant}', true)\`, statement, 'COMMIT').slice(1);
+    assert.deepEqual(t.asService('SELECT id FROM ${table}'), []);
+    assert.deepEqual(within(\`SELECT id FROM ${table} WHERE id IN ('\${mine.id}', '\${theirs.id}')\`), [mine.id]);
+    assert.deepEqual(within(\`DELETE FROM ${table} WHERE id = '\${theirs.id}' RETURNING id\`), []);
+    assert.throws(() => within(\`UPDATE ${table} SET tenant_id = '\${t.other}' WHERE id = '\${mine.id}'\`), /row-level security/);
+    assert.deepEqual(t.sql(\`SELECT tenant_id FROM ${table} WHERE id = '\${mine.id}'\`), [t.tenant]);
+  });
+`;
+}
+
+/** tests/generated/tenancy/conformance.test.ts */
+export function serviceTenantConformanceTest(): string {
+  return file(`${GENERATED_TS}
+// The conformance suites (tests/conformance) on a database of their own, with the service in the role that it has in
+// production. The owner of the database would get around row-level security, and the service refuses to start as such a role.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { it } from 'node:test';
+import { capable, createTenantDatabase, root } from '../support/tenant-service.ts';
+
+it('passes the conformance suites', { ${needs('', [])}, timeout: 900_000 }, () => {
+  const { url, serviceUrl, remove } = createTenantDatabase();
+  try {
+    // Without NODE_TEST_CONTEXT, or the suites would report to this test instead of running as tests of their own.
+    const { NODE_TEST_CONTEXT: _, ...environment } = process.env;
+    const suites = spawnSync(process.execPath, [join(root, 'tests/conformance/run.generated.mjs')], {
+      env: { ...environment, DATABASE_URL: serviceUrl, CONFORMANCE_OWNER_DATABASE_URL: url }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+    });
+    assert.equal(suites.status, 0, suites.stdout.split('\\n').filter(line => /not ok|✖|[Ee]rror/.test(line)).join('\\n') + suites.stderr);
+  } finally {
+    remove();
+  }
+});
+`);
+}
+
+/** tests/generated/disaster-recovery/tenant-restore.test.ts */
+export function serviceTenantRestoreTest(m: ProjectModel): string {
+  const e = leafEntity(m);
+  if (!e) return empty('tenant restore');
+  return file(`${GENERATED_TS}
+// Restores ONE tenant from an encrypted logical backup with restore-tenant.generated.sh and proves that the other
+// tenant's later changes survive. The PostgreSQL client tools must match the server.
+import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, describe, it } from 'node:test';
+${SUPPORT}
+
+const tools = ['age', 'age-keygen', process.env['PG_DUMP'] ?? 'pg_dump', process.env['PG_RESTORE'] ?? 'pg_restore'];
+
+describe('tenant restore', () => {
+  let t: TenantService | undefined;
+  after(async () => t?.close());
+
+  it('brings back one tenant and leaves the others as they are', { ${needs('...tools', ['age', 'pg_dump', 'pg_restore'])}, timeout: 180_000 }, async () => {
+    const service = t = await startTenantService();
+    const { tenant, other, url } = service;
+    const here = service.records(${q(e.name)}, tenant);
+    const there = service.records(${q(e.name)}, other);
+    const kept = [await here.create(), await here.create()];
+    const before = await there.create();
+    const key = service.ageKey();
+    const backups = join(service.work, 'backups');
+    const backup = service.script('backup/backup.generated.sh', [], { DATABASE_URL: url, BACKUP_DIR: backups, BACKUP_AGE_RECIPIENT: key.recipient, BACKUP_REQUIRE_OFFSITE: 'false' });
+    assert.equal(backup.status, 0, backup.stderr);
+    const archive = join(backups, readdirSync(backups).find(name => name.endsWith('.age'))!);
+
+    // The incident: one tenant loses a record and gets a bad one, while the other keeps working.
+    await here.expect(204, 'DELETE', \`/\${kept[0]!.id}\`);
+    await here.create();
+    const later = await there.create();
+
+    const restore = (env: Record<string, string>) => service.script('restore/restore-tenant.generated.sh', [archive, tenant, url], { BACKUP_AGE_IDENTITY: key.identity, ...env });
+    assert.notEqual(restore({}).status, 0, 'RESTORE_CONFIRM is required');
+    const restored = restore({ RESTORE_CONFIRM: tenant });
+    assert.equal(restored.status, 0, restored.stderr);
+
+    const ids = (of: string) => service.sql(\`SELECT id FROM "${e.table}" WHERE tenant_id = '\${of}'\`).sort();
+    assert.deepEqual(ids(tenant), kept.map(r => r.id).sort(), 'the tenant is back to the backup');
+    assert.deepEqual(ids(other), [before.id, later.id].sort(), 'the other tenant kept its later changes');
+    assert.deepEqual(service.sql("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_restore'"), [tenant]);
+    assert.equal((await here.read(kept[0]!.id)).id, kept[0]!.id, 'the API serves the restored record');
+  });
+});
+`);
+}
+
+/** tests/generated/disaster-recovery/tenant-export.test.ts */
+export function serviceTenantExportTest(m: ProjectModel): string {
+  const e = leafEntity(m);
+  if (!e) return empty('tenant export');
+  return file(`${GENERATED_TS}
+// Exports ONE tenant with export-tenant.generated.sh, decrypts the archive and checks that it holds exactly that tenant's
+// rows and members, and a manifest with matching counts.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, describe, it } from 'node:test';
+${SUPPORT}
+
+describe('tenant export', () => {
+  let t: TenantService | undefined;
+  after(async () => t?.close());
+
+  it('holds the rows of one tenant, encrypted, and nothing of the others', { ${needs("'age', 'age-keygen', 'tar'", ['age', 'tar'])}, timeout: 120_000 }, async () => {
+    const service = t = await startTenantService();
+    const { tenant, other, url, work } = service;
+    const here = service.records(${q(e.name)}, tenant);
+    const mine = [await here.create(), await here.create()];
+    await service.records(${q(e.name)}, other).create();
+    const key = service.ageKey();
+    const exportTenant = (env: Record<string, string>) => service.script('export/export-tenant.generated.sh', [tenant, url], { EXPORT_DIR: join(work, 'out'), ...env });
+    assert.notEqual(exportTenant({}).status, 0, 'an export is always encrypted');
+    const exported = exportTenant({ EXPORT_AGE_RECIPIENT: key.recipient });
+    assert.equal(exported.status, 0, exported.stderr);
+
+    const archive = exported.stdout.trim().split('\\n').pop()!;
+    const manifest = JSON.parse(readFileSync(archive.replace(/\\.tar\\.age$/, '.json'), 'utf8')) as { tenant: string; sha256: string; rowCounts: Record<string, number> };
+    assert.equal(manifest.tenant, tenant);
+    assert.equal(manifest.sha256, execFileSync('sha256sum', [archive], { encoding: 'utf8' }).split(' ')[0]);
+    assert.equal(manifest.rowCounts[${q(e.table)}], mine.length);
+
+    const plain = join(work, 'plain');
+    mkdirSync(plain);
+    execFileSync('tar', ['-C', plain, '-xf', '-'], { input: execFileSync('age', ['--decrypt', '--identity', key.identity, archive]) });
+    const lines = (name: string) => readFileSync(join(plain, name), 'utf8').split('\\n').filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>);
+    assert.deepEqual(lines(${q(`${e.table}.jsonl`)}).map(row => row['id']).sort(), mine.map(r => r.id).sort());
+    assert.equal(lines('tenant.json')[0]?.['id'], tenant);
+    assert.ok(lines('members.jsonl').length > 0);
+    assert.deepEqual(service.sql("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_export'"), [tenant]);
+  });
+});
+`);
+}

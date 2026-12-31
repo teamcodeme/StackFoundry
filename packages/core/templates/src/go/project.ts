@@ -1,7 +1,7 @@
 import type { ProjectModel } from '../nest/model.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
-import { ADMIN_PERMISSIONS } from '../nest/security/security.js';
+import { ADMIN_PERMISSIONS, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
 import { GO_RELEASE, goPackage } from '../nest/shared/stack.js';
 import { GENERATED_GO, SCAFFOLD_GO, block, imports, pairs, str, strings, when, whenAny, type Pair } from './code.js';
@@ -46,6 +46,7 @@ export function appFile(m: ProjectModel): string {
       ['AuditLog', when(m.security.auditLog)],
       ['Metrics', when(m.observability.metrics)],
     ]))],
+    ['MultiTenant', when(m.tenancy.mode !== 'single')],
     ['Policies', 'security.Policies()'],
     ['Entities', block('[]*record.Entity{', packages.map(name => `${name}.Descriptor(),`))],
     ['Migrations', 'migrations.Files'],
@@ -90,9 +91,11 @@ func Routes(_ service.Tools) []web.Route {
 export function policiesFile(m: ProjectModel): string {
   const permission = (open: boolean, roles: readonly string[]) => `{${[open ? 'Public: true' : '', roles.length ? `Roles: ${strings(roles)}` : ''].filter(Boolean).join(', ')}}`;
   const status = systemStatusRoute(m);
+  const platform = platformPermissions(m);
   const permissions: Pair[] = [
     ...m.entities.flatMap(e => e.actions.map((a): Pair => [str(`${e.kebab}:${a}`), permission(e.publicActions.includes(a), e.policy.roles[a] ?? [])])),
     ...ADMIN_PERMISSIONS.map((name): Pair => [str(name), permission(false, ['ROLE_ADMIN'])]),
+    ...(platform.includes('platform:tenants') ? [[str('platform:tenants'), permission(false, [m.tenancy.platformRole])] as const] : []),
     ...(hasSystemStatus(m) ? [[str(status.permission), permission(false, [status.role])] as const] : []),
   ];
   const owned = m.entities.filter(e => e.policy.rows === 'owner').map((e): Pair => [str(e.kebab), `{${e.policy.rowsBypass.length ? `Bypass: ${strings(e.policy.rowsBypass)}` : ''}}`]);
@@ -105,6 +108,7 @@ export function policiesFile(m: ProjectModel): string {
     ['Permissions', block('map[string]policy.Permission{', pairs(permissions))],
     ['Rows', whenAny(owned, all => block('map[string]policy.Rows{', pairs(all)))],
     ['Fields', whenAny(guarded, all => block('map[string]map[string]policy.Field{', pairs(all)))],
+    ['Platform', whenAny(platform, all => block('&policy.Platform{', pairs([['Role', str(m.tenancy.platformRole)], ['Permissions', strings(all)]])))],
   ]));
   return `${GENERATED_GO}
 

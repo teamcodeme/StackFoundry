@@ -1,11 +1,11 @@
 # Backend conformance: the features every language must have
 
 The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a language is not supported in v1.0 without
-it. NestJS has all of it. Go has its first part ([ADR 0078](../adr/0078-native-go-backend.md)); what it lacks is refused by
-name when a project asks for it. Java and Python start at zero.
+it. Go has its first two parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md)); what it
+lacks is refused by name when a project asks for it. Java and Python start at zero.
 
 "Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
-`npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects and one Go project; ADR 0063 lists its
+`npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects and two Go projects; ADR 0063 lists its
 suites and what is not in it yet. Those features are still tested with NestJS in process. The Postman run of ADR 0074 works
 for every language too.
 
@@ -22,7 +22,9 @@ for every language too.
 | Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested | Tested |
 | Identity | Access rules changed while the service runs | yes | Tested ([ADR 0072](../adr/0072-access-rules-at-runtime.md)) | Not yet |
 | Tenancy | Save one record in many tenants, with a result for each | yes | Tested ([ADR 0073](../adr/0073-broadcasts.md)) | Not yet |
-| Tenancy | Shared, schema, database and hybrid; federated reads | yes | Tested; Helm for hybrid is deployed in CI | Not yet |
+| Tenancy | Shared database with row-level security: tenant administration, members, quotas, restore and export of one tenant | yes | Tested | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) |
+| Tenancy | The service refuses to run as a database role that gets around row-level security | yes | Not yet | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) |
+| Tenancy | Schema, database and hybrid; federated reads | yes | Tested; Helm for hybrid is deployed in CI | Not yet |
 | Record lifecycle | Audit log, soft delete, drafts, archive, read receipts | yes | Tested | Tested |
 | Events | Transactional outbox, NATS and MQTT, publishing, consumers with an inbox, sagas | yes | Tested | Not yet |
 | Events | SSE and WebSocket with resume | yes | Tested | Not yet |

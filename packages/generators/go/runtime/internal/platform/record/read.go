@@ -263,22 +263,39 @@ func (s *Service) answer(record *stored, hidden []string, withLinks bool) Object
 
 // Find returns one record as the caller may see it, or a 404.
 func (s *Service) Find(ctx context.Context, id string) (Object, error) {
-	record, err := s.load(ctx, s.records.db.Pool, id, false)
+	record, err := s.stored(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	return s.answer(record, s.hidden(ctx), true), nil
 }
 
+// stored is load outside a transaction of the caller.
+func (s *Service) stored(ctx context.Context, id string) (record *stored, err error) {
+	err = s.read(ctx, func(q database.Querier) error {
+		record, err = s.load(ctx, q, id, false)
+		return err
+	})
+	return record, err
+}
+
+// all runs a statement that starts with selection, and loads the links of its records if asked.
+func (s *Service) all(ctx context.Context, statement *query.Statement, withLinks bool) (found []*stored, err error) {
+	err = s.read(ctx, func(q database.Querier) error {
+		if found, err = s.rows(ctx, q, statement); err != nil || !withLinks {
+			return err
+		}
+		return s.withLinks(ctx, q, found)
+	})
+	return found, err
+}
+
 // findAll returns records in the order of their ids in the request.
 func (s *Service) findAll(ctx context.Context, ids []string) ([]Object, error) {
 	statement := new(query.Statement).Add(s.selection())
 	statement.Where(append([]string{query.Column(idName) + " = ANY(" + statement.Bind(ids) + "::uuid[])"}, s.scope(ctx, statement)...))
-	found, err := s.rows(ctx, s.records.db.Pool, statement)
+	found, err := s.all(ctx, statement, true)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.withLinks(ctx, s.records.db.Pool, found); err != nil {
 		return nil, err
 	}
 	byID := make(map[string]*stored, len(found))
@@ -313,7 +330,8 @@ func (s *Service) Page(ctx context.Context, list query.List) (*Page, error) {
 	page := &Page{Items: items, Page: list.Page, Size: list.Size}
 	count := new(query.Statement).Add("SELECT count(*)", s.from())
 	count.Where(s.visible(ctx, count, list.Where))
-	return page, s.records.db.Pool.QueryRow(ctx, count.String(), count.Args...).Scan(&page.Total)
+	page.Total, err = scalar[int64](ctx, s, count)
+	return page, err
 }
 
 // list returns the records of a page without their number.
@@ -321,11 +339,8 @@ func (s *Service) list(ctx context.Context, list query.List) ([]Object, error) {
 	statement := new(query.Statement).Add(s.selection())
 	statement.Where(s.visible(ctx, statement, list.Where)).OrderBy(list.Sort)
 	statement.Add(" LIMIT ", statement.Bind(list.Size), " OFFSET ", statement.Bind(list.Page*list.Size))
-	found, err := s.rows(ctx, s.records.db.Pool, statement)
+	found, err := s.all(ctx, statement, true)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.withLinks(ctx, s.records.db.Pool, found); err != nil {
 		return nil, err
 	}
 	hidden := s.hidden(ctx)
@@ -411,7 +426,7 @@ func each(records []Object, relation string, replace func(Object) Object) {
 func (s *Service) byID(ctx context.Context, ids []string) (map[string]Object, error) {
 	statement := new(query.Statement).Add(s.selection())
 	statement.Where(append([]string{query.Column(idName) + " = ANY(" + statement.Bind(ids) + "::uuid[])"}, s.scope(ctx, statement)...))
-	found, err := s.rows(ctx, s.records.db.Pool, statement)
+	found, err := s.all(ctx, statement, false)
 	if err != nil {
 		return nil, err
 	}

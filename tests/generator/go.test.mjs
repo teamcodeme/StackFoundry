@@ -8,9 +8,10 @@ import { generateGo } from '../../packages/generators/go/dist/index.js';
 import { generateNest } from '../../packages/generators/nest/dist/index.js';
 import { ok } from '../helpers/compiler.mjs';
 
-const base = new URL('../fixtures/generator/go-store/', import.meta.url);
+const fixtures = new URL('../fixtures/generator/', import.meta.url);
 const runtime = new URL('../../packages/generators/go/runtime/', import.meta.url);
-const read = (path, root = base) => readFileSync(new URL(path, root), 'utf8');
+const read = (path, root) => readFileSync(new URL(path, root), 'utf8');
+const FIXTURES = ['go-store', 'go-tenant-store'];
 const options = { generatorVersion: '0.0.0' };
 const BACKEND = 'backend: { language: golang, framework: gin, provider: native }\n';
 
@@ -19,10 +20,11 @@ function config(extra = '') {
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
   return r.config;
 }
-function goStore() {
-  const parsed = parseConfig(read('config/stackfoundry.config.yaml'), 'stackfoundry.config.yaml');
+function project(name) {
+  const base = new URL(`${name}/`, fixtures);
+  const parsed = parseConfig(read('config/stackfoundry.config.yaml', base), 'stackfoundry.config.yaml');
   const gdl = readdirSync(new URL('gdl/', base)).filter(f => f.endsWith('.gdl')).sort();
-  const compiled = compile([{ file: 'jdl/store.jdl', source: read('jdl/store.jdl') }, ...gdl.map(f => ({ file: `gdl/${f}`, source: read(`gdl/${f}`) }))]);
+  const compiled = compile([{ file: 'jdl/store.jdl', source: read('jdl/store.jdl', base) }, ...gdl.map(f => ({ file: `gdl/${f}`, source: read(`gdl/${f}`, base) }))]);
   assert.ok(parsed.ok && compiled.ok);
   return { ir: compiled.ir, config: parsed.config };
 }
@@ -33,9 +35,9 @@ function generated(schema, extra = '') {
 }
 const errorsOf = (schema, extra = '') => generateGo(ok('m.jdl', schema), config(extra), options).errors ?? [];
 
-test('go-store output matches the golden file list and hashes', () => {
-  const goldenFile = new URL('../fixtures/golden/go/go-store.files.json', import.meta.url);
-  const { ir, config: cfg } = goStore();
+for (const name of FIXTURES) test(`${name} output matches the golden file list and hashes`, () => {
+  const goldenFile = new URL(`../fixtures/golden/go/${name}.files.json`, import.meta.url);
+  const { ir, config: cfg } = project(name);
   const r = generateGo(ir, cfg, options);
   assert.ok(r.ok, r.errors?.join('\n'));
   const actual = Object.fromEntries([...r.files].sort((a, b) => a.path.localeCompare(b.path)).map(f => [f.path, `${f.ownership} ${sha256(f.content)}`]));
@@ -46,8 +48,8 @@ test('go-store output matches the golden file list and hashes', () => {
   assert.deepEqual(generateGo(ir, cfg, options).files, r.files, 'a second run is byte-identical');
 });
 
-test('the Go service has the contract, the suites and the tables of the NestJS service', () => {
-  const { ir, config: cfg } = goStore();
+for (const name of FIXTURES) test(`${name} has the contract, the suites and the tables of the NestJS service`, () => {
+  const { ir, config: cfg } = project(name);
   const files = r => Object.fromEntries(r.files.map(f => [f.path, f.content]));
   const own = files(generateGo(ir, cfg, options));
   const nest = files(generateNest(ir, { ...cfg, backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' } }, options));
@@ -62,12 +64,12 @@ test('the Go service has the contract, the suites and the tables of the NestJS s
   assert.deepEqual(Object.keys(own).filter(p => p.startsWith('apps/api/') && p.endsWith('.ts')), [], 'no TypeScript in the service');
 });
 
-test('the project holds exactly the files that the layout plans', () => {
-  const { ir, config: cfg } = goStore();
+for (const [name, tenancy] of [['go-store', 'single'], ['go-tenant-store', 'shared']]) test(`${name} holds exactly the files that the layout plans`, () => {
+  const { ir, config: cfg } = project(name);
   const { files } = generateGo(ir, cfg, options);
-  const selection = { mode: 'api', backend: { language: 'golang', framework: 'gin', provider: 'native' } };
+  const selection = { mode: 'api', tenancy, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
   const planned = planProjectLayout(selection);
-  const unplanned = files.map(f => f.path).filter(p => p.startsWith('apps/api/') && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
+  const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
   assert.deepEqual(unplanned, []);
   const entity = planEntityLayout('core', 'product-order', selection, { goPackage: 'productorder' }).map(x => x.path).filter(p => p.startsWith('apps/api/'));
@@ -86,7 +88,8 @@ test('the runtime arrives complete, with its tests, under the module path of the
 
 test('what the Go backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
-    ['tenancy: { mode: shared }\n', 'tenancy.mode'],
+    ['tenancy: { mode: schema }\n', 'tenancy.mode: schema'],
+    ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
     ['integrations: { cache: redis }\n', 'integrations.cache'],
     ['integrations: { messaging: nats }\n', 'integrations.messaging'],
     ['jobs: true\n', 'jobs'],
@@ -135,4 +138,15 @@ test('the examples in your own files call functions that exist', () => {
     .flatMap(([p, text]) => [...text.matchAll(/\bproblem\.([A-Z]\w*)\(/g)].map(x => [p, x[1]]));
   assert.ok(used.length > 0);
   for (const [path, name] of used) assert.ok(known.has(name), `${path}: problem.${name} does not exist`);
+});
+
+test('tenants: the platform is out of reach of their administrators, and a service without tenants has none of it', () => {
+  const schema = '@tenancy(global)\nentity Currency { code String }\nentity Order { note String }';
+  const policies = generated(schema, 'tenancy: { mode: shared }\n')['apps/api/internal/security/policies.generated.go'];
+  const [, own] = /Permissions: \[\]string\{([^}]*)\}/.exec(policies);
+  assert.deepEqual(own.replaceAll('"', '').split(', ').sort(), ['currency:create', 'currency:delete', 'currency:update', 'platform:status', 'platform:tenants']);
+  const files = generated('entity Order { note String }');
+  assert.doesNotMatch(files['apps/api/internal/security/policies.generated.go'], /Platform|platform:/);
+  assert.doesNotMatch(files['apps/api/internal/app/app.generated.go'], /MultiTenant/);
+  assert.match(errorsOf('@Federated\nentity A { code String unique }', 'tenancy: { mode: shared, federation: true }\n').join('\n'), /tenancy\.federation is not available/);
 });
