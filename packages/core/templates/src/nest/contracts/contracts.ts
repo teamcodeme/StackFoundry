@@ -4,6 +4,11 @@ import { BROADCASTS_PATH, DELIVERY_STATUSES, broadcastSchemas, broadcastTargets,
 import { accessRuleSchemas, accessRulesRoute } from '../security/access-rules.js';
 import { JOBS_TRIGGER_PATH, JOB_STATUSES, jobSchemas, jobsRoute } from '../jobs/model.js';
 import { hasSystemStatus, systemStatusRoute, systemStatusSchemas } from '../observability/status.js';
+import { tenancyContract } from '../tenancy/contract.js';
+import { documentsContract } from '../documents/contract.js';
+import { graphqlContract } from '../graphql/contract.js';
+import { liveEventsContract } from '../messaging/contract.js';
+import type { ContractPart } from './openapi-parts.js';
 import { dtoType } from '../entity/types.js';
 import { includableRelations } from '../entity/includes.js';
 import { featureFilters } from '../entity/model-files.js';
@@ -11,6 +16,26 @@ import { bulkItemSchema, EXPORT_MEDIA_TYPES, RECORD_TOOL_SCHEMAS, toolOperations
 
 const ownerSingle = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-one' || r.side === 'one-to-one-owner');
 const ownerMany = (e: EntityModel) => e.relations.filter(r => r.side === 'many-to-many-owner');
+
+const hasFederatedReads = (e: EntityModel, m: ProjectModel): boolean => m.tenancy.mode === 'shared' && e.features.federated;
+
+interface Operation { readonly tags: readonly string[]; parameters?: { readonly name: string }[] }
+
+/** Names the tenant header on every route that reads it. Reference data belongs to no tenant, so there it is optional, and so it is for the account. */
+function addTenantHeader(m: ProjectModel, paths: Record<string, Record<string, Operation>>): void {
+  const all = [...m.entities, ...(m.documents?.entities ?? [])];
+  for (const [path, methods] of Object.entries(paths)) {
+    if (path === '/api/account/tenants' || /\/(broadcast|federated)$/.test(path)) continue;
+    for (const operation of Object.values(methods)) {
+      if (operation.tags.some(tag => ['Auth', 'Health', 'Platform', 'Jobs'].includes(tag)) || operation.parameters?.some(p => p.name === m.tenancy.header)) continue;
+      const optional = operation.tags[0] === 'Account' || all.some(e => e.name === operation.tags[0] && e.scope === 'global');
+      operation.parameters = [{ name: m.tenancy.header, in: 'header', required: !optional, schema: { type: 'string', format: 'uuid' } } as { name: string }, ...(operation.parameters ?? [])];
+    }
+  }
+}
+
+/** Values for a copy (ADR 0069): the body of an update, without the version, because the copy starts at 1. */
+const cloneSchema = (e: EntityModel): string => (e.actions.includes('create') && e.fields.some(f => f.version) ? `Clone${e.name}` : `Update${e.name}`);
 
 function fieldSchema(f: FieldModel): Record<string, unknown> {
   const s: Record<string, unknown> = { ...f.openapi };
@@ -58,6 +83,10 @@ function schemas(m: ProjectModel): Record<string, unknown> {
     out[e.name] = { type: 'object', required: Object.keys(resp).filter(k => !hideable.has(k)), properties: resp };
     if (e.actions.includes('create')) out[`Create${e.name}`] = write(true);
     if (e.actions.includes('update')) out[`Update${e.name}`] = write(false);
+    if (cloneSchema(e) !== `Update${e.name}`) {
+      const { required: _version, properties, ...body } = write(false);
+      out[cloneSchema(e)] = { ...body, properties: Object.fromEntries(Object.entries(properties).filter(([name]) => !e.fields.some(f => f.version && f.name === name))) };
+    }
     // Items of the bulk changes (ADR 0070): the same bodies with the id of the record.
     const withId = (body: { readonly required?: string[]; readonly properties: Record<string, unknown> }) =>
       ({ ...body, required: ['id', ...(body.required ?? [])], properties: { id: { type: 'string', format: 'uuid' }, ...body.properties } });
@@ -102,9 +131,14 @@ function schemas(m: ProjectModel): Record<string, unknown> {
     out['UsageReport'] = { type: 'object', required: ['from', 'to', 'groupBy', 'items'], properties: { from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, groupBy: { type: 'string' }, items: { type: 'array', items: { $ref: '#/components/schemas/UsageRow' } } } };
   }
   out['AuditPage'] = { type: 'object', required: ['items', 'page', 'size', 'total'], properties: { items: { type: 'array', items: { $ref: '#/components/schemas/AuditEntry' } }, page: { type: 'integer' }, size: { type: 'integer' }, total: { type: 'integer' } } };
+  for (const e of m.entities.filter(x => hasFederatedReads(x, m))) out[`${e.name}FederatedPage`] = { type: 'object', required: ['items', 'page', 'size', 'total'], properties: { items: { type: 'array', items: { type: 'object', required: ['tenantId', 'record'], properties: { tenantId: { type: 'string', format: 'uuid' }, record: { $ref: `#/components/schemas/${e.name}` } } } }, page: { type: 'integer' }, size: { type: 'integer' }, total: { type: 'integer' } } };
+  for (const part of contractParts(m)) Object.assign(out, part.schemas);
   out['Problem'] = { type: 'object', required: ['type', 'title', 'status'], properties: { type: { type: 'string' }, title: { type: 'string' }, status: { type: 'integer' }, detail: { type: 'string' }, errors: { type: 'array', items: { type: 'string' } }, requestId: { type: 'string' } } };
   return out;
 }
+
+/** Features that describe their own routes. */
+const contractParts = (m: ProjectModel): ContractPart[] => [tenancyContract(m), documentsContract(m), graphqlContract(m), liveEventsContract(m)];
 
 /** packages/contracts/openapi/openapi.generated.yaml — the API contract, derived from the same model as the code. */
 export function openapi(m: ProjectModel): string {
@@ -156,6 +190,9 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
       { name: 'groupBy', in: 'query', schema: { type: 'string' }, description: 'Field to group by (at most 100 groups, largest first)' },
       ...listParams.slice(3),
     ], responses: { '200': { description: 'The aggregate over the rows a list with the same filters returns', content: json('AggregateResult') }, ...errs('read') } } };
+    if (hasFederatedReads(e, m)) paths[`/api/${e.resource}/federated`] = { get: { tags: [e.name], operationId: `listFederated${e.name}`, description: 'The list across tenants, for the platform role (ADR 0053).',
+      parameters: [{ name: 'tenants', in: 'query', schema: { type: 'string' }, description: 'Comma-separated tenant ids, at most 1000 (default: every active tenant)' }, ...listParams],
+      responses: { '200': { description: 'Records with the tenant they belong to', content: json(`${e.name}FederatedPage`) }, '400': problem('Invalid input'), '401': problem('Missing or invalid token'), '403': problem('Not allowed') } } };
     if (e.actions.includes('create')) paths[`/api/${e.resource}/bulk`] = { post: { tags: [e.name], operationId: `createMany${e.name}`, ...sec('create'),
       requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['items'], properties: { items: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: `#/components/schemas/Create${e.name}` } } } } } } },
       responses: { '201': { description: 'Created, in request order (all or none)', content: { 'application/json': { schema: { type: 'array', items: { $ref: `#/components/schemas/${e.name}` } } } } }, '409': problem('Conflict'), ...errs('create') } } };
@@ -173,7 +210,7 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
           ...op.query.map(p => ({ name: p.name, in: 'query', ...(p.required ? { required: true } : {}), schema: p.schema, description: p.description })),
           ...listParams.slice(op.filters === 'none' ? listParams.length : op.filters === 'filters' ? 3 : 2),
         ],
-        ...(op.name === 'clone' ? { requestBody: { required: false, description: 'Values that differ from the original', content: json(`Update${e.name}`) } } : {}),
+        ...(op.name === 'clone' ? { requestBody: { required: false, description: 'Values that differ from the original', content: json(cloneSchema(e)) } } : {}),
         ...(op.bulk ? { requestBody: { required: true, content: { 'application/json': { schema: op.bulk.schema } } } } : {}),
         responses: {
           [toolStatus(op)]: {
@@ -300,6 +337,8 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
     if (m.tenancy.mode !== 'single') paths['/api/platform/usage'] = { get: { tags: ['Platform'], operationId: 'platformUsageReport', parameters: [...usage, q('groupBy', { type: 'string', enum: ['tenant', 'route', 'subject', 'hour'] }), q('tenant', { type: 'string', format: 'uuid' })], responses: { '200': { description: 'Requests across tenants, grouped', content: json('UsageReport') }, '400': problem('Invalid input'), '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
   }
   paths['/api/health/ready'] = { get: { tags: ['Health'], operationId: 'ready', security: [], responses: { '200': { description: 'Ready' }, '503': problem('Not ready') } } };
+  for (const part of contractParts(m)) Object.assign(paths, part.paths);
+  if (m.tenancy.mode !== 'single') addTenantHeader(m, paths as Record<string, Record<string, Operation>>);
   const doc = {
     openapi: '3.0.3',
     info: { title: `${m.title} API`, version: '1.0.0', description: m.description || `Generated by StackFoundry from the ${m.name} model.` },

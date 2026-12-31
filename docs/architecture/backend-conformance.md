@@ -4,13 +4,14 @@ The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a l
 it. NestJS is the only backend that exists today, so the last column is its state. Go, Java and Python start at zero.
 
 "Tested" means generated tests cover it in CI today. These tests still start NestJS in process; moving them to the shared
-black-box suite is the first step before Go.
+black-box suite is the first step before Go. The Postman run of ADR 0074 is the first test that works for every language.
 
 | Area | Contract | Required | NestJS |
 |---|---|---|---|
 | REST | CRUD, paging, sorting, filters, `?include=`, aggregates, bulk create and delete, problem+json, OpenAPI | yes | Tested |
 | REST | Record tools: export (CSV, NDJSON, XLSX), clone, check-unique, autocomplete, impact, timeline, anonymize | yes | Tested ([ADR 0069](../adr/0069-record-tools.md)), not yet for MongoDB records |
 | REST | Bulk change, replace and status transition, trends, pivot | yes | Tested ([ADR 0070](../adr/0070-reports-and-bulk-changes.md)), not yet for MongoDB records |
+| REST | The API contract names every route; a Postman collection made from it runs against the service without an unknown answer | yes | Tested with Newman ([ADR 0074](../adr/0074-complete-contract-and-postman.md)) |
 | Read APIs | GraphQL, gRPC, gRPC-Web, all read-only and with the REST access rules | yes | Tested |
 | Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested |
 | Identity | Access rules changed while the service runs | yes | Tested ([ADR 0072](../adr/0072-access-rules-at-runtime.md)) |

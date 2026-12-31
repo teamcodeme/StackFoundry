@@ -151,6 +151,16 @@ jobs:
         run: |
           npm run migration:run
           npm test
+      - name: The Postman collection against the running app (ADR 0074)
+        if: contains(fromJSON('["demo-store","hybrid-store","doc-store","fullstack-store"]'), matrix.fixture)
+        env:
+          MONGO_URL: ${{ matrix.fixture == 'doc-store' && 'mongodb://ci:ci-only-password@localhost:27017/?authSource=admin' || '' }}
+        run: |
+          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE contract_test'
+          export DATABASE_URL="${DATABASE_URL%/*}/contract_test" CONTRACT_APP_DIR="$APP_DIR"
+          npm --prefix "$APP_DIR" run migration:run
+          node --test --test-reporter=tap tests/integration/postman-contract.test.mjs | tee /tmp/postman.log
+          grep -q '^# skipped 0$' /tmp/postman.log
       - name: Web unit tests and browser end-to-end tests (nginx + API + PostgreSQL)
         if: contains(fromJSON('["fullstack-store","react-store","next-store"]'), matrix.fixture)
         working-directory: ${{ env.APP_DIR }}
