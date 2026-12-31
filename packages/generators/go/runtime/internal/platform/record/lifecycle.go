@@ -217,7 +217,8 @@ func (s *Service) view(ctx context.Context, id string) (Object, error) {
 		return nil, err
 	}
 	if caller := request.Subject(ctx); caller != nil {
-		err = s.inTx(ctx, func(tx pgx.Tx) error {
+		// Not inTx: no answer shows this, so all that are kept stay right.
+		err = s.records.db.InTx(ctx, s.belongsTo(), func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, "UPDATE "+query.Quote(s.entity.Receipts)+` SET "is_seen" = true, "seen_at" = now() WHERE "record_id" = $1 AND "receiver_subject" = $2 AND NOT "is_seen"`, id, *caller)
 			return err
 		})

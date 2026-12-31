@@ -63,6 +63,7 @@ export function createSecrets(shared) {
   return {
     key: createKey(shared), issuer: 'https://conformance.example', audience: 'conformance-api',
     metrics: randomBytes(32).toString('hex'), jobs: randomBytes(32).toString('hex'),
+    cache: { url: process.env.CACHE_URL || process.env.TEST_CACHE_URL, prefix: `conformance:${randomBytes(8).toString('hex')}`, key: randomBytes(32).toString('base64') },
   };
 }
 
@@ -82,6 +83,7 @@ export async function startProject(root, model, secrets, settings = {}) {
         NODE_ENV: 'test', LOG_LEVEL: 'error', DATABASE_SSL: 'false', DATABASE_MIGRATIONS_RUN: 'false', ...process.env,
         PORT: String(port), METRICS_PORT: String(port + 2), METRICS_TOKEN: secrets.metrics, JOBS_TRIGGER_TOKEN: secrets.jobs,
         TRACING_TRUST_PARENT: 'true',
+        ...(model.features.cache && secrets.cache.url ? { CACHE_URL: secrets.cache.url, CACHE_KEY_PREFIX: secrets.cache.prefix, CACHE_ENCRYPTION_KEY: secrets.cache.key } : {}),
         GRPC_ENABLED: 'true', GRPC_WEB_ENABLED: 'true', GRPC_HOST: '127.0.0.1', GRPC_PORT: String(port + 3),
         ...keys.env, JWT_ISSUER: secrets.issuer, JWT_AUDIENCE: secrets.audience, OIDC_ISSUER_URL: secrets.issuer, OIDC_AUDIENCE: secrets.audience, ...settings,
       },

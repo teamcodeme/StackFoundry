@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"net/netip"
@@ -54,22 +55,34 @@ type visits struct {
 	ends  time.Time
 }
 
-// limiter counts the requests of each client to each route, minute by minute.
+// counter counts requests for every replica together. It returns how long to wait; 0 is within the limit.
+type counter interface {
+	Count(ctx context.Context, who string, window time.Duration, limit int) (time.Duration, error)
+}
+
+// limiter counts the requests of each client to each route, minute by minute. It leaves that to shared when there is one,
+// and counts for this replica alone while shared does not answer (ADR 0065): the limit gets looser, but never goes away.
 type limiter struct {
 	config config.RateLimit
+	shared counter
 	mu     sync.Mutex
 	seen   map[visitor]*visits
 	swept  time.Time
 }
 
-func newLimiter(c config.RateLimit) *limiter {
-	return &limiter{config: c, seen: map[visitor]*visits{}}
+func newLimiter(c config.RateLimit, shared counter) *limiter {
+	return &limiter{config: c, shared: shared, seen: map[visitor]*visits{}}
 }
 
 // refuse counts a request, and tells how many seconds to wait when it is one too many.
-func (l *limiter) refuse(route, address string, now time.Time) (wait string, refused bool) {
+func (l *limiter) refuse(ctx context.Context, route, address string, now time.Time) (wait string, refused bool) {
 	if !l.config.Enabled {
 		return "", false
+	}
+	if l.shared != nil {
+		if left, err := l.shared.Count(ctx, client(address)+" "+route, window, l.config.PerMinute); err == nil {
+			return seconds(left), left > 0
+		}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -91,5 +104,7 @@ func (l *limiter) refuse(route, address string, now time.Time) (wait string, ref
 	if v.count <= l.config.PerMinute {
 		return "", false
 	}
-	return strconv.Itoa(int(math.Ceil(v.ends.Sub(now).Seconds()))), true
+	return seconds(v.ends.Sub(now)), true
 }
+
+func seconds(wait time.Duration) string { return strconv.Itoa(int(math.Ceil(wait.Seconds()))) }

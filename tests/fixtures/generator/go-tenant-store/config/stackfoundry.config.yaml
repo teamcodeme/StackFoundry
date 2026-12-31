@@ -46,6 +46,8 @@ tenancy:
 integrations:
   # Events between services (ADR 0031, 0080): outbox, event handlers, sagas and live events over MQTT 5.
   messaging: mqtt
+  # Kept answers, encrypted and apart per tenant, and one rate limit for all replicas (ADR 0026, 0065, 0085).
+  cache: valkey
 # Read-only gRPC, and gRPC-Web for browsers (ADR 0037, 0081).
 api:
   grpc: true

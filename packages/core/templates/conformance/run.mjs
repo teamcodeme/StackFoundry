@@ -8,6 +8,7 @@
 //   CONFORMANCE_PORT                its port (default 3997); the next three serve the signing key, the metrics and gRPC
 //   CONFORMANCE_OWNER_DATABASE_URL  the owner of the database, where tenants get their own schema or database
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +20,8 @@ const model = JSON.parse(readFileSync(join(HERE, 'model.generated.json'), 'utf8'
 const suiteName = file => basename(file).replace(/\..*$/, '');
 
 const ROOMY = { API_DOCS_ENABLED: 'false', RATE_LIMIT_PER_MINUTE: '100000', RATE_LIMIT_LOGIN_PER_MINUTE: '10000', ACCESS_RULES_REFRESH_MS: '100', JOBS_POLL_MS: '200', BROADCAST_POLL_MS: '200' };
-const TIGHT = { RATE_LIMIT_PER_MINUTE: '5', TRUST_PROXY: 'true' };
+// In a cache the requests of the other suites still count, unless this service has keys of its own.
+const TIGHT = { RATE_LIMIT_PER_MINUTE: '5', TRUST_PROXY: 'true', CACHE_KEY_PREFIX: `conformance:limits:${randomUUID()}` };
 
 async function runRound(files, settings, secrets) {
   const service = await startProject(ROOT, model, secrets, settings);

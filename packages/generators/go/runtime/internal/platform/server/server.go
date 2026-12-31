@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"stackfoundry/api/internal/platform/audit"
+	"stackfoundry/api/internal/platform/cache"
 	"stackfoundry/api/internal/platform/config"
 	"stackfoundry/api/internal/platform/logging"
 	"stackfoundry/api/internal/platform/metrics"
@@ -51,6 +52,8 @@ type Parts struct {
 	Usage *usage.Meter
 	// Tracer is nil in a service without tracing.
 	Tracer *tracing.Tracer
+	// Cache counts requests for every replica; nil in a service without one.
+	Cache *cache.Cache
 	// Contract is the OpenAPI document that the API docs show.
 	Contract []byte
 }
@@ -70,7 +73,11 @@ const prefix = "/api"
 // New returns a server for these routes.
 func New(parts Parts, routes []web.Route) *Server {
 	gin.SetMode(gin.ReleaseMode)
-	s := &Server{Parts: parts, engine: gin.New(), limiter: newLimiter(parts.Config.RateLimit)}
+	var shared counter
+	if parts.Cache != nil {
+		shared = parts.Cache
+	}
+	s := &Server{Parts: parts, engine: gin.New(), limiter: newLimiter(parts.Config.RateLimit, shared)}
 	s.closing, s.Close = context.WithCancel(context.Background())
 	s.engine.RedirectTrailingSlash = false
 	s.engine.Use(s.observe, s.protect, s.crossOrigin, s.limit)
@@ -186,7 +193,7 @@ func (s *Server) crossOrigin(c *gin.Context) {
 }
 
 func (s *Server) limit(c *gin.Context) {
-	if wait, refused := s.limiter.refuse(c.Request.Method+" "+c.FullPath(), request.From(c.Request.Context()).IP, time.Now()); refused {
+	if wait, refused := s.limiter.refuse(c.Request.Context(), c.Request.Method+" "+c.FullPath(), request.From(c.Request.Context()).IP, time.Now()); refused {
 		c.Header("Retry-After", wait)
 		s.fail(c, problem.TooManyRequests("Too many requests. Try again later."))
 	}

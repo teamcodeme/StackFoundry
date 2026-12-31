@@ -54,7 +54,7 @@ func (s *Service) getPage(c *web.Call) (*web.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	page, err := s.Page(c.Context(), list)
+	page, err := s.keptPage(c.Context(), raw.Encode(), list)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func (s *Service) getOne(c *web.Call) (*web.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	record, err := s.Find(c.Context(), id)
+	record, err := s.keptRecord(c.Context(), id)
 	if err != nil {
 		return nil, err
 	}

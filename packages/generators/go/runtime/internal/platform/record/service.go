@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"stackfoundry/api/internal/platform/audit"
+	"stackfoundry/api/internal/platform/cache"
 	"stackfoundry/api/internal/platform/database"
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/problem"
@@ -24,6 +25,8 @@ type Records struct {
 	db       *database.DB
 	policies *policy.Policies
 	audit    *audit.Log
+	// cache is nil in a service without one.
+	cache    *cache.Cache
 	services map[string]*Service
 	order    []*Service
 	// exports limits how many exports run at the same time: each holds a database connection now and then.
@@ -33,8 +36,8 @@ type Records struct {
 const mostExports = 4
 
 // New prepares the services of the entities.
-func New(db *database.DB, policies *policy.Policies, log *audit.Log, entities []*Entity) (*Records, error) {
-	r := &Records{db: db, policies: policies, audit: log, services: map[string]*Service{}, exports: make(chan struct{}, mostExports)}
+func New(db *database.DB, policies *policy.Policies, log *audit.Log, answers *cache.Cache, entities []*Entity) (*Records, error) {
+	r := &Records{db: db, policies: policies, audit: log, cache: answers, services: map[string]*Service{}, exports: make(chan struct{}, mostExports)}
 	for _, entity := range entities {
 		compiled, err := patterns(entity)
 		if err != nil {
@@ -193,9 +196,13 @@ func (s *Service) belongsTo() database.Scope {
 	return database.OfTenant
 }
 
-// inTx runs a change in one transaction: all of it, or nothing.
+// inTx runs a change of records in one transaction: all of it, or nothing.
 func (s *Service) inTx(ctx context.Context, work func(tx pgx.Tx) error) error {
-	return s.records.db.InTx(ctx, s.belongsTo(), work)
+	if err := s.records.db.InTx(ctx, s.belongsTo(), work); err != nil {
+		return err
+	}
+	s.Changed(ctx)
+	return nil
 }
 
 // read runs statements that change nothing.
@@ -225,6 +232,10 @@ func scalar[T any](ctx context.Context, s *Service, statement *query.Statement) 
 	})
 	return out, err
 }
+
+// Changed makes the kept answers that show these records out of date. Every change through the API does this. Call it
+// after your own code has changed the table itself, or answers may be old for CACHE_TTL_SECONDS.
+func (s *Service) Changed(ctx context.Context) { s.records.cache.Changed(ctx, s.resource()) }
 
 // committed records a stored change and tells the hook about it.
 func (s *Service) committed(ctx context.Context, action, id string, details audit.Details) {

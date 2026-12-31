@@ -151,7 +151,7 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
       DATABASE_SSL: 'false'${stackOf(m).language === 'golang' ? `
       # The tests of apps/api/internal/platform make themselves a schema here.
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/${db}?sslmode=disable` : ''}${m.cache ? `
-      # The response cache suite (tests/generated/security/cache.test.ts) runs against this disposable server.
+      # ${stackOf(m).language === 'golang' ? 'The tests of the cache run' : 'The response cache suite (tests/generated/security/cache.test.ts) runs'} against this disposable server.
       TEST_CACHE_URL: redis://localhost:6379` : ''}${m.messaging ? `
       # The messaging tests run against this disposable ${m.messaging.provider === 'mqtt' ? 'MQTT' : 'NATS'} server.
       TEST_MESSAGING_URL: ${ciBroker(m)}${stackOf(m).language === 'golang' ? `
