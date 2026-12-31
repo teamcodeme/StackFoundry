@@ -5,7 +5,7 @@
 // The database must be migrated, and must be one you can throw away. Every other variable of the environment goes to the
 // service as it is, so CACHE_URL, MESSAGING_URL and the others work as in production. Variables of the suites:
 //   CONFORMANCE_COMMAND             how to start the service (default: "service.start" of model.generated.json)
-//   CONFORMANCE_PORT                its port (default 3997); the next two ports serve the signing key and the metrics
+//   CONFORMANCE_PORT                its port (default 3997); the next three serve the signing key, the metrics and gRPC
 //   CONFORMANCE_OWNER_DATABASE_URL  the owner of the database, where tenants get their own schema or database
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';

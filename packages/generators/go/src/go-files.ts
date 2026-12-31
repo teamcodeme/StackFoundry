@@ -36,6 +36,13 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
     put('disaster-recovery/runbooks/messaging-recovery.md', nest.messagingRunbook(m));
   }
 
+  if (m.grpc) {
+    put(`${api}internal/app/grpc.generated.go`, go.grpcFile(m));
+    put(`${api}internal/contract/grpc.generated.go`, go.grpcContractFile());
+    put(`${api}internal/contract/grpc.generated.json`, go.grpcDocument(m));
+    put('packages/contracts/proto/api.generated.proto', nest.grpcProto(m));
+  }
+
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
   if (m.tenancy.mode !== 'single') {
     put('tests/generated/support/tenant-service.ts', nest.tenantServiceSupport(m));

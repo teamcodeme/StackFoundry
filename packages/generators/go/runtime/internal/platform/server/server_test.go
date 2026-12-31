@@ -48,6 +48,7 @@ func start(t *testing.T, change func(*config.Config)) *Server {
 			return web.OK(map[string]string{"ip": request.From(call.Context()).IP}), nil
 		}},
 		{Method: http.MethodGet, Path: "/orders/:id", Permission: "order:read", Handle: func(*web.Call) (*web.Answer, error) { return web.NoContent(), nil }},
+		{Method: http.MethodGet, Path: "/shown", Permission: "product:read", Open: true, Handle: func(*web.Call) (*web.Answer, error) { return web.NoContent(), nil }},
 		{Method: http.MethodPost, Path: "/echo", Open: true, Handle: func(call *web.Call) (*web.Answer, error) {
 			body, err := call.JSON()
 			return web.OK(body), err

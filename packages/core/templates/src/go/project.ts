@@ -1,5 +1,6 @@
 import type { ProjectModel } from '../nest/model.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
+import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
 import { ADMIN_PERMISSIONS, eventReaders, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
@@ -50,6 +51,7 @@ export function appFile(m: ProjectModel): string {
       ['AuditLog', when(m.security.auditLog)],
       ['Metrics', when(m.observability.metrics)],
       ['Broker', broker && `config.${broker.setting}`],
+      ['GRPC', when(m.grpc)],
     ]))],
     ['MultiTenant', when(m.tenancy.mode !== 'single')],
     ['Policies', 'security.Policies()'],
@@ -58,6 +60,7 @@ export function appFile(m: ProjectModel): string {
     ['Contract', 'contract.OpenAPI'],
     ['Routes', 'Routes'],
     ['Messaging', broker && block('&service.Messaging{', pairs([['Connect', `${broker.name}.New`], ['Handlers', 'EventHandlers'], ['Sagas', 'Sagas']]))],
+    ['GRPC', when(m.grpc, 'remote')],
   ]));
   return `${GENERATED_GO}
 
@@ -73,6 +76,26 @@ ${imports(own, [
 // Definition is everything that the service has to know about ${m.name}.
 func Definition() service.Definition {
 	return ${definition.split('\n').join('\n\t')}
+}
+`;
+}
+
+/** internal/app/grpc.generated.go: only a project with gRPC has its package in the program. */
+export function grpcFile(m: ProjectModel): string {
+  const own = modulePath(m);
+  const routes = grpcContract(m).methods.map((x): Pair => [str(x.name), str(`/${x.entity.resource}${x.kind === 'get' ? '/:id' : ''}`)]);
+  return `${GENERATED_GO}
+
+package app
+
+${imports(own, [...['contract', 'platform/rpc', 'platform/server', 'platform/service'].map(name => `${own}/internal/${name}`)])}
+
+// remote is the read-only gRPC API (ADR 0037): every method is a read of the REST API.
+func remote(api *server.Server) (service.Remote, error) {
+	return rpc.New(rpc.Contract{
+		Descriptor: contract.GRPC,
+		Routes: ${block('map[string]string{', pairs(routes)).split('\n').join('\n\t\t')},
+	}, api)
 }
 `;
 }
@@ -236,6 +259,23 @@ import _ "embed" // for the directive below
 //
 //go:embed openapi.generated.json
 var OpenAPI []byte
+`;
+}
+
+/** internal/contract/grpc.generated.json: packages/contracts/proto/api.generated.proto as the service loads it. */
+export const grpcDocument = (m: ProjectModel): string => `${JSON.stringify(grpcFileDescriptor(m), null, 2)}\n`;
+
+export function grpcContractFile(): string {
+  return `${GENERATED_GO}
+
+package contract
+
+import _ "embed" // for the directive below
+
+// GRPC describes the messages and methods of packages/contracts/proto/api.generated.proto.
+//
+//go:embed grpc.generated.json
+var GRPC []byte
 `;
 }
 

@@ -236,6 +236,7 @@ admin screen at `/gateway/` ([ADR 0062](adr/0062-gateway-admin-screen.md)). The 
 ([ADR 0078](adr/0078-native-go-backend.md)): REST, one tenant, through the same conformance suites as NestJS (fixture `go-store`).
 Part 2 ([ADR 0079](adr/0079-go-shared-tenancy.md)): tenants in a shared database (fixture `go-tenant-store`).
 Part 3 ([ADR 0080](adr/0080-go-events-between-services.md)): events between services over NATS and MQTT, live events and sagas.
+Part 4 ([ADR 0081](adr/0081-go-grpc.md)): the read-only gRPC API and gRPC-Web.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

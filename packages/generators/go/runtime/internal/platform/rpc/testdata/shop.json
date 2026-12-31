@@ -1,0 +1,36 @@
+{
+  "name": "api.proto", "package": "shop.v1", "syntax": "proto3",
+  "messageType": [
+    { "name": "Reference", "field": [
+      { "name": "id", "number": 1, "type": "TYPE_STRING", "label": "LABEL_OPTIONAL", "jsonName": "id" },
+      { "name": "label", "number": 2, "type": "TYPE_STRING", "label": "LABEL_OPTIONAL", "jsonName": "label", "proto3Optional": true, "oneofIndex": 0 }
+    ], "oneofDecl": [{ "name": "_label" }] },
+    { "name": "Product", "field": [
+      { "name": "id", "number": 1, "type": "TYPE_STRING", "label": "LABEL_OPTIONAL", "jsonName": "id" },
+      { "name": "unit_price", "number": 20, "type": "TYPE_STRING", "label": "LABEL_OPTIONAL", "jsonName": "unitPrice", "proto3Optional": true, "oneofIndex": 0 },
+      { "name": "stock", "number": 21, "type": "TYPE_INT32", "label": "LABEL_OPTIONAL", "jsonName": "stock", "proto3Optional": true, "oneofIndex": 1 },
+      { "name": "weight", "number": 22, "type": "TYPE_DOUBLE", "label": "LABEL_OPTIONAL", "jsonName": "weight", "proto3Optional": true, "oneofIndex": 2 },
+      { "name": "listed", "number": 23, "type": "TYPE_BOOL", "label": "LABEL_OPTIONAL", "jsonName": "listed", "proto3Optional": true, "oneofIndex": 3 },
+      { "name": "category", "number": 24, "type": "TYPE_MESSAGE", "typeName": ".shop.v1.Reference", "label": "LABEL_OPTIONAL", "jsonName": "category", "proto3Optional": true, "oneofIndex": 4 },
+      { "name": "tags", "number": 25, "type": "TYPE_MESSAGE", "typeName": ".shop.v1.Reference", "label": "LABEL_REPEATED", "jsonName": "tags" }
+    ], "oneofDecl": [{ "name": "_unit_price" }, { "name": "_stock" }, { "name": "_weight" }, { "name": "_listed" }, { "name": "_category" }] },
+    { "name": "GetProductRequest", "field": [
+      { "name": "id", "number": 1, "type": "TYPE_STRING", "label": "LABEL_OPTIONAL", "jsonName": "id" }
+    ] },
+    { "name": "ListProductsRequest", "field": [
+      { "name": "page", "number": 1, "type": "TYPE_INT32", "label": "LABEL_OPTIONAL", "jsonName": "page" },
+      { "name": "size", "number": 2, "type": "TYPE_INT32", "label": "LABEL_OPTIONAL", "jsonName": "size" },
+      { "name": "sort", "number": 3, "type": "TYPE_STRING", "label": "LABEL_OPTIONAL", "jsonName": "sort" }
+    ] },
+    { "name": "ProductPage", "field": [
+      { "name": "items", "number": 1, "type": "TYPE_MESSAGE", "typeName": ".shop.v1.Product", "label": "LABEL_REPEATED", "jsonName": "items" },
+      { "name": "page", "number": 2, "type": "TYPE_INT32", "label": "LABEL_OPTIONAL", "jsonName": "page" },
+      { "name": "size", "number": 3, "type": "TYPE_INT32", "label": "LABEL_OPTIONAL", "jsonName": "size" },
+      { "name": "total", "number": 4, "type": "TYPE_INT64", "label": "LABEL_OPTIONAL", "jsonName": "total" }
+    ] }
+  ],
+  "service": [{ "name": "ShopReadService", "method": [
+    { "name": "GetProduct", "inputType": ".shop.v1.GetProductRequest", "outputType": ".shop.v1.Product" },
+    { "name": "ListProducts", "inputType": ".shop.v1.ListProductsRequest", "outputType": ".shop.v1.ProductPage" }
+  ] }]
+}

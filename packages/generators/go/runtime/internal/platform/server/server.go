@@ -154,6 +154,9 @@ func (s *Server) crossOrigin(c *gin.Context) {
 		if s.Tenants != nil {
 			headers += ", " + strings.ToLower(tenant.Header)
 		}
+		if s.Config.GRPC.Web {
+			headers += ", x-grpc-web, x-user-agent"
+		}
 		c.Header("Access-Control-Allow-Headers", headers)
 		c.Header("Access-Control-Max-Age", "600")
 		c.AbortWithStatus(http.StatusNoContent)
@@ -193,7 +196,7 @@ var bearer = regexp.MustCompile(`^Bearer ([A-Za-z0-9._~+/=-]+)$`)
 
 // admit checks the token of a request, then the tenant it selects, and then the permission of its caller there.
 func (s *Server) admit(r *http.Request, route web.Route) error {
-	if !route.Open {
+	if !route.Open || route.Permission != "" && asked(r.Context()) {
 		if err := s.identify(r); err != nil {
 			return err
 		}

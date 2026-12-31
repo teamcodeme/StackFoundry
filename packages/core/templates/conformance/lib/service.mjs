@@ -67,8 +67,8 @@ export function createSecrets(shared) {
 }
 
 /**
- * Starts the built service of the project in `root` on CONFORMANCE_PORT, with its signing key and its metrics on the next
- * two ports. `suites` are the variables that lib/api reads.
+ * Starts the built service of the project in `root` on CONFORMANCE_PORT, with its signing key, its metrics and gRPC on the
+ * next three ports. `suites` are the variables that lib/api reads.
  */
 export async function startProject(root, model, secrets, settings = {}) {
   const port = Number(process.env.CONFORMANCE_PORT || 3997);
@@ -81,11 +81,12 @@ export async function startProject(root, model, secrets, settings = {}) {
       env: {
         NODE_ENV: 'test', LOG_LEVEL: 'error', DATABASE_SSL: 'false', DATABASE_MIGRATIONS_RUN: 'false', ...process.env,
         PORT: String(port), METRICS_PORT: String(port + 2), METRICS_TOKEN: secrets.metrics, JOBS_TRIGGER_TOKEN: secrets.jobs,
+        GRPC_ENABLED: 'true', GRPC_WEB_ENABLED: 'true', GRPC_HOST: '127.0.0.1', GRPC_PORT: String(port + 3),
         ...keys.env, JWT_ISSUER: secrets.issuer, JWT_AUDIENCE: secrets.audience, OIDC_ISSUER_URL: secrets.issuer, OIDC_AUDIENCE: secrets.audience, ...settings,
       },
     });
     return {
-      suites: { CONFORMANCE_URL: url, CONFORMANCE_METRICS_URL: `http://127.0.0.1:${port + 2}/metrics`, CONFORMANCE_SECRETS: JSON.stringify(secrets) },
+      suites: { CONFORMANCE_URL: url, CONFORMANCE_METRICS_URL: `http://127.0.0.1:${port + 2}/metrics`, CONFORMANCE_GRPC_URL: `http://127.0.0.1:${port + 3}`, CONFORMANCE_SECRETS: JSON.stringify(secrets) },
       stop: () => stop().finally(keys.close),
     };
   } catch (error) {
