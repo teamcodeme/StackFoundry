@@ -40,7 +40,7 @@ final class Transitions {
         if (scope.readOnly().contains(field) || scope.hidden().contains(field)) {
             throw Problem.forbidden("You may not change '%s'.", field);
         }
-        List<Object> before = scope.database().inTx(tx -> {
+        List<Object> before = scope.inTx(tx -> {
             rows.lockAll(tx, move.ids);
             List<Object> states = new ArrayList<>();
             for (String id : move.ids) {

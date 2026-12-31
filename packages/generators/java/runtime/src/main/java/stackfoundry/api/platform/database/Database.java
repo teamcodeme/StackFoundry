@@ -17,6 +17,7 @@ import org.postgresql.ssl.DefaultJavaSSLFactory;
 import org.postgresql.ssl.NonValidatingFactory;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.query.Sql;
+import stackfoundry.api.platform.request.Request;
 
 /** The connections to PostgreSQL. */
 public final class Database implements AutoCloseable {
@@ -25,14 +26,18 @@ public final class Database implements AutoCloseable {
 
     private final PGSimpleDataSource source;
     private final HikariDataSource pool;
+    private final Tenancy tenancy;
+    /** Whether the role has been checked. It cannot change while the service runs without a new connection address. */
+    private volatile boolean confined;
 
-    private Database(PGSimpleDataSource source, HikariDataSource pool) {
+    private Database(PGSimpleDataSource source, HikariDataSource pool, Tenancy tenancy) {
         this.source = source;
         this.pool = pool;
+        this.tenancy = tenancy;
     }
 
     /** Prepares the connections. The first one is made when the first statement runs. */
-    public static Database open(Config.Database settings) {
+    public static Database open(Config.Database settings, Tenancy tenancy) {
         PGSimpleDataSource source = source("DATABASE_URL", settings.url(), settings);
         HikariConfig pool = new HikariConfig();
         pool.setPoolName("database");
@@ -42,7 +47,7 @@ public final class Database implements AutoCloseable {
         pool.setConnectionTimeout(CONNECT.toMillis());
         pool.setMaxLifetime(LONGEST_LIFE.toMillis());
         pool.setInitializationFailTimeout(-1); // the service starts without the database, and is not ready
-        return new Database(source, new HikariDataSource(pool));
+        return new Database(source, new HikariDataSource(pool), tenancy);
     }
 
     private static PGSimpleDataSource source(String setting, String url, Config.Database settings) {
@@ -86,10 +91,26 @@ public final class Database implements AutoCloseable {
         }
     }
 
-    /** Runs work in one transaction: all of it, or nothing. */
+    /** How the records of the tenants are kept apart. */
+    public Tenancy tenancy() {
+        return tenancy;
+    }
+
+    /** Whether there are tenants. */
+    public boolean multiTenant() {
+        return tenancy != Tenancy.NONE;
+    }
+
+    /** Runs work in one transaction: all of it, or nothing. With tenants it is about the selected one. */
     public <T> T inTx(Function<Tx, T> work) {
+        return inTx(Reach.TENANT, work);
+    }
+
+    /** Runs work in one transaction: all of it, or nothing. */
+    public <T> T inTx(Reach reach, Function<Tx, T> work) {
+        Function<Tx, T> selected = selecting(reach, work);
         try (Connection connection = pool.getConnection()) {
-            return inTx(connection, work);
+            return inTx(connection, selected);
         } catch (SQLException unreachable) {
             throw new DatabaseException(unreachable);
         }
@@ -119,18 +140,56 @@ public final class Database implements AutoCloseable {
         }
     }
 
-    /** Runs statements that change nothing. */
+    /** Runs statements that change nothing. With tenants they are about the selected one. */
     public <T> T read(Function<Tx, T> work) {
+        return read(Reach.TENANT, work);
+    }
+
+    /** Runs statements that change nothing. */
+    public <T> T read(Reach reach, Function<Tx, T> work) {
+        Function<Tx, T> selected = selecting(reach, work);
         try (Connection connection = pool.getConnection()) {
-            return work.apply(new Tx(connection));
+            if (!multiTenant() || reach == Reach.PLATFORM) {
+                return work.apply(new Tx(connection));
+            }
+            connection.setReadOnly(true); // the pool takes this back
+            return inTx(connection, selected);
         } catch (SQLException unreachable) {
             throw new DatabaseException(unreachable);
         }
     }
 
-    /** Throws when the database cannot be reached. */
+    /** Selects the tenant of the current request before the work begins. */
+    private <T> Function<Tx, T> selecting(Reach reach, Function<Tx, T> work) {
+        if (!multiTenant() || reach == Reach.PLATFORM) {
+            return work;
+        }
+        String tenant = Request.tenantId();
+        if (tenant == null && reach == Reach.TENANT) {
+            throw new IllegalStateException("no tenant is selected");
+        }
+        confine();
+        return tenant == null ? work : tx -> {
+            tx.one(tenancy.select(tenant), row -> row.text(1));
+            return work.apply(tx);
+        };
+    }
+
+    /** Refuses a role that row-level security does not apply to, where tenants depend on it. */
+    public void confine() {
+        if (tenancy != Tenancy.SHARED_TABLES || confined) {
+            return;
+        }
+        if (read(Reach.PLATFORM, tx -> tx.one(new Sql("SELECT rolsuper OR rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = current_user"), row -> row.flag(1)))) {
+            throw new UnconfinedException();
+        }
+        confined = true;
+    }
+
+    /** Throws when the database cannot be reached, or must not be used. */
     public void answers() {
-        read(tx -> tx.one(new Sql("SELECT 1"), row -> row.integer(1)));
+        confine();
+        read(Reach.PLATFORM, tx -> tx.one(new Sql("SELECT 1"), row -> row.integer(1)));
     }
 
     @Override

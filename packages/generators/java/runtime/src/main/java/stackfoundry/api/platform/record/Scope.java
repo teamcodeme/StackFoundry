@@ -6,8 +6,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import stackfoundry.api.platform.audit.Audit;
-import stackfoundry.api.platform.database.Database;
+import stackfoundry.api.platform.database.Reach;
+import stackfoundry.api.platform.database.Tx;
 import stackfoundry.api.platform.policy.Action;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.problem.Problem;
@@ -29,8 +31,23 @@ final class Scope {
         columns = entity.columns();
     }
 
-    Database database() {
-        return records.database;
+    /** Runs a change of records in one transaction: all of it, or nothing. */
+    <T> T inTx(Function<Tx, T> work) {
+        return records.database.inTx(reach(), work);
+    }
+
+    /** Runs statements that change nothing. */
+    <T> T read(Function<Tx, T> work) {
+        return records.database.read(reach(), work);
+    }
+
+    private Reach reach() {
+        return entity.global ? Reach.SHARED : Reach.TENANT;
+    }
+
+    /** Whether the records of this entity belong to tenants. */
+    boolean ofTenants() {
+        return records.database.multiTenant() && !entity.global;
     }
 
     Policies policies() {

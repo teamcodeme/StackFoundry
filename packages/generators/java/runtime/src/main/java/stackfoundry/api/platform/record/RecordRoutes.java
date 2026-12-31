@@ -39,7 +39,7 @@ final class RecordRoutes {
         List<Route> out = new ArrayList<>(plain());
         addTools(out);
         addFeatures(out);
-        return out;
+        return scope.entity.global ? out.stream().map(Route::anyTenant).toList() : out;
     }
 
     private Route about(Route route, Action action, Handler handler) {

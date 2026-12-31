@@ -34,13 +34,18 @@ public final class Admin {
     private final Policies policies;
     private final Audit audit;
     private final Monitor monitor;
+    private final boolean multiTenant;
     private final AtomicInteger streams = new AtomicInteger();
 
-    /** monitor is null without a live status. */
-    public Admin(Policies policies, Audit audit, Monitor monitor) {
+    /**
+     * monitor is null without a live status. With tenants, administrators belong to a tenant, and the live status to those who
+     * run the service.
+     */
+    public Admin(Policies policies, Audit audit, Monitor monitor, boolean multiTenant) {
         this.policies = policies;
         this.audit = audit;
         this.monitor = monitor;
+        this.multiTenant = multiTenant;
     }
 
     /** The operations. withTrail adds the one that reads the audit log. */
@@ -49,8 +54,9 @@ public final class Admin {
             Route.get("/admin/policies").permission("admin:policies").handle(call -> Answer.ok(policies.matrix())),
             Route.post("/admin/policies/simulate").permission("admin:policies").handle(this::simulate)));
         if (monitor != null) {
-            routes.add(Route.get("/admin/status").permission("admin:status").handle(call -> Answer.ok(monitor.read())));
-            routes.add(Route.get("/admin/status/stream").permission("admin:status").handle(call -> stream()));
+            String area = multiTenant ? "platform" : "admin";
+            routes.add(Route.get("/" + area + "/status").permission(area + ":status").noTenant().handle(call -> Answer.ok(monitor.read())));
+            routes.add(Route.get("/" + area + "/status/stream").permission(area + ":status").noTenant().handle(call -> stream()));
         }
         if (withTrail) {
             routes.add(Route.get("/admin/audit").permission("admin:audit").handle(call -> Answer.ok(audit.search(call.query()))));
@@ -60,17 +66,20 @@ public final class Admin {
 
     /** Tells what the API would decide for a caller with certain roles. */
     private Answer simulate(Call call) {
-        Fields body = new Fields(call.json(), "roles", "permissions");
+        String[] allowed = multiTenant ? new String[] {"roles", "tenantRoles", "permissions"} : new String[] {"roles", "permissions"};
+        Fields body = new Fields(call.json(), allowed);
         String aboutRoles = "roles must be an array of at most 50 role names";
         List<String> roles = body.texts("roles", MOST_ROLES, ROLE, aboutRoles);
         if (roles == null) {
             body.refuse(aboutRoles);
         }
+        List<String> given = multiTenant ? body.texts("tenantRoles", MOST_ROLES, ROLE, "tenantRoles must be an array of at most 50 role names") : null;
+        List<String> tenantRoles = given == null ? List.of() : given;
         List<String> named = body.texts("permissions", MOST_PERMISSIONS, PERMISSION, "permissions must be an array of at most 200 names such as product:read");
         body.check();
         List<String> permissions = named == null ? List.copyOf(policies.names()) : named;
         audit.security("policy.simulated", true, Map.of("roles", roles, "permissions", permissions.size()));
-        return Answer.ok(permissions.stream().map(permission -> policies.simulate(permission, roles, List.of())).toList());
+        return Answer.ok(permissions.stream().map(permission -> policies.simulate(permission, roles, tenantRoles)).toList());
     }
 
     /**

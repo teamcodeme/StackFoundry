@@ -23,13 +23,13 @@ final class RecordReports {
         Shown out = new Shown().with("fn", report.measure().fn()).with("field", report.measure().fieldName());
         if (report.groupBy() == null) {
             Sql statement = new Sql("SELECT " + report.measure().sql() + scope.from()).where(scope.visible(report.where()));
-            String value = scope.database().read(tx -> tx.list(statement, row -> row.text(1))).getFirst();
+            String value = scope.read(tx -> tx.list(statement, row -> row.text(1))).getFirst();
             return out.with("groupBy", null).with("value", report.measure().value(value));
         }
         String key = Sql.column(report.groupBy().column());
         Sql statement = new Sql("SELECT " + report.keySql() + ", " + report.measure().sql() + scope.from()).where(scope.visible(report.where()))
             .add(" GROUP BY " + key + " ORDER BY " + report.measure().expression() + " DESC NULLS LAST, " + key + " LIMIT " + (Aggregate.MOST_GROUPS + 1));
-        List<Aggregate.Group> groups = scope.database().read(tx -> tx.list(statement, row -> report.group(row.text(1), row.text(2))));
+        List<Aggregate.Group> groups = scope.read(tx -> tx.list(statement, row -> report.group(row.text(1), row.text(2))));
         return out.with("groupBy", report.groupBy().name()).with("groups", groups.subList(0, Math.min(groups.size(), Aggregate.MOST_GROUPS)))
             .with("truncated", groups.size() > Aggregate.MOST_GROUPS);
     }
@@ -42,7 +42,7 @@ final class RecordReports {
         // By position: repeating the expression would bind the time zone twice, as two expressions.
         Sql statement = new Sql("SELECT ").add(report.start()).add(", " + report.measure().sql() + scope.from()).where(conditions)
             .add(" GROUP BY 1 ORDER BY 1 LIMIT " + (Trend.MOST_POINTS + 1));
-        return report.result(scope.database().read(tx -> tx.list(statement, row -> new Trend.Period(row.text(1), row.text(2)))));
+        return report.result(scope.read(tx -> tx.list(statement, row -> new Trend.Period(row.text(1), row.text(2)))));
     }
 
     /** A table of two fields. */
@@ -51,6 +51,6 @@ final class RecordReports {
         String keys = Sql.column(report.row().column()) + ", " + Sql.column(report.column().column());
         Sql statement = new Sql("SELECT GROUPING(" + keys + "), " + report.keysSql() + ", " + report.measure().sql() + scope.from()).where(scope.visible(report.where()))
             .add(" GROUP BY CUBE (" + keys + ") ORDER BY " + keys.replace(", ", " NULLS LAST, ") + " NULLS LAST LIMIT " + (Pivot.MOST_CELLS + 1));
-        return report.result(scope.database().read(tx -> tx.list(statement, row -> new Pivot.Cell(row.integer(1), row.text(2), row.text(3), row.text(4)))));
+        return report.result(scope.read(tx -> tx.list(statement, row -> new Pivot.Cell(row.integer(1), row.text(2), row.text(3), row.text(4)))));
     }
 }

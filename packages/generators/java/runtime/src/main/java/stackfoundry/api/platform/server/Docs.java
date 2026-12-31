@@ -30,9 +30,9 @@ final class Docs {
 
     static List<Route> routes(byte[] contract) {
         return List.of(
-            Route.get("/docs").open().handle(call -> Answer.text("text/html; charset=utf-8", PAGE)),
-            Route.get("/docs-json").open().handle(call -> Answer.ok(Json.read(contract))),
-            Route.get("/docs/assets/:name").open().handle(call -> asset(call.segment("name"))));
+            Route.get("/docs").open().noTenant().handle(call -> Answer.text("text/html; charset=utf-8", PAGE)),
+            Route.get("/docs-json").open().noTenant().handle(call -> Answer.ok(Json.read(contract))),
+            Route.get("/docs/assets/:name").open().noTenant().handle(call -> asset(call.segment("name"))));
     }
 
     private static Answer asset(String name) {

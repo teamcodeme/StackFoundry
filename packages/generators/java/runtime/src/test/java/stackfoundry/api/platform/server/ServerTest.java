@@ -31,6 +31,7 @@ import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.request.Request;
 import stackfoundry.api.platform.status.Monitor;
+import stackfoundry.api.platform.tenant.Tenants;
 import stackfoundry.api.platform.token.Verifier;
 import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Event;
@@ -40,6 +41,10 @@ class ServerTest {
     private static final String SECRET = "0123456789abcdef0123456789abcdef";
 
     private static Server start(Config.RateLimit limit, Route... more) {
+        return start(limit, false, more);
+    }
+
+    private static Server start(Config.RateLimit limit, boolean withTenants, Route... more) {
         Config.Log log = new Config.Log(true, "error", false, "shop-api", "test", false);
         Config config = new Config(false, "shop", "dev", log, "127.0.0.1", 0, 0, true, List.of("https://shop.example"), limit, 64, null,
             new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null);
@@ -69,7 +74,7 @@ class ServerTest {
             }))));
         routes.addAll(List.of(more));
         return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), new Policies(new PolicySet().permission("order:read", "admin"), Map.of()),
-            new Audit(null, metrics, false), new Monitor(log), "{\"openapi\":\"3.1.0\"}".getBytes(StandardCharsets.UTF_8)), routes);
+            new Audit(null, metrics, false), new Monitor(log), withTenants ? new Tenants(null, new Audit(null, metrics, false), List.of()) : null, "{\"openapi\":\"3.1.0\"}".getBytes(StandardCharsets.UTF_8)), routes);
     }
 
     private final Server server = start(new Config.RateLimit(false, 0));
@@ -107,6 +112,23 @@ class ServerTest {
         assertThat(none.getStatus()).isEqualTo(401);
         assertThat(none.getHeader("WWW-Authenticate")).isEqualTo("Bearer");
         assertThat(none.getContentType()).startsWith("application/problem+json");
+    }
+
+    @Test
+    void withTenantsARequestNamesOneOnceItsCallerIsKnown() throws Exception {
+        try (Server tenants = start(new Config.RateLimit(false, 0), true, Route.get("/health").open().noTenant().handle(call -> Answer.ok("up")),
+            Route.get("/countries").open().anyTenant().handle(call -> Answer.ok("all")))) {
+            assertThat(ask(tenants, "GET", "/api/orders/1", null).getStatus()).isEqualTo(401);
+            MockHttpServletResponse nameless = ask(tenants, "GET", "/api/orders/1", null, bearer("customer"));
+            assertThat(nameless.getStatus()).as("before the permission, which may come from the membership").isEqualTo(400);
+            assertThat(nameless.getContentAsString()).contains("Send the X-Tenant-ID header with the id of your tenant.");
+            assertThat(ask(tenants, "GET", "/api/open", null).getStatus()).as("open routes are about a tenant too").isEqualTo(400);
+            assertThat(ask(tenants, "GET", "/api/health", null).getStatus()).isEqualTo(200);
+            assertThat(ask(tenants, "GET", "/api/countries", null).getStatus()).isEqualTo(200);
+            assertThat(ask(tenants, "OPTIONS", "/api/open", null, "Origin: https://shop.example", "Access-Control-Request-Method: GET").getHeader("Access-Control-Allow-Headers"))
+                .contains("x-tenant-id");
+        }
+        assertThat(get("/api/open").getStatus()).isEqualTo(200);
     }
 
     @Test

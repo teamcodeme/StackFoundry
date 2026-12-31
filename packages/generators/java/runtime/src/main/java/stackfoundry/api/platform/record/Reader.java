@@ -58,12 +58,12 @@ final class Reader {
     }
 
     Stored stored(String id) {
-        return scope.database().read(tx -> rows.load(tx, id));
+        return scope.read(tx -> rows.load(tx, id));
     }
 
     /** Records in the order of these ids. */
     List<Shown> findAll(List<String> ids) {
-        Map<String, Stored> found = Rows.byId(scope.database().read(tx -> rows.linked(tx, rows.select().where(scope.usable(Scope.among(ids))))));
+        Map<String, Stored> found = Rows.byId(scope.read(tx -> rows.linked(tx, rows.select().where(scope.usable(Scope.among(ids))))));
         Set<String> hidden = scope.hidden();
         List<Shown> out = new ArrayList<>();
         for (String id : ids) {
@@ -81,7 +81,7 @@ final class Reader {
         Sql page = rows.select().where(scope.visible(list.where())).orderBy(list.sort()).add(" LIMIT ? OFFSET ?", list.size(), (long) list.page() * list.size());
         Sql count = new Sql("SELECT count(*)" + scope.from()).where(scope.visible(list.where()));
         Set<String> hidden = scope.hidden();
-        return scope.database().read(tx -> {
+        return scope.read(tx -> {
             List<Shown> items = rows.linked(tx, page).stream().map(record -> show(record, hidden, true)).toList();
             return new Page(items, list.page(), list.size(), tx.one(count, row -> row.integer(1)));
         });
@@ -142,7 +142,7 @@ final class Reader {
     /** The records that the caller may see. Their own links are left out rather than shown empty. */
     private Map<String, Shown> byId(List<String> ids) {
         Set<String> hidden = scope.hidden();
-        Map<String, Stored> found = Rows.byId(scope.database().read(tx -> rows.list(tx, rows.select().where(scope.usable(Scope.among(ids))))));
+        Map<String, Stored> found = Rows.byId(scope.read(tx -> rows.list(tx, rows.select().where(scope.usable(Scope.among(ids))))));
         return found.values().stream().collect(Collectors.toMap(Stored::id, record -> show(record, hidden, false)));
     }
 }

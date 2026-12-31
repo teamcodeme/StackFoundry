@@ -12,20 +12,27 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import stackfoundry.api.platform.audit.Audit;
+import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.policy.Decision;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.problem.Problem;
+import stackfoundry.api.platform.status.Monitor;
 import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Route;
+import stackfoundry.api.platform.web.TenantNeed;
 
 class AdminTest {
     private final Admin admin = new Admin(new Policies(new PolicySet().permission("order:read", "clerk").permission("order:delete", "admin"), Map.of()),
-        new Audit(null, new Metrics("shop", "test", "dev"), false), null);
+        new Audit(null, new Metrics("shop", "test", "dev"), false), null, false);
 
     private Answer simulate(String body) throws Exception {
+        return simulate(admin, body);
+    }
+
+    private static Answer simulate(Admin admin, String body) throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/admin/policies/simulate");
         request.setContentType("application/json");
         request.setContent(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -46,6 +53,18 @@ class AdminTest {
         "{\"roles\":[],\"tenantRoles\":[\"clerk\"]}", "{\"roles\":[],\"subject\":\"ann\"}", "{\"roles\":[],\"more\":1}"})
     void aBadQuestionIsRefused(String body) {
         assertThatExceptionOfType(Problem.class).isThrownBy(() -> simulate(body)).satisfies(refused -> assertThat(refused.status()).isEqualTo(400));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void withTenantsTheRolesOfAMembershipCountAndTheStatusBelongsToThePlatform() throws Exception {
+        PolicySet policies = new PolicySet().permission("order:read", "clerk").platform("operator", "platform:tenants");
+        Config.Log log = new Config.Log(true, "error", false, "shop-api", "test", false);
+        Admin tenants = new Admin(new Policies(policies, Map.of()), new Audit(null, new Metrics("shop", "test", "dev"), false), new Monitor(log), true);
+        assertThat((List<Decision>) simulate(tenants, "{\"roles\":[\"clerk\"],\"tenantRoles\":[]}").body()).extracting(Decision::allowed).containsExactly(false);
+        assertThat((List<Decision>) simulate(tenants, "{\"roles\":[],\"tenantRoles\":[\"clerk\"]}").body()).extracting(Decision::allowed).containsExactly(true);
+        assertThat(tenants.routes(false)).filteredOn(route -> route.path().contains("status")).hasSize(2)
+            .allMatch(route -> route.path().startsWith("/platform/status") && route.permission().equals("platform:status") && route.tenant() == TenantNeed.NONE);
     }
 
     @Test

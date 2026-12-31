@@ -77,7 +77,7 @@ final class Exporter {
     /** The ids of everything that a list shows, in its order. */
     private List<String> matching(ListQuery list) {
         Sql statement = new Sql("SELECT " + Sql.column(Entity.ID) + "::text" + scope.from()).where(scope.visible(list.where())).orderBy(list.sort()).add(" LIMIT " + (MOST_ROWS + 1));
-        List<String> ids = scope.database().read(tx -> tx.list(statement, row -> row.text(1)));
+        List<String> ids = scope.read(tx -> tx.list(statement, row -> row.text(1)));
         if (ids.size() > MOST_ROWS) {
             throw Problem.badRequest("More than %d records match. Add filters.", MOST_ROWS);
         }
@@ -92,7 +92,7 @@ final class Exporter {
                 List<String> batch = ids.subList(start, Math.min(ids.size(), start + BATCH));
                 List<Sql> conditions = scope.visible(where);
                 conditions.add(Scope.among(batch));
-                Map<String, Stored> found = Rows.byId(scope.database().read(tx -> rows.linked(tx, rows.select().where(conditions))));
+                Map<String, Stored> found = Rows.byId(scope.read(tx -> rows.linked(tx, rows.select().where(conditions))));
                 for (String id : batch) {
                     Stored stored = found.get(id);
                     if (stored != null) { // a record that was deleted, or no longer matches, since the export began is left out

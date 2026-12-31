@@ -28,6 +28,8 @@ import stackfoundry.api.platform.record.Rules;
 import stackfoundry.api.platform.server.Server;
 import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.status.Monitor;
+import stackfoundry.api.platform.tenant.TenantRoutes;
+import stackfoundry.api.platform.tenant.Tenants;
 import stackfoundry.api.platform.token.Verifier;
 import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Route;
@@ -61,19 +63,27 @@ class ServiceConfiguration {
     }
 
     @Bean
+    Tenants tenants(Database database, Audit audit, Records records) {
+        return new Tenants(database, audit, records.ofTenants());
+    }
+
+    @Bean
     Monitor monitor(Config config, Database database) {
         return new Monitor(config.log(), new Dependency("database", "postgresql", database::answers));
     }
 
     @Bean
     Server server(Definition definition, Config config, Metrics metrics, Policies policies, Audit audit, Monitor monitor, Database database, Records records,
-        ObjectProvider<Routes> own) {
+        Tenants tenants, ObjectProvider<Routes> own) {
         List<Route> routes = new ArrayList<>(health(database));
         routes.addAll(records.routes());
-        routes.addAll(new Admin(policies, audit, monitor).routes(config.auditLog()));
+        routes.addAll(new Admin(policies, audit, monitor, database.multiTenant()).routes(config.auditLog()));
+        if (database.multiTenant()) {
+            routes.addAll(new TenantRoutes(tenants).all());
+        }
         own.orderedStream().forEach(more -> routes.addAll(more.routes()));
         byte[] contract = config.apiDocs() ? definition.contract() : null;
-        return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), policies, audit, monitor, contract), routes);
+        return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), policies, audit, monitor, database.multiTenant() ? tenants : null, contract), routes);
     }
 
     @Bean
@@ -85,8 +95,8 @@ class ServiceConfiguration {
     private static List<Route> health(Database database) {
         Answer up = Answer.ok(Map.of("status", "up"));
         return List.of(
-            Route.get("/health/live").open().handle(call -> up),
-            Route.get("/health/ready").open().handle(call -> {
+            Route.get("/health/live").open().noTenant().handle(call -> up),
+            Route.get("/health/ready").open().noTenant().handle(call -> {
                 if (!answersInTime(database)) {
                     throw Problem.unavailable("Not ready.");
                 }

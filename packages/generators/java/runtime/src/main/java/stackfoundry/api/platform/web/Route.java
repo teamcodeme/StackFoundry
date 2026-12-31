@@ -9,8 +9,9 @@ package stackfoundry.api.platform.web;
  * @param permission is checked before the handler runs; null when being signed in is enough
  * @param isOpen lets callers without a token in
  * @param perMinute how often one caller may use the route, where the usual limit does not fit; 0 for the usual one
+ * @param tenant whether a request must name a tenant, in a service that has them
  */
-public record Route(String method, String path, String permission, boolean isOpen, int perMinute, Handler handler) {
+public record Route(String method, String path, String permission, boolean isOpen, int perMinute, TenantNeed tenant, Handler handler) {
     /** Reads something. */
     public static Route get(String path) {
         return of("GET", path);
@@ -37,26 +38,36 @@ public record Route(String method, String path, String permission, boolean isOpe
     }
 
     private static Route of(String method, String path) {
-        return new Route(method, path, null, false, 0, null);
+        return new Route(method, path, null, false, 0, TenantNeed.ONE, null);
     }
 
     /** Needs a permission, such as `order:read`. */
     public Route permission(String needed) {
-        return new Route(method, path, needed, isOpen, perMinute, handler);
+        return new Route(method, path, needed, isOpen, perMinute, tenant, handler);
     }
 
     /** Lets callers without a token in. */
     public Route open() {
-        return new Route(method, path, permission, true, perMinute, handler);
+        return new Route(method, path, permission, true, perMinute, tenant, handler);
     }
 
     /** Has a limit of its own. */
     public Route perMinute(int requests) {
-        return new Route(method, path, permission, isOpen, requests, handler);
+        return new Route(method, path, permission, isOpen, requests, tenant, handler);
+    }
+
+    /** Is about data that all tenants share, so a request may name a tenant and need not. */
+    public Route anyTenant() {
+        return new Route(method, path, permission, isOpen, perMinute, TenantNeed.ANY, handler);
+    }
+
+    /** Is about the service itself, and never about a tenant. */
+    public Route noTenant() {
+        return new Route(method, path, permission, isOpen, perMinute, TenantNeed.NONE, handler);
     }
 
     /** Is answered by this handler. */
     public Route handle(Handler work) {
-        return new Route(method, path, permission, isOpen, perMinute, work);
+        return new Route(method, path, permission, isOpen, perMinute, tenant, work);
     }
 }

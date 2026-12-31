@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.database.Tx;
@@ -53,8 +54,8 @@ final class Tools {
     record Suggestions(String field, List<String> values) {
     }
 
-    /** What the delete of a record would do. deletable tells whether it would succeed. */
-    record Impact(boolean deletable, List<DependentCount> dependents) {
+    /** What the delete of a record would do. deletable tells whether it would succeed; null when tenants may hold records that block it. */
+    record Impact(Boolean deletable, List<DependentCount> dependents) {
     }
 
     /** The number of records that the caller may see; null when they may not read them. */
@@ -147,7 +148,7 @@ final class Tools {
             conditions.add(new Sql(Sql.column(Entity.ID) + " <> ?", except));
         }
         Sql statement = new Sql("SELECT EXISTS (SELECT 1" + scope.from()).where(conditions).add(")");
-        return new Availability(field, !scope.database().read(tx -> tx.one(statement, row -> row.flag(1))));
+        return new Availability(field, !scope.read(tx -> tx.one(statement, row -> row.flag(1))));
     }
 
     /** Values of a text field that contain `q`, those that start with it first. Filters narrow them. */
@@ -173,24 +174,28 @@ final class Tools {
         String column = Sql.column(field.column());
         Sql statement = new Sql("SELECT " + column + scope.from()).where(scope.visible(where))
             .add(" GROUP BY " + column + " ORDER BY CASE WHEN " + column + " ILIKE ? ESCAPE '\\' THEN 0 ELSE 1 END, " + column + " LIMIT " + limit, Sql.starts(text));
-        return new Suggestions(name, scope.database().read(tx -> tx.list(statement, row -> row.text(1))));
+        return new Suggestions(name, scope.read(tx -> tx.list(statement, row -> row.text(1))));
     }
 
     /** What deleting the record would do to the records that point at it. */
     Impact impact(String id) {
-        return scope.database().read(tx -> {
+        return scope.read(tx -> {
             rows.load(tx, id);
             // Counted by the rule of the database: a row that the caller cannot see blocks the delete as well.
-            boolean blocked = scope.entity.dependents.stream().filter(dependent -> dependent.effect() == Effect.BLOCKS)
+            Predicate<Dependent> unknown = dependent -> scope.entity.global && scope.of(dependent.target()).ofTenants();
+            List<Dependent> blocking = scope.entity.dependents.stream().filter(dependent -> dependent.effect() == Effect.BLOCKS).toList();
+            boolean blocked = blocking.stream().filter(unknown.negate())
                 .anyMatch(dependent -> tx.one(new Sql("SELECT EXISTS (SELECT 1").add(pointing(dependent, id)).add(")"), row -> row.flag(1)));
-            return new Impact(!blocked, scope.entity.dependents.stream().map(dependent -> count(tx, dependent, id)).toList());
+            Boolean deletable = !blocked && blocking.stream().anyMatch(unknown) ? null : Boolean.valueOf(!blocked);
+            return new Impact(deletable, scope.entity.dependents.stream().map(dependent -> count(tx, dependent, id, unknown.test(dependent))).toList());
         });
     }
 
-    private DependentCount count(Tx tx, Dependent dependent, String id) {
+    /** The records of every tenant count, and a request sees at most those of one: their number is unknown then. */
+    private DependentCount count(Tx tx, Dependent dependent, String id, boolean unknown) {
         Scope target = scope.of(dependent.target());
         Integer count = null;
-        if (scope.policies().mayRead(target.entity.key)) {
+        if (!unknown && scope.policies().mayRead(target.entity.key)) {
             List<Sql> conditions = target.usable();
             if (target.entity.draftable && !dependent.drafts()) {
                 conditions.add(Scope.noDrafts());
@@ -241,7 +246,7 @@ final class Tools {
      * audit log holds no values, so nothing is left there. Backups still have the data until they expire.
      */
     Anonymized anonymize(String id) {
-        int records = scope.database().inTx(tx -> {
+        int records = scope.inTx(tx -> {
             List<Stored> found = new ArrayList<>(rows.locked(tx, scope.own(Scope.is(id))));
             if (found.isEmpty()) {
                 throw scope.notFound();

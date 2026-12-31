@@ -7,16 +7,28 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import stackfoundry.api.platform.query.Sql;
 
 /**
  * Applies and takes back migrations. It keeps the same table as the other StackFoundry backends, so a database can move from
  * one to another.
+ *
+ * <p>Within a file, the line "-- in every tenant schema:" begins statements that run once for each tenant with tables of its
+ * own (ADR 0022), and "-- once:" ends them.
  */
 public final class Migrator {
     /** Keeps two instances that start together from migrating at the same time. */
     private static final long LOCK = 7_303_014_100_000_001L;
     private static final String NO_SUCH_TABLE = "42P01";
+    private static final String EVERYWHERE = "in every tenant schema";
+    private static final Pattern SECTION = Pattern.compile("^-- (" + EVERYWHERE + "|once):\\n", Pattern.MULTILINE);
+    /**
+     * Keeps new tenants from getting their tables while a migration changes those of all others. The function that makes the
+     * tables takes it too.
+     */
+    private static final String PROVISIONING = "SELECT pg_advisory_xact_lock(hashtext('stackfoundry:tenant-schemas'))";
 
     private final Database database;
     private final List<Migration> migrations;
@@ -69,7 +81,7 @@ public final class Migrator {
     public Status status() {
         List<String> applied;
         try {
-            applied = database.read(Migrator::applied);
+            applied = database.read(Reach.PLATFORM, Migrator::applied);
         } catch (DatabaseException refused) {
             if (!refused.state().equals(NO_SUCH_TABLE)) {
                 throw refused;
@@ -100,7 +112,15 @@ public final class Migrator {
     /** Runs the statements of a file and the note about it in one transaction. */
     private static void step(Connection connection, String name, String statements, Sql note) {
         Consumer<Tx> work = tx -> {
-            tx.script(statements);
+            int from = 0;
+            boolean everywhere = false;
+            Matcher mark = SECTION.matcher(statements);
+            while (mark.find()) {
+                part(tx, everywhere, statements.substring(from, mark.start()));
+                from = mark.end();
+                everywhere = mark.group(1).equals(EVERYWHERE);
+            }
+            part(tx, everywhere, statements.substring(from));
             tx.update(note);
         };
         try {
@@ -112,6 +132,34 @@ public final class Migrator {
             throw new DatabaseException("migration " + name, refused);
         } catch (SQLException broken) {
             throw new DatabaseException("migration " + name, new DatabaseException(broken));
+        }
+    }
+
+    private static void part(Tx tx, boolean everywhere, String statements) {
+        if (everywhere) {
+            inEverySchema(tx, statements);
+        } else {
+            tx.script(statements);
+        }
+    }
+
+    /** Runs the statements for each tenant that has its tables. */
+    private static void inEverySchema(Tx tx, String statements) {
+        tx.script(PROVISIONING);
+        if (!tx.one(new Sql("SELECT to_regclass('tenant') IS NOT NULL"), row -> row.flag(1))) {
+            return; // in the first migration there are no tenants yet
+        }
+        List<String> tenants = tx.list(new Sql("SELECT t.id::text FROM tenant t JOIN pg_catalog.pg_namespace n ON n.nspname = t.schema_name ORDER BY t.created_at, t.id"),
+            row -> row.text(1));
+        String path = tx.one(new Sql("SELECT current_setting('search_path')"), row -> row.text(1));
+        for (String tenant : tenants) {
+            tx.one(Tenancy.OWN_SCHEMAS.select(tenant), row -> row.text(1));
+            try {
+                tx.script(statements);
+            } catch (DatabaseException refused) {
+                throw new DatabaseException("schema " + Tenancy.nameOf(tenant), refused);
+            }
+            tx.one(new Sql("SELECT set_config('search_path', ?, true)", path), row -> row.text(1));
         }
     }
 }

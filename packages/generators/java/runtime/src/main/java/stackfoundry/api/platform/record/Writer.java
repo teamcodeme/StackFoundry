@@ -12,6 +12,7 @@ import stackfoundry.api.platform.database.Tx;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.Sql;
 import stackfoundry.api.platform.request.Request;
+import stackfoundry.api.platform.request.Tenant;
 
 /** Creates, changes and deletes records. Every request is one transaction: all of its changes, or none. */
 final class Writer {
@@ -34,14 +35,14 @@ final class Writer {
     /** Stores new records and returns them. */
     List<Shown> create(List<Change> changes) {
         changes.forEach(this::dropWhatIsReadOnly);
-        return finish("create", scope.database().inTx(tx -> changes.stream().map(change -> create(tx, change)).toList()));
+        return finish("create", scope.inTx(tx -> changes.stream().map(change -> create(tx, change)).toList()));
     }
 
     /** Changes records and returns them. */
     List<Shown> change(List<Change> changes, Step step) {
         changes.forEach(this::dropWhatIsReadOnly);
         List<String> ids = changes.stream().map(Change::id).toList();
-        scope.database().inTx(tx -> {
+        scope.inTx(tx -> {
             rows.lockAll(tx, ids);
             changes.forEach(change -> step.run(tx, change));
             return null;
@@ -77,6 +78,7 @@ final class Writer {
 
     /** Stores a new row and its links. Properties without a value get what the database gives them. */
     String insert(Tx tx, Values values, Map<String, List<String>> links) {
+        checkQuota(tx);
         if (scope.entity.version != null) {
             values.put(scope.entity.version, 1L);
         }
@@ -97,6 +99,23 @@ final class Writer {
         String id = tx.one(new Sql("INSERT INTO " + Sql.quote(scope.entity.table) + content + " RETURNING \"id\"::text", stored.toArray()), row -> row.text(1));
         link(tx, id, links);
         return id;
+    }
+
+    /**
+     * Refuses one more record when the tenant has as many as it may. The lock lets no two requests count at the same time; it
+     * ends with the transaction.
+     */
+    private void checkQuota(Tx tx) {
+        Tenant tenant = Request.current().tenant();
+        Long limit = tenant == null || scope.entity.global ? null : tenant.quotas().get(scope.entity.resource);
+        if (limit == null) {
+            return;
+        }
+        tx.one(new Sql("SELECT pg_advisory_xact_lock(hashtext(?))", "quota:" + tenant.id() + ":" + scope.entity.resource), row -> true);
+        List<Sql> counted = scope.entity.softDelete ? List.of(new Sql(Sql.column(Entity.DELETED_AT) + " IS NULL")) : List.of();
+        if (tx.one(new Sql("SELECT count(*)" + scope.from()).where(counted), row -> row.integer(1)) >= limit) {
+            throw Problem.conflict("This tenant has reached its quota for %s (%d records).", scope.entity.resource, limit);
+        }
     }
 
     /** Points the record at exactly these records, for every relation that links names. */
@@ -204,7 +223,7 @@ final class Writer {
 
     /** Deletes records. */
     void delete(List<String> ids) {
-        scope.database().inTx(tx -> {
+        scope.inTx(tx -> {
             rows.lockAll(tx, ids);
             ids.forEach(id -> remove(tx, rows.lock(tx, id)));
             return null;

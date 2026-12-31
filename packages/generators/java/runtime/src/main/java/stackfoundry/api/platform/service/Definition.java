@@ -9,6 +9,7 @@ import java.util.function.Supplier;
 import org.springframework.core.io.ClassPathResource;
 import stackfoundry.api.platform.config.Defaults;
 import stackfoundry.api.platform.database.Migration;
+import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.record.Entity;
 
@@ -17,6 +18,7 @@ public final class Definition {
     private static final String CONTRACT = "contract/openapi.generated.json";
 
     final Defaults defaults;
+    private Tenancy tenancy = Tenancy.NONE;
     private PolicySet policies = new PolicySet();
     private List<Entity<?>> entities = List.of();
     private Supplier<List<Migration>> migrations = Migration::all;
@@ -24,6 +26,12 @@ public final class Definition {
     /** A service with these defaults, and without entities. */
     public Definition(Defaults defaults) {
         this.defaults = defaults;
+    }
+
+    /** How the records of the tenants are kept apart. */
+    public Definition tenancy(Tenancy mode) {
+        tenancy = mode;
+        return this;
     }
 
     /** Who may do what. */
@@ -42,6 +50,10 @@ public final class Definition {
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
         return this;
+    }
+
+    Tenancy tenancy() {
+        return tenancy;
     }
 
     PolicySet policies() {

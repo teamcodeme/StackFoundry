@@ -47,7 +47,7 @@ final class Lifecycle {
 
     /** Brings back a deleted record. It is a 409 when somebody took one of its unique values meanwhile. */
     Shown restore(String id) {
-        scope.database().inTx(tx -> {
+        scope.inTx(tx -> {
             if (rows.locked(tx, scope.own(Scope.is(id), new Sql(Sql.column(Entity.DELETED_AT) + " IS NOT NULL"))).isEmpty()) {
                 throw Problem.notFound("%s not found among deleted records.", scope.entity.name);
             }
@@ -75,7 +75,7 @@ final class Lifecycle {
 
     /** Copies a record into a new draft. The original stays as it is until the draft is published. */
     Shown draft(String id) {
-        String draft = scope.database().inTx(tx -> {
+        String draft = scope.inTx(tx -> {
             Stored original = rows.lock(tx, id);
             if (original.isDraft()) {
                 throw Problem.badRequest("This %s is a draft already; change it or publish it.", scope.entity.name);
@@ -93,7 +93,7 @@ final class Lifecycle {
      * value of the original, so publishing cannot get around a field policy.
      */
     Shown publish(String id) {
-        String published = scope.database().inTx(tx -> publish(tx, rows.lock(tx, id)));
+        String published = scope.inTx(tx -> publish(tx, rows.lock(tx, id)));
         if (!published.equals(id)) {
             scope.committed("delete", id, null);
         }
@@ -120,7 +120,7 @@ final class Lifecycle {
     /** Tracks who should read the record. Receivers who are tracked already keep their status. */
     List<Receipt> assign(String id, JsonNode body) {
         List<String> receivers = receivers(body);
-        List<Receipt> out = scope.database().inTx(tx -> {
+        List<Receipt> out = scope.inTx(tx -> {
             rows.lock(tx, id);
             tx.update(new Sql("INSERT INTO " + Sql.quote(scope.entity.receipts)
                 + " (\"record_id\", \"receiver_subject\", \"is_seen\") SELECT ?::uuid, unnest(?::text[]), false ON CONFLICT DO NOTHING", id, receivers));
@@ -153,7 +153,7 @@ final class Lifecycle {
 
     /** Who has seen a record that the caller may read. */
     List<Receipt> seen(String id) {
-        return scope.database().read(tx -> seen(tx, id));
+        return scope.read(tx -> seen(tx, id));
     }
 
     /** Who was asked to read the record, and whether they have. */
@@ -166,7 +166,7 @@ final class Lifecycle {
     Shown view(String id) {
         Shown record = reader.find(id);
         if (Request.subject() != null) {
-            scope.database().inTx(tx -> tx.update(new Sql("UPDATE " + Sql.quote(scope.entity.receipts)
+            scope.inTx(tx -> tx.update(new Sql("UPDATE " + Sql.quote(scope.entity.receipts)
                 + " SET \"is_seen\" = true, \"seen_at\" = now() WHERE \"record_id\" = ? AND \"receiver_subject\" = ? AND NOT \"is_seen\"", id, Request.subject())));
         }
         return record;

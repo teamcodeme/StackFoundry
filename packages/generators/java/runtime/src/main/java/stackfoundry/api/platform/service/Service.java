@@ -20,6 +20,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.support.GenericApplicationContext;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
+import stackfoundry.api.platform.database.DatabaseException;
 import stackfoundry.api.platform.database.Migrator;
 import stackfoundry.api.platform.logging.Logging;
 import stackfoundry.api.platform.web.Json;
@@ -80,15 +81,25 @@ public final class Service {
     static ConfigurableApplicationContext start(Class<?> application, Definition definition, UnaryOperator<String> lookup, PrintStream out) {
         Config config = Config.load(lookup, definition.defaults);
         Logging logging = Logging.start(config.log(), out);
-        Database database = Database.open(config.database());
+        Database database = Database.open(config.database(), definition.tenancy());
         try {
             if (config.database().migrationsRun()) {
                 new Migrator(database, definition.migrations()).run();
             }
+            refuseUnconfined(database);
             return application(application, definition, config, logging, database).run();
         } catch (RuntimeException failed) {
             database.close();
             throw failed;
+        }
+    }
+
+    /** A role that sees the records of all tenants stops the start; a database that is away does not. */
+    private static void refuseUnconfined(Database database) {
+        try {
+            database.confine();
+        } catch (DatabaseException unreachable) {
+            // The service starts and is not ready. Nothing is read before the role has been checked.
         }
     }
 
@@ -115,7 +126,7 @@ public final class Service {
         if (!args.isEmpty() && !describe && !revert) {
             throw new IllegalArgumentException(USAGE);
         }
-        try (Database database = Database.open(Config.database(lookup))) {
+        try (Database database = Database.open(Config.database(lookup), definition.tenancy())) {
             Migrator migrator = new Migrator(database, definition.migrations());
             if (describe) {
                 out.print(Json.write(migrator.status()) + "\n");

@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.DatabaseException;
+import stackfoundry.api.platform.database.Reach;
 import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.ListQuery;
@@ -81,14 +82,28 @@ public final class Audit {
             return;
         }
         Request request = Request.current();
+        boolean tenants = database.multiTenant();
+        Sql sql = new Sql("INSERT INTO audit_log (" + (tenants ? "tenant_id, " : "") + "request_id, actor, ip, action, resource, resource_id, outcome, details) VALUES (");
+        if (tenants) {
+            sql.add("?, ", Request.tenantId());
+        }
+        sql.add("?, ?, ?, ?, ?, ?, ?, ?)", orNull(request.id()), Request.subject(), orNull(request.address()), action, resource, id, success ? "success" : "failure",
+            details == null ? null : Json.write(details));
         try {
-            database.inTx(tx -> tx.update(new Sql("INSERT INTO audit_log (request_id, actor, ip, action, resource, resource_id, outcome, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                orNull(request.id()), Request.subject(), orNull(request.address()), action, resource, id, success ? "success" : "failure",
-                details == null ? null : Json.write(details))));
+            database.inTx(Reach.PLATFORM, tx -> tx.update(sql));
         } catch (DatabaseException lost) {
             // A lost record must be visible: log it, without its content, and let the monitoring raise an alarm.
             LOG.atError().addKeyValue("action", action).addKeyValue("state", lost.state()).log("audit write failed");
         }
+    }
+
+    /** Administrators of a tenant see its part of the trail; whoever asks without a tenant sees what belongs to none. */
+    private List<Sql> ofTenant() {
+        List<Sql> conditions = new ArrayList<>();
+        if (database.multiTenant()) {
+            conditions.add(new Sql("tenant_id IS NOT DISTINCT FROM ?::uuid", Request.tenantId()));
+        }
+        return conditions;
     }
 
     private static String orNull(String text) {
@@ -108,12 +123,13 @@ public final class Audit {
 
     /** precision is MS or US: times to the milli- or the microsecond. */
     private List<Entry> changes(String precision, String resource, String id, String before, int limit) {
-        List<Sql> conditions = new ArrayList<>(List.of(new Sql("resource = ?", resource), new Sql("resource_id = ?", id), new Sql("action LIKE 'data.%'")));
+        List<Sql> conditions = ofTenant();
+        conditions.addAll(List.of(new Sql("resource = ?", resource), new Sql("resource_id = ?", id), new Sql("action LIKE 'data.%'")));
         if (before != null) {
             conditions.add(new Sql("occurred_at < ?::timestamptz", before));
         }
         Sql sql = new Sql("SELECT " + time(precision) + ", actor, action FROM audit_log").where(conditions).add(" ORDER BY occurred_at DESC, id DESC LIMIT ?", limit);
-        return database.read(tx -> tx.list(sql, row -> new Entry(row.text(1), row.text(2), row.text(3))));
+        return database.read(Reach.PLATFORM, tx -> tx.list(sql, row -> new Entry(row.text(1), row.text(2), row.text(3))));
     }
 
     private static String time(String precision) {
@@ -124,7 +140,7 @@ public final class Audit {
     public Page search(SortedMap<String, List<String>> raw) {
         int page = 0;
         int size = 20;
-        List<Sql> conditions = new ArrayList<>();
+        List<Sql> conditions = ofTenant();
         List<String> used = new ArrayList<>();
         for (Map.Entry<String, List<String>> parameter : raw.entrySet()) {
             String name = parameter.getKey();
@@ -170,7 +186,7 @@ public final class Audit {
     }
 
     private Page search(List<Sql> conditions, int page, int size) {
-        return database.read(tx -> {
+        return database.read(Reach.PLATFORM, tx -> {
             int total = tx.one(new Sql("SELECT count(*) FROM audit_log").where(conditions), row -> row.integer(1));
             Sql sql = new Sql("SELECT id, " + time("MS") + ", request_id, actor, action, resource, resource_id, outcome, details FROM audit_log")
                 .where(conditions).add(" ORDER BY occurred_at DESC, id DESC LIMIT ? OFFSET ?", size, (long) page * size);

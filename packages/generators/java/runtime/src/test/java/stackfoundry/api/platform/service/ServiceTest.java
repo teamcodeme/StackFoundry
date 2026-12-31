@@ -37,6 +37,7 @@ import org.springframework.context.annotation.Configuration;
 import stackfoundry.api.platform.config.Defaults;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.Migration;
+import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.database.TestDatabase;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.query.Sql;
@@ -106,7 +107,11 @@ class ServiceTest {
     }
 
     private int run(String... args) {
-        return Service.run(Application.class, shop(), settings::get, new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8), args);
+        return run(shop(), args);
+    }
+
+    private int run(Definition definition, String... args) {
+        return Service.run(Application.class, definition, settings::get, new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8), args);
     }
 
     private HttpRequest ask(String path) throws Exception {
@@ -173,6 +178,12 @@ class ServiceTest {
             assertThat(get("/api/health/live").statusCode()).isEqualTo(200);
             assertThat(get("/api/health/ready").statusCode()).isEqualTo(503);
         }
+    }
+
+    @Test
+    void tenantsNeedARoleThatRowLevelSecurityAppliesTo() {
+        assertThat(run(shop().tenancy(Tenancy.SHARED_TABLES))).isEqualTo(1);
+        assertThat(err.toString(StandardCharsets.UTF_8)).contains("use a role without SUPERUSER and BYPASSRLS");
     }
 
     @Test

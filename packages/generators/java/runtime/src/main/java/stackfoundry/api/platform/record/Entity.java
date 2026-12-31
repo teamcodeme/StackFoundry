@@ -42,6 +42,7 @@ public final class Entity<T> {
     Function<Values, T> reader;
     BiConsumer<T, Values> writer;
     boolean readOnly;
+    boolean global;
     List<Field> fields = List.of();
     List<Reference> references = List.of();
     List<Links> links = List.of();
@@ -84,6 +85,12 @@ public final class Entity<T> {
     /** Has no operations that change records. */
     public Entity<T> readOnly() {
         readOnly = true;
+        return this;
+    }
+
+    /** Belongs to all tenants together, as reference data does. */
+    public Entity<T> global() {
+        global = true;
         return this;
     }
 

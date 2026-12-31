@@ -29,6 +29,7 @@ import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.request.Request;
 import stackfoundry.api.platform.status.Monitor;
+import stackfoundry.api.platform.tenant.Tenants;
 import stackfoundry.api.platform.token.InvalidTokenException;
 import stackfoundry.api.platform.token.Verifier;
 import stackfoundry.api.platform.web.Answer;
@@ -70,9 +71,10 @@ public final class Server extends HttpServlet implements AutoCloseable {
      * What the server works with.
      *
      * @param monitor null in a service without a live status
+     * @param tenants null in a service without tenants
      * @param contract the OpenAPI document that the API docs show
      */
-    public record Parts(Config config, Metrics metrics, Verifier verifier, Policies policies, Audit audit, Monitor monitor, byte[] contract) {
+    public record Parts(Config config, Metrics metrics, Verifier verifier, Policies policies, Audit audit, Monitor monitor, Tenants tenants, byte[] contract) {
     }
 
     /** Serves these routes, and the API docs where the settings allow them. */
@@ -140,7 +142,7 @@ public final class Server extends HttpServlet implements AutoCloseable {
             return false;
         }
         response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE");
-        response.setHeader("Access-Control-Allow-Headers", "authorization, content-type, x-request-id");
+        response.setHeader("Access-Control-Allow-Headers", "authorization, content-type, x-request-id" + (parts.tenants == null ? "" : ", x-tenant-id"));
         response.setHeader("Access-Control-Max-Age", "600");
         response.setStatus(HttpServletResponse.SC_NO_CONTENT);
         return true;
@@ -172,13 +174,15 @@ public final class Server extends HttpServlet implements AutoCloseable {
         }
     }
 
-    /** Checks the token of a request, and then the permission of its caller. */
+    /** Checks the token of a request, then the tenant it names, and then the permission: the membership may give it. */
     private void admit(HttpServletRequest sent, Route route) {
-        if (route.isOpen()) {
-            return;
+        if (!route.isOpen()) {
+            identify(sent.getHeader("Authorization"));
         }
-        identify(sent.getHeader("Authorization"));
-        if (route.permission() != null && !parts.policies.allows(route.permission())) {
+        if (parts.tenants != null) {
+            parts.tenants.select(Collections.list(sent.getHeaders(Tenants.HEADER)), route.tenant(), route.isOpen());
+        }
+        if (!route.isOpen() && route.permission() != null && !parts.policies.allows(route.permission())) {
             parts.audit.security("authorization.denied", false, Map.of("permission", route.permission()));
             throw Problem.forbidden("You do not have permission to perform this action.");
         }

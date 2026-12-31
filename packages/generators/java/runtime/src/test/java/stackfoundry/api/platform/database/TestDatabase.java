@@ -10,19 +10,46 @@ import stackfoundry.api.platform.query.Sql;
 
 /** Gives a test a schema of its own, which is gone afterwards. Without TEST_DATABASE_URL, a disposable database, the test is skipped. */
 public final class TestDatabase implements AutoCloseable {
+    /** A role that row-level security applies to, as it must to the role of a service with tenants. */
+    private static final String BOUND = "stackfoundry_test";
+
     private final String schema = "test_" + UUID.randomUUID().toString().replace("-", "");
     private final String address;
     private final Database owner;
     private final Database database;
 
     public TestDatabase() {
+        this(Tenancy.NONE);
+    }
+
+    /** A database for tenants: the service has a role that owns nothing. Prepare the tables with owner(). */
+    public TestDatabase(Tenancy tenancy) {
         String server = System.getenv("TEST_DATABASE_URL");
         Assumptions.assumeTrue(server != null && !server.isEmpty(), "set TEST_DATABASE_URL to a disposable PostgreSQL database");
-        owner = Database.open(settings(server));
-        owner.inTx(tx -> tx.update(new Sql("CREATE SCHEMA " + Sql.quote(schema))));
         address = server + (server.contains("?") ? "&" : "?") + "search_path=" + schema;
-        database = Database.open(settings(address));
+        owner = Database.open(settings(address), Tenancy.NONE);
+        owner.inTx(tx -> tx.update(new Sql("CREATE SCHEMA " + Sql.quote(schema))));
+        if (tenancy != Tenancy.NONE) {
+            owner.inTx(tx -> {
+                tx.script("DO $$ BEGIN CREATE ROLE " + BOUND + "; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$");
+                tx.script("GRANT USAGE ON SCHEMA " + schema + " TO " + BOUND);
+                tx.script("ALTER DEFAULT PRIVILEGES IN SCHEMA " + schema + " GRANT ALL ON TABLES TO " + BOUND);
+                tx.script(REGISTER);
+                return null;
+            });
+        }
+        database = Database.open(settings(tenancy == Tenancy.NONE ? address : address + "&role=" + BOUND), tenancy);
     }
+
+    /** The register of the tenants, and the trail, as the migrations of a project make them. */
+    private static final String REGISTER = """
+        CREATE TABLE tenant (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), slug varchar(63) NOT NULL UNIQUE, name varchar(200) NOT NULL,
+          status varchar(16) NOT NULL DEFAULT 'active', created_at timestamptz NOT NULL DEFAULT now(), quotas jsonb NOT NULL DEFAULT '{}'::jsonb);
+        CREATE TABLE tenant_member (tenant_id uuid NOT NULL REFERENCES tenant ON DELETE CASCADE, subject varchar(255) NOT NULL, roles text[] NOT NULL DEFAULT '{}',
+          PRIMARY KEY (tenant_id, subject));
+        CREATE TABLE audit_log (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, occurred_at timestamptz NOT NULL DEFAULT now(), request_id varchar(128),
+          tenant_id uuid, actor varchar(255), ip varchar(64), action varchar(64) NOT NULL, resource varchar(128), resource_id varchar(128),
+          outcome varchar(16) NOT NULL, details jsonb)""";
 
     private static Config.Database settings(String address) {
         return new Config.Database(address, false, true, 4, Duration.ofSeconds(15), false);
@@ -32,9 +59,19 @@ public final class TestDatabase implements AutoCloseable {
         return database;
     }
 
+    /** The same tables, as the role that owns them. */
+    public Database owner() {
+        return owner;
+    }
+
     /** The value of DATABASE_URL for a service that shall work in the schema. */
     public String address() {
         return address;
+    }
+
+    /** How the owner of the tables reaches them. */
+    public Config.Database settings() {
+        return settings(address);
     }
 
     @Override

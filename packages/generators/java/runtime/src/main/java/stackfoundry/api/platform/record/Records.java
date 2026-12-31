@@ -54,6 +54,11 @@ public final class Records {
         return known;
     }
 
+    /** The resources whose records belong to tenants: a quota can limit them. */
+    public List<String> ofTenants() {
+        return scopes.values().stream().map(scope -> scope.entity).filter(entity -> !entity.global && !entity.readOnly).map(entity -> entity.resource).sorted().toList();
+    }
+
     /** The operations of every entity. */
     public List<Route> routes() {
         return services.values().stream().flatMap(service -> service.routes().stream()).toList();
