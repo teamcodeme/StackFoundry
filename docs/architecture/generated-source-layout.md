@@ -20,6 +20,7 @@ Angular templates.
 | `.crudforge/{changelog,baselines,logs}` | `.stackfoundry/{manifest.json,snapshots,baselines,changelog,logs}` |
 | `// cforge-custom-code-start` … `-end`, `// cforge-routes-start` … `-end` | `stackfoundry-custom-start` … `-end`, `stackfoundry-routes-start` … `-end` |
 | `tests/generated/` vs `tests/custom/` | Same |
+| — | `tests/conformance/`: the suites that a service in any language passes ([ADR 0063](../adr/0063-backend-conformance.md)) |
 | `--allow-destructive` | Destructive changes need explicit approval (P3) |
 
 ## Project layout (`stackfoundry-project-v1`)

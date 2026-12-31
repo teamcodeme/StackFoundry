@@ -1,6 +1,6 @@
 import type { GeneratedFile, LayoutEntry } from '@teamcodeme/stackfoundry-generator-core';
 import { isFrontendPath, planEntityLayout, planEnumLayout, planProjectLayout } from '@teamcodeme/stackfoundry-generator-core';
-import { kubernetes, nest } from '@teamcodeme/stackfoundry-templates';
+import { conformance, kubernetes, nest } from '@teamcodeme/stackfoundry-templates';
 import { deriveDependencies } from '../dependencies/derive.js';
 
 type ProjectModel = nest.ProjectModel;
@@ -358,6 +358,9 @@ function renderSources(m: ProjectModel): Rendered[] {
   put('disaster-recovery/runbooks/incident-communication.md', t.incidentCommunicationRunbook(m));
 
   // Tests: tests/generated is rewritten on every run; tests/custom is yours
+  for (const [path, text] of Object.entries(conformance.conformanceFiles(m, {
+    directory: 'apps/api', start: ['node', 'dist/main.js'], provision: m.tenancy.mode === 'database' ? ['node', 'dist/database/tenants.generated.js', 'provision'] : undefined,
+  }))) put(path, text);
   put('tests/generated/support/test-app.ts', t.testApp(m));
   put('tests/generated/support/fixtures.generated.ts', t.fixtures(m));
   for (const e of m.entities) put(`tests/generated/contract/${e.kebab}.contract.test.ts`, t.contractTest(e, m));

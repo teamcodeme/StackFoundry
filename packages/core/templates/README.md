@@ -18,3 +18,8 @@ access, no I/O; the generator decides paths and ownership, the writer decides wh
 | `ci/` | generated GitHub workflows |
 | `tests/` | generated contract, security and disaster recovery tests |
 | `shared/` | formatting helpers and merge-zone markers |
+
+`conformance/` holds the suites that a service in any language must pass
+([ADR 0063](../../../docs/adr/0063-backend-conformance.md)): plain Node programs that are copied as they are into
+`tests/conformance/` of a generated project. The build embeds them (`embed-conformance.mjs`); `src/conformance/` renders the
+model and the contract they read.

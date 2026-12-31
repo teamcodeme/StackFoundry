@@ -29,6 +29,44 @@ Rewriting them for each language would give four suites that drift apart.
    asks for a feature the chosen language does not have yet, and names it. A language is supported when it passes the
    suite for every feature marked "required".
 
+## The suite (2026-12-31)
+
+`tests/conformance` holds plain Node programs without dependencies. `npm run test:conformance` starts the service with the
+command in `model.generated.json`, or with `CONFORMANCE_COMMAND`, and talks to it over HTTP only.
+
+- **The contract is the judge.** Every answer that any test gets must be one that the OpenAPI document names: status,
+  content type and body, without unknown fields.
+- **The model says what to test**: entities, policies, features and valid values, taken from the same IR as the service.
+- **The database is only an address.** The suites make tenants, members and records through the API. The one exception:
+  with a database for each tenant, the owner's provisioning command runs, because the API must not be able to do it.
+- **The service signs in as in production**, with a role that owns nothing.
+
+| Suite | Covers |
+|---|---|
+| access, rules | tokens, roles, owner rows, field rules, rules changed at runtime |
+| records, lifecycle | create to delete, filters, sorting, references, versions, soft delete, drafts, archive, history |
+| tools, reports | export, clone, impact, timeline, anonymize, aggregates, trends, pivot, bulk changes |
+| tenancy | isolation in every mode, membership, suspended tenants, broadcasts |
+| http, limits | headers, problem+json, CORS, body size, health, rate limits |
+| graphql, messagepack, offline, operations | the read API, the second format, sync and safe writes, metrics, jobs, status, usage |
+
+**Not in it yet:** live events (SSE and WebSocket), brokers, gRPC and gRPC-Web, search, file uploads, questions in plain
+language, and services that refer to another service. Their tests still start NestJS in process. Each moves here before the
+first other backend claims the feature. That a job runs once over several replicas cannot be seen from outside with one
+service; each backend tests it itself.
+
+To see that the suite notices faults, five were put into built copies: no audience check, wrong sort direction, wrong
+content type of errors, no membership check, `If-Match` ignored. It missed the membership check, because the roles stopped
+the caller later with the same status. A test that a stranger gets the same answer for a real and an unknown tenant now
+finds it. On its first run the suite found a real fault: MongoDB records ignored `sort=id,desc`.
+
+| Threat | Control |
+|---|---|
+| Spoofing: the test key is accepted elsewhere | a new key for each run, published on 127.0.0.1 only and never written to disk |
+| Tampering: the suites change real data | nothing runs without a named database; the runner says it must be one to throw away |
+| Information disclosure: secrets in the log | tokens and keys go to the tests through the environment, never on a command line |
+| Elevation: a too powerful role hides a fault | CI runs the service as a role without ownership and without `BYPASSRLS` |
+
 ## Consequences
 
 - A new feature needs its contract tests in the shared suite in the same change.

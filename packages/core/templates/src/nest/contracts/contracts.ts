@@ -68,8 +68,9 @@ function schemas(m: ProjectModel): Record<string, unknown> {
       resp[f.name] = f.version ? { type: 'integer' } : f.required ? fieldSchema(f) : { ...fieldSchema(f), nullable: true };
       if (f.kind === 'imageBlob') resp[f.name + 'ContentType'] = { type: 'string', nullable: true };
     }
+    const includable = includableRelations(e, m);
     for (const r of [...ownerSingle(e), ...ownerMany(e)]) {
-      const ref: Record<string, unknown> = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' }, ...(r.displayField && r.displayField !== 'id' ? { [r.displayField]: {} } : {}) } };
+      const ref: Record<string, unknown> = { type: 'object', ...(includable.includes(r) ? { description: `With include=${r.name}: every field of the ${r.target}`, additionalProperties: true } : {}), required: ['id'], properties: { id: { type: 'string', format: 'uuid' }, ...(r.displayField && r.displayField !== 'id' ? { [r.displayField]: {} } : {}) } };
       resp[r.name] = r.side === 'many-to-many-owner' ? { type: 'array', items: ref } : { ...ref, ...(r.required ? {} : { nullable: true }) };
     }
     // Stored files (ADR 0050): what the API checked, never the bucket key.

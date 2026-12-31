@@ -8,3 +8,4 @@ coverage/
 *.tgz
 .DS_Store
 dump.rdb
+packages/core/templates/src/conformance/embedded.ts
