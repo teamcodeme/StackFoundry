@@ -111,7 +111,7 @@
   "apps/api/internal/platform/rpc/testdata/shop.json": "generated f0895292fd18ebb3b6008512d4a52af611558ce0e692aa3af984a49bfcf0425a",
   "apps/api/internal/platform/rpc/web.go": "generated 02a094c2755a051e0d9353aea908e3c9695f47e92658e009a89d168b87a6b319",
   "apps/api/internal/platform/saga/runner.go": "generated 09499fe95cc510c7d2aeee56141040e55bbfe75c0352aa66ff1ad2a388b74e78",
-  "apps/api/internal/platform/saga/saga_test.go": "generated 240a469320f4daa493b5bf8e69b0ac2ad23a8261f96b26bc0d23b5bf9e98e65e",
+  "apps/api/internal/platform/saga/saga_test.go": "generated 0244639d8b30e323d0d4f6847d1b1668003433509fe978e76b834dfea0062102",
   "apps/api/internal/platform/saga/saga.go": "generated a6147483ff7f09f931c44c269eb039dd61bf7f85398cf8ef4fd93b1fd541fccc",
   "apps/api/internal/platform/server/ask_test.go": "generated ef2eb7cf53459d0c084cccf408c6f3b96cbc03ca79e1b389bd52d1f5f6c951d0",
   "apps/api/internal/platform/server/ask.go": "generated cd53ebe23537ac91937dee2ce6aec0c33645c44756ed0cb1830f767675058928",
