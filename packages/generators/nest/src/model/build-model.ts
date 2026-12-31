@@ -396,6 +396,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     storage: config.integrations.storage && finalEntities.some(e => e.files?.length) ? { provider: config.integrations.storage } : undefined,
     ...(config.api.graphql ? { graphql: true } : {}),
     ...(config.api.grpc ? { grpc: true } : {}),
+    ...(config.api.messagepack ? { messagePack: true } : {}),
     ...(config.deployment.serverless ? { serverless: config.deployment.serverless } : {}),
     ...(config.mobile ? { mobile: config.mobile.framework } : {}),
     ...(config.integrations.apiManager ? { apiManager: config.integrations.apiManager } : {}),

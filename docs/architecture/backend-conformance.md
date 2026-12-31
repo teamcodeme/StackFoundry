@@ -12,6 +12,7 @@ black-box suite is the first step before Go. The Postman run of ADR 0074 is the 
 | REST | Record tools: export (CSV, NDJSON, XLSX), clone, check-unique, autocomplete, impact, timeline, anonymize | yes | Tested ([ADR 0069](../adr/0069-record-tools.md)), not yet for MongoDB records |
 | REST | Bulk change, replace and status transition, trends, pivot | yes | Tested ([ADR 0070](../adr/0070-reports-and-bulk-changes.md)), not yet for MongoDB records |
 | REST | The API contract names every route; a Postman collection made from it runs against the service without an unknown answer | yes | Tested with Newman ([ADR 0074](../adr/0074-complete-contract-and-postman.md)) |
+| REST | MessagePack next to JSON for bodies and answers, chosen by the caller, with the data model of JSON | yes | Tested ([ADR 0075](../adr/0075-messagepack.md)) |
 | Read APIs | GraphQL, gRPC, gRPC-Web, all read-only and with the REST access rules | yes | Tested |
 | Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested |
 | Identity | Access rules changed while the service runs | yes | Tested ([ADR 0072](../adr/0072-access-rules-at-runtime.md)) |

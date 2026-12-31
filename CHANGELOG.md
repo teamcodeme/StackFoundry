@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- MessagePack (ADR 0075): with `api.messagepack: true` every route that speaks JSON also takes and answers `application/msgpack` when the caller asks for it, with the same data, validation and permissions. The contract names both formats, and the SDK has the option `messagePack: true`.
 - Postman collection (ADR 0074): `packages/contracts/postman/` holds a collection and a local environment made from the API contract. The requests carry valid bodies, keep the ids they make, and check that each answer is one that the contract names. CI runs it with Newman against running apps.
 - The API contract now names every route: tenant administration, federated reads, MongoDB entities, GraphQL, live events, and the tenant header. A test compares it with the controllers.
 - Fix: the contract asked for a version in a clone request, which the API refuses.

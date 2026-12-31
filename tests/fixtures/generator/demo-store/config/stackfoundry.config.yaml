@@ -59,5 +59,7 @@ observability:
 api:
   graphql: true
   grpc: true
+  # MessagePack next to JSON (ADR 0075), negotiated with Accept and Content-Type.
+  messagepack: true
 # Scheduled jobs (ADR 0071): apps/api/src/jobs/jobs.ts, each time runs once over all replicas.
 jobs: true
