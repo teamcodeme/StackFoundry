@@ -155,7 +155,7 @@ func (b *broker) Consume(ctx context.Context, consumer messaging.Consumer) error
 	if err != nil {
 		return err
 	}
-	defer messages.Stop()
+	defer handBack(messages)
 	for {
 		message, err := messages.Next(jetstream.NextContext(ctx))
 		if err != nil {
@@ -174,6 +174,20 @@ func (b *broker) Consume(ctx context.Context, consumer messaging.Consumer) error
 		if err != nil {
 			return err
 		}
+	}
+}
+
+// handBack ends a reader and gives the server what was not handled. It returns when the server knows that nobody reads
+// here any more: an event sent to a reader that has gone would wait for AckWait, and others would overtake it.
+func handBack(messages jetstream.MessagesContext) {
+	messages.Drain()
+	for {
+		message, err := messages.Next(jetstream.NextMaxWait(askTime))
+		if err != nil {
+			messages.Stop()
+			return
+		}
+		_ = message.Nak() // without a connection the server finds out by itself
 	}
 }
 

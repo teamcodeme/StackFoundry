@@ -4,12 +4,15 @@ package natsbroker
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"stackfoundry/api/internal/platform/config"
+	"stackfoundry/api/internal/platform/messaging"
 	"stackfoundry/api/internal/platform/messaging/brokertest"
 	"stackfoundry/api/internal/platform/request"
 )
@@ -56,5 +59,43 @@ func TestTheStreamKeepsAnEventOnce(t *testing.T) {
 	}
 	if info.State.Msgs != 1 || info.Config.MaxAge != settings.StreamAge {
 		t.Errorf("got %d messages, kept for %v", info.State.Msgs, info.Config.MaxAge)
+	}
+}
+
+func TestAConsumerThatStoppedTakesNothingWithIt(t *testing.T) {
+	settings := brokertest.Settings(t, config.NATS)
+	streams := clean(t, settings)
+	broker := brokertest.Start(t, New, settings, &brokertest.Heard{})
+	for i := range 40 {
+		name := fmt.Sprintf("round-%d", i)
+		ctx, stop := context.WithCancel(t.Context())
+		ended := make(chan error, 1)
+		go func() {
+			ended <- broker.Consume(ctx, messaging.Consumer{Name: name, Subjects: []string{settings.Prefix + ".>"}, Settings: settings.Consumers, Deliver: func(context.Context, []byte, int) messaging.Outcome {
+				return messaging.Done
+			}})
+		}()
+		waiting := func() *jetstream.ConsumerInfo {
+			reader, err := streams.Consumer(t.Context(), settings.Stream, name)
+			if err != nil {
+				return &jetstream.ConsumerInfo{}
+			}
+			return reader.CachedInfo()
+		}
+		for range 200 {
+			if waiting().NumWaiting > 0 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		stop()
+		<-ended
+		if err := broker.Publish(t.Context(), settings.Prefix+".product.created", request.NewUUID(), []byte("a")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+		if info := waiting(); info.NumAckPending != 0 || info.NumPending != 1 {
+			t.Fatalf("round %d: the event went to the consumer that had stopped: %d waiting, %d sent", i, info.NumPending, info.NumAckPending)
+		}
 	}
 }

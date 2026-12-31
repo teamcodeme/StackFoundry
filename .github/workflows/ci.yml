@@ -367,9 +367,9 @@ jobs:
           go mod verify
           test -z "$(go mod tidy -diff)"
           go test -race -v ./... 2>&1 | tee /tmp/unit.log
-          # Only the test of the broker that the project does not use may be skipped.
+          # Only the tests of the broker that the project does not use may be skipped: one of MQTT, or three of NATS.
           skipped="$(grep -c -- '^--- SKIP' /tmp/unit.log || true)"
-          expected="$([ "${{ matrix.fixture }}" = go-store ] && echo 1 || echo 2)"
+          expected="$([ "${{ matrix.fixture }}" = go-store ] && echo 1 || echo 3)"
           test "$skipped" = "$expected"
           go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Migrate and test
