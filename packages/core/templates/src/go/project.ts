@@ -57,6 +57,8 @@ export function appFile(m: ProjectModel): string {
       ['MessagePack', when(m.messagePack)],
       ['AccessRules', when(m.security.accessRules)],
       ['Jobs', when(m.jobs)],
+      ['Metering', when(m.observability.metering)],
+      ['Tracing', when(m.observability.tracing)],
     ]))],
     ['MultiTenant', when(m.tenancy.mode !== 'single')],
     ['Policies', 'security.Policies()'],
@@ -66,6 +68,7 @@ export function appFile(m: ProjectModel): string {
     ['Routes', 'Routes'],
     ['Messaging', broker && block('&service.Messaging{', pairs([['Connect', `${broker.name}.New`], ['Handlers', 'EventHandlers'], ['Sagas', 'Sagas']]))],
     ['Jobs', when(m.jobs, 'Jobs')],
+    ['Tracing', when(m.observability.tracing, 'otlp.New')],
     ['GRPC', when(m.grpc, 'remote')],
   ]));
   return `${GENERATED_GO}
@@ -76,6 +79,7 @@ package app
 ${imports(own, [
     ...['contract', 'database/migrations', 'platform/config', 'platform/record', 'platform/service', 'security'].map(name => `${own}/internal/${name}`),
     ...(broker ? [`${own}/internal/platform/messaging/${broker.name}`] : []),
+    ...(m.observability.tracing ? [`${own}/internal/platform/tracing/otlp`] : []),
     ...packages.map(name => `${own}/internal/modules/${m.domain}/${name}`),
   ])}
 
@@ -235,6 +239,8 @@ export function policiesFile(m: ProjectModel): string {
     ...(m.messaging ? [[str('events:read'), permission(false, eventReaders(m))] as const] : []),
     ...(hasSystemStatus(m) ? [[str(status.permission), permission(false, [status.role])] as const] : []),
     ...(m.jobs ? [[str(jobs.permission), permission(false, [jobs.role])] as const] : []),
+    ...(m.observability.metering ? [[str('admin:usage'), permission(false, ['ROLE_ADMIN'])] as const] : []),
+    ...(platform.includes('platform:usage') ? [[str('platform:usage'), permission(false, [m.tenancy.platformRole])] as const] : []),
     ...(rules ? [[str(rules.permission), permission(false, [rules.role])] as const] : []),
   ];
   const owned = m.entities.filter(e => e.policy.rows === 'owner').map((e): Pair => [str(e.kebab), `{${e.policy.rowsBypass.length ? `Bypass: ${strings(e.policy.rowsBypass)}` : ''}}`]);

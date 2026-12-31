@@ -81,6 +81,7 @@ export async function startProject(root, model, secrets, settings = {}) {
       env: {
         NODE_ENV: 'test', LOG_LEVEL: 'error', DATABASE_SSL: 'false', DATABASE_MIGRATIONS_RUN: 'false', ...process.env,
         PORT: String(port), METRICS_PORT: String(port + 2), METRICS_TOKEN: secrets.metrics, JOBS_TRIGGER_TOKEN: secrets.jobs,
+        TRACING_TRUST_PARENT: 'true',
         GRPC_ENABLED: 'true', GRPC_WEB_ENABLED: 'true', GRPC_HOST: '127.0.0.1', GRPC_PORT: String(port + 3),
         ...keys.env, JWT_ISSUER: secrets.issuer, JWT_AUDIENCE: secrets.audience, OIDC_ISSUER_URL: secrets.issuer, OIDC_AUDIENCE: secrets.audience, ...settings,
       },

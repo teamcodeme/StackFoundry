@@ -78,7 +78,7 @@ func (v *Verifier) Verify(text string) (*request.Principal, error) {
 		return nil, ErrInvalid
 	}
 	subject, err := claims.GetSubject()
-	if err != nil || subject == "" || len(subject) > longestSubject {
+	if err != nil || subject == "" || len(subject) > longestSubject || strings.ContainsRune(subject, 0) {
 		return nil, ErrInvalid
 	}
 	expires, err := claims.GetExpirationTime()

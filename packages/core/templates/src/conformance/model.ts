@@ -131,7 +131,7 @@ export function conformanceModel(m: ProjectModel, service: ServiceCommands) {
     rateLimiting: m.security.rateLimiting,
     features: {
       accessRules: m.security.accessRules === true, graphql: m.graphql === true, messagePack: m.messagePack === true, jobs: m.jobs === true,
-      offline: m.offline?.entities ?? [], metrics: m.observability.metrics, metering: m.observability.metering === true,
+      offline: m.offline?.entities ?? [], metrics: m.observability.metrics, metering: m.observability.metering === true, tracing: m.observability.tracing,
     },
     ...(m.grpc ? { grpc: grpcModel(m) } : {}),
     entities: [...m.entities.map(e => recordEntity(e, m)), ...(m.documents?.entities ?? []).map(d => documentEntity(d, m))],

@@ -45,6 +45,10 @@ api:
   messagepack: true
 # Scheduled jobs (ADR 0071, 0083): apps/api/internal/app/jobs.go, each time runs once over all replicas.
 jobs: true
+observability:
+  # Requests of each caller and route, hour by hour (ADR 0055), and traces over OTLP (ADR 0033).
+  metering: true
+  tracing: true
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

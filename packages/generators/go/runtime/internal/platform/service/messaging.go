@@ -14,6 +14,7 @@ import (
 	"stackfoundry/api/internal/platform/record"
 	"stackfoundry/api/internal/platform/saga"
 	"stackfoundry/api/internal/platform/status"
+	"stackfoundry/api/internal/platform/tracing"
 )
 
 // Messaging is what a project with integrations.messaging has.
@@ -37,7 +38,7 @@ type events struct {
 }
 
 // newEvents puts the parts together; tools.Sagas is the runner that handlers start sagas with.
-func newEvents(definition *Messaging, settings *config.Config, tools Tools, entities []*record.Entity, measured *metrics.Metrics) (*events, error) {
+func newEvents(definition *Messaging, settings *config.Config, tools Tools, entities []*record.Entity, measured *metrics.Metrics, tracer *tracing.Tracer) (*events, error) {
 	e := &events{settings: settings.Messaging, sagas: tools.Sagas}
 	if err := e.sagas.Define(definition.Sagas(tools)...); err != nil {
 		return nil, err
@@ -60,6 +61,7 @@ func newEvents(definition *Messaging, settings *config.Config, tools Tools, enti
 		return nil, err
 	}
 	e.relay = messaging.NewRelay(tools.Database, e.broker, catalogue, e.settings.Relay, measured.Outbox(), tools.Logger)
+	e.relay.Trace(tracer, e.settings.Broker)
 	e.inbox, err = messaging.NewInbox(tools.Database, e.broker, settings.Project, e.settings.Consumers, definition.Handlers(tools), tools.Logger)
 	return e, err
 }

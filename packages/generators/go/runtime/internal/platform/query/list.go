@@ -129,6 +129,22 @@ func Single(values []string, name string, longest int) (string, error) {
 	return values[0], nil
 }
 
+// Only returns the parameters of an address that may have these and no others, each of them once.
+func Only(raw url.Values, names ...string) (map[string]string, error) {
+	values := map[string]string{}
+	for _, name := range Names(raw) {
+		if !slices.Contains(names, name) {
+			return nil, problem.BadRequest("Unknown query parameter '%s'.", Short(name))
+		}
+		value, err := Single(raw[name], name, longestValue)
+		if err != nil {
+			return nil, err
+		}
+		values[name] = value
+	}
+	return values, nil
+}
+
 // ParseList checks a list query. hidden names the fields the caller may not see (ADR 0021): using one is refused exactly
 // like an unknown field, so the answer reveals nothing about their values.
 func ParseList(raw url.Values, spec *Spec, hidden []string) (List, error) {

@@ -18,6 +18,7 @@ import (
 
 	"stackfoundry/api/internal/platform/config"
 	"stackfoundry/api/internal/platform/request"
+	"stackfoundry/api/internal/platform/tracing"
 )
 
 // DB is the pool of connections. Statements about records go through InTx and Read, which select the tenant.
@@ -25,6 +26,8 @@ type DB struct {
 	Pool *pgxpool.Pool
 	// MultiTenant is set when the tables hold the records of several tenants, kept apart by row-level security.
 	MultiTenant bool
+	// Traced is set when the outbox keeps the trace of each change (ADR 0033).
+	Traced bool
 	// confined is set once row-level security is known to bind the role of this service.
 	confined atomic.Bool
 }
@@ -126,6 +129,11 @@ func (db *DB) inTx(ctx context.Context, scope Scope, options pgx.TxOptions, work
 		}
 		if db.MultiTenant && tenant != nil {
 			if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", *tenant); err != nil {
+				return err
+			}
+		}
+		if trace := tracing.Current(ctx); db.Traced && trace != "" && options.AccessMode != pgx.ReadOnly { // for the trigger of the outbox
+			if _, err := tx.Exec(ctx, "SELECT set_config('stackfoundry.traceparent', $1, true)", trace); err != nil {
 				return err
 			}
 		}

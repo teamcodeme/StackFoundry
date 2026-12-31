@@ -52,6 +52,10 @@ type Defaults struct {
 	AccessRules bool
 	// Jobs run on a schedule (ADR 0071).
 	Jobs bool
+	// Metering counts what callers use (ADR 0055).
+	Metering bool
+	// Tracing sends spans to a collector (ADR 0033).
+	Tracing bool
 }
 
 // RateLimitDefaults come from security.rateLimiting. Without Offered there is no limit, whatever the environment says.
@@ -85,6 +89,8 @@ type Config struct {
 	// RulesRefresh is how old the access rules may be that a request is decided with; 0 in a service without them.
 	RulesRefresh time.Duration
 	Jobs         Jobs
+	Metering     Metering
+	Tracing      Tracing
 }
 
 // Log says what is logged and how (ADR 0064). Environment names the deployment, such as staging.
@@ -171,6 +177,8 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		GRPC:        r.grpc(defaults.GRPC, production),
 		MessagePack: defaults.MessagePack,
 		Jobs:        r.jobs(defaults.Jobs),
+		Metering:    r.metering(defaults.Metering),
+		Tracing:     r.tracing(defaults.Tracing, defaults.Project, production),
 	}
 	if defaults.AccessRules {
 		c.RulesRefresh = time.Duration(r.integer("ACCESS_RULES_REFRESH_MS", 5000, 100, 60000)) * time.Millisecond

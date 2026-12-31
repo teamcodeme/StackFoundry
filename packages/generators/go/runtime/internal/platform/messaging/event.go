@@ -28,6 +28,8 @@ type Event struct {
 	Time            string          `json:"time,omitempty"`
 	DataContentType string          `json:"datacontenttype,omitempty"`
 	Data            json.RawMessage `json:"data,omitempty"`
+	// TraceParent is the trace of the request that made the change (ADR 0033), as CloudEvents extends it.
+	TraceParent string `json:"traceparent,omitempty"`
 }
 
 // Change is the data of an event about a record: which one changed, never its fields. Whoever may read it asks the API.
@@ -82,20 +84,24 @@ type row struct {
 	resource string
 	action   string
 	record   string
+	trace    *string
 }
 
-// columns selects a row. Only the outbox of a service with tenants knows whose record changed.
+// columns selects a row. Not every outbox knows whose record changed, or in which trace.
 func columns(db *database.DB) string {
-	tenant := "NULL"
+	tenant, trace := "NULL", "NULL"
 	if db.MultiTenant {
 		tenant = "tenant_id::text"
 	}
-	return "id, event_id::text, occurred_at, " + tenant + ", resource, action, resource_id::text"
+	if db.Traced {
+		trace = "traceparent"
+	}
+	return "id, event_id::text, occurred_at, " + tenant + ", resource, action, resource_id::text, " + trace
 }
 
 func scan(rows pgx.CollectableRow) (row, error) {
 	var r row
-	err := rows.Scan(&r.id, &r.eventID, &r.occurred, &r.tenant, &r.resource, &r.action, &r.record)
+	err := rows.Scan(&r.id, &r.eventID, &r.occurred, &r.tenant, &r.resource, &r.action, &r.record, &r.trace)
 	return r, err
 }
 
@@ -123,9 +129,13 @@ func (c *Catalogue) event(r row, multiTenant bool) (*Event, string) {
 			ID       string `json:"id"`
 		}{token, r.action, r.record})
 	}
+	trace := ""
+	if r.trace != nil {
+		trace = *r.trace
+	}
 	return &Event{
 		SpecVersion: "1.0", ID: r.eventID, Source: "/" + c.project, Type: strings.Join([]string{c.prefix, token, r.action}, "."),
-		Subject: r.record, Time: r.occurred.UTC().Format(timeForm), DataContentType: "application/json", Data: data,
+		Subject: r.record, Time: r.occurred.UTC().Format(timeForm), DataContentType: "application/json", Data: data, TraceParent: trace,
 	}, strings.Join(append(subject, token, r.action), ".")
 }
 

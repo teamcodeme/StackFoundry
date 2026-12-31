@@ -105,6 +105,17 @@ if (has('GET', '/api/events') && entity) describe('live events', { skip }, () =>
     assert.ok(Math.abs(Date.parse(time) - Date.now()) < 60_000, time);
   });
 
+  if (model.features.tracing) it('carry the trace of the request that made the change', async () => {
+    const stream = await listen();
+    const trace = randomUUID().replaceAll('-', '');
+    const record = await records.expect(201, 'POST', '', await records.body(), { headers: { traceparent: `00-${trace}-b7ad6b7169203331-01` } });
+    api.made.push([records, record.id]);
+    const { data: event } = await stream.hears(record.id);
+    assert.match(event.traceparent, new RegExp(`^00-${trace}-[0-9a-f]{16}-01$`));
+    const other = await stream.hears((await records.create()).id);
+    assert.ok(!other.data.traceparent?.includes(trace), 'each change has its own');
+  });
+
   it('come again from the last one that the caller has seen', async () => {
     const stream = await listen();
     const first = await records.create();

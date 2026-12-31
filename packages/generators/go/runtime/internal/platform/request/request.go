@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"net/http"
 	"regexp"
 	"time"
 )
@@ -65,6 +66,15 @@ func TenantID(ctx context.Context) *string {
 		return &t.ID
 	}
 	return nil
+}
+
+// Method is the method of a request, or OTHER: callers can make up as many as they like, and each would be counted apart.
+func Method(sent string) string {
+	switch sent {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return sent
+	}
+	return "OTHER"
 }
 
 var harmlessID = regexp.MustCompile(`^[A-Za-z0-9._-]{8,128}$`)

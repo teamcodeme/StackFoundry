@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,15 +15,19 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	sdk "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"stackfoundry/api/internal/platform/audit"
 	"stackfoundry/api/internal/platform/config"
+	"stackfoundry/api/internal/platform/logging"
 	"stackfoundry/api/internal/platform/metrics"
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/request"
 	"stackfoundry/api/internal/platform/status"
 	"stackfoundry/api/internal/platform/tenant"
 	"stackfoundry/api/internal/platform/token"
+	"stackfoundry/api/internal/platform/tracing"
 	"stackfoundry/api/internal/platform/web"
 )
 
@@ -154,6 +159,30 @@ func TestFailuresTellNothing(t *testing.T) {
 		}
 	}()
 	ask(s, http.MethodGet, "/api/half", "")
+}
+
+func TestEachRequestHasASpanAndItsTraceInTheLog(t *testing.T) {
+	const caller = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	spans, log := tracetest.NewInMemoryExporter(), &strings.Builder{}
+	s := start(t, func(c *config.Config) { c.Log.Requests = true })
+	s.Tracer = tracing.New(sdk.NewTracerProvider(sdk.WithSyncer(spans)), "shop", true)
+	s.Logger = logging.New(log, config.Log{Format: "json", Level: "info"})
+	ask(s, http.MethodGet, "/api/orders/4711?q=private", "", bearerOf(t, "admin"), "Traceparent: "+caller)
+	ask(s, "BREW", "/api/nowhere/4711", "")
+	ask(s, http.MethodGet, "/api/panic", "")
+	names := []string{}
+	for _, span := range spans.GetSpans() {
+		names = append(names, span.Name+" "+span.Status.Code.String())
+		if text := fmt.Sprintf("%+v", span); strings.Contains(text, "4711") || strings.Contains(text, "private") || strings.Contains(text, "ann") {
+			t.Errorf("a span tells too much: %s", text)
+		}
+	}
+	if got := strings.Join(names, ", "); got != "GET /api/orders/:id Unset, OTHER unmatched Unset, GET /api/panic Error" {
+		t.Errorf("got %s", got)
+	}
+	if line, _, _ := strings.Cut(log.String(), "\n"); !strings.Contains(line, `"traceId":"0af7651916cd43dd8448eb211c80319c"`) {
+		t.Errorf("got %s", line)
+	}
 }
 
 func TestHeadersAndOrigins(t *testing.T) {
