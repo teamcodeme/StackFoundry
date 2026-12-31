@@ -79,7 +79,7 @@
   "apps/api/internal/platform/dbtest/dbtest.go": "generated 9f9d746753577699caeb59048dd7ea6f4284215201c057d522361eefba64e945",
   "apps/api/internal/platform/dbtest/schema.sql": "generated de8c227aac8746a546a2b175caa9d865a5395b0549b11b6cd86ae697b34e3dc7",
   "apps/api/internal/platform/jobs/job.go": "generated 39963c5cb027e87bc1dbf20535b6e4cead1dcacee2be3a83839a39790b723934",
-  "apps/api/internal/platform/jobs/jobs_test.go": "generated 51486e0bc340b9d2652c979a5ffa9ba9640ee7ca2e40f3928752977bea02afb7",
+  "apps/api/internal/platform/jobs/jobs_test.go": "generated 1095644cd0ee179721981dce02b8f7ddd04db749aa9f4301bc880831c69d8bfb",
   "apps/api/internal/platform/jobs/routes.go": "generated cfc1b9add9f7be6b190f259fbc7d0aed7ba13a309d35e2e3524674f59fdb519f",
   "apps/api/internal/platform/jobs/runner.go": "generated 9df7fd1ff56c1641a4fb519277a8d42f76c3e5d1bab515a16d27b798dfd3f6b5",
   "apps/api/internal/platform/jobs/schedule_test.go": "generated cccec6798f5d674b9782828f16e58db97017fc1b3539b3c0e5a036ed6dcbfef0",
