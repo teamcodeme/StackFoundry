@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { afterEach, before, describe, it } from 'node:test';
-import { Api, editOf, model, usable } from '../lib/api.mjs';
+import { Api, editOf, model, until, usable } from '../lib/api.mjs';
 
 const [entity] = usable(e => model.features.offline.includes(e.name) && !e.owner && Object.keys(editOf(e)).length > 0);
 
@@ -25,18 +25,31 @@ if (entity) describe('offline clients', () => {
       if (!body.more) { cursor = next; return changes; }
     }
   };
+  /** Every change after `from` (undefined for all records) up to the one of this record: it comes once no older transaction is open. */
+  const changesUntil = async (id, from, size = '100') => {
+    const changes = [];
+    cursor = from;
+    await until(`the change of ${id}`, async () => {
+      changes.push(...await changesSince(cursor, size));
+      return changes.some(c => c.id === id);
+    });
+    return changes;
+  };
   const write = (method, path, headers, body) => records.call(method, path, body, { headers });
   const change = record => ({ ...editOf(entity), ...records.version(record) });
 
   it('get every record, and then only what changed, as the API shows it', async () => {
     const [a, b] = [await records.create(), await records.create()];
-    const all = new Map((await changesSince(undefined, '1')).map(c => [c.id, c.record]));
+    let all;
+    await until('a time without open transactions', async () => {
+      all = new Map((await changesSince(undefined, '1')).map(c => [c.id, c.record]));
+      return all.has(a.id) && all.has(b.id) && (await changesSince(cursor)).length === 0;
+    });
     assert.deepEqual([all.get(a.id), all.get(b.id)], [a, b]);
-    assert.deepEqual(await changesSince(cursor), []);
     const edited = await records.edit(a);
     await records.expect(204, 'DELETE', `/${b.id}`);
     const c = await records.create();
-    assert.deepEqual((await changesSince(cursor, '1')).map(x => [x.id, x.record]), [[a.id, edited], [b.id, null], [c.id, c]]);
+    assert.deepEqual((await changesUntil(c.id, cursor, '1')).map(x => [x.id, x.record]), [[a.id, edited], [b.id, null], [c.id, c]]);
   });
 
   it('miss nothing that changes while they fetch', async () => {
@@ -44,7 +57,7 @@ if (entity) describe('offline clients', () => {
     const first = (await pull({ resources: entity.resource, size: '1' })).body;
     const { id } = first.changes[0];
     const edited = await records.edit(await records.read(id));
-    assert.deepEqual((await changesSince(first.cursor)).filter(x => x.id === id).at(-1).record, edited);
+    assert.deepEqual((await changesUntil(id, first.cursor)).filter(x => x.id === id).at(-1).record, edited);
   });
 
   it('make one record of a create that is sent more than once', async () => {
@@ -53,12 +66,12 @@ if (entity) describe('offline clients', () => {
     const send = () => write('POST', '', { 'idempotency-key': key }, body);
     const answers = [...await Promise.all([send(), send(), send()]), await send()];
     assert.deepEqual(answers.map(a => [a.status, a.body.id]), answers.map(() => [201, key]));
-    assert.deepEqual((await changesSince()).filter(c => c.id === key).map(c => c.revision), [key]);
+    assert.deepEqual((await changesUntil(key, undefined)).filter(c => c.id === key).map(c => c.revision), [key]);
   });
 
   it('change a record once, and only the revision they saw', async () => {
     const record = await records.create();
-    const revisionOf = async () => (await changesSince()).find(c => c.id === record.id).revision;
+    const revisionOf = async () => (await changesUntil(record.id, undefined)).find(c => c.id === record.id).revision;
     const [seen, key] = [await revisionOf(), randomUUID()];
     const send = () => write('PATCH', `/${record.id}`, { 'idempotency-key': key, 'if-match': `"${seen}"` }, change(record));
     const [first, again] = [await send(), await send()];

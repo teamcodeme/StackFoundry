@@ -467,7 +467,7 @@
   "tests/conformance/suites/lifecycle.generated.test.mjs": "generated 024ad684b34ba5d91a4703147ba672d36f357e58c77312bfb90a67fc1297e7d3",
   "tests/conformance/suites/limits.generated.test.mjs": "generated e49ff0c37409a131ffa27c01bd2559bf15f31730142f8791e777472677ace701",
   "tests/conformance/suites/messagepack.generated.test.mjs": "generated 79e6f98d948de73edd90e781ca1a278164e2e8a345d196096ac2b1b31feef41e",
-  "tests/conformance/suites/offline.generated.test.mjs": "generated 19679b11a354e3287a5f3faa338bbe5ae1d7207159da3985258a760df4cae875",
+  "tests/conformance/suites/offline.generated.test.mjs": "generated 2bf7fefb81738c208d0e05baed672cd5e10af2b345ee3faa6efa6e95c99b1eeb",
   "tests/conformance/suites/operations.generated.test.mjs": "generated c79551c1aff7f4c95dff36f13400156fcdbe0f2533e90efc8c277e8d7cbdebca",
   "tests/conformance/suites/records.generated.test.mjs": "generated 1e94723e0fa59c1c9822135745ba1c3345456010b2337e65b7ba2d2665d67577",
   "tests/conformance/suites/reports.generated.test.mjs": "generated 767499face722d13cb01b06c87c06c72b6eae9ce50d1b7e8e8e34c76090cb2cb",
