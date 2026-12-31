@@ -6,7 +6,7 @@ import { backupScript, restoreDatabaseScript, restoreDrillScript } from '../../n
 import type { DisasterRecoveryModel, EntityModel, ProjectModel } from '../../nest/model.js';
 import { file, lines } from '../../nest/shared/code.js';
 
-const STORE_TABLES = ['gateway_api', 'gateway_block', 'gateway_client', 'gateway_plan', 'gateway_quota', 'gateway_revision', 'gateway_state', 'gateway_usage'];
+const STORE_TABLES = ['gateway_api', 'gateway_block', 'gateway_client', 'gateway_plan', 'gateway_quota', 'gateway_revision', 'gateway_service', 'gateway_state', 'gateway_usage'];
 
 /** The store as the DR templates see it: its tables, an append-only audit log and a migration history. */
 function storeModel(project: string, dr: DisasterRecoveryModel): ProjectModel {

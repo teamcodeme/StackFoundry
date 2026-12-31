@@ -12,7 +12,7 @@ test('minimal config gets documented defaults', () => {
     backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' }, auth: { mode: 'jwt' },
     tenancy: { mode: 'single', federation: false }, persistence: { relational: 'postgresql' }, integrations: {},
     api: { rest: true, graphql: false, grpc: false }, observability: { metrics: true, tracing: false, metering: false }, deployment: { docker: true, kubernetes: false },
-    gateway: { management: false, exclude: [] },
+    gateway: { management: false, exclude: [], discover: [], discoverableBy: [] },
     security: { level: 'high', acceptReducedSecurity: false, encryptionAtRest: true, auditLog: true, rateLimiting: true, secrets: { provider: 'env' }, cors: { origins: [] } },
     disasterRecovery: { tier: 'standard', backups: { retentionDays: 30, encrypted: true, pointInTimeRecovery: true, offsite: true, immutable: true }, restoreDrill: 'monthly', standby: 'none' },
   });

@@ -1,6 +1,6 @@
 // The admin screen of the managed gateway (ADR 0062) in a real browser, signed in through a real Keycloak.
 // GATEWAY_E2E_URL: the gateway as the browser sees it, the same as GATEWAY_PUBLIC_URL of the realm.
-// GATEWAY_E2E_KEYCLOAK: the Keycloak base URL. GATEWAY_E2E_SCREENSHOTS: a folder for pictures of each page (optional).
+// The gateway has found the services of cluster-stand-in.mjs. GATEWAY_E2E_KEYCLOAK: the Keycloak base URL. GATEWAY_E2E_SCREENSHOTS: a folder for pictures of each page (optional).
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
@@ -141,6 +141,29 @@ describe('the admin screen in a browser', { skip: GATEWAY && KEYCLOAK ? false : 
     await open('History', 'History');
     await page.getByRole('cell', { name: client }).first().waitFor();
     await shot('history');
+  });
+
+  it('connects a service of another project, and offers its data for new APIs', async () => {
+    await open('Services', 'Services');
+    const row = page.getByRole('row', { name: /catalog-api/ });
+    await row.getByRole('button', { name: 'Connect', exact: true }).click();
+    // The composer called the real service, with a token Keycloak made for this service only.
+    await page.getByRole('status').getByText('Its data can be read').waitFor();
+    await row.getByText('Connected', { exact: true }).waitFor();
+    await shot('services');
+    await open('APIs', 'APIs');
+    await page.getByRole('link', { name: 'Copy an API' }).first().click();
+    await page.getByLabel('Copy of').selectOption('catalog-api.micro-store/products');
+    await page.getByLabel('Name', { exact: false }).first().fill(`other-${suffix}`);
+    await page.getByLabel('Address', { exact: false }).first().fill(`/other/${suffix}/products`);
+    await page.getByLabel('name', { exact: true }).check();
+    await button('Try it').click();
+    await page.getByRole('complementary').locator('pre').waitFor();
+    await shot('service-copy');
+    await open('Services', 'Services');
+    await row.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await row.getByRole('button', { name: 'Disconnect catalog-api?', exact: true }).click();
+    await row.getByRole('button', { name: 'Connect', exact: true }).waitFor();
   });
 
   it('signs in again without a form after a reload, on the same page', async () => {

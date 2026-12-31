@@ -8,11 +8,12 @@ import { pageCss, pageHtml } from './page.js';
 import { apisView } from './views/apis.js';
 import { clientsView } from './views/clients.js';
 import { blocksView, historyView, plansView, usageView } from './views/control.js';
+import { servicesView } from './views/services.js';
 import { composeView, copyView, partsView } from './views/editors.js';
 
 const SCRIPTS: Readonly<Record<string, () => string>> = {
   main: mainModule, session: sessionModule, api: apiModule, dom: domModule, model: modelModule, parts: partsView,
-  apis: apisView, copy: copyView, compose: composeView, clients: clientsView, plans: plansView, blocks: blocksView, usage: usageView, history: historyView,
+  apis: apisView, copy: copyView, compose: composeView, clients: clientsView, services: servicesView, plans: plansView, blocks: blocksView, usage: usageView, history: historyView,
 };
 
 /** Paths under apps/composer/. */

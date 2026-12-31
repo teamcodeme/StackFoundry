@@ -23,7 +23,7 @@ const render = (dir, chart, ...set) => execFileSync('helm', ['template', 'x', at
 
 const FILES = [
   'Chart.yaml', 'values.yaml', 'templates/_helpers.tpl', 'templates/workloads.yaml', 'templates/migrations.yaml',
-  'templates/network-policies.yaml', 'templates/external-secrets.yaml', 'templates/ingress.yaml',
+  'templates/network-policies.yaml', 'templates/external-secrets.yaml', 'templates/ingress.yaml', 'templates/gateway-access.yaml',
 ];
 
 test('kubernetes: a single full-stack app gets a hardened chart, the namespace, kind setup, workflow and guide', () => {

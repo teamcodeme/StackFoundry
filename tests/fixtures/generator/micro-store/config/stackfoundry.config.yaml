@@ -39,3 +39,7 @@ gateway:
   management: true
   # Orders stay out of it: no API made at runtime can read them.
   exclude: [PurchaseOrder]
+  # The gateway looks for services in the cluster, and these services may be found (ADR 0068). Normally the two sides are
+  # different projects; here one fixture tests both, so the gateway finds its own services.
+  discover: [micro-store]
+  discoverableBy: [micro-store]

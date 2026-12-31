@@ -22,7 +22,7 @@ const COLUMNS = 'name, definition, state, state_changed_at, revision, created_at
 const exposureOf = def => def.exposure || 'authenticated';
 const urlOf = def => (exposureOf(def) === 'open' ? '/open' : '/api/compose') + def.path;
 
-export function apiRoutes({ store, catalog, compositions, keycloak, preview }) {
+export function apiRoutes({ store, live, compositions, keycloak, preview }) {
   const files = new Map(compositions.map(c => [c.name, c]));
   const fileShapes = new Map(compositions.flatMap(c => shapeKeys(c).map(k => [k, c.name])));
 
@@ -31,13 +31,13 @@ export function apiRoutes({ store, catalog, compositions, keycloak, preview }) {
     return req.params.name;
   };
   const checked = def => {
-    const { api, errors } = compile(def, catalog);
+    const { api, errors } = compile(def, live.catalog());
     if (errors.length) throw new Refused(422, 'The definition has ' + errors.length + (errors.length === 1 ? ' problem.' : ' problems.'), errors);
     return api;
   };
   const view = row => ({
     name: row.name, source: 'runtime', kind: row.definition.kind, version: 'v' + versionOf(row.definition).number, versionOf: row.definition.versionOf || null, state: row.state, next: LIFECYCLE[row.state], exposure: exposureOf(row.definition), url: urlOf(row.definition),
-    role: exposureOf(row.definition) === 'open' ? null : 'api:' + row.name, revision: row.revision, definition: row.definition, problems: compile(row.definition, catalog).errors,
+    role: exposureOf(row.definition) === 'open' ? null : 'api:' + row.name, revision: row.revision, definition: row.definition, problems: compile(row.definition, live.catalog()).errors,
     stateChangedAt: row.state_changed_at, createdAt: row.created_at, createdBy: row.created_by, updatedAt: row.updated_at, updatedBy: row.updated_by,
   });
   const fileView = c => ({
@@ -224,7 +224,7 @@ export function apiRoutes({ store, catalog, compositions, keycloak, preview }) {
   }
 
   return [
-    ['GET', '/catalog', async () => catalog],
+    ['GET', '/catalog', async () => live.catalog()],
     ['GET', '/apis', list],
     ['POST', '/apis', create],
     ['POST', '/preview', tryOut],

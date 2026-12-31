@@ -123,6 +123,9 @@ export async function open() {
   return undefined;
 }
 
+/** What this gateway has, from config.json. */
+export const has = feature => config[feature] === true;
+
 export async function accessToken() {
   if (Date.now() < tokens.until - 20000) return tokens.access;
   // One refresh at a time: Keycloak accepts each refresh token once.
@@ -146,7 +149,10 @@ export function signOut() {
 export const apiModule = (): string => GENERATED_JS + String.raw`// Calls to the management API (ADR 0059).
 import { accessToken } from './session.generated.mjs';
 
+let known;
+
 async function send(method, path, body) {
+  if (method !== 'GET') known = undefined;
   let res;
   try {
     const headers = { authorization: 'Bearer ' + await accessToken() };
@@ -167,15 +173,14 @@ export const post = (path, body) => send('POST', path, body);
 export const put = (path, body) => send('PUT', path, body);
 export const del = path => send('DELETE', path);
 
-let known;
-/** The services, resources and fields an API can use; it changes only with a new build. */
+/** The services, resources and fields an API can use. A build changes them, and so does connecting a service. */
 export const catalog = async () => (known ??= await get('/catalog'));
 `;
 
 /** main.generated.mjs */
 export const mainModule = (): string => GENERATED_JS + String.raw`// Starts the admin screen: sign-in, the menu and the page named by the address (#/apis, #/clients/acme, ...).
 import { h, problem } from './dom.generated.mjs';
-import { open, signOut, userName } from './session.generated.mjs';
+import { has, open, signOut, userName } from './session.generated.mjs';
 import { apiPage, apisPage } from './apis.generated.mjs';
 import { blocksPage } from './blocks.generated.mjs';
 import { clientPage, clientsPage } from './clients.generated.mjs';
@@ -183,14 +188,15 @@ import { composePage } from './compose.generated.mjs';
 import { copyPage } from './copy.generated.mjs';
 import { historyPage } from './history.generated.mjs';
 import { plansPage } from './plans.generated.mjs';
+import { servicesPage } from './services.generated.mjs';
 import { usagePage } from './usage.generated.mjs';
 
-const MENU = [['apis', 'APIs'], ['clients', 'Clients'], ['plans', 'Plans'], ['blocks', 'Blocks'], ['usage', 'Usage'], ['history', 'History']];
+const MENU = [['apis', 'APIs'], ['services', 'Services', 'discovery'], ['clients', 'Clients'], ['plans', 'Plans'], ['blocks', 'Blocks'], ['usage', 'Usage'], ['history', 'History']];
 const PAGES = [
   [/^apis$/, apisPage], [/^apis\/new-copy$/, () => copyPage()], [/^apis\/new-combined$/, () => composePage()],
   [/^apis\/([a-z0-9-]+)$/, apiPage], [/^apis\/([a-z0-9-]+)\/edit-copy$/, copyPage], [/^apis\/([a-z0-9-]+)\/edit-combined$/, composePage],
   [/^clients$/, clientsPage], [/^clients\/([a-z0-9-]+)$/, clientPage],
-  [/^plans$/, plansPage], [/^blocks$/, blocksPage], [/^usage$/, usagePage], [/^history$/, historyPage],
+  [/^services$/, servicesPage], [/^plans$/, plansPage], [/^blocks$/, blocksPage], [/^usage$/, usagePage], [/^history$/, historyPage],
 ];
 const app = document.getElementById('app');
 const door = (title, text, button) => app.replaceChildren(h('div', { class: 'door' }, h('h1', {}, title), h('p', {}, text), button));
@@ -222,7 +228,7 @@ document.addEventListener('gateway:reload', show);
 try {
   await open();
   app.replaceChildren(
-    h('nav', { class: 'rail', 'aria-label': 'Gateway' }, h('strong', {}, document.title), MENU.map(([page, text]) => h('a', { href: '#/' + page, 'data-page': page }, text)),
+    h('nav', { class: 'rail', 'aria-label': 'Gateway' }, h('strong', {}, document.title), MENU.filter(([, , needs]) => !needs || has(needs)).map(([page, text]) => h('a', { href: '#/' + page, 'data-page': page }, text)),
       h('div', { class: 'who' }, h('div', {}, userName()), h('button', { type: 'button', class: 'plain', onclick: signOut }, 'Sign out'))),
     h('main', { tabindex: '-1' }));
   window.addEventListener('hashchange', show);

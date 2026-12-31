@@ -119,6 +119,7 @@ export function kubernetesForTopology(g: GatewayModel, services: readonly Projec
     env: { ...apiEnv(m), TRUST_PROXY: '2' },
     dockerfile: `services/${m.name}/apps/api/Dockerfile.generated`, context: `services/${m.name}`,
     // Cross-service references (ADR 0035): a service may call the APIs it references, and only those.
+    ...(g.offers?.catalogs[m.name] ? { gatewayCatalog: g.offers.catalogs[m.name] } : {}),
     callers: ['gateway', ...(g.composer?.services.includes(m.name) ? [COMPOSER_NAME] : []), ...services.filter(o => referencedServices(o).includes(m.name)).map(o => `${o.name}-api`)], exposed: false, database: m.name,
     upstreams: referencedServices(m).flatMap(s => [
       { env: referenceUrlVariable(s), component: `${s}-api`, port: 3000 },
@@ -169,7 +170,8 @@ export function kubernetesForTopology(g: GatewayModel, services: readonly Projec
       COMPOSER_TLS_EXEMPT_PRIVATE_NETWORK: 'true',
       ...(management ? { DATABASE_SSL: 'true' } : {}),
     },
-    secretKeys: ['OIDC_ISSUER_URL', 'COMPOSER_CLIENT_SECRET', ...(management ? ['DATABASE_URL', 'COMPOSER_ADMIN_CLIENT_SECRET'] : [])],
+    secretKeys: ['OIDC_ISSUER_URL', 'COMPOSER_CLIENT_SECRET', ...(management ? ['DATABASE_URL', 'COMPOSER_ADMIN_CLIENT_SECRET'] : []), ...(g.composer.discover.length ? ['COMPOSER_DISCOVERY_CLIENT_SECRET'] : [])],
+    ...(g.composer.discover.length ? { discover: g.composer.discover } : {}),
     // The gateway store (ADR 0059).
     ...(management ? { database: COMPOSER_NAME, migrateCommand: ['node', 'src/management/migrate.generated.mjs'] } : {}),
     callers: ['gateway'],
@@ -188,6 +190,7 @@ export function kubernetesForTopology(g: GatewayModel, services: readonly Projec
     secretsProvider: first.security.secretsProvider,
     topology: true,
     tier: first.dr.tier, rpo: first.dr.rpo, rto: first.dr.rto, rpoMinutes: first.dr.rpoMinutes, rtoMinutes: first.dr.rtoMinutes, backupCron: first.dr.backupCron, retentionDays: first.dr.retentionDays,
+    ...(g.offers ? { gatewayAccess: g.offers.to } : {}),
     components: [gateway, ...(composer ? [composer] : []), ...apis],
     entry: 'gateway',
     smoke: { script: 'tests/generated/gateway/smoke.generated.sh', env: 'GATEWAY_URL' },

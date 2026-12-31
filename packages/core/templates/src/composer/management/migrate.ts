@@ -27,6 +27,9 @@ export const MIGRATIONS = [
     "CREATE TABLE gateway_quota (client text NOT NULL, period text NOT NULL CHECK (period IN ('minute', 'day', 'month')), start timestamptz NOT NULL, calls bigint NOT NULL, PRIMARY KEY (client, period, start))",
     'CREATE INDEX gateway_quota_window ON gateway_quota (period, start)',
   ]],
+  ['0003-services', [
+    'CREATE TABLE gateway_service (id text PRIMARY KEY, url text NOT NULL, project text NOT NULL, resources jsonb NOT NULL, connected_at timestamptz NOT NULL DEFAULT now(), connected_by text NOT NULL)',
+  ]],
 ];
 
 /** Applies what is missing, in one transaction; a second run at the same time waits for the first. */
@@ -50,7 +53,7 @@ export async function migrate(config, role = process.env.DATABASE_APP_ROLE || 'a
     if ((await client.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [role])).rowCount) {
       await client.query('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ' + role);
       await client.query('GRANT USAGE ON SCHEMA public TO ' + role);
-      await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON gateway_api, gateway_client, gateway_block, gateway_plan, gateway_usage, gateway_quota TO ' + role);
+      await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON gateway_api, gateway_client, gateway_block, gateway_plan, gateway_usage, gateway_quota, gateway_service TO ' + role);
       await client.query('GRANT SELECT, UPDATE ON gateway_state TO ' + role);
       await client.query('GRANT SELECT, INSERT ON audit_log, gateway_revision TO ' + role);
     }

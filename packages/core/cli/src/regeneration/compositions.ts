@@ -54,7 +54,7 @@ export const managedEntity = (e: nest.EntityModel, exclude: readonly string[]): 
   e.actions.includes('read') && e.policy.rows !== 'owner' && !exclude.includes(e.name);
 
 /** catalog.generated.json: the resources and fields the managed gateway offers. Fields with a read policy stay out. */
-function gatewayCatalog(services: readonly ServiceInfo[], exclude: readonly string[]): composer.GatewayCatalog {
+export function gatewayCatalog(services: readonly ServiceInfo[], exclude: readonly string[]): composer.GatewayCatalog {
   const resource = (e: nest.EntityModel) => ({
     entity: e.name,
     fields: Object.fromEntries([...resourceFields(e)].filter(([, f]) => !f.restricted)
