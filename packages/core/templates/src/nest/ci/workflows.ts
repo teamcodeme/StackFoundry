@@ -1,9 +1,21 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
 
 // Actions are pinned to full commit SHAs (supply-chain baseline).
 const CHECKOUT = 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4';
 const SETUP_NODE = 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4';
+
+const SETUP_GO = 'actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5';
+
+/** Node for the contracts, the suites and the scripts of the project; and the language of the API. */
+const toolchain = (m: ProjectModel): string => `      - uses: ${SETUP_NODE}
+        with:
+          node-version: 22${stackOf(m).language === 'golang' ? `
+      - uses: ${SETUP_GO}
+        with:
+          go-version-file: apps/api/go.mod
+          cache-dependency-path: apps/api/go.sum` : ''}`;
 
 const install = `      - name: Install
         run: if [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund; else npm install --ignore-scripts --no-audit --no-fund; fi`;
@@ -148,9 +160,7 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
       - uses: ${CHECKOUT}
         with:
           persist-credentials: false
-      - uses: ${SETUP_NODE}
-        with:
-          node-version: 22
+${toolchain(m)}
 ${install}
       - run: npm run lint
       - run: npm run build${m.messaging?.provider === 'mqtt' ? `
@@ -177,7 +187,7 @@ ${m.search ? `      - name: Elasticsearch (security on, single node)
           # mongodump/mongorestore for the recovery drill, the same version as the server.
           command -v mongodump >/dev/null || { sudo docker cp mongo:/usr/bin/mongodump /usr/local/bin/ && sudo docker cp mongo:/usr/bin/mongorestore /usr/local/bin/; }
 ` : ''}      - name: Unit, API contract${m.tenancy.mode !== 'single' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
-        run: npm test
+        run: ${stackOf(m).language === 'golang' ? 'npm run migration:run && npm test' : 'npm test'}
 ${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' ? keycloak + '\n' : ''}${pgTools}
       - name: Disaster recovery (encrypted backup, restore${m.dr.pointInTimeRecovery ? ', point-in-time recovery' : ''}${m.tenancy.mode !== 'single' ? ', tenant restore' : ''}, RPO/RTO)
         run: npm run test:dr
@@ -185,7 +195,7 @@ ${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' ? keyclo
 }
 
 /** .github/workflows/security.generated.yml */
-export function securityWorkflow(): string {
+export function securityWorkflow(m: ProjectModel): string {
   return file(`${GENERATED_HASH}
 name: Security
 on:
@@ -204,12 +214,12 @@ jobs:
       - uses: ${CHECKOUT}
         with:
           persist-credentials: false
-      - uses: ${SETUP_NODE}
-        with:
-          node-version: 22
+${toolchain(m)}
 ${install}
       - name: Known vulnerabilities (high and critical fail the build)
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=high${stackOf(m).language === 'golang' ? `
+      - name: Known vulnerabilities that the Go code can reach
+        run: go run -C apps/api golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...` : ''}
       - name: No secrets committed
         run: |
           if git ls-files | grep -E '(^|/)\\.env$|\\.pem$|\\.key$|id_rsa'; then echo "secret-like files are tracked" && exit 1; fi
@@ -236,14 +246,15 @@ ${install}
 }
 
 /** sonar-project.properties: what SonarQube analyses. Shared, so your settings are kept on regeneration. */
-export function sonarProperties(name: string): string {
+export function sonarProperties(m: ProjectModel): string {
+  const { name } = m;
   return [
     '# SonarQube analysis (the Security workflow runs it once SONAR_HOST_URL and SONAR_TOKEN are set).',
     `sonar.projectKey=${name}`,
     `sonar.projectName=${name}`,
     'sonar.sources=apps,packages',
     'sonar.tests=tests',
-    'sonar.exclusions=**/node_modules/**,**/dist/**,**/dist-test/**,**/coverage/**',
+    `sonar.exclusions=${stackOf(m).sonarExclusions.join(',')}`,
     '# Generated code is analysed for bugs and vulnerabilities but not counted as duplication.',
     'sonar.cpd.exclusions=**/*.generated.*',
     'sonar.sourceEncoding=UTF-8',
@@ -277,9 +288,7 @@ ${postgres(db)}
       - uses: ${CHECKOUT}
         with:
           persist-credentials: false
-      - uses: ${SETUP_NODE}
-        with:
-          node-version: 22
+${toolchain(m)}
 ${install}
 ${pgTools}
       - run: npm run build && npm run migration:run

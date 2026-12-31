@@ -1,5 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file, lines, yaml, zone } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
 import { BROADCASTS_PATH, BROADCAST_PERMISSION, broadcastTargets } from '../broadcast/model.js';
 import { jobsRoute } from '../jobs/model.js';
 import { accessRulesRoute } from './access-rules.js';
@@ -18,7 +19,7 @@ export function baseline(m: ProjectModel): string {
       clockToleranceSeconds: 30,
     },
     authorization: { default: 'deny', policies: 'security/policies/access-policies.generated.yaml', publicActions: m.entities.flatMap(e => e.publicActions.map(a => `${e.kebab}:${a}`)) },
-    input: { validation: 'class-validator from schema constraints; unknown properties rejected', maxPageSize: s.maxPageSize, bodyLimitBytes: m.bodyLimitBytes, queries: 'whitelisted fields and operators, bound parameters only' },
+    input: { validation: stackOf(m).validation, maxPageSize: s.maxPageSize, bodyLimitBytes: m.bodyLimitBytes, queries: 'whitelisted fields and operators, bound parameters only' },
     transport: { tls: 'required outside local development (terminate at the proxy)', hsts: 'max-age=31536000; includeSubDomains', cors: s.corsOrigins.length ? s.corsOrigins : 'disabled (same origin only)' },
     headers: { contentSecurityPolicy: "default-src 'none'; frame-ancestors 'none'", referrerPolicy: 'no-referrer', crossOriginResourcePolicy: 'same-origin', cacheControl: 'no-store' },
     abuse: { rateLimiting: s.rateLimiting, requestsPerMinute: s.rateLimiting ? s.rateLimitPerMinute : null },
@@ -26,8 +27,8 @@ export function baseline(m: ProjectModel): string {
     secrets: { provider: s.secretsProvider, inRepository: false, inImages: false },
     audit: { enabled: s.auditLog, table: 'audit_log', appendOnly: true, events: ['data.create', 'data.update', 'data.delete', 'authentication.missing', 'authentication.invalid', 'authorization.denied', 'policy.fields.ignored', 'policy.simulated', 'audit.read'] },
     errors: { format: 'application/problem+json', stackTraces: false },
-    containers: { user: 'node (non-root)', readOnlyRootFilesystem: true, capabilities: 'all dropped', noNewPrivileges: true },
-    supplyChain: { lockfile: 'commit package-lock.json', audit: 'npm audit --audit-level=high in CI' },
+    containers: { user: stackOf(m).containerUser, readOnlyRootFilesystem: true, capabilities: 'all dropped', noNewPrivileges: true },
+    supplyChain: stackOf(m).supplyChain,
     verification: { generatedTests: ['tests/generated/security/'], target: 'OWASP ASVS level 2' },
   })}`);
 }
@@ -66,7 +67,7 @@ export function accessPolicies(m: ProjectModel): string {
     for (const f of e.fields.filter(x => x.access)) entry[f.name] = { ...(f.access!.read ? { read: [...f.access!.read] } : {}), ...(f.access!.write ? { write: [...f.access!.write] } : {}) };
     fields[e.kebab] = entry;
   }
-  return file(`${GENERATED_HASH}\n# Access policies (ADR 0021) from the schema and security.policies in config/stackfoundry.config.yaml.\n# Anything not listed is denied. Extra grants go in apps/api/src/security/policies/policy-extensions.ts; document\n# custom policies in security/policies/custom/. Check a role set with POST /api/admin/policies/simulate.\n${yaml({
+  return file(`${GENERATED_HASH}\n# Access policies (ADR 0021) from the schema and security.policies in config/stackfoundry.config.yaml.\n# Anything not listed is denied. Extra grants go in ${stackOf(m).policyExtensions}; document\n# custom policies in security/policies/custom/. Check a role set with POST /api/admin/policies/simulate.\n${yaml({
     default: 'deny',
     ...(shared ? { adminBoundary: { platformRole: m.tenancy.platformRole, note: 'platform permissions are granted only by the platform role in the token, never by tenant membership or extensions' } } : {}),
     permissions,

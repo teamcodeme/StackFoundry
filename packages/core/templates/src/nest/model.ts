@@ -13,6 +13,8 @@ export interface ProjectModel {
   readonly description: string;
   readonly generator: { readonly name: string; readonly version: string; readonly layoutVersion: string; readonly entityLayoutVersion: string };
   readonly domain: string;
+  /** The language of the API (ADR 0078). Undefined = nodejs. */
+  readonly language?: 'nodejs' | 'golang' | undefined;
   readonly auth: { readonly mode: AuthMode };
   readonly tenancy: TenancyModel;
   readonly security: SecurityModel;
