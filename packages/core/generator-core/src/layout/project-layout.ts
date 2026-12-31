@@ -49,6 +49,13 @@ const ROOT: readonly LayoutEntry[] = [
   g('docs/architecture.generated.md'),
 ];
 
+/** One black-box suite for a service in any language (ADR 0063). */
+const CONFORMANCE: readonly LayoutEntry[] = [
+  'run.generated.mjs', 'model.generated.json', 'contract.generated.json',
+  ...['api', 'contract', 'messagepack', 'service'].map(name => `lib/${name}.generated.mjs`),
+  ...['access', 'graphql', 'http', 'lifecycle', 'limits', 'messagepack', 'offline', 'operations', 'records', 'reports', 'rules', 'tenancy', 'tools'].map(name => `suites/${name}.generated.test.mjs`),
+].map(name => g(`tests/conformance/${name}`));
+
 /** High security by default (ADR 0013): resolved baseline, IR policies, threat model and security runbooks. */
 const SECURITY: readonly LayoutEntry[] = [
   s('security/SECURITY.md'),
@@ -624,6 +631,6 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
     }
   }
   // StackFoundry's own hardening and DR layer applies to every stack, including external providers.
-  paths.push(...SECURITY, ...DISASTER_RECOVERY, ...TESTS, ...STATE, ...CI, ...(selection.kubernetes ? [...KUBERNETES, ...(selection.tenancy === 'hybrid' ? KUBERNETES_TENANT_MOVES : [])] : []));
+  paths.push(...SECURITY, ...DISASTER_RECOVERY, ...TESTS, ...CONFORMANCE, ...STATE, ...CI, ...(selection.kubernetes ? [...KUBERNETES, ...(selection.tenancy === 'hybrid' ? KUBERNETES_TENANT_MOVES : [])] : []));
   return paths.map(p => ({ ...p }));
 }

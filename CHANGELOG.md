@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Conformance suites (ADR 0063): every generated project has `tests/conformance`, tests that start the service and check it over HTTP only, against the API contract. A backend in another language must pass the same files. `npm run test:conformance` runs them; CI does on nine projects.
+- The API contract now describes the fields that `?include=` adds.
+- Fix: lists of MongoDB records ignored `sort=id,desc`.
 - Hybrid tenancy is complete (ADR 0058): `restore-tenant` brings back a tenant in the pool or with its own database, also when it moved since the backup. The Helm chart moves tenants in the cluster (`deploy/kubernetes/move-tenant.generated.sh`), and `disaster-recovery/runbooks/tenant-move.md` says how.
 - Fix: a write that began just before a tenant move could be left behind. A move now waits for open transactions first (`TENANT_MOVE_GRACE_MS`). A move that fails puts the tenant back; an interrupted one can be finished or called off.
 - Fix: after an interrupted move to `dedicated`, asking for `shared` deleted the tenant's rows. It now calls the move off.

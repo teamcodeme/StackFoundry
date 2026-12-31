@@ -555,7 +555,9 @@ export function documentService(d: DocumentEntityModel, m: ProjectModel): string
     d.draftable
       ? "    // Drafts (@Draftable) are listed only when asked for: isDraft.equals=true or draftOfId.equals=<id>.\n    const drafts = query.where.some(w => w.column === 'isDraft' || w.column === 'draftOfId');\n    const filter = { ...toFilter(query.where), ...this.scope('read'), ...(drafts ? {} : { isDraft: false }) } as Filter<Stored>;"
       : "    const filter = { ...toFilter(query.where), ...this.scope('read') } as Filter<Stored>;",
-    "    const sort: Sort = Object.fromEntries([...query.sort.map(s => [s.column, s.direction === 'ASC' ? 1 : -1] as const), ['_id', 1] as const]);",
+    "    const order = query.sort.map(s => [s.column, s.direction === 'ASC' ? 1 : -1] as [string, 1 | -1]);",
+    "    // Pages need one order: _id decides last, unless the caller chose an order by id.",
+    "    const sort: Sort = Object.fromEntries(order.some(([column]) => column === '_id') ? order : [...order, ['_id', 1]]);",
     '    try {',
     '      const [items, total] = await Promise.all([',
     '        this.collection.find(filter).sort(sort).skip(query.page * query.size).limit(query.size).toArray(),',
@@ -1446,6 +1448,10 @@ export function documentsTest(m: ProjectModel): string {
     '    const list = await t.request(\'GET\', `${BASE}?page=0&size=5&sort=id,asc`, { token: admin });',
     '    assert.equal(list.status, 200, JSON.stringify(list.body));',
     '    assert.ok((list.body as { items: { id: string }[] }).items.some(i => i.id === id));',
+    '    const second = await create(body());',
+    '    const idsBy = async (direction: string) => ((await t.request(\'GET\', `${BASE}?id.in=${id},${(second.body as { id: string }).id}&sort=id,${direction}`, { token: admin })).body as { items: { id: string }[] }).items.map(i => i.id);',
+    "    assert.equal((await idsBy('asc')).length, 2);",
+    "    assert.deepEqual(await idsBy('desc'), (await idsBy('asc')).reverse());",
     filterable ? lines(
       `    const filtered = await t.request('GET', \`\${BASE}?${filterable.name}.equals=\${encodeURIComponent(String(b[${q(filterable.name)}]))}\`, { token: admin });`,
       '    assert.equal(filtered.status, 200);',

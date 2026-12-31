@@ -3,8 +3,10 @@
 The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a language is not supported in v1.0 without
 it. NestJS is the only backend that exists today, so the last column is its state. Go, Java and Python start at zero.
 
-"Tested" means generated tests cover it in CI today. These tests still start NestJS in process; moving them to the shared
-black-box suite is the first step before Go. The Postman run of ADR 0074 is the first test that works for every language.
+"Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
+`npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects; ADR 0063 lists its
+suites and what is not in it yet. Those features are still tested with NestJS in process. The Postman run of ADR 0074 works
+for every language too.
 
 | Area | Contract | Required | NestJS |
 |---|---|---|---|

@@ -166,6 +166,31 @@ jobs:
           npm --prefix "$APP_DIR" run migration:run
           node --test --test-reporter=tap tests/integration/postman-contract.test.mjs | tee /tmp/postman.log
           grep -q '^# skipped 0$' /tmp/postman.log
+      - name: The conformance suites against the running service (ADR 0063)
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          MONGO_URL: ${{ matrix.fixture == 'doc-store' && 'mongodb://ci:ci-only-password@localhost:27017/?authSource=admin' || '' }}
+          # File entities need a configured store; the suites upload nothing.
+          STORAGE_BUCKET: conformance
+          STORAGE_ENDPOINT: http://localhost:8333
+          STORAGE_ACCESS_KEY_ID: ci
+          STORAGE_SECRET_ACCESS_KEY: ci-only-password
+          TENANT_APP_ROLE: conformance
+        run: |
+          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE conformance'
+          export CONFORMANCE_OWNER_DATABASE_URL="${DATABASE_URL%/*}/conformance"
+          DATABASE_URL="$CONFORMANCE_OWNER_DATABASE_URL" npm run migration:run
+          # As in production, the service signs in with a role that owns nothing and that row-level security binds.
+          "$PSQL" "$CONFORMANCE_OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE conformance LOGIN PASSWORD 'conformance' NOSUPERUSER NOBYPASSRLS;
+          GRANT USAGE ON SCHEMA public TO conformance;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO conformance;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO conformance;
+          ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO conformance;
+          ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO conformance;
+          SQL
+          DATABASE_URL=postgres://conformance:conformance@localhost:5432/conformance npm run test:conformance 2>&1 | tee /tmp/conformance.log
+          grep -Eq '^# pass [1-9][0-9]' /tmp/conformance.log
       - name: Web unit tests and browser end-to-end tests (nginx + API + PostgreSQL)
         if: contains(fromJSON('["fullstack-store","react-store","next-store"]'), matrix.fixture)
         working-directory: ${{ env.APP_DIR }}

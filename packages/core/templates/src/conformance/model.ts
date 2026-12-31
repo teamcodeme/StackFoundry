@@ -1,0 +1,127 @@
+/**
+ * What the conformance suites (ADR 0063) know about a project: names, policies, features and valid values, but nothing of the
+ * language that the service is written in. It is written to tests/conformance/model.generated.json.
+ */
+import { type DocumentEntityModel, type EntityModel, type ProjectModel, multiTenant } from '../nest/model.js';
+import { includableRelations } from '../nest/entity/includes.js';
+import { type EntityOperation, crudOperations, entityOperations } from '../nest/entity/operations.js';
+import { ownerMany, ownerSingle } from '../nest/entity/types.js';
+import { graphqlDocumentFields, graphqlFields, rootFields } from '../nest/graphql/graphql.js';
+import { documentIncludes } from '../nest/documents/documents.js';
+import { recordToolsOf } from '../nest/records/model.js';
+import { exampleValue } from '../nest/shared/code.js';
+import { adminRoles } from '../nest/tests/support.js';
+
+/** How the service of a backend language is started. Commands run in `directory`, relative to the project. */
+export interface ServiceCommands {
+  readonly directory: string;
+  readonly start: readonly string[];
+  /** Gives a new tenant, whose id is added, its own database, as the owner of the database. Only where the service may not. */
+  readonly provision?: readonly string[] | undefined;
+}
+
+interface Field {
+  readonly name: string;
+  readonly kind: string;
+  readonly required: boolean;
+  readonly unique: boolean;
+  readonly version: boolean;
+  readonly hasDefault: boolean;
+  /** Any text up to maxLength fits, so a new unique value can be made up. */
+  readonly free: boolean;
+  readonly maxLength?: number | undefined;
+  readonly filters: readonly string[];
+  readonly examples: readonly unknown[];
+  readonly read?: readonly string[] | undefined;
+  readonly write?: readonly string[] | undefined;
+}
+
+interface Reference {
+  readonly name: string;
+  readonly property: string;
+  /** Undefined: a record of another service. */
+  readonly target?: string | undefined;
+  readonly required: boolean;
+  readonly many: boolean;
+  readonly single: boolean;
+  readonly include: boolean;
+}
+
+const FREE_TEXT = ['string', 'text'];
+const examplesOf = (...literals: readonly (string | undefined)[]): unknown[] => {
+  const values = literals.map(exampleValue).filter(value => value !== undefined).map(value => JSON.stringify(value));
+  return [...new Set(values)].map(value => JSON.parse(value) as unknown);
+};
+
+function recordEntity(e: EntityModel, m: ProjectModel) {
+  const tools = recordToolsOf(e, m);
+  const includes = includableRelations(e, m);
+  const remote = (m.topology?.references ?? []).filter(r => r.entity === e.name);
+  return {
+    name: e.name, kebab: e.kebab, resource: e.resource, store: 'table',
+    global: e.scope === 'global', actions: e.actions, version: e.versionField, blocker: e.exampleBlocker,
+    roles: e.policy.roles,
+    owner: e.policy.rows === 'owner' ? { bypass: e.policy.rowsBypass } : undefined,
+    fields: e.fields.map((f): Field => ({
+      name: f.name, kind: f.kind, required: f.required, unique: f.unique, version: f.version, hasDefault: f.tsDefault !== undefined,
+      free: FREE_TEXT.includes(f.kind) && f.pattern === undefined, maxLength: f.maxLength, filters: f.filters,
+      examples: f.version ? [] : examplesOf(f.example, f.example2, ...(f.unique ? f.examples : [])), read: f.access?.read, write: f.access?.write,
+    })),
+    references: [
+      ...e.relations.filter(r => ownerSingle(r) || ownerMany(r)).map((r): Reference => ({
+        name: r.name, property: r.dtoProperty!, target: r.target, required: r.required, many: ownerMany(r), single: r.side === 'one-to-one-owner', include: includes.includes(r),
+      })),
+      ...remote.map((r): Reference => ({ name: r.property, property: r.property, required: r.required, many: false, single: false, include: false })),
+    ],
+    features: { ...e.features, searchable: e.features.searchable && m.search !== undefined },
+    tools: {
+      ...tools, columns: tools.columns.map(c => c.name), copied: tools.copied.map(([property]) => property),
+      dependents: tools.dependents.map(({ resource, relation, effect }) => ({ resource, relation, effect })),
+      personal: tools.personal.map(({ property, rule, suffix }) => ({ property, rule, suffix })),
+      transitions: tools.transitions.map(({ field, values }) => ({ field, values })),
+    },
+    graphql: { ...rootFields(e), fields: graphqlFields(e).map(f => f.name) },
+    operations: entityOperations(e, m),
+  };
+}
+
+function documentEntity(d: DocumentEntityModel, m: ProjectModel) {
+  const includes = documentIncludes(d, m).map(i => i.name);
+  const nameOf = (property: string) => property.replace(/Id$/, '');
+  return {
+    name: d.name, kebab: d.kebab, resource: d.resource, store: 'document',
+    global: d.scope === 'global', actions: d.actions, version: d.versionField, blocker: undefined,
+    roles: d.policy.roles,
+    owner: d.policy.rows === 'owner' ? { bypass: d.policy.rowsBypass } : undefined,
+    fields: d.fields.filter(f => !f.reference).map((f): Field => ({
+      name: f.name, kind: f.kind, required: f.required, unique: f.unique, version: f.version === true, hasDefault: f.tsDefault !== undefined,
+      free: FREE_TEXT.includes(f.kind) && f.pattern === undefined, maxLength: f.maxLength, filters: d.filters.find(x => x.name === f.name)?.ops ?? [],
+      examples: f.version ? [] : examplesOf(f.example, f.example2), read: f.access?.read, write: f.access?.write,
+    })),
+    references: d.fields.filter(f => f.reference).map((f): Reference => ({
+      name: nameOf(f.name), property: f.name, target: f.reference!.entity, required: f.required, many: false, single: false, include: includes.includes(nameOf(f.name)),
+    })),
+    features: { audited: d.audited, softDelete: d.softDelete === true, draftable: d.draftable === true, searchable: d.searchable === true && m.search !== undefined },
+    graphql: { ...rootFields(d), fields: graphqlDocumentFields(d).filter(f => !f.reference).map(f => f.name) },
+    operations: crudOperations(d) as readonly EntityOperation[],
+  };
+}
+
+export function conformanceModel(m: ProjectModel, service: ServiceCommands) {
+  return {
+    name: m.name,
+    service,
+    auth: m.auth.mode,
+    tenancy: { mode: m.tenancy.mode, ...(multiTenant(m) ? { header: m.tenancy.header, platformRole: m.tenancy.platformRole } : {}) },
+    roles: adminRoles(m),
+    maxPageSize: m.security.maxPageSize,
+    bodyLimitBytes: m.bodyLimitBytes,
+    auditLog: m.security.auditLog,
+    rateLimiting: m.security.rateLimiting,
+    features: {
+      accessRules: m.security.accessRules === true, graphql: m.graphql === true, messagePack: m.messagePack === true, jobs: m.jobs === true,
+      offline: m.offline?.entities ?? [], metrics: m.observability.metrics, metering: m.observability.metering === true,
+    },
+    entities: [...m.entities.map(e => recordEntity(e, m)), ...(m.documents?.entities ?? []).map(d => documentEntity(d, m))],
+  };
+}

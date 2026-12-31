@@ -31,7 +31,7 @@ function fields(all: readonly DocumentFieldModel[], optional = false): { propert
   };
 }
 
-function documentSchemas(d: DocumentEntityModel): Record<string, Schema> {
+function documentSchemas(d: DocumentEntityModel, m: ProjectModel): Record<string, Schema> {
   const out: Record<string, Schema> = {};
   for (const nested of objectClasses(d.fields)) {
     const { properties, required } = fields(nested.fields!);
@@ -49,6 +49,7 @@ function documentSchemas(d: DocumentEntityModel): Record<string, Schema> {
   const hidden = new Set(d.fields.filter(f => f.access?.read).map(f => f.name));
   out[d.name] = object({
     id: uuid, ...answer.properties,
+    ...Object.fromEntries(documentIncludes(d, m).map(i => [i.name, { type: 'object', description: `Only with include=${i.name}: the ${i.field.reference!.entity}`, required: ['id'], properties: { id: uuid }, additionalProperties: true }])),
     ...(d.draftable ? { isDraft: { type: 'boolean' }, draftOfId: nullable(uuid) } : {}),
     ...(d.audited ? { createdBy: nullable({ type: 'string' }), createdDate: instant, lastModifiedBy: nullable({ type: 'string' }), lastModifiedDate: instant } : {}),
   }, ['id', ...answer.required.filter(name => !hidden.has(name)), ...(d.draftable ? ['isDraft'] : []), ...(d.audited ? ['createdDate', 'lastModifiedDate'] : [])]);
@@ -108,5 +109,5 @@ function documentPaths(d: DocumentEntityModel, m: ProjectModel): ContractPart['p
 
 export function documentsContract(m: ProjectModel): ContractPart {
   const all = m.documents?.entities ?? [];
-  return { paths: Object.assign({}, ...all.map(d => documentPaths(d, m))), schemas: Object.assign({}, ...all.map(documentSchemas)) };
+  return { paths: Object.assign({}, ...all.map(d => documentPaths(d, m))), schemas: Object.assign({}, ...all.map(d => documentSchemas(d, m))) };
 }
