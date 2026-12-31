@@ -1,5 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, lines, q } from '../shared/code.js';
+import { jobsRoute } from '../jobs/model.js';
 import { hasSystemStatus, systemStatusRoute } from '../observability/status.js';
 import { sharesRateLimits } from '../cache/rate-limit.js';
 
@@ -190,6 +191,9 @@ export function policies(m: ProjectModel): string {
   // Live system status (ADR 0066): infrastructure is shared by all tenants, so with tenants it needs the platform role.
   const status = systemStatusRoute(m);
   if (hasSystemStatus(m)) rows.push(`  ${q(status.permission)}: { public: false, roles: [${q(status.role)}] },`);
+  // Scheduled jobs (ADR 0071) belong to the deployment: with tenants only the platform role sees and starts them.
+  const jobs = jobsRoute(m);
+  if (m.jobs) rows.push(`  ${q(jobs.permission)}: { public: false, roles: [${q(jobs.role)}] },`);
   // Usage metering (ADR 0055): tenant administrators read their tenant's usage, the platform role every tenant's.
   if (m.observability.metering) rows.push(`  'admin:usage': { public: false, roles: ['ROLE_ADMIN'] },`);
   if (shared && m.observability.metering) rows.push(`  'platform:usage': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
@@ -198,7 +202,7 @@ export function policies(m: ProjectModel): string {
   const federated = shared && m.entities.some(e => e.features.federated);
   if (federated) rows.push(`  'platform:federated': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
   const platformPermissions = shared
-    ? ['platform:tenants', ...(federated ? ['platform:federated'] : []), ...(m.observability.metering ? ['platform:usage'] : []), ...(hasSystemStatus(m) ? ['platform:status'] : []), ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
+    ? ['platform:tenants', ...(federated ? ['platform:federated'] : []), ...(m.observability.metering ? ['platform:usage'] : []), ...(m.jobs ? [jobs.permission] : []), ...(hasSystemStatus(m) ? ['platform:status'] : []), ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
     : [];
   const rowPolicies = policyEntities.filter(e => e.policy.rows === 'owner')
     .map(e => `  ${q(e.kebab)}: { rows: 'owner', bypass: [${e.policy.rowsBypass.map(q).join(', ')}] },`);

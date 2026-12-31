@@ -1,5 +1,6 @@
 import type { EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines, yaml } from '../shared/code.js';
+import { JOBS_TRIGGER_PATH, JOB_STATUSES, jobSchemas, jobsRoute } from '../jobs/model.js';
 import { hasSystemStatus, systemStatusRoute, systemStatusSchemas } from '../observability/status.js';
 import { dtoType } from '../entity/types.js';
 import { includableRelations } from '../entity/includes.js';
@@ -91,6 +92,7 @@ function schemas(m: ProjectModel): Record<string, unknown> {
   Object.assign(out, RECORD_TOOL_SCHEMAS);
   out['AggregateResult'] = { type: 'object', required: ['fn', 'field', 'groupBy'], properties: { fn: { type: 'string', enum: ['count', 'sum', 'avg', 'min', 'max'] }, field: { type: 'string', nullable: true }, groupBy: { type: 'string', nullable: true }, value: aggValue, truncated: { type: 'boolean' }, groups: { type: 'array', items: { type: 'object', required: ['key', 'value'], properties: { key: {}, value: aggValue } } } } };
   if (hasSystemStatus(m)) Object.assign(out, systemStatusSchemas());
+  if (m.jobs) Object.assign(out, jobSchemas(m));
   if (m.observability.metering) {
     out['UsageRow'] = { type: 'object', required: ['key', 'requests', 'clientErrors', 'serverErrors', 'meanMs'], properties: { key: { type: 'string' }, requests: { type: 'integer' }, clientErrors: { type: 'integer' }, serverErrors: { type: 'integer' }, meanMs: { type: 'integer' } } };
     out['UsageReport'] = { type: 'object', required: ['from', 'to', 'groupBy', 'items'], properties: { from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, groupBy: { type: 'string' }, items: { type: 'array', items: { $ref: '#/components/schemas/UsageRow' } } } };
@@ -244,6 +246,19 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
     const tags = [m.tenancy.mode === 'single' ? 'Admin' : 'Platform'];
     paths[status.path] = { get: { tags, operationId: 'systemStatus', responses: { '200': { description: 'Load, requests of the last minute and dependencies of the instance that answers', content: json('SystemStatus') }, '401': problem('Unauthorized'), '403': problem('Forbidden') } } };
     paths[status.path + '/stream'] = { get: { tags, operationId: 'systemStatusStream', responses: { '200': { description: 'The same every two seconds, as events of type status', content: { 'text/event-stream': { schema: { type: 'string' } } } }, '401': problem('Unauthorized'), '403': problem('Forbidden'), '429': problem('Too many open streams') } } };
+  }
+  if (m.jobs) {
+    // Scheduled jobs (ADR 0071).
+    const { path } = jobsRoute(m);
+    const multi = m.tenancy.mode !== 'single';
+    const tags = [multi ? 'Platform' : 'Admin'];
+    const job = { name: 'name', in: 'path', required: true, schema: { type: 'string' } };
+    const list = (schema: string) => ({ 'application/json': { schema: { type: 'array', items: { $ref: `#/components/schemas/${schema}` } } } });
+    const denied = { '401': problem('Unauthorized'), '403': problem('Forbidden') };
+    paths[path] = { get: { tags, operationId: 'listJobs', responses: { '200': { description: 'Every job with its next time, its waiting and running runs, and its last result', content: list('ScheduledJob') }, ...denied } } };
+    paths[`${path}/{name}/runs`] = { get: { tags, operationId: 'listJobRuns', parameters: [job, q('limit', { type: 'integer', minimum: 1, maximum: 100, default: 50 }), q('status', { type: 'string', enum: JOB_STATUSES })], responses: { '200': { description: 'Runs of a job, newest first', content: list('JobRun') }, '400': problem('Invalid input'), ...denied, '404': problem('Not found') } } };
+    paths[`${path}/{name}/run`] = { post: { tags, operationId: 'runJob', parameters: [job, ...(multi ? [{ ...q('tenant', { type: 'string', format: 'uuid' }), description: 'Only this tenant (jobs that run for each tenant); without it every active tenant' }] : [])], responses: { '202': { description: 'The runs that wait now', content: json('JobRequest') }, '400': problem('Invalid input'), ...denied, '404': problem('Not found') } } };
+    paths[JOBS_TRIGGER_PATH] = { post: { tags: ['Jobs'], operationId: 'runDueJobs', security: [], description: 'For a scheduler outside the application: runs what is due and answers when it has ended. Off unless JOBS_TRIGGER_TOKEN is set.', parameters: [{ name: 'X-Jobs-Token', in: 'header', required: true, schema: { type: 'string' } }], responses: { '200': { description: 'What the runs came to', content: json('JobsRunDue') }, '401': problem('Missing or wrong token'), '404': problem('Off') } } };
   }
   if (m.observability.metering) {
     // Usage metering (ADR 0055).

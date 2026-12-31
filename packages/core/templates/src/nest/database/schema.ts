@@ -476,6 +476,49 @@ $fn$` });
       routines.push({ key: `search:${e.name}`, phase: 'post', drop: `DROP TRIGGER IF EXISTS "${trigger}" ON "${pgName(e.table)}"`, create: `CREATE TRIGGER "${trigger}" AFTER INSERT OR UPDATE OR DELETE ON "${pgName(e.table)}" FOR EACH ROW EXECUTE FUNCTION "search_enqueue"('${e.name}')` });
     }
   }
+  if (m.jobs) {
+    // Scheduled jobs (ADR 0071): the next time of each job, and its runs. Their row locks and leases keep replicas apart.
+    tables.push({
+      key: '@scheduled_job', name: 'scheduled_job', kind: 'platform',
+      columns: [
+        col('name', 'name', 'varchar(64)', true),
+        col('schedule', 'schedule', 'varchar(255)', true),
+        col('time_zone', 'time_zone', 'varchar(64)', true),
+        col('next_run_at', 'next_run_at', 'timestamptz', true),
+        col('updated_at', 'updated_at', 'timestamptz', true, 'now()'),
+      ],
+      constraints: [{ kind: 'pk', name: 'pk_scheduled_job', columns: ['name'], inline: true }],
+      indexes: [],
+    }, {
+      key: '@job_run', name: 'job_run', kind: 'platform',
+      columns: [
+        col('id', 'id', 'uuid', true, 'gen_random_uuid()'),
+        col('job', 'job', 'varchar(64)', true),
+        ...(multi ? [col('tenant_id', 'tenant_id', 'uuid', false)] : []),
+        col('trigger', 'trigger', 'varchar(16)', true),
+        col('status', 'status', 'varchar(16)', true, "'queued'"),
+        col('due_at', 'due_at', 'timestamptz', true),
+        col('attempts', 'attempts', 'integer', true, '0'),
+        col('run_after', 'run_after', 'timestamptz', true, 'now()'),
+        col('lock_token', 'lock_token', 'uuid', false),
+        col('locked_until', 'locked_until', 'timestamptz', false),
+        col('started_at', 'started_at', 'timestamptz', false),
+        col('finished_at', 'finished_at', 'timestamptz', false),
+        col('last_error', 'last_error', 'varchar(500)', false),
+        col('requested_by', 'requested_by', 'varchar(255)', false),
+        col('created_at', 'created_at', 'timestamptz', true, 'now()'),
+      ],
+      constraints: [
+        { kind: 'pk', name: 'pk_job_run', columns: ['id'], inline: true },
+        { kind: 'check', name: 'ck_job_run_status', columns: ['status'], suffix: 'values', check: "{0} IN ('queued', 'running', 'succeeded', 'failed', 'skipped')", inline: true },
+      ],
+      indexes: [
+        { name: 'ix_job_run_open', columns: ['job', 'run_after'], where: `"status" IN ('queued', 'running')` },
+        { name: 'ix_job_run_job_created_at', columns: ['job', 'created_at'] },
+        { name: 'ix_job_run_finished_at', columns: ['finished_at'] },
+      ],
+    });
+  }
   if (m.observability.metering) {
     // Usage metering (ADR 0055): one row per hour, ${multi ? 'tenant, ' : ''}caller and route; the API adds to it in batches.
     tables.push({
