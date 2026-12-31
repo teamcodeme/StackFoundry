@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Java backend, part 1 (ADR 0100): `backend: { language: java, framework: spring-boot, provider: native }` generates a Java 21 service on Spring Boot, with the contract, tables, settings, security and recovery of NestJS services. It has REST with every record tool and report, one tenant, JWT, Keycloak and OIDC. What it lacks is refused by name.
 - Go backend, part 22 (ADR 0099): `deployment.serverless: aws-lambda` works for Go services, with the AWS SAM template, packaging script and runbook of NestJS services. The bundle is one program for `provided.al2023` on arm64. With it, Go services offer everything that NestJS services offer.
 - AWS Lambda, for every language: the template asks for the bucket of file fields and gives the function its rights to it, turns off the metrics port that nothing could read, and takes the authority of the database certificate (`OwnAuthority=true`), which Amazon RDS needs. The bundle is no longer offered to Git.
 - Go backend, part 21 (ADR 0098): `mode: fullstack` works for Go services, with the Angular, React and Next.js apps of NestJS services. With `auth.mode: jwt` the service keeps its own users: `POST /api/auth/login`, `/refresh` and `/logout`, and `apps/api/bin/api users` for operators. Password hashes and tables are those of NestJS services.

@@ -54,7 +54,8 @@ test('ownership follows the generated/custom/shared conventions', () => {
   for (const selection of selections) {
     for (const { path, ownership } of planProjectLayout(selection)) {
       const name = path.endsWith('/') ? path : path.slice(path.lastIndexOf('/') + 1);
-      if (ownership === 'generated') assert(name.includes('.generated') || path.startsWith('tests/generated/') || path.endsWith('/'), path);
+      // A Java file has the name of its class; its first line says whose it is (ADR 0100).
+      if (ownership === 'generated') assert(name.includes('.generated') || name.endsWith('.java') || path.startsWith('tests/generated/') || path.endsWith('/'), path);
       if (ownership === 'custom' || ownership === 'shared') assert(!name.includes('.generated'), path);
       if (ownership === 'state') assert(path.startsWith('.stackfoundry/'), path);
       if (path.startsWith('.stackfoundry/')) assert.equal(ownership, 'state', path);
@@ -82,13 +83,16 @@ test('CRUDForge owns apps/web; StackFoundry only plans its config', () => {
   assert(plan.filter(x => x.path.startsWith('apps/web/')).length === 1);
 });
 
-test('backend roots follow the provider: native NestJS or Go layout, external tree, or reserved', () => {
+test('backend roots follow the provider: native NestJS, Go or Java layout, external tree, or reserved', () => {
   for (const backend of BACKEND_PROFILES) {
     const planned = planProjectLayout({ mode: 'api', backend }).filter(x => x.path.startsWith('apps/api/'));
     if (backend.provider !== 'native') assert.deepEqual(planned, [{ path: 'apps/api/', ownership: 'external-provider' }]);
     else if (backend.language === 'nodejs') assert(planned.some(x => x.path === 'apps/api/src/app.module.generated.ts'));
     else if (backend.language === 'golang') {
       assert(planned.some(x => x.path === 'apps/api/cmd/api/main.go'));
+      assert(planned.every(x => !x.path.endsWith('.ts')));
+    } else if (backend.language === 'java') {
+      assert(planned.some(x => x.path === 'apps/api/src/main/java/app/api/Application.java'));
       assert(planned.every(x => !x.path.endsWith('.ts')));
     } else assert.deepEqual(planned, []);
   }

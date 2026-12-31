@@ -93,7 +93,7 @@ operate: security runbooks in `security/runbooks/`, recovery runbooks in `disast
 |---|---|---|
 | NestJS (native) | `src/{main.ts, app.module(.generated).ts, config/, security/, audit/, database/{data-source,migrations}/, health/, common/, modules/<domain>/entities/<entity>/}`, `Dockerfile.generated` | Full project and entity paths |
 | Go Gin (native) | `cmd/api/main.go`, `internal/{app,security,contract,enums,database/migrations}/`, `internal/platform/` (the runtime), `internal/modules/<domain>/<entity>/`, `go.mod`, `Dockerfile.generated` | Full project and entity paths ([ADR 0078](../adr/0078-native-go-backend.md)) |
-| Java Spring Boot (native) | `src/main/java/<pkg>/{config,security,audit,modules/<domain>/<entity>}/`, `src/main/resources/db/migration/`, `src/test/java/` | Reserved |
+| Java Spring Boot (native) | `src/main/java/<name>/api/{Application.java,app,security,enums,modules/<domain>/<entity>}/`, `src/{main,test}/java/<name>/api/platform/` (the runtime), `src/main/resources/{contract,db/migrations}/`, `pom.xml`, `Dockerfile.generated` | Full project and entity paths ([ADR 0100](../adr/0100-native-java-backend.md)). A Java file must have the name of its class, so its first line, not its name, says whether it is generated |
 | Python FastAPI (native) | `app/{main.py,core,security,audit,db,modules/<domain>/<entity>}/`, `migrations/`, `tests/` | Reserved |
 | GO-DUCK, JHipster (external) | The provider's native tree | `apps/api/` as one `external-provider` entry |
 

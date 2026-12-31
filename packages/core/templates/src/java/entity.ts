@@ -174,7 +174,7 @@ function descriptionSteps(e: EntityModel, m: ProjectModel, file: JavaFile): stri
     ...names('unique', tools.unique),
     ...when(tools.clone || tools.mustChange.length > 0, `clones(${list(tools.clone ? tools.copied.map(([property]) => property) : [])}, ${list(tools.mustChange)})`),
     ...all('dependents', e.actions.includes('delete') ? tools.dependents : [], d => dependent(d, m, platform)),
-    ...all('personal', tools.personal, p => `${platform('record.Personal')}.${p.rule === 'text' ? `replaced(${str(p.property)}, ${str(p.suffix ?? '')}, ${p.maxLength ?? 0})` : `cleared(${str(p.property)})`}`),
+    ...all('personal', tools.personal, p => `${platform('record.Personal')}.${p.rule === 'text' ? `replaced(${str(p.property)}, ${str(p.suffix ?? '')}, ${p.maxLength ?? 255})` : `cleared(${str(p.property)})`}`),
     ...when(tools.timeline, 'timeline()'),
     ...when(tools.dates.length > 0, 'trends()'),
     ...when(tools.groups.length > 0, 'pivot()'),

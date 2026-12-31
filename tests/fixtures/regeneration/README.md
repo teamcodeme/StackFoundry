@@ -7,6 +7,7 @@ migration rollback test.
 
 - `demo-store`: add a column, widen a column, add an enum value, drop a column (approved).
 - `go-store`: the same change on the Go backend, in the `generated-go` CI job.
+- `java-store`: the same change on the Java backend, in the `generated-java` CI job.
 - `tenant-store`: rename an entity, a field and a relation (`--rename`), add a tenant-owned entity with row-level
   security, remove an enum value (approved).
 - `go-tenant-store`: the same change on the Go backend, in the `generated-go` CI job.

@@ -513,6 +513,133 @@ jobs:
           npm run test:dr 2>&1 | tee /tmp/dr2.log
           grep -q '^# skipped 0' /tmp/dr2.log
 
+  generated-java:
+    # Proves the Java generator (P5, ADR 0100) the same way: generate java-store (the schema of demo-store), then lint, build,
+    # unit-test, scan and run the shared conformance suites (ADR 0063) and the recovery drills on PostgreSQL 17, build and
+    # start the container image, and regenerate with a schema change. The capability registry marks native-spring-boot as verified
+    # because of this job.
+    name: Generated Java app (java-store, PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: app_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      APP_DIR: /tmp/java-store
+      NODE_ENV: test
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
+      DATABASE_SSL: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified v4 ref
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # verified v4 ref
+        with:
+          node-version: 22
+          cache: npm
+      - name: Java 21, which the runners have
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Generate java-store
+        run: |
+          cp -R tests/fixtures/generator/java-store "$APP_DIR"
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml"
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
+      - name: PostgreSQL 17 tools, age and shellcheck
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
+          sudo apt-get install -y --no-install-recommends postgresql-17 age shellcheck
+          echo "PG_BIN=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
+          echo "PG_DUMP=/usr/lib/postgresql/17/bin/pg_dump" >> "$GITHUB_ENV"
+          echo "PG_RESTORE=/usr/lib/postgresql/17/bin/pg_restore" >> "$GITHUB_ENV"
+          echo "PSQL=/usr/lib/postgresql/17/bin/psql" >> "$GITHUB_ENV"
+      - name: Install, lint and build the generated project
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          shellcheck -S warning disaster-recovery/*/*.sh infrastructure/docker/*.sh
+          npm run lint
+          npm run build
+      - name: Known vulnerabilities in the libraries, with the scanner of the generated security workflow
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          image="$(grep -o 'ghcr.io/google/osv-scanner:[^ ]*' .github/workflows/security.generated.yml)"
+          docker run --rm -v "$PWD/apps/api:/src:ro" "$image" scan source --lockfile /src/pom.xml
+      - name: Migrate and test
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm run migration:run
+          TEST_DATABASE_URL="$DATABASE_URL" npm test
+          # No test of the runtime may be left out for want of a database.
+          ! grep -lE '<testsuite [^>]*skipped="[1-9]' apps/api/target/surefire-reports/TEST-*.xml
+      - name: The conformance suites as a role that owns nothing (ADR 0063)
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          TENANT_APP_ROLE: conformance
+        run: |
+          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE conformance'
+          export CONFORMANCE_OWNER_DATABASE_URL="${DATABASE_URL%/*}/conformance"
+          DATABASE_URL="$CONFORMANCE_OWNER_DATABASE_URL" npm run migration:run
+          "$PSQL" "$CONFORMANCE_OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE conformance LOGIN PASSWORD 'conformance' NOSUPERUSER NOBYPASSRLS;
+          GRANT USAGE ON SCHEMA public TO conformance;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO conformance;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO conformance;
+          SQL
+          DATABASE_URL=postgres://conformance:conformance@localhost:5432/conformance npm run test:conformance 2>&1 | tee /tmp/conformance.log
+          grep -Eq '^# pass [1-9][0-9]' /tmp/conformance.log
+      - name: Container image (non-root, read-only file system)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          # Java ends with 143 when it is asked to stop and does so in good order.
+          docker build -f apps/api/Dockerfile.generated -t java-store-api .
+          docker run -d --name java-store-api --network host --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -e NODE_ENV=test -e DATABASE_URL -e DATABASE_SSL -e JWT_SECRET=ci-only-secret-0123456789abcdef0123456789abcdef java-store-api
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/api/health/ready >/dev/null && break; sleep 1; done
+          curl -fsS http://localhost:3000/api/health/ready
+          docker exec java-store-api java -jar /app/api.jar health
+          docker stop java-store-api
+          test "$(docker inspect java-store-api --format '{{.State.ExitCode}}')" = 143
+      - name: Disaster recovery (backup/restore drill, point-in-time recovery, migration rollback)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm run test:dr 2>&1 | tee /tmp/dr.log
+          grep -q '^# skipped 0' /tmp/dr.log
+      - name: Regenerate with a schema change (P3), migrate behind a verified backup and test again
+        run: |
+          cp tests/fixtures/regeneration/java-store/store.jdl "$APP_DIR/jdl/store.jdl"
+          # shellcheck disable=SC2046 # one flag per word
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" $(cat tests/fixtures/regeneration/java-store/flags)
+          node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
+          cd "$APP_DIR"
+          npm run lint
+          npm run build
+          age-keygen -o /tmp/migrate-key.txt
+          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE migrate_verify'
+          BACKUP_DIR=/tmp/migrate-backups BACKUP_REQUIRE_OFFSITE=false BACKUP_AGE_IDENTITY=/tmp/migrate-key.txt \
+            BACKUP_AGE_RECIPIENT="$(sed -n 's/^# public key: //p' /tmp/migrate-key.txt)" \
+            MIGRATION_VERIFY_DATABASE_URL="postgres://postgres:postgres@localhost:5432/migrate_verify" \
+            bash disaster-recovery/migrations/safe-migrate.generated.sh 2>&1 | tee /tmp/migrate.log
+          grep -q 'backup verified by restore' /tmp/migrate.log && grep -q 'Applied 1 migration' /tmp/migrate.log
+          npm test
+          npm run test:dr 2>&1 | tee /tmp/dr2.log
+          grep -q '^# skipped 0' /tmp/dr2.log
+
   generated-go-serverless:
     # The Go backend without a server (P5): generate go-run-store for Google Cloud Run (ADR 0090) and go-lambda-store for AWS
     # Lambda (ADR 0099), lint and build them, and run each with exactly the settings of its deployment. The Lambda function

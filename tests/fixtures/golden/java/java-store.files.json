@@ -27,7 +27,7 @@
   "apps/api/src/main/java/javastore/api/modules/core/country/CountryDescription.java": "generated d2bf75a9d220f0106838fa014dd9f9ad5208e19cf1fe59ec7571db505cd907e9",
   "apps/api/src/main/java/javastore/api/modules/core/country/CountryRules.java": "custom a2ab4ebd451d28d5d2d0ece2c08249fd5865da47ad8c7233733ceeddf7ce0d3b",
   "apps/api/src/main/java/javastore/api/modules/core/customer/Customer.java": "generated c0267c2c17dd56cfd5c06bbdbe9a8f8fb978f4f699e73a0b40c28c3cf3998556",
-  "apps/api/src/main/java/javastore/api/modules/core/customer/CustomerDescription.java": "generated 90d22b4f368092b8fe182a2c1b599fe1ae973ebe442517374b0f33b9b1100e6b",
+  "apps/api/src/main/java/javastore/api/modules/core/customer/CustomerDescription.java": "generated d4efb588c281f97be6009a685383440368fcedfc0badd2ae6b5095f13f329816",
   "apps/api/src/main/java/javastore/api/modules/core/customer/CustomerRules.java": "custom 8799bba8d6db0afeca03b1be81b7a85d759b707cac411459a6b8002d4f08d7fe",
   "apps/api/src/main/java/javastore/api/modules/core/product/Product.java": "generated 4098540001eb89c55d528978dc9082018d2784c9b4bdb77c411148d5930cf8ba",
   "apps/api/src/main/java/javastore/api/modules/core/product/ProductDescription.java": "generated 2b0221db2e11388f6705cb03575635bab24428deefb7d511433df073adde85fb",

@@ -123,6 +123,12 @@ test('an entity is a class with getters, and with setters for what your rules ma
   assert.match(files[`${SHOP}modules/core/item/ItemRules.java`], /class ItemRules implements Rules<Item>/);
 });
 
+test('a personal text without a length of its own is replaced by one that fits its column', () => {
+  const store = project('java-store');
+  const files = Object.fromEntries(generateJava(store.ir, store.config, options).files.map(f => [f.path, f.content]));
+  assert.match(files['apps/api/src/main/java/javastore/api/modules/core/customer/CustomerDescription.java'], /Personal\.replaced\("firstName", "", 255\)/);
+});
+
 test('names of the schema that Java uses too do not clash', () => {
   const files = generated('enum List { native, NEW }\nentity Field { class String, new String, kind List, id2 UUID }\nentity Values { a String }\nentity Package { a String }');
   const field = files[`${SHOP}modules/core/field/Field.java`];
