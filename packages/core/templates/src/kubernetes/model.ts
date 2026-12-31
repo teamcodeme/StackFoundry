@@ -31,6 +31,8 @@ export interface KubeComponent {
   readonly migrateCommand?: readonly string[] | undefined;
   /** Database tenancy: the tenant provisioner runs next to the API with the owner role (ADR 0023). */
   readonly tenantProvisioner?: boolean | undefined;
+  /** The tool for databases of tenants in this image. */
+  readonly tenantsCommand?: readonly string[] | undefined;
   /** Hybrid tenancy (ADR 0058): a suspended CronJob with the owner role is the template of the Jobs that move a tenant. */
   readonly tenantMoves?: boolean | undefined;
   readonly cache?: 'redis' | 'valkey' | undefined;

@@ -550,7 +550,7 @@ esac
 case "\${is:=shared}" in
   shared) target_url="$pool" ;;
   dedicated) target_url="$(db_url "$pool" "$db")" ;;
-  *) die "tenant $tenant is being moved: finish the move or call it off first (tenants:move)" ;;
+  *) die "tenant $tenant is being moved: finish the move or call it off first (${stackOf(m).tenants.command('move')})" ;;
 esac
 
 # Same schema in every database involved, or the rows would not fit.
@@ -558,7 +558,7 @@ versions() { sql "$1" "SELECT string_agg(name, ',' ORDER BY name) FROM $2"; } # 
 current="$(versions "$pool" migrations)"
 [ "$(versions "$scratch_url" migrations)" = "$current" ] || die "the backup was taken at another schema version; restore it with restore-database first"
 [ "$was" = shared ] || [ "$(versions "$source_url" stackfoundry_tenant_migrations)" = "$current" ] || die "the tenant's database in the backup was behind the schema version of the backup"
-[ "$is" = shared ] || [ "$(versions "$target_url" stackfoundry_tenant_migrations)" = "$current" ] || die "the tenant's database is behind: run tenants:migrate first"
+[ "$is" = shared ] || [ "$(versions "$target_url" stackfoundry_tenant_migrations)" = "$current" ] || die "the tenant's database is behind: run ${stackOf(m).tenants.command('migrate')} first"
 
 # Copy the rows out by column name, because the column order may differ between databases.
 columns() { sql "$source_url" "SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute WHERE attrelid = 'public.\\"$1\\"'::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = ''"; } # table
@@ -704,7 +704,7 @@ export function restoreTenantDatabaseScript(m: ProjectModel): string {
 # How:   the tenant's dump from the backup is restored into a staging database r_<id> and checked. Then the tenant
 #        is held (the API answers 503 for it), its database t_<id> is dropped (open connections are closed) and the
 #        staging database takes its name. The registry records the restored database's migration version: if the
-#        backup is older than the current code, run \`npm run tenants:migrate -w apps/api\` to bring it forward. Members
+#        backup is older than the current code, run \`${stackOf(m).tenants.command('migrate')}\` to bring it forward. Members
 #        and the registry row are control data and are not changed. Run it as the schema owner (needs CREATEDB).
 [ $# -eq 3 ] || die "usage: $0 <backup.age> <tenant-id> <control-database-url>"
 backup="$1"; tenant="$2"; target="$3"

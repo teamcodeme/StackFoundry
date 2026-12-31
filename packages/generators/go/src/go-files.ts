@@ -78,9 +78,11 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
   if (m.tenancy.mode !== 'single' || m.serverless === 'google-cloud-run') put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
   if (m.tenancy.mode !== 'single') {
-    put('tests/generated/support/tenant-service.ts', nest.tenantServiceSupport());
+    put('tests/generated/support/tenant-service.ts', nest.tenantServiceSupport(m));
     if (m.tenancy.mode === 'schema') put('tests/generated/tenancy/tenant-schemas.test.ts', nest.serviceTenantSchemasTest(m));
+    else if (m.tenancy.mode === 'database') put('tests/generated/tenancy/tenant-databases.test.ts', nest.serviceTenantDatabasesTest(m));
     else put('tests/generated/tenancy/row-level-security.test.ts', nest.serviceRowLevelSecurityTest(m));
+    if (m.tenancy.mode === 'hybrid') put('tests/generated/tenancy/tenant-placement.test.ts', nest.serviceTenantPlacementTest(m));
     put('tests/generated/tenancy/conformance.test.ts', nest.serviceTenantConformanceTest());
     put('tests/generated/disaster-recovery/tenant-restore.test.ts', nest.serviceTenantRestoreTest(m));
     put('tests/generated/disaster-recovery/tenant-export.test.ts', nest.serviceTenantExportTest(m));

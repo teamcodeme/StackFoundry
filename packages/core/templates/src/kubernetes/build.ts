@@ -56,6 +56,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     database: over.database ?? m.name,
     migrateCommand: [...stackOf(m).migrateInImage],
     tenantProvisioner: m.tenancy.mode === 'database',
+    ...(m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid' ? { tenantsCommand: [...stackOf(m).tenants.inImage] } : {}),
     ...(m.tenancy.mode === 'hybrid' ? { tenantMoves: true } : {}),
     cache: m.cache?.provider,
     messaging: m.messaging?.provider,

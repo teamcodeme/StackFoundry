@@ -2,15 +2,12 @@ import { auxiliaryTables, type EntityModel, type ProjectModel } from '../model.j
 import { GENERATED_TS, file, q } from '../shared/code.js';
 import { stackOf } from '../shared/stack.js';
 import { leafEntity } from './dr-suites.js';
+import { SUPPORT, needs } from './service-parts.js';
 
 /**
  * Tenant suites for a service that is one program, in whatever language: they start the built service on a database of
  * their own, make records through its API with the client of the conformance suites, and look at the database with psql.
  */
-
-const SUPPORT = "import { capable } from '../support/service-database.ts';\nimport { startTenantService, type TenantService } from '../support/tenant-service.ts';";
-/** The option that skips a test where something is missing: the programs it calls, and how to name them. */
-const needs = (programs: string, names: readonly string[]) => `skip: capable(${programs}) ? false : 'needs DATABASE_URL (CREATEDB, CREATEROLE), ${['psql', ...names].join(', ')} and a built API (npm run build)'`;
 
 const empty = (title: string) => file(`${GENERATED_TS}
 import { describe, it } from 'node:test';
@@ -20,8 +17,12 @@ describe('${title}', () => {
 });
 `);
 
+/** Tenants, or some of them, have databases of their own (ADR 0023, 0058). */
+const ownDatabases = (m: ProjectModel): boolean => m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid';
+
 /** tests/generated/support/service-database.ts */
 export function serviceDatabaseSupport(m: ProjectModel): string {
+  const own = ownDatabases(m);
   return file(`${GENERATED_TS}
 // A migrated database for the built service, and a role for it that owns nothing and cannot get around row-level
 // security. DATABASE_URL names the server and a role with CREATEDB and CREATEROLE.
@@ -45,7 +46,10 @@ export const run = (target: string, statements: readonly string[]): string =>
 /** Whether the role in DATABASE_URL gets around row-level security. */
 export const ownerIsFree = (): boolean => capable() && run(server, ['SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user']) === 't';
 
-export interface ServiceDatabase {
+${own ? `/** The database of a tenant, on the server of the shared one that \`url\` names. */
+export const databaseOf = (url: string, tenant: string): string => Object.assign(new URL(url), { pathname: '/t_' + tenant.replaceAll('-', '') }).toString();
+
+` : ''}export interface ServiceDatabase {
   /** The database as its owner, and as the role of the service. */
   readonly url: string;
   readonly serviceUrl: string;
@@ -62,7 +66,10 @@ export function createServiceDatabase(): ServiceDatabase {
     return url.toString();
   };
   const url = at();
-  const remove = () => { run(server, [\`DROP DATABASE IF EXISTS "\${name}" WITH (FORCE)\`, \`DROP ROLE IF EXISTS "\${name}"\`]); };
+${own ? `  // What makes databases of tenants, and what restores them, gives the role of the service its rights there.
+  process.env['TENANT_APP_ROLE'] = name;
+  const tenants = () => { try { return run(url, ["SELECT 't_' || replace(id::text, '-', '') FROM tenant"]).split('\\n').filter(Boolean); } catch { return []; } };
+` : ''}  const remove = () => { run(server, [${own ? '...tenants().map(tenant => `DROP DATABASE IF EXISTS "${tenant}" WITH (FORCE)`), ' : ''}\`DROP DATABASE IF EXISTS "\${name}" WITH (FORCE)\`, \`DROP ROLE IF EXISTS "\${name}"\`]); };
   try {
     run(server, [\`CREATE DATABASE "\${name}"\`, \`CREATE ROLE "\${name}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '\${password}'\`]);
     execFileSync(program, ['migrate'], { env: { ...process.env, DATABASE_URL: url, DATABASE_SSL: 'false' }, stdio: 'pipe' });
@@ -84,7 +91,8 @@ ${m.tenancy.mode === 'schema' ? `      // The owner makes the schemas of tenants
 }
 
 /** tests/generated/support/tenant-service.ts */
-export function tenantServiceSupport(): string {
+export function tenantServiceSupport(m: ProjectModel): string {
+  const own = ownDatabases(m);
   return file(`${GENERATED_TS}
 // The built service with two tenants, on a database of its own (service-database.ts).
 import assert from 'node:assert/strict';
@@ -92,7 +100,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServiceDatabase, root, run } from './service-database.ts';
+import { createServiceDatabase, ${own ? 'databaseOf, program, ' : ''}root, run } from './service-database.ts';
 
 interface StoredRecord { readonly id: string }
 
@@ -103,9 +111,15 @@ export interface Records {
   expect(status: number, method: string, path: string): Promise<unknown>;
 }
 
-export interface TenantService {
-  /** The database as its owner. */
-  readonly url: string;
+${own ? `/** A database, as its owner and as the role of the service. */
+export interface Database {
+  sql(statement: string): string[];
+  asService(...statements: string[]): string[];
+}
+
+` : ''}export interface TenantService {
+  /** The database as its owner${own ? ', and as the role of the service' : ''}. */
+  readonly url: string;${own ? '\n  readonly serviceUrl: string;' : ''}
   /** The first of the two tenants, and another one. */
   readonly tenant: string;
   readonly other: string;
@@ -116,7 +130,14 @@ export interface TenantService {
   /** The same as the role of the service. The statements share a connection. */
   asService(...statements: string[]): string[];
   records(entity: string, tenant: string): Records;
-  /** Runs a script of disaster-recovery/ with these variables next to those of this process. */
+${own ? `  /** The database of a tenant that has one of its own. */
+  databaseOf(tenant: string): Database;
+  /** The command for databases of tenants, as the owner. */
+  tenants(...args: string[]): { status: number | null; stdout: string; stderr: string };
+  /** A request to the register of tenants, by the operator of the platform. */
+  platform(method: string, path: string, body: unknown, status: number): Promise<{ readonly id: string }>;
+  createTenant(): Promise<string>;
+` : ''}  /** Runs a script of disaster-recovery/ with these variables next to those of this process. */
   script(path: string, args: string[], env: Record<string, string>): { status: number | null; stdout: string; stderr: string };
   /** An age key: the file with the private half, and the public half. */
   ageKey(): { identity: string; recipient: string };
@@ -139,15 +160,26 @@ export async function startTenantService(): Promise<TenantService> {
     const service = await startProject(root, model, createSecrets(model.auth === 'jwt'), { DATABASE_URL: serviceUrl, RATE_LIMIT_PER_MINUTE: '100000' });
     stop = service.stop;
     Object.assign(process.env, service.suites);
-    const { Api } = await import(join(suites, 'lib/api.generated.mjs'));
+${own ? `    // Whoever makes a tenant here also makes its database, as the owner.
+    process.env['CONFORMANCE_OWNER_DATABASE_URL'] = url;
+    // Nothing but the suite sends requests, so a move need not wait long for those that were just let in.
+    const owner = { ...process.env, DATABASE_URL: url, DATABASE_SSL: 'false', TENANT_MOVE_GRACE_MS: '50' };
+` : ''}    const { Api } = await import(join(suites, 'lib/api.generated.mjs'));
     const api = await Api.connect();
     const lines = (text: string) => text.split('\\n').filter(Boolean);
     return {
-      url, work, close, tenant: api.tenant, other: await api.createTenant(),
+      url, ${own ? 'serviceUrl, ' : ''}work, close, tenant: api.tenant, other: await api.createTenant(),
       sql: statement => lines(run(url, [statement])),
       asService: (...statements) => lines(run(serviceUrl, statements)),
       records: (entity, tenant) => api.records(entity, tenant),
-      script: (path, args, env) => spawnSync('bash', [join(root, 'disaster-recovery', path), ...args], { env: { ...process.env, ...env }, encoding: 'utf8' }),
+${own ? `      databaseOf: tenant => ({
+        sql: statement => lines(run(databaseOf(url, tenant), [statement])),
+        asService: (...statements) => lines(run(databaseOf(serviceUrl, tenant), statements)),
+      }),
+      tenants: (...args) => spawnSync(program, ['tenants', ...args], { env: owner, encoding: 'utf8' }),
+      platform: (...args) => api.operate(...args),
+      createTenant: () => api.createTenant(),
+` : ''}      script: (path, args, env) => spawnSync('bash', [join(root, 'disaster-recovery', path), ...args], { env: { ...process.env, ...env }, encoding: 'utf8' }),
       ageKey: () => {
         const identity = join(work, 'key.txt');
         if (!existsSync(identity)) execFileSync('age-keygen', ['-o', identity], { stdio: 'ignore' });
@@ -351,14 +383,58 @@ describe('tenant restore', () => {
     const restored = restore({ RESTORE_CONFIRM: tenant });
     assert.equal(restored.status, 0, restored.stderr);
 
-    const ids = (of: string) => service.sql(\`${m.tenancy.mode === 'schema' ? `SELECT id FROM "t_\${of.replaceAll('-', '')}"."${e.table}"` : `SELECT id FROM "${e.table}" WHERE tenant_id = '\${of}'`}\`).sort();
+    const ids = (of: string) => ${m.tenancy.mode === 'database' ? `service.databaseOf(of).sql('SELECT id FROM "${e.table}"')` : `service.sql(\`${m.tenancy.mode === 'schema' ? `SELECT id FROM "t_\${of.replaceAll('-', '')}"."${e.table}"` : `SELECT id FROM "${e.table}" WHERE tenant_id = '\${of}'`}\`)`}.sort();
     assert.deepEqual(ids(tenant), kept.map(r => r.id).sort(), 'the tenant is back to the backup');
     assert.deepEqual(ids(other), [before.id, later.id].sort(), 'the other tenant kept its later changes');
     assert.deepEqual(service.sql("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_restore'"), [tenant]);
     assert.equal((await here.read(kept[0]!.id)).id, kept[0]!.id, 'the API serves the restored record');
-  });
+  });${m.tenancy.mode === 'hybrid' ? placementRestore(e) : ''}
 });
 `);
+}
+
+/** Hybrid tenancy (ADR 0058): the records come from where they were in the backup and go to where the tenant is now. */
+function placementRestore(e: EntityModel): string {
+  return `
+
+  it('restores a tenant to its place of today, wherever its records were in the backup', { ${needs('...tools', ['age', 'pg_dump', 'pg_restore'])}, timeout: 300_000 }, async () => {
+    const service = t ??= await startTenantService();
+    const move = (tenant: string, to: string) => { const moved = service.tenants('move', tenant, to); assert.equal(moved.status, 0, moved.stderr); };
+    const create = async (tenant: string) => (await service.records(${q(e.name)}, tenant).create()).id;
+    const shared = (tenant: string) => service.sql(\`SELECT id FROM "${e.table}" WHERE tenant_id = '\${tenant}'\`);
+    const own = (tenant: string) => service.databaseOf(tenant).sql('SELECT id FROM "${e.table}"');
+    const [stays, movesOut, movesIn] = [await service.createTenant(), await service.createTenant(), await service.createTenant()];
+    move(stays, 'dedicated');
+    move(movesIn, 'dedicated');
+    const kept = [await create(stays), await create(movesOut), await create(movesIn)];
+    const key = service.ageKey();
+    const backups = join(service.work, 'placements');
+    const backup = service.script('backup/backup.generated.sh', [], { DATABASE_URL: service.url, BACKUP_DIR: backups, BACKUP_AGE_RECIPIENT: key.recipient, BACKUP_REQUIRE_OFFSITE: 'false' });
+    assert.equal(backup.status, 0, backup.stderr);
+    const archive = join(backups, readdirSync(backups).find(name => name.endsWith('.age'))!);
+
+    // After the backup two tenants move, and everybody gets a record that the restore takes away again.
+    move(movesOut, 'dedicated');
+    move(movesIn, 'shared');
+    for (const tenant of [stays, movesOut, movesIn]) await create(tenant);
+    const others = shared(service.other);
+    const restore = (tenant: string) => service.script('restore/restore-tenant.generated.sh', [archive, tenant, service.url], { BACKUP_AGE_IDENTITY: key.identity, RESTORE_CONFIRM: tenant });
+    for (const [n, tenant] of [stays, movesOut, movesIn].entries()) {
+      const restored = restore(tenant);
+      assert.equal(restored.status, 0, restored.stderr);
+      assert.equal((await service.records(${q(e.name)}, tenant).read(kept[n]!)).id, kept[n], 'the API serves the restored record');
+    }
+    assert.deepEqual([own(stays), shared(stays)], [[kept[0]], []]);
+    assert.deepEqual([own(movesOut), shared(movesOut)], [[kept[1]], []]);
+    assert.deepEqual([own(movesIn), shared(movesIn)], [[], [kept[2]]]);
+    assert.deepEqual(shared(service.other), others, 'nobody else lost anything');
+
+    // Not while the tenant moves.
+    service.sql(\`UPDATE tenant SET placement = 'moving' WHERE id = '\${stays}'\`);
+    const refused = restore(stays);
+    service.sql(\`UPDATE tenant SET placement = 'dedicated' WHERE id = '\${stays}'\`);
+    assert.match(refused.stderr, /is being moved/);
+  });`;
 }
 
 /** tests/generated/disaster-recovery/tenant-export.test.ts */
@@ -404,7 +480,14 @@ describe('tenant export', () => {
     assert.deepEqual(lines(${q(`${e.table}.jsonl`)}).map(row => row['id']).sort(), mine.map(r => r.id).sort());
     assert.equal(lines('tenant.json')[0]?.['id'], tenant);
     assert.ok(lines('members.jsonl').length > 0);
-    assert.deepEqual(service.sql("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_export'"), [tenant]);
+    assert.deepEqual(service.sql("SELECT tenant_id FROM audit_log WHERE action = 'dr.tenant_export'"), [tenant]);${m.tenancy.mode === 'hybrid' ? `
+
+    // The same records when the tenant has a database of its own (ADR 0058).
+    const moved = service.tenants('move', tenant, 'dedicated');
+    assert.equal(moved.status, 0, moved.stderr);
+    const own = exportTenant({ EXPORT_AGE_RECIPIENT: key.recipient, EXPORT_DIR: join(work, 'own') });
+    assert.equal(own.status, 0, own.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(own.stdout.trim().split('\\n').pop()!.replace(/\\.tar\\.age$/, '.json'), 'utf8')).rowCounts, manifest.rowCounts);` : ''}
   });
 });
 `);

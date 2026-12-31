@@ -58,6 +58,7 @@ export * from './tests/support.js';
 export * from './tests/suites.js';
 export * from './tests/tenancy-suites.js';
 export * from './tests/dr-suites.js';
+export * from './tests/service-database-suites.js';
 export * from './tests/service-suites.js';
 export * from './tests/keycloak-suite.js';
 export * from './tests/fullstack-suites.js';

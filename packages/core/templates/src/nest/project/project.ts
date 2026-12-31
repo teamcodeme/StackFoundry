@@ -712,7 +712,7 @@ export function compose(m: ProjectModel): string {
       '      DATABASE_SSL: "${DATABASE_SSL:-false}"',
       '      DATABASE_SSL_EXEMPT_PRIVATE_NETWORK: "${DATABASE_SSL_EXEMPT_PRIVATE_NETWORK:-true}"',
       '      TENANT_APP_ROLE: app',
-      '    command: [node, dist/database/tenants.generated.js, watch, "5"]',
+      `    command: [${stackOf(m).tenants.inImage.join(', ')}, watch, "5"]`,
       '    healthcheck:',
       '      disable: true',
       '    depends_on:',
