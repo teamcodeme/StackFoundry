@@ -73,7 +73,7 @@ import "${modulePath(m)}/internal/platform/record"
 // rules are your own rules about ${e.name}. record.Rules says what each of them may do, for example:
 //
 //	BeforeSave: func(ctx context.Context, tx pgx.Tx, before, after *${e.name}) error {
-//		return problem.Unprocessable("Not on a Sunday.")
+//		return problem.Conflict("Not on a Sunday.")
 //	},
 func rules() record.Rules[${e.name}] {
 	return record.Rules[${e.name}]{}

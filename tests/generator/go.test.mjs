@@ -127,3 +127,12 @@ test('security settings of the project reach the service', () => {
   assert.match(docker, /^USER 65532:65532$/m);
   assert.match(docker, /distroless\/static-debian12:nonroot/);
 });
+
+test('the examples in your own files call functions that exist', () => {
+  const files = generated('entity A { name String }');
+  const known = new Set([...files['apps/api/internal/platform/problem/problem.go'].matchAll(/^func ([A-Z]\w*)\(/gm)].map(x => x[1]));
+  const used = Object.entries(files).filter(([p]) => p.startsWith('apps/api/') && p.endsWith('.go') && !p.includes('/platform/'))
+    .flatMap(([p, text]) => [...text.matchAll(/\bproblem\.([A-Z]\w*)\(/g)].map(x => [p, x[1]]));
+  assert.ok(used.length > 0);
+  for (const [path, name] of used) assert.ok(known.has(name), `${path}: problem.${name} does not exist`);
+});
