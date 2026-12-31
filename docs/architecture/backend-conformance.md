@@ -5,10 +5,10 @@ it. Go has its first twenty-two parts ([ADR 0078](../adr/0078-native-go-backend.
 [ADR 0080](../adr/0080-go-events-between-services.md), [ADR 0081](../adr/0081-go-grpc.md),
 [ADR 0082](../adr/0082-go-messagepack-and-access-rules.md), [ADR 0083](../adr/0083-go-scheduled-jobs.md),
 [ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md), [ADR 0086](../adr/0086-go-file-storage.md), [ADR 0087](../adr/0087-go-search.md), [ADR 0088](../adr/0088-go-graphql.md), [ADR 0089](../adr/0089-go-kubernetes.md), [ADR 0090](../adr/0090-go-cloud-run.md), [ADR 0091](../adr/0091-go-questions-in-plain-language.md), [ADR 0092](../adr/0092-go-offline-clients.md), [ADR 0093](../adr/0093-go-schema-per-tenant.md), [ADR 0094](../adr/0094-go-tenant-databases.md), [ADR 0095](../adr/0095-go-reads-and-broadcasts-across-tenants.md), [ADR 0096](../adr/0096-go-mongodb-documents.md), [ADR 0097](../adr/0097-go-several-services.md), [ADR 0098](../adr/0098-go-full-stack.md), [ADR 0099](../adr/0099-go-aws-lambda.md)); what it lacks is refused by name when a project asks for it. Java has its
-first two parts ([ADR 0100](../adr/0100-native-java-backend.md), [ADR 0101](../adr/0101-java-tenants.md)), with the same rule. Python starts at zero.
+first three parts ([ADR 0100](../adr/0100-native-java-backend.md), [ADR 0101](../adr/0101-java-tenants.md), [ADR 0102](../adr/0102-java-tenant-databases.md)), with the same rule. Python starts at zero.
 
 "Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
-`npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects, eight Go projects and three Java projects; ADR 0063 lists its
+`npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects, eight Go projects and five Java projects; ADR 0063 lists its
 suites and what is not in it yet. Those features are still tested with NestJS in process. The Postman run of ADR 0074 works
 for every language too.
 
@@ -31,7 +31,7 @@ for every language too.
 | Tenancy | Shared database with row-level security: tenant administration, members, quotas, restore and export of one tenant | yes | Tested | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) | Tested ([ADR 0101](../adr/0101-java-tenants.md)) |
 | Tenancy | The service refuses to run as a database role that gets around row-level security | yes | Tested | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) | Tested ([ADR 0101](../adr/0101-java-tenants.md)) |
 | Tenancy | A schema for each tenant | yes | Tested ([ADR 0022](../adr/0022-schema-per-tenant.md)) | Tested ([ADR 0093](../adr/0093-go-schema-per-tenant.md)) | Tested ([ADR 0101](../adr/0101-java-tenants.md)) |
-| Tenancy | Database for each tenant, and hybrid | yes | Tested; Helm for hybrid is deployed in CI | Tested ([ADR 0094](../adr/0094-go-tenant-databases.md)); Helm for hybrid is deployed in CI | Not yet |
+| Tenancy | Database for each tenant, and hybrid | yes | Tested; Helm for hybrid is deployed in CI | Tested ([ADR 0094](../adr/0094-go-tenant-databases.md)); Helm for hybrid is deployed in CI | Tested ([ADR 0102](../adr/0102-java-tenant-databases.md)) |
 | Tenancy | Read the records of many tenants in one list (shared tables) | yes | Tested ([ADR 0053](../adr/0053-federated-reads.md)) | Tested ([ADR 0095](../adr/0095-go-reads-and-broadcasts-across-tenants.md)) | Not yet |
 | Services | A record may point at a record of another service; each write asks its owner with the token of the caller | yes | Tested ([ADR 0035](../adr/0035-cross-service-references.md)) | Tested ([ADR 0097](../adr/0097-go-several-services.md)) | Not yet |
 | Record lifecycle | Audit log, soft delete, drafts, archive, read receipts | yes | Tested | Tested | Tested |

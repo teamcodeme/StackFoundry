@@ -62,7 +62,11 @@ class TenantsTest {
     private final Tenants unconnected = tenants(null);
 
     private static Tenants tenants(Database database) {
-        return new Tenants(database, new Audit(database, new Metrics("shop", "test", "dev"), database != null), List.of("orders", "customers"));
+        return tenants(database, null);
+    }
+
+    private static Tenants tenants(Database database, Tenants.OwnDatabases own) {
+        return new Tenants(database, new Audit(database, new Metrics("shop", "test", "dev"), database != null), List.of("orders", "customers"), own);
     }
 
     private static int status(Runnable work) {
@@ -300,6 +304,51 @@ class TenantsTest {
             assertThat(count(owner, "SELECT count(*) FROM pg_constraint WHERE conname = 'only_red'")).isZero();
             new Migrator(owner, List.of(first)).revert(1);
             assertThatThrownBy(() -> count(owner, "SELECT count(shade) FROM " + Sql.quote(Tenancy.nameOf(ids.getLast())) + ".colour")).isInstanceOf(DatabaseException.class);
+        }
+    }
+
+    private static int selecting(Tenants tenants, String id) {
+        return as("ann", null, () -> status(() -> tenants.select(List.of(id), TenantNeed.ONE, true)));
+    }
+
+    @Test
+    void aTenantIsServedOnceItsDatabaseIsReady() {
+        try (TestDatabase test = new TestDatabase(Tenancy.OWN_DATABASES)) {
+            Tenants tenants = tenants(test.get(), new Tenants.OwnDatabases(2, null));
+            JsonNode made = ask(tenants, "POST /platform/tenants", Map.of(), "{\"slug\":\"one\",\"name\":\"One\"}");
+            assertThat(made.get("status").stringValue()).isEqualTo("provisioning");
+            Map<String, String> one = Map.of("id", made.get("id").stringValue());
+            assertThat(selecting(tenants, one.get("id"))).isEqualTo(403);
+            assertThat(status(() -> ask(tenants, "PATCH /platform/tenants/:id", one, "{\"status\":\"active\"}"))).as("without a database").isEqualTo(409);
+            assertThat(status(() -> ask(tenants, "PATCH /platform/tenants/:id", Map.of("id", ID), "{\"status\":\"active\"}"))).isEqualTo(404);
+            assertThat(ask(tenants, "PATCH /platform/tenants/:id", one, "{\"name\":\"Two\"}").get("name").stringValue()).isEqualTo("Two");
+            Map.of(1, 503, 2, 200, 3, 503).forEach((version, wanted) -> {
+                test.script("UPDATE tenant SET status = 'active', schema_version = " + version);
+                assertThat(selecting(tenants, one.get("id"))).as("at version " + version).isEqualTo(wanted);
+            });
+
+            Tenants owning = tenants(test.get(), new Tenants.OwnDatabases(2, id -> test.script("UPDATE tenant SET status = 'active' WHERE id = '" + id + "'")));
+            assertThat(ask(owning, "POST /platform/tenants", Map.of(), "{\"slug\":\"two\",\"name\":\"Two\"}").get("status").stringValue())
+                .as("where the service may make databases itself").isEqualTo("active");
+        }
+    }
+
+    @Test
+    void aTenantIsServedFromWhereItIs() {
+        try (TestDatabase test = new TestDatabase(Tenancy.SOME_OWN_DATABASES)) {
+            Tenants tenants = tenants(test.get(), new Tenants.OwnDatabases(2, null));
+            String id = create(tenants, "one");
+            for (String known : List.of("shared 0 200 false", "moving 2 503 false", "dedicated 1 503 false", "dedicated 2 200 true")) {
+                String[] parts = known.split(" ");
+                test.script("UPDATE tenant SET placement = '" + parts[0] + "', schema_version = " + parts[1]);
+                assertThat(selecting(tenants, id)).as(known).isEqualTo(Integer.parseInt(parts[2]));
+                if (parts[2].equals("200")) {
+                    assertThat(as("ann", null, () -> {
+                        tenants.select(List.of(id), TenantNeed.ONE, true);
+                        return Request.current().tenant().dedicated();
+                    })).isEqualTo(Boolean.parseBoolean(parts[3]));
+                }
+            }
         }
     }
 

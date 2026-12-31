@@ -1,7 +1,7 @@
 import { auxiliaryTables, type EntityModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, file, q } from '../shared/code.js';
 import { leafEntity } from './dr-suites.js';
-import { SUPPORT, needs } from './service-parts.js';
+import { SUPPORT, needs, programCall } from './service-parts.js';
 
 /** Suites for tenants with databases of their own, for a service that is one program (see service-suites.ts). */
 
@@ -116,12 +116,12 @@ describe('the place of a tenant', { ${needs('', [])}, timeout: 300_000 }, () => 
     assert.deepEqual(t.sql(\`SELECT datname FROM pg_database WHERE datname = 't_\${t.tenant.replaceAll('-', '')}'\`), []);
     assert.throws(() => t.sql(\`UPDATE tenant SET placement = 'elsewhere' WHERE id = '\${t.tenant}'\`), /ck_tenant_placement/);
   });
-${probe ? moves(probe) : ''}
+${probe ? moves(m, probe) : ''}
 });
 `);
 }
 
-function moves(e: EntityModel): string {
+function moves(m: ProjectModel, e: EntityModel): string {
   const table = `"${e.table}"`;
   return `
   const records = (tenant: string) => t.records(${q(e.name)}, tenant);
@@ -157,7 +157,7 @@ function moves(e: EntityModel): string {
     try {
       session.stdin.write(\`BEGIN;\\nSELECT set_config('app.tenant_id', '\${tenant}', true);\\n\`);
       await once(session.stdout, 'data');
-      const moving = spawn(program, ['tenants', 'move', tenant, 'dedicated'], { env: { ...process.env, DATABASE_URL: t.url, DATABASE_SSL: 'false' }, stdio: ['ignore', 'ignore', 'inherit'] });
+      const moving = spawn(${programCall(m, `'tenants'`, `'move'`, 'tenant', `'dedicated'`)}, { env: { ...process.env, DATABASE_URL: t.url, DATABASE_SSL: 'false' }, stdio: ['ignore', 'ignore', 'inherit'] });
       const moved = once(moving, 'exit');
       for (let n = 0; placement(tenant) !== 'moving' && n < 200; n++) await sleep(50);
       await sleep(1000);

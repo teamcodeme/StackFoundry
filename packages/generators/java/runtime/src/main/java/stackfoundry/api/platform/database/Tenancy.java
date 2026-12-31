@@ -11,19 +11,34 @@ public enum Tenancy {
     /** All tenants share the tables, and row-level security shows each of them its own rows. */
     SHARED_TABLES,
     /** Every tenant has tables of its own, in a schema of its own (ADR 0022). */
-    OWN_SCHEMAS;
+    OWN_SCHEMAS,
+    /** Every tenant has a database of its own (ADR 0023). DATABASE_URL leads to the one with the register. */
+    OWN_DATABASES,
+    /** Tenants share tables, and some have the same tables in a database of their own (ADR 0058). */
+    SOME_OWN_DATABASES;
 
     /** The name of what belongs to one tenant alone. */
     public static String nameOf(String tenant) {
         return "t_" + tenant.replace("-", "");
     }
 
+    /** Whether there are databases of single tenants. */
+    public boolean databases() {
+        return this == OWN_DATABASES || this == SOME_OWN_DATABASES;
+    }
+
+    /** Whether rows name their tenant, and row-level security keeps them apart. */
+    boolean sharesTables() {
+        return this == SHARED_TABLES || this == SOME_OWN_DATABASES;
+    }
+
     /** Selects a tenant until the transaction ends, so that a connection never carries one to the next request. */
-    Sql select(String tenant) {
-        return switch (this) {
+    void select(Tx tx, String tenant) {
+        switch (this) {
             case NONE -> throw new IllegalStateException("there are no tenants");
-            case SHARED_TABLES -> new Sql("SELECT set_config('app.tenant_id', ?, true)", tenant);
-            case OWN_SCHEMAS -> new Sql("SELECT set_config('search_path', quote_ident(?::text) || ', ' || current_setting('search_path'), true)", nameOf(tenant));
-        };
+            case OWN_DATABASES -> { } // the database holds nothing else
+            case SHARED_TABLES, SOME_OWN_DATABASES -> tx.one(new Sql("SELECT set_config('app.tenant_id', ?, true)", tenant), row -> row.text(1));
+            case OWN_SCHEMAS -> tx.one(new Sql("SELECT set_config('search_path', quote_ident(?::text) || ', ' || current_setting('search_path'), true)", nameOf(tenant)), row -> row.text(1));
+        }
     }
 }

@@ -2,7 +2,7 @@ import type { DocumentEntityModel, EntityModel, ProjectModel } from '../nest/mod
 import { ASK_PERMISSION, askEntities, askRoles } from '../nest/ask/model.js';
 import { INSTRUCTIONS } from '../nest/ask/instructions.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
-import { tenantRestoreOrder } from '../nest/disaster-recovery/scripts.js';
+import { movableTables } from '../nest/disaster-recovery/scripts.js';
 import { grpcReferences, referencedServices } from '../nest/federation/references.js';
 import { graphqlSdl } from '../nest/graphql/graphql.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
@@ -39,12 +39,6 @@ func main() {
 	os.Exit(service.Main(app.Definition()))
 }
 `;
-}
-
-/** The tables of a tenant that moves, those that others point at first. Without an order that suits their foreign keys there are none. */
-function movableTables(m: ProjectModel): readonly string[] {
-  const { tables, joins, cyclic } = tenantRestoreOrder(m);
-  return cyclic ? [] : [...tables, ...joins];
 }
 
 /** Only the package of the broker that a project uses becomes part of its program. */

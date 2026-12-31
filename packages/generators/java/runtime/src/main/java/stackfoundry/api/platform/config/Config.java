@@ -39,7 +39,19 @@ public record Config(boolean production, String project, String generator, Log l
     }
 
     /** All that migrations and backups need. */
-    public record Database(String url, boolean ssl, boolean rejectUnauthorized, int poolSize, Duration statementTimeout, boolean migrationsRun) {
+    public record Database(String url, boolean ssl, boolean rejectUnauthorized, int poolSize, Duration statementTimeout, boolean migrationsRun, TenantDatabases tenants) {
+    }
+
+    /**
+     * Tenants with a database of their own (ADR 0023). Other services have no use for it.
+     *
+     * @param url names the server and the login role of the service there; the name of the database in it is not used
+     * @param databases how many of them stay connected, each with at most poolSize connections
+     * @param role that of the service, which gets the rights to the data in a new database
+     * @param roleRequired false when the role may be missing: the owner of the databases runs the service then
+     * @param moveGrace how long a move waits for requests that were let in just before it began
+     */
+    public record TenantDatabases(String url, int databases, int poolSize, String role, boolean roleRequired, Duration moveGrace) {
     }
 
     /**
@@ -137,7 +149,7 @@ public record Config(boolean production, String project, String generator, Log l
     private static Database database(Settings settings, boolean production) {
         Database database = new Database(settings.required("DATABASE_URL"), settings.flag("DATABASE_SSL", production),
             settings.flag("DATABASE_SSL_REJECT_UNAUTHORIZED", true), settings.integer("DATABASE_POOL_SIZE", 10, 1, 200),
-            settings.milliseconds("DATABASE_STATEMENT_TIMEOUT_MS", 15_000, 100, 600_000), settings.flag("DATABASE_MIGRATIONS_RUN", !production));
+            settings.milliseconds("DATABASE_STATEMENT_TIMEOUT_MS", 15_000, 100, 600_000), settings.flag("DATABASE_MIGRATIONS_RUN", !production), tenants(settings));
         if (production && !database.ssl() && !settings.flag("DATABASE_SSL_EXEMPT_PRIVATE_NETWORK", false)) {
             throw new ConfigException("DATABASE_SSL must be true in production (or set DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true for a database reachable only on a private network)");
         }
@@ -145,6 +157,12 @@ public record Config(boolean production, String project, String generator, Log l
             throw new ConfigException("DATABASE_SSL_REJECT_UNAUTHORIZED must be true in production");
         }
         return database;
+    }
+
+    private static TenantDatabases tenants(Settings settings) {
+        return new TenantDatabases(settings.text("TENANT_DATABASE_URL", settings.required("DATABASE_URL")), settings.integer("TENANT_DATABASE_CACHE", 50, 1, 10_000),
+            settings.integer("TENANT_DATABASE_POOL_SIZE", 3, 1, 50), settings.text("TENANT_APP_ROLE", "app"), settings.text("TENANT_APP_ROLE", null) != null,
+            settings.milliseconds("TENANT_MOVE_GRACE_MS", 5000, 0, 60_000));
     }
 
     private static Auth auth(Settings settings, Defaults defaults, boolean production) {

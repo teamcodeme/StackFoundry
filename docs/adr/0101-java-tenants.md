@@ -42,7 +42,7 @@ tables with row-level security (`tenancy.mode: shared`), or in a PostgreSQL sche
 | Elevation of privilege | The service runs as owner or superuser | It refuses to start (shared tables). In schema mode its role owns nothing and has no `CREATE` |
 
 With a schema for each tenant, one role of the service can reach every schema, as ADR 0022 says. Whoever needs the database itself to
-refuse uses shared tables, or a database for each tenant once Java has it.
+refuse uses shared tables, or a database for each tenant (ADR 0102).
 
 ## Disaster recovery
 

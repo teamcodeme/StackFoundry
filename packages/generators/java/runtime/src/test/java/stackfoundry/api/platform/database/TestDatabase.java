@@ -3,6 +3,7 @@
 package stackfoundry.api.platform.database;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Assumptions;
 import stackfoundry.api.platform.config.Config;
@@ -15,6 +16,8 @@ public final class TestDatabase implements AutoCloseable {
 
     private final String schema = "test_" + UUID.randomUUID().toString().replace("-", "");
     private final String address;
+    /** Reaches the database of the register, when that is one of its own; null elsewhere. */
+    private final Database server;
     private final Database owner;
     private final Database database;
 
@@ -22,23 +25,62 @@ public final class TestDatabase implements AutoCloseable {
         this(Tenancy.NONE);
     }
 
-    /** A database for tenants: the service has a role that owns nothing. Prepare the tables with owner(). */
+    /**
+     * A database for tenants: the service has a role that owns nothing. Prepare the tables with owner(). Where tenants have
+     * databases of their own, that of the register is a new one too, and all of them are gone afterwards.
+     */
     public TestDatabase(Tenancy tenancy) {
-        String server = System.getenv("TEST_DATABASE_URL");
-        Assumptions.assumeTrue(server != null && !server.isEmpty(), "set TEST_DATABASE_URL to a disposable PostgreSQL database");
-        address = server + (server.contains("?") ? "&" : "?") + "search_path=" + schema;
-        owner = Database.open(settings(address), Tenancy.NONE);
-        owner.inTx(tx -> tx.update(new Sql("CREATE SCHEMA " + Sql.quote(schema))));
-        if (tenancy != Tenancy.NONE) {
-            owner.inTx(tx -> {
-                tx.script("DO $$ BEGIN CREATE ROLE " + BOUND + "; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$");
-                tx.script("GRANT USAGE ON SCHEMA " + schema + " TO " + BOUND);
-                tx.script("ALTER DEFAULT PRIVILEGES IN SCHEMA " + schema + " GRANT ALL ON TABLES TO " + BOUND);
-                tx.script(REGISTER);
-                return null;
-            });
+        String given = System.getenv("TEST_DATABASE_URL");
+        Assumptions.assumeTrue(given != null && !given.isEmpty(), "set TEST_DATABASE_URL to a disposable PostgreSQL database");
+        String place = tenancy.databases() ? "public" : schema;
+        if (tenancy.databases()) {
+            server = Database.open(settings(given), Tenancy.NONE);
+            server.read(tx -> tx.update(new Sql("CREATE DATABASE " + schema)));
+            address = given.replaceFirst("^([a-z]+://[^/]+)/[^?]*", "$1/" + schema);
+        } else {
+            server = null;
+            address = with(given, "search_path=" + schema);
         }
-        database = Database.open(settings(tenancy == Tenancy.NONE ? address : address + "&role=" + BOUND), tenancy);
+        owner = Database.open(settings(address), tenancy.databases() ? tenancy : Tenancy.NONE);
+        if (!tenancy.databases()) {
+            script("CREATE SCHEMA " + schema);
+        }
+        if (tenancy != Tenancy.NONE) {
+            script("DO $$ BEGIN CREATE ROLE " + BOUND + "; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$");
+            script("GRANT USAGE ON SCHEMA " + place + " TO " + BOUND);
+            script("ALTER DEFAULT PRIVILEGES IN SCHEMA " + place + " GRANT ALL ON TABLES TO " + BOUND);
+            script(REGISTER);
+        }
+        if (tenancy.databases()) {
+            script("ALTER TABLE tenant ADD COLUMN database_name varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED, "
+                + "ADD COLUMN schema_version integer NOT NULL DEFAULT 0");
+        }
+        if (tenancy == Tenancy.SOME_OWN_DATABASES) {
+            script("ALTER TABLE tenant ADD COLUMN placement varchar(16) NOT NULL DEFAULT 'shared' CHECK (placement IN ('shared', 'dedicated', 'moving'))");
+        }
+        database = Database.open(settings(tenancy == Tenancy.NONE ? address : with(address, "role=" + BOUND)), tenancy);
+    }
+
+    private static String with(String address, String parameter) {
+        return address + (address.contains("?") ? "&" : "?") + parameter;
+    }
+
+    /** Runs statements as the role that owns the tables. */
+    public void script(String statements) {
+        owner.inTx(Reach.PLATFORM, tx -> {
+            tx.script(statements);
+            return null;
+        });
+    }
+
+    /** The first value of an answer, as the role that owns the tables. */
+    public String one(String sql, Object... values) {
+        return owner.read(Reach.PLATFORM, tx -> tx.one(new Sql(sql, values), row -> row.text(1)));
+    }
+
+    /** What makes the databases of tenants. It works as the owner, for the role of the service. */
+    public Provisioner provisioner(List<Migration> migrations, String... tables) {
+        return new Provisioner(owner, migrations, List.of(tables), settings(address).tenants());
     }
 
     /** The register of the tenants, and the trail, as the migrations of a project make them. */
@@ -52,7 +94,8 @@ public final class TestDatabase implements AutoCloseable {
           outcome varchar(16) NOT NULL, details jsonb)""";
 
     private static Config.Database settings(String address) {
-        return new Config.Database(address, false, true, 4, Duration.ofSeconds(15), false);
+        return new Config.Database(address, false, true, 4, Duration.ofSeconds(15), false,
+            new Config.TenantDatabases(address, 2, 2, BOUND, true, Duration.ZERO));
     }
 
     public Database get() {
@@ -77,7 +120,17 @@ public final class TestDatabase implements AutoCloseable {
     @Override
     public void close() {
         database.close();
-        owner.inTx(tx -> tx.update(new Sql("DROP SCHEMA " + Sql.quote(schema) + " CASCADE")));
+        if (server == null) {
+            script("DROP SCHEMA " + schema + " CASCADE");
+            owner.close();
+            return;
+        }
+        List<String> names = owner.read(Reach.PLATFORM, tx -> tx.list(new Sql("SELECT d.datname FROM tenant t JOIN pg_database d ON d.datname = t.database_name"), row -> row.text(1)));
         owner.close();
+        for (String name : names) {
+            server.read(tx -> tx.update(new Sql("DROP DATABASE " + name + " WITH (FORCE)")));
+        }
+        server.read(tx -> tx.update(new Sql("DROP DATABASE " + schema + " WITH (FORCE)")));
+        server.close();
     }
 }

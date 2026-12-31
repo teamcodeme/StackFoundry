@@ -35,7 +35,7 @@ function generated(schema, extra = '', name = 'shop') {
 }
 const errorsOf = (schema, extra = '') => generateJava(ok('m.jdl', schema), config(extra), options).errors ?? [];
 
-for (const name of ['java-store', 'java-tenant-store', 'java-schema-store']) test(`${name} output matches the golden file list and hashes`, () => {
+for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'java-db-store', 'java-hybrid-store']) test(`${name} output matches the golden file list and hashes`, () => {
   const goldenFile = new URL(`../fixtures/golden/java/${name}.files.json`, import.meta.url);
   const { ir, config: cfg } = project(name);
   const r = generateJava(ir, cfg, options);
@@ -48,7 +48,7 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store']) tes
   assert.deepEqual(generateJava(ir, cfg, options).files, r.files, 'a second run is byte-identical');
 });
 
-for (const name of ['java-store', 'java-tenant-store', 'java-schema-store']) test(`${name} has the contract, the suites and the tables of the NestJS service`, () => {
+for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'java-db-store', 'java-hybrid-store']) test(`${name} has the contract, the suites and the tables of the NestJS service`, () => {
   const { ir, config: cfg } = project(name);
   const files = r => Object.fromEntries(r.files.map(f => [f.path, f.content]));
   const own = files(generateJava(ir, cfg, options));
@@ -57,7 +57,7 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store']) tes
   assert.ok(shared.length > 20);
   const start = 'tests/conformance/model.generated.json';
   for (const path of shared.filter(p => p !== start)) assert.equal(own[path], nest[path], path);
-  const withoutStart = text => { const model = JSON.parse(text); delete model.service.start; return model; };
+  const withoutStart = text => { const model = JSON.parse(text); for (const command of ['start', 'provision']) delete model.service[command]; return model; };
   assert.deepEqual(withoutStart(own[start]), withoutStart(nest[start]), 'the suites expect the same of both services');
   // NestJS writes what runs for every tenant apart, so the same tables can stand in another order, or twice.
   const tables = text => [...new Set([...text.matchAll(/CREATE TABLE "(\w+)"/g)].map(x => x[1]))].sort();
@@ -65,7 +65,7 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store']) tes
   assert.deepEqual(Object.keys(own).filter(p => p.startsWith('apps/api/') && p.endsWith('.ts')), [], 'no TypeScript in the service');
 });
 
-for (const [name, tenancy] of [['java-store', 'single'], ['java-tenant-store', 'shared'], ['java-schema-store', 'schema']]) test(`${name} holds exactly the files that the layout plans`, () => {
+for (const [name, tenancy] of [['java-store', 'single'], ['java-tenant-store', 'shared'], ['java-schema-store', 'schema'], ['java-db-store', 'database'], ['java-hybrid-store', 'hybrid']]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateJava(ir, cfg, options);
   const root = `${name.replaceAll('-', '')}/api`;
@@ -149,8 +149,6 @@ test('names of the schema that Java uses too do not clash', () => {
 
 test('what the Java backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
-    ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
-    ['tenancy: { mode: hybrid }\n', 'tenancy.mode: hybrid'],
     ['integrations: { cache: redis }\n', 'integrations.cache'],
     ['integrations: { messaging: nats }\n', 'integrations.messaging'],
     ['jobs: true\n', 'jobs'],
@@ -173,16 +171,26 @@ test('tenants: the platform is out of reach of their administrators, and a servi
   assert.doesNotMatch(files[`${SHOP}modules/core/order/OrderDescription.java`], /\.global\(\)/);
   assert.match(files[`${SHOP}app/ServiceDefinition.java`], /\.tenancy\(Tenancy\.SHARED_TABLES\)/);
   assert.match(generated(schema, 'tenancy: { mode: schema }\n')[`${SHOP}app/ServiceDefinition.java`], /\.tenancy\(Tenancy\.OWN_SCHEMAS\)/);
+  assert.match(generated(schema, 'tenancy: { mode: database }\n')[`${SHOP}app/ServiceDefinition.java`], /\.tenancy\(Tenancy\.OWN_DATABASES\)/);
   const without = generated('entity Order { note String }');
   assert.doesNotMatch(without[`${SHOP}security/AccessPolicies.java`], /platform\(|platform:/);
   assert.doesNotMatch(without[`${SHOP}app/ServiceDefinition.java`], /enancy/);
   assert.match(errorsOf('@Federated\nentity Item { code String unique }', 'tenancy: { mode: shared, federation: true }\n').join('\n'), /tenancy\.federation is not available for the Java backend yet/);
 });
 
+test('only a service whose tenants move knows their tables, those that others point at first', () => {
+  const schema = 'entity Line { note String }\nentity Order { note String }\nrelationship ManyToOne { Line{order required} to Order }';
+  const definition = (text, mode) => generated(text, `tenancy: { mode: ${mode} }\n`)[`${SHOP}app/ServiceDefinition.java`];
+  assert.match(definition(schema, 'hybrid'), /\.tenancy\(Tenancy\.SOME_OWN_DATABASES\)\s+\.tenantTables\(\s*"order",\s*"line"\)/);
+  assert.doesNotMatch(definition(schema, 'database'), /tenantTables/);
+  assert.doesNotMatch(definition('entity A { a String }\nentity B { b String }\nrelationship ManyToOne { A{b} to B }\nrelationship ManyToOne { B{a} to A }', 'hybrid'), /tenantTables/, 'tables in a circle have no order');
+});
+
 test('the tenant suites start the program with its launcher', () => {
   const files = generated('entity Order { note String }', 'tenancy: { mode: shared }\n');
   assert.match(files['tests/generated/support/service-database.ts'], /execFileSync\('java', \['-jar', program, 'migrate'\]/);
   assert.match(files['tests/generated/tenancy/row-level-security.test.ts'], /spawnSync\('java', \['-jar', program\]/);
+  assert.match(generated('entity Order { note String }', 'tenancy: { mode: hybrid }\n')['tests/generated/tenancy/tenant-placement.test.ts'], /spawn\('java', \['-jar', program, 'tenants', 'move', tenant, 'dedicated'\]/);
 });
 
 test('patterns without a meaning in RE2 are refused, and the others keep theirs', () => {

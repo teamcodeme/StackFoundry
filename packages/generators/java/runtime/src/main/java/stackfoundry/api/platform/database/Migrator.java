@@ -5,25 +5,17 @@ package stackfoundry.api.platform.database;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import stackfoundry.api.platform.query.Sql;
 
 /**
  * Applies and takes back migrations. It keeps the same table as the other StackFoundry backends, so a database can move from
  * one to another.
- *
- * <p>Within a file, the line "-- in every tenant schema:" begins statements that run once for each tenant with tables of its
- * own (ADR 0022), and "-- once:" ends them.
  */
 public final class Migrator {
     /** Keeps two instances that start together from migrating at the same time. */
     private static final long LOCK = 7_303_014_100_000_001L;
     private static final String NO_SUCH_TABLE = "42P01";
-    private static final String EVERYWHERE = "in every tenant schema";
-    private static final Pattern SECTION = Pattern.compile("^-- (" + EVERYWHERE + "|once):\\n", Pattern.MULTILINE);
     /**
      * Keeps new tenants from getting their tables while a migration changes those of all others. The function that makes the
      * tables takes it too.
@@ -93,16 +85,14 @@ public final class Migrator {
         return new Status(applied.size(), pending.size(), pending);
     }
 
-    /** Holds the lock without a limit on the time of a statement: an index on a large table takes as long as it takes. */
+    /** The names of the migrations that were applied last, newest first. */
+    public List<String> last(int count) {
+        List<String> applied = database.read(Reach.PLATFORM, Migrator::applied).reversed();
+        return applied.subList(0, Math.min(count, applied.size()));
+    }
+
     private <T> T locked(Function<Connection, T> work) {
-        try (Connection connection = database.connect()) {
-            Tx session = new Tx(connection);
-            session.script("SET statement_timeout = 0");
-            session.script("SELECT pg_advisory_lock(" + LOCK + ")");
-            return work.apply(connection);
-        } catch (SQLException broken) {
-            throw new DatabaseException(broken);
-        }
+        return database.locked(Long.toString(LOCK), work);
     }
 
     private static List<String> applied(Tx tx) {
@@ -110,23 +100,11 @@ public final class Migrator {
     }
 
     /** Runs the statements of a file and the note about it in one transaction. */
-    private static void step(Connection connection, String name, String statements, Sql note) {
-        Consumer<Tx> work = tx -> {
-            int from = 0;
-            boolean everywhere = false;
-            Matcher mark = SECTION.matcher(statements);
-            while (mark.find()) {
-                part(tx, everywhere, statements.substring(from, mark.start()));
-                from = mark.end();
-                everywhere = mark.group(1).equals(EVERYWHERE);
-            }
-            part(tx, everywhere, statements.substring(from));
-            tx.update(note);
-        };
+    private void step(Connection connection, String name, String statements, Sql note) {
         try {
             Database.inTx(connection, tx -> {
-                work.accept(tx);
-                return null;
+                Section.of(statements).forEach(section -> run(tx, section));
+                return tx.update(note);
             });
         } catch (DatabaseException refused) {
             throw new DatabaseException("migration " + name, refused);
@@ -135,11 +113,14 @@ public final class Migrator {
         }
     }
 
-    private static void part(Tx tx, boolean everywhere, String statements) {
-        if (everywhere) {
-            inEverySchema(tx, statements);
+    private void run(Tx tx, Section section) {
+        if (section.ofTenants() && database.tenancy() == Tenancy.OWN_DATABASES) {
+            return; // the provisioner runs them, in the database of each tenant
+        }
+        if (section.ofTenants() && database.tenancy() == Tenancy.OWN_SCHEMAS) {
+            inEverySchema(tx, section.statements());
         } else {
-            tx.script(statements);
+            tx.script(section.statements());
         }
     }
 
@@ -153,7 +134,7 @@ public final class Migrator {
             row -> row.text(1));
         String path = tx.one(new Sql("SELECT current_setting('search_path')"), row -> row.text(1));
         for (String tenant : tenants) {
-            tx.one(Tenancy.OWN_SCHEMAS.select(tenant), row -> row.text(1));
+            Tenancy.OWN_SCHEMAS.select(tx, tenant);
             try {
                 tx.script(statements);
             } catch (DatabaseException refused) {

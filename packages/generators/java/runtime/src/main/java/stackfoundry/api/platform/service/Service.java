@@ -3,11 +3,13 @@
 package stackfoundry.api.platform.service;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -21,9 +23,7 @@ import org.springframework.context.support.GenericApplicationContext;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.DatabaseException;
-import stackfoundry.api.platform.database.Migrator;
 import stackfoundry.api.platform.logging.Logging;
-import stackfoundry.api.platform.web.Json;
 
 /** Runs the program: the API with its metrics, or one of the commands. */
 public final class Service {
@@ -53,7 +53,9 @@ public final class Service {
             if (command.isEmpty()) {
                 start(application, definition, lookup, out);
             } else if (command.getFirst().equals("migrate")) {
-                migrate(definition, lookup, out, command.subList(1, command.size()));
+                migrate(definition, lookup, out, err, command.subList(1, command.size()));
+            } else if (command.getFirst().equals("tenants") && definition.tenancy().databases()) {
+                Command.run(definition, lookup, err, schema -> new TenantCommands(schema, definition.tenancy(), out).run(command.subList(1, command.size())));
             } else if (command.equals(List.of("health"))) {
                 checkHealth(Config.port(lookup));
             } else {
@@ -83,11 +85,12 @@ public final class Service {
         Logging logging = Logging.start(config.log(), out);
         Database database = Database.open(config.database(), definition.tenancy());
         try {
+            Schema schema = new Schema(definition, config.database(), database);
             if (config.database().migrationsRun()) {
-                new Migrator(database, definition.migrations()).run();
+                schema.migrate(quiet());
             }
             refuseUnconfined(database);
-            return application(application, definition, config, logging, database).run();
+            return application(application, definition, config, logging, database, schema).run();
         } catch (RuntimeException failed) {
             database.close();
             throw failed;
@@ -103,7 +106,7 @@ public final class Service {
         }
     }
 
-    private static SpringApplication application(Class<?> application, Definition definition, Config config, Logging logging, Database database) {
+    private static SpringApplication application(Class<?> application, Definition definition, Config config, Logging logging, Database database, Schema schema) {
         System.setProperty(LoggingSystem.SYSTEM_PROPERTY, LoggingSystem.NONE); // the logs are ours already
         SpringApplication spring = new SpringApplication(ServiceConfiguration.class, application);
         spring.setWebApplicationType(WebApplicationType.NONE); // the listener opens the port, and nothing else may
@@ -116,27 +119,30 @@ public final class Service {
             beans.registerBean(Config.class, () -> config);
             beans.registerBean(Logging.class, () -> logging);
             beans.registerBean(Database.class, () -> database);
+            beans.registerBean(Schema.class, () -> schema);
         });
         return spring;
     }
 
-    private static void migrate(Definition definition, UnaryOperator<String> lookup, PrintStream out, List<String> args) {
+    private static PrintStream quiet() {
+        return new PrintStream(OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8);
+    }
+
+    private static void migrate(Definition definition, UnaryOperator<String> lookup, PrintStream out, PrintStream err, List<String> args) {
         boolean describe = args.equals(List.of("--status"));
         boolean revert = args.size() == 2 && args.getFirst().equals("--revert") && args.getLast().matches("[1-9]\\d{0,5}");
         if (!args.isEmpty() && !describe && !revert) {
             throw new IllegalArgumentException(USAGE);
         }
-        try (Database database = Database.open(Config.database(lookup), definition.tenancy())) {
-            Migrator migrator = new Migrator(database, definition.migrations());
+        Command.run(definition, lookup, err, schema -> {
             if (describe) {
-                out.print(Json.write(migrator.status()) + "\n");
+                schema.describe(out);
             } else if (revert) {
-                migrator.revert(Integer.parseInt(args.getLast()));
-                out.print("Reverted " + args.getLast() + " migration(s).\n");
+                schema.revert(Integer.parseInt(args.getLast()), out);
             } else {
-                out.print("Applied " + migrator.run() + " migration(s).\n");
+                schema.migrate(out);
             }
-        }
+        });
     }
 
     /** The health check of a container whose image has no other program. */

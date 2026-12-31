@@ -519,14 +519,15 @@ jobs:
     # start the container image, and regenerate with a schema change. The capability registry marks native-spring-boot as verified
     # because of this job. java-tenant-store has the schema of tenant-store: tenants in one database, kept apart by row-level
     # security. java-schema-store has a PostgreSQL schema for each tenant, and the schema change must reach the tables of a tenant
-    # that is there already (ADR 0101). The npm test of these two makes the role that the service needs, and runs the suites with it.
+    # that is there already (ADR 0101). java-db-store has a database for each tenant, and java-hybrid-store shared tables with databases
+    # for some (ADR 0102). The npm test of the projects with tenants makes the role that the service needs, and runs the suites with it.
     name: Generated Java app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        fixture: [java-store, java-tenant-store, java-schema-store]
+        fixture: [java-store, java-tenant-store, java-schema-store, java-db-store, java-hybrid-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -629,10 +630,14 @@ jobs:
           npm run test:dr 2>&1 | tee /tmp/dr.log
           grep -q '^# skipped 0' /tmp/dr.log
       - name: A tenant with tables of its own, which the schema change must reach
-        if: matrix.fixture == 'java-schema-store'
+        if: contains(fromJSON('["java-schema-store", "java-db-store", "java-hybrid-store"]'), matrix.fixture)
         run: |
           tenant="$("$PSQL" "$DATABASE_URL" -AtXq -v ON_ERROR_STOP=1 -c "INSERT INTO tenant (slug, name) VALUES ('before', 'Before the change') RETURNING id")"
-          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT provision_tenant_schema('$tenant')"
+          case "${{ matrix.fixture }}" in
+            java-schema-store) "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT provision_tenant_schema('$tenant')" ;;
+            java-db-store) java -jar "$APP_DIR/apps/api/target/api.jar" tenants provision "$tenant" ;;
+            java-hybrid-store) java -jar "$APP_DIR/apps/api/target/api.jar" tenants move "$tenant" dedicated ;;
+          esac
       - name: Regenerate with a schema change (P3), migrate behind a verified backup and test again
         run: |
           cp tests/fixtures/regeneration/${{ matrix.fixture }}/store.jdl "$APP_DIR/jdl/store.jdl"
@@ -649,10 +654,11 @@ jobs:
             MIGRATION_VERIFY_DATABASE_URL="postgres://postgres:postgres@localhost:5432/migrate_verify" \
             bash disaster-recovery/migrations/safe-migrate.generated.sh 2>&1 | tee /tmp/migrate.log
           grep -q 'backup verified by restore' /tmp/migrate.log && grep -q 'Applied 1 migration' /tmp/migrate.log
-          if [ "${{ matrix.fixture }}" = java-schema-store ]; then
-            tenant="t_$("$PSQL" "$DATABASE_URL" -AtXq -c "SELECT replace(id::text, '-', '') FROM tenant WHERE slug = 'before'")"
-            test "$("$PSQL" "$DATABASE_URL" -AtXq -c "SELECT to_regclass('$tenant.review') IS NOT NULL")" = t
-          fi
+          tenant="t_$("$PSQL" "$DATABASE_URL" -AtXq -c "SELECT replace(id::text, '-', '') FROM tenant WHERE slug = 'before'" 2>/dev/null || true)"
+          case "${{ matrix.fixture }}" in
+            java-schema-store) test "$("$PSQL" "$DATABASE_URL" -AtXq -c "SELECT to_regclass('$tenant.review') IS NOT NULL")" = t ;;
+            java-db-store | java-hybrid-store) test "$("$PSQL" "${DATABASE_URL%/*}/$tenant" -AtXq -c "SELECT to_regclass('public.review') IS NOT NULL")" = t ;;
+          esac
           npm test
           npm run test:dr 2>&1 | tee /tmp/dr2.log
           grep -q '^# skipped 0' /tmp/dr2.log

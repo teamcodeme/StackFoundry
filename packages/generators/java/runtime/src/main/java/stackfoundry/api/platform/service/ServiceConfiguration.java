@@ -18,6 +18,7 @@ import stackfoundry.api.platform.admin.Admin;
 import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
+import stackfoundry.api.platform.database.Provisioner;
 import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.policy.Permission;
 import stackfoundry.api.platform.policy.Policies;
@@ -63,8 +64,11 @@ class ServiceConfiguration {
     }
 
     @Bean
-    Tenants tenants(Database database, Audit audit, Records records) {
-        return new Tenants(database, audit, records.ofTenants());
+    Tenants tenants(Database database, Audit audit, Records records, Config config, Schema schema) {
+        Provisioner provisioner = schema.provisioner();
+        boolean owner = config.database().migrationsRun(); // only the owner of the schema may make databases
+        return new Tenants(database, audit, records.ofTenants(),
+            provisioner == null ? null : new Tenants.OwnDatabases(provisioner.version(), owner ? provisioner::provision : null));
     }
 
     @Bean

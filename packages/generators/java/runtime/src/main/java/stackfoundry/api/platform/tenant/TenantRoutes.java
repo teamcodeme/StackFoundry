@@ -68,7 +68,7 @@ public final class TenantRoutes {
         return List.of(
             about(Route.get("/platform/tenants"), call -> Answer.ok(list())),
             about(Route.post("/platform/tenants"), call -> Answer.created(create(call.json()))),
-            about(Route.get("/platform/tenants/:id"), call -> Answer.ok(one(new Sql("SELECT " + COLUMNS + " FROM tenant WHERE id = ?", call.id())))),
+            about(Route.get("/platform/tenants/:id"), call -> Answer.ok(load(call.id()))),
             about(Route.patch("/platform/tenants/:id"), call -> Answer.ok(update(call.id(), call.json()))),
             about(Route.get("/platform/tenants/:id/quotas"), call -> Answer.ok(quotas(call.id()))),
             about(Route.put("/platform/tenants/:id/quotas"), call -> Answer.ok(limit(call.id(), call.json()))),
@@ -96,8 +96,10 @@ public final class TenantRoutes {
         }
         String name = name(body);
         body.check();
+        boolean waits = database.tenancy() == Tenancy.OWN_DATABASES;
         Customer created = database.inTx(Reach.PLATFORM, tx -> {
-            Customer made = tx.one(new Sql("INSERT INTO tenant (slug, name) VALUES (?, ?) RETURNING " + COLUMNS, slug.stringValue(), name), Customer::read);
+            Customer made = tx.one(new Sql("INSERT INTO tenant (slug, name, status) VALUES (?, ?, ?) RETURNING " + COLUMNS, slug.stringValue(), name,
+                waits ? "provisioning" : "active"), Customer::read);
             if (database.tenancy() == Tenancy.OWN_SCHEMAS) {
                 // A function of the database makes the tables, so this service needs no right to make any.
                 tx.one(new Sql("SELECT provision_tenant_schema(?)", made.id), row -> row.text(1));
@@ -105,7 +107,11 @@ public final class TenantRoutes {
             return made;
         });
         tenants.audit.change("create", "tenant", created.id, null);
-        return created;
+        if (!waits) {
+            return created;
+        }
+        tenants.provision(created.id);
+        return load(created.id);
     }
 
     /** Renames a tenant, or suspends it: nobody can use it then until it is active again. */
@@ -120,7 +126,14 @@ public final class TenantRoutes {
             }
         }
         body.check();
-        Customer changed = one(new Sql("UPDATE tenant SET name = coalesce(?, name), status = coalesce(?, status) WHERE id = ? RETURNING " + COLUMNS, name, status, id));
+        // Only the provisioner activates a tenant that waits for its database.
+        String ready = status == null ? "" : " AND status NOT IN ('provisioning', 'failed')";
+        Sql change = new Sql("UPDATE tenant SET name = coalesce(?, name), status = coalesce(?, status) WHERE id = ?" + ready + " RETURNING " + COLUMNS, name, status, id);
+        Customer changed = database.inTx(Reach.PLATFORM, tx -> tx.one(change, Customer::read));
+        if (changed == null) {
+            load(id);
+            throw Problem.conflict("The database of this tenant is not ready yet.");
+        }
         tenants.audit.change("update", "tenant", id, null);
         return changed;
     }
@@ -137,6 +150,10 @@ public final class TenantRoutes {
             body.refuse("name must be a text of 1 to 200 characters");
         }
         return name;
+    }
+
+    private Customer load(String id) {
+        return one(new Sql("SELECT " + COLUMNS + " FROM tenant WHERE id = ?", id));
     }
 
     /** Runs a statement that returns one tenant, or a 404. */

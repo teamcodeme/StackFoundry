@@ -144,7 +144,7 @@ const javaRules: Record<string, CapabilityRule> = {
   'feature.trackViews': SUPPORTED, 'feature.archiveStatus': SUPPORTED, 'feature.activeStatus': SUPPORTED, 'feature.markedForDeletion': SUPPORTED,
   'feature.skipClient': notApplicable('API-only generation has no client'), 'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
   'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P5', 'server sessions'),
-  'entity.tenancy': SUPPORTED, 'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'tenancy.schema': SUPPORTED,
+  'entity.tenancy': SUPPORTED, 'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'tenancy.schema': SUPPORTED, 'tenancy.database': SUPPORTED, 'tenancy.hybrid': SUPPORTED,
   'deployment.docker': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,

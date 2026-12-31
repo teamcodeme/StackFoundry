@@ -1,4 +1,5 @@
 import type { ProjectModel } from '../nest/model.js';
+import { movableTables } from '../nest/disaster-recovery/scripts.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
 import { ADMIN_PERMISSIONS, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
@@ -32,6 +33,8 @@ public class Application {
 }`);
 }
 
+const TENANCY = { shared: 'SHARED_TABLES', schema: 'OWN_SCHEMAS', database: 'OWN_DATABASES', hybrid: 'SOME_OWN_DATABASES' } as const;
+
 /** <package>/app/ServiceDefinition.java */
 export function definitionFile(m: ProjectModel): string {
   const own = basePackage(m);
@@ -49,6 +52,13 @@ export function definitionFile(m: ProjectModel): string {
     `metrics(${m.observability.metrics})`,
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
+  const movable = mode === 'hybrid' ? movableTables(m) : [];
+  const parts = [
+    ...(mode === 'single' ? [] : [`.tenancy(${java.use(`${own}.platform.database.Tenancy`)}.${TENANCY[mode]})`]),
+    ...(movable.length ? [`.${call('tenantTables', movable.map(str))}`] : []),
+    `.policies(${policies}.all())`,
+    `.${call('entities', entities)}`,
+  ];
   return java.text(GENERATED_JAVA, `/** Puts this service together. */
 public final class ServiceDefinition {
     private ServiceDefinition() {
@@ -58,10 +68,8 @@ public final class ServiceDefinition {
     public static ${definition} create() {
         ${defaults} defaults = new ${defaults}(${str(m.name)})
 ${settings.map(x => `            .${x}`).join('\n')};
-        return new ${definition}(defaults)${mode === 'single' ? '' : `
-            .tenancy(${java.use(`${own}.platform.database.Tenancy`)}.${mode === 'schema' ? 'OWN_SCHEMAS' : 'SHARED_TABLES'})`}
-            .policies(${policies}.all())
-${indent(`.${call('entities', entities)}`, 12)};
+        return new ${definition}(defaults)
+${indent(parts.join('\n'), 12)};
     }
 }`);
 }

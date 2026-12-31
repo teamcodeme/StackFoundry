@@ -14,4 +14,9 @@
     <Class name="stackfoundry.api.platform.status.Process"/>
     <Bug pattern="DMI_HARDCODED_ABSOLUTE_FILENAME"/>
   </Match>
+  <!-- COPY takes no parameters: the names of the tables are those of the schema, and quoted. The one of the tenant is a setting. -->
+  <Match>
+    <Class name="stackfoundry.api.platform.database.Move"/>
+    <Bug pattern="SQL_NONCONSTANT_STRING_PASSED_TO_EXECUTE"/>
+  </Match>
 </FindBugsFilter>

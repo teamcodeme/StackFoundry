@@ -26,6 +26,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -200,6 +201,71 @@ class ServiceTest {
             """);
         assertThat(run("migrate", "--revert", "2")).isEqualTo(1);
         assertThat(err.toString(StandardCharsets.UTF_8)).isEqualTo("only 1 migration(s) are applied\n");
+    }
+
+    /** A service whose tenants have databases, on a server where the test may make some. */
+    private void withTenants(TestDatabase own, Consumer<Definition> work) {
+        settings.put("DATABASE_URL", own.address());
+        settings.put("TENANT_APP_ROLE", "stackfoundry_test");
+        settings.put("TENANT_MOVE_GRACE_MS", "0");
+        String box = "CREATE TABLE box (tenant_id uuid NOT NULL, id integer)";
+        work.accept(new Definition(new Defaults("shop")).tenantTables("box").migrations(List.of(
+            new Migration("Boxes1700000000001", 1_700_000_000_001L, "-- in every tenant database:\n" + box, "-- in every tenant database:\nDROP TABLE box"))));
+    }
+
+    @Test
+    void databasesOfTenants() {
+        try (TestDatabase own = new TestDatabase(Tenancy.OWN_DATABASES)) {
+            String id = own.one("INSERT INTO tenant (slug, name, status) VALUES ('one', 'One', 'provisioning') RETURNING id::text");
+            withTenants(own, definition -> {
+                definition.tenancy(Tenancy.OWN_DATABASES);
+                String database = "t_" + id.replace("-", "");
+                assertThat(run(definition, "migrate", "--status")).isZero();
+                assertThat(run(definition, "migrate")).isZero();
+                assertThat(run(definition, "migrate", "--status")).isZero();
+                own.script("UPDATE tenant SET schema_version = 0");
+                assertThat(run(definition, "migrate", "--status")).isZero();
+                assertThat(run(definition, "tenants", "status")).isZero();
+                assertThat(run(definition, "tenants", "migrate")).isZero();
+                assertThat(run(definition, "tenants", "provision", id)).isZero();
+                assertThat(run(definition, "migrate", "--revert", "1")).isZero();
+                assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo("""
+                    {"applied":0,"pending":1,"names":["Boxes1700000000001"],"tenantsBehind":0}
+                    Applied 1 migration(s).
+                    Tenant databases: 1 provisioned, 0 migrated, 0 current, 0 failed.
+                    {"applied":1,"pending":0,"names":[],"tenantsBehind":0}
+                    {"applied":1,"pending":1,"names":["1 tenant database(s)"],"tenantsBehind":1}
+                    {"target":1,"behind":1,"tenants":[{"id":"%s","database":"%s","status":"active","version":0}]}
+                    {"provisioned":[],"migrated":[],"current":1,"failed":[]}
+                    Provisioned tenant %s.
+                    Reverted 1 migration(s).
+                    """.formatted(id, database, id));
+                assertThat(run(definition, "tenants", "move", id, "shared")).as("only some tenants can move").isEqualTo(1);
+                for (String wrong : List.of("tenants", "tenants status now", "tenants provision", "tenants watch 0", "tenants watch x")) {
+                    assertThat(run(definition, wrong.split(" "))).as(wrong).isEqualTo(1);
+                }
+                assertThat(err.toString(StandardCharsets.UTF_8)).contains("api tenants provision <id>", "every 1 to 3600 seconds");
+                assertThat(run("tenants", "status")).as("a service without them").isEqualTo(1);
+            });
+        }
+    }
+
+    @Test
+    void aFailureOfOneTenantIsToldAtTheEnd() {
+        try (TestDatabase own = new TestDatabase(Tenancy.SOME_OWN_DATABASES)) {
+            String id = own.one("INSERT INTO tenant (slug, name) VALUES ('one', 'One') RETURNING id::text");
+            withTenants(own, definition -> {
+                definition.tenancy(Tenancy.SOME_OWN_DATABASES);
+                assertThat(run(definition, "migrate")).isZero();
+                assertThat(run(definition, "tenants", "move", id, "dedicated")).isZero();
+                assertThat(out.toString(StandardCharsets.UTF_8)).endsWith("{\"tenant\":\"" + id + "\",\"to\":\"dedicated\",\"rows\":{\"box\":0}}\n");
+                own.script("DROP TABLE box; DELETE FROM migrations; UPDATE tenant SET status = 'failed'");
+                settings.put("TENANT_APP_ROLE", "nobody_has_this_role");
+                assertThat(run(definition, "migrate")).isEqualTo(1);
+                assertThat(out.toString(StandardCharsets.UTF_8)).endsWith("0 migrated, 0 current, 1 failed.\n");
+                assertThat(err.toString(StandardCharsets.UTF_8)).contains(id, "nobody_has_this_role");
+            });
+        }
     }
 
     @ParameterizedTest

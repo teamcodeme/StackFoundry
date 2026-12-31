@@ -28,6 +28,10 @@ public final class Tx {
         this.connection = connection;
     }
 
+    Connection connection() {
+        return connection;
+    }
+
     /** Runs a statement and returns how many rows it changed. */
     public int update(Sql sql) {
         try (PreparedStatement statement = prepare(sql)) {

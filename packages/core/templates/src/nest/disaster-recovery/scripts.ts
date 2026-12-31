@@ -390,6 +390,12 @@ export function tenantRestoreOrder(m: ProjectModel): { tables: string[]; joins: 
   return { tables: order.map(table), joins: owned.flatMap(e => auxiliaryTables(e).map(pgName)).sort(), cyclic };
 }
 
+/** The tables of a tenant that moves, those that others point at first. Without an order that suits their foreign keys there are none. */
+export function movableTables(m: ProjectModel): readonly string[] {
+  const { tables, joins, cyclic } = tenantRestoreOrder(m);
+  return cyclic ? [] : [...tables, ...joins];
+}
+
 /** disaster-recovery/restore/restore-tenant.generated.sh — bring back one tenant without touching the others. */
 export function restoreTenantScript(m: ProjectModel): string {
   const { tables, joins, cyclic } = tenantRestoreOrder(m);

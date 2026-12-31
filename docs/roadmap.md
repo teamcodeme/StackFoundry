@@ -258,6 +258,7 @@ Part 21 ([ADR 0098](adr/0098-go-full-stack.md)): full-stack projects with a Go s
 Part 22 ([ADR 0099](adr/0099-go-aws-lambda.md)): AWS Lambda (fixture `go-lambda-store`). With it, Go offers everything that NestJS offers.
 The native Java backend, part 1 ([ADR 0100](adr/0100-native-java-backend.md)): REST, one tenant, through the same conformance suites (fixture `java-store`).
 Part 2 ([ADR 0101](adr/0101-java-tenants.md)): tenants in shared tables or in a schema for each (fixtures `java-tenant-store`, `java-schema-store`).
+Part 3 ([ADR 0102](adr/0102-java-tenant-databases.md)): a database for each tenant, or for some of them (fixtures `java-db-store`, `java-hybrid-store`).
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

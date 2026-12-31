@@ -46,6 +46,13 @@ class ConfigTest {
     }
 
     @Test
+    void databasesOfTenantsAreReachedLikeTheirRegister() {
+        assertThat(load(shop()).database().tenants()).isEqualTo(new Config.TenantDatabases("postgres://app@db/shop", 50, 3, "app", false, Duration.ofSeconds(5)));
+        assertThat(load(shop(), "TENANT_DATABASE_URL=postgres://t@db/x", "TENANT_DATABASE_CACHE=7", "TENANT_DATABASE_POOL_SIZE=1", "TENANT_APP_ROLE=shop",
+            "TENANT_MOVE_GRACE_MS=0").database().tenants()).isEqualTo(new Config.TenantDatabases("postgres://t@db/x", 7, 1, "shop", true, Duration.ZERO));
+    }
+
+    @Test
     void productionStartsWithTheSafeSettings() {
         Config config = load(shop(), "NODE_ENV=production", "METRICS_TOKEN=" + SECRET);
         assertThat(config.apiDocs()).isFalse();

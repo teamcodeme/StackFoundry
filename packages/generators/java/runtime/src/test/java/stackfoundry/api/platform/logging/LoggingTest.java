@@ -5,6 +5,7 @@ package stackfoundry.api.platform.logging;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -44,6 +45,17 @@ class LoggingTest {
         assertThat(line.get("logger").stringValue()).isEqualTo("test");
         assertThat(line.get("time").stringValue()).matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z");
         assertThat(line.get("error").stringValue()).contains("postgres://[removed]@db/shop");
+    }
+
+    @Test
+    void theStreamStaysOpenForTheLastWordsOfTheProgram() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream err = new PrintStream(out, true, StandardCharsets.UTF_8);
+        try (Logging logging = Logging.start(settings("info", false), err)) {
+            logging.logger("test").info("at work");
+        }
+        err.print("what went wrong");
+        assertThat(out.toString(StandardCharsets.UTF_8)).endsWith("}\nwhat went wrong");
     }
 
     @Test

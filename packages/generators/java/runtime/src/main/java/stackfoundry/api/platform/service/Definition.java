@@ -19,6 +19,7 @@ public final class Definition {
 
     final Defaults defaults;
     private Tenancy tenancy = Tenancy.NONE;
+    private List<String> tenantTables = List.of();
     private PolicySet policies = new PolicySet();
     private List<Entity<?>> entities = List.of();
     private Supplier<List<Migration>> migrations = Migration::all;
@@ -31,6 +32,12 @@ public final class Definition {
     /** How the records of the tenants are kept apart. */
     public Definition tenancy(Tenancy mode) {
         tenancy = mode;
+        return this;
+    }
+
+    /** The tables of a tenant that can move to a database of its own, those that others point at first. */
+    public Definition tenantTables(String... tables) {
+        tenantTables = List.of(tables);
         return this;
     }
 
@@ -54,6 +61,10 @@ public final class Definition {
 
     Tenancy tenancy() {
         return tenancy;
+    }
+
+    List<String> tenantTables() {
+        return tenantTables;
     }
 
     PolicySet policies() {

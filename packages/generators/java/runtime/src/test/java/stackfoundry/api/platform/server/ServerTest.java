@@ -74,7 +74,7 @@ class ServerTest {
             }))));
         routes.addAll(List.of(more));
         return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), new Policies(new PolicySet().permission("order:read", "admin"), Map.of()),
-            new Audit(null, metrics, false), new Monitor(log), withTenants ? new Tenants(null, new Audit(null, metrics, false), List.of()) : null, "{\"openapi\":\"3.1.0\"}".getBytes(StandardCharsets.UTF_8)), routes);
+            new Audit(null, metrics, false), new Monitor(log), withTenants ? new Tenants(null, new Audit(null, metrics, false), List.of(), null) : null, "{\"openapi\":\"3.1.0\"}".getBytes(StandardCharsets.UTF_8)), routes);
     }
 
     private final Server server = start(new Config.RateLimit(false, 0));

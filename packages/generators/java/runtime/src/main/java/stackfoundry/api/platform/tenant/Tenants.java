@@ -6,8 +6,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.database.Database;
+import stackfoundry.api.platform.database.Placement;
 import stackfoundry.api.platform.database.Reach;
 import stackfoundry.api.platform.database.Row;
 import stackfoundry.api.platform.problem.Problem;
@@ -31,12 +33,34 @@ public final class Tenants {
     final Audit audit;
     final List<String> resources;
 
-    /** A tenant that is active, and whether the caller is a member. */
-    private record Found(Tenant tenant, boolean member) {
+    private final OwnDatabases own;
+
+    /**
+     * What is asked of tenants with a database of their own (ADR 0023).
+     *
+     * @param version the number of migrations that such a database must have
+     * @param provision makes one at once; null where only a program with the rights of the owner does that
+     */
+    public record OwnDatabases(int version, Consumer<String> provision) {
     }
 
-    /** The resources are those whose records belong to tenants: a quota can limit them. */
-    public Tenants(Database database, Audit audit, List<String> resources) {
+    /**
+     * A tenant that is active.
+     *
+     * @param member whether the caller is one
+     * @param ready false while its records are on their way, or its tables are
+     */
+    private record Found(Tenant tenant, boolean member, boolean ready) {
+    }
+
+    /**
+     * The register in this database.
+     *
+     * @param resources those whose records belong to tenants: a quota can limit them
+     * @param own null in a service where no tenant has a database of its own
+     */
+    public Tenants(Database database, Audit audit, List<String> resources, OwnDatabases own) {
+        this.own = own;
         this.database = database;
         this.audit = audit;
         this.resources = resources;
@@ -60,13 +84,36 @@ public final class Tenants {
             audit.security("tenant.denied", false, Map.of("tenant", id));
             throw Problem.forbidden("You are not a member of an active tenant with this id.");
         }
+        if (!found.ready) {
+            throw Problem.unavailable("This tenant is being moved or upgraded. Try again shortly.");
+        }
         Request.current().tenant(found.tenant);
     }
 
     private Found find(String id) {
-        Sql sql = new Sql("SELECT t.quotas, m.tenant_id IS NOT NULL, to_json(coalesce(m.roles, '{}'))::text FROM tenant t "
+        Sql sql = new Sql("SELECT t.quotas, m.tenant_id IS NOT NULL, to_json(coalesce(m.roles, '{}'))::text" + place() + " FROM tenant t "
             + "LEFT JOIN tenant_member m ON m.tenant_id = t.id AND m.subject = ? WHERE t.id = ? AND t.status = 'active'", Request.subject(), id);
-        return database.read(Reach.PLATFORM, tx -> tx.one(sql, row -> new Found(new Tenant(id, roles(row, 3), quotas(row, 1), false), row.flag(2))));
+        return database.read(Reach.PLATFORM, tx -> tx.one(sql, row -> {
+            Placement at = own == null ? Placement.SHARED : Placement.of(row.text(4));
+            boolean ready = at == Placement.SHARED || at == Placement.DEDICATED && row.integer(5) == own.version;
+            return new Found(new Tenant(id, roles(row, 3), quotas(row, 1), at == Placement.DEDICATED), row.flag(2), ready);
+        }));
+    }
+
+    /** Where the records of the tenant are, and how far its database is. */
+    private String place() {
+        return switch (database.tenancy()) {
+            case OWN_DATABASES -> ", 'dedicated', t.schema_version";
+            case SOME_OWN_DATABASES -> ", t.placement, t.schema_version";
+            default -> "";
+        };
+    }
+
+    /** Makes the database of a new tenant, where the service may. Otherwise the tenant waits for the program that does it. */
+    void provision(String tenant) {
+        if (own != null && own.provision != null) {
+            own.provision.accept(tenant);
+        }
     }
 
     static List<String> roles(Row row, int column) {

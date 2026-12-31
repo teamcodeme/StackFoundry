@@ -7,6 +7,8 @@ import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.OutputStreamAppender;
 import ch.qos.logback.core.encoder.LayoutWrappingEncoder;
+import java.io.FilterOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -25,6 +27,23 @@ public final class Logging implements AutoCloseable {
     /** Libraries tell a lot about themselves. Only their problems are of interest. */
     private static final List<String> LIBRARIES = List.of("com", "io", "jakarta", "jdk", "org", "sun");
 
+    /** A stream that stays open when the logs end: the program can have more to say. */
+    private static final class Borrowed extends FilterOutputStream {
+        Borrowed(OutputStream out) {
+            super(out);
+        }
+
+        @Override
+        public void write(byte[] bytes, int from, int length) throws IOException {
+            out.write(bytes, from, length);
+        }
+
+        @Override
+        public void close() throws IOException {
+            flush();
+        }
+    }
+
     private final LoggerContext context;
 
     private Logging(LoggerContext context) {
@@ -35,6 +54,7 @@ public final class Logging implements AutoCloseable {
     public static Logging start(Config.Log settings, OutputStream out) {
         LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
         context.reset();
+        context.start(); // it can have been stopped before
         LogLayout layout = new LogLayout(settings);
         layout.setContext(context);
         layout.start();
@@ -46,7 +66,7 @@ public final class Logging implements AutoCloseable {
         OutputStreamAppender<ILoggingEvent> appender = new OutputStreamAppender<>();
         appender.setContext(context);
         appender.setEncoder(encoder);
-        appender.setOutputStream(out);
+        appender.setOutputStream(new Borrowed(out));
         appender.start();
         Level level = Level.toLevel(settings.level());
         context.getLogger(Logger.ROOT_LOGGER_NAME).setLevel(level);

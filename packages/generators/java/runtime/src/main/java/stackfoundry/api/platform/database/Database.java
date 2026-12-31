@@ -18,36 +18,59 @@ import org.postgresql.ssl.NonValidatingFactory;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.query.Sql;
 import stackfoundry.api.platform.request.Request;
+import stackfoundry.api.platform.request.Tenant;
 
 /** The connections to PostgreSQL. */
 public final class Database implements AutoCloseable {
     private static final Duration CONNECT = Duration.ofSeconds(10);
     private static final Duration LONGEST_LIFE = Duration.ofMinutes(30);
 
-    private final PGSimpleDataSource source;
+    /** How long a connection to the database of one tenant waits for more work. */
+    private static final Duration IDLE_HOME = Duration.ofMinutes(1);
+
+    private final Config.Database settings;
     private final HikariDataSource pool;
+    /** The databases of single tenants; null in a service without them. */
+    private final Homes<HikariDataSource> homes;
     private final Tenancy tenancy;
     /** Whether the role has been checked. It cannot change while the service runs without a new connection address. */
     private volatile boolean confined;
 
-    private Database(PGSimpleDataSource source, HikariDataSource pool, Tenancy tenancy) {
-        this.source = source;
-        this.pool = pool;
+    private Database(Config.Database settings, Tenancy tenancy) {
+        this.settings = settings;
         this.tenancy = tenancy;
+        pool = pool("database", source("DATABASE_URL", settings.url(), settings), settings.poolSize());
+        homes = tenancy.databases() ? new Homes<>(settings.tenants().databases(), this::home, unused -> Thread.startVirtualThread(unused::close)) : null;
     }
 
     /** Prepares the connections. The first one is made when the first statement runs. */
     public static Database open(Config.Database settings, Tenancy tenancy) {
-        PGSimpleDataSource source = source("DATABASE_URL", settings.url(), settings);
+        if (tenancy.databases()) {
+            source("TENANT_DATABASE_URL", settings.tenants().url(), settings); // a wrong one stops the start, not a request
+        }
+        return new Database(settings, tenancy);
+    }
+
+    private static HikariDataSource pool(String name, PGSimpleDataSource source, int most) {
         HikariConfig pool = new HikariConfig();
-        pool.setPoolName("database");
+        pool.setPoolName(name);
         pool.setDataSource(source);
-        pool.setMaximumPoolSize(settings.poolSize());
+        pool.setMaximumPoolSize(most);
         pool.setMinimumIdle(1);
         pool.setConnectionTimeout(CONNECT.toMillis());
         pool.setMaxLifetime(LONGEST_LIFE.toMillis());
         pool.setInitializationFailTimeout(-1); // the service starts without the database, and is not ready
-        return new Database(source, new HikariDataSource(pool), tenancy);
+        return new HikariDataSource(pool);
+    }
+
+    /** The connections to the database of one tenant. */
+    private HikariDataSource home(String tenant) {
+        PGSimpleDataSource source = source("TENANT_DATABASE_URL", settings.tenants().url(), settings);
+        source.setDatabaseName(Tenancy.nameOf(tenant));
+        HikariDataSource home = pool("tenant", source, settings.tenants().poolSize());
+        home.setMinimumIdle(0);
+        home.setIdleTimeout(IDLE_HOME.toMillis());
+        return home;
     }
 
     private static PGSimpleDataSource source(String setting, String url, Config.Database settings) {
@@ -82,13 +105,26 @@ public final class Database implements AutoCloseable {
         return source;
     }
 
-    /** A connection of its own, for work that changes the session. */
-    Connection connect() {
-        try {
-            return source.getConnection();
-        } catch (SQLException unreachable) {
-            throw new DatabaseException(unreachable);
+    /** Runs work with a connection of its own to a database of this server, as the role of this service. There is no limit on the time of a statement. */
+    <T> T apart(String name, Function<Connection, T> work) {
+        PGSimpleDataSource source = source("DATABASE_URL", settings.url(), settings);
+        if (name != null) {
+            source.setDatabaseName(name);
         }
+        try (Connection connection = source.getConnection()) {
+            new Tx(connection).script("SET statement_timeout = 0"); // an index on a large table takes as long as it takes
+            return work.apply(connection);
+        } catch (SQLException broken) {
+            throw new DatabaseException(broken);
+        }
+    }
+
+    /** Holds an advisory lock while work runs, with a connection of its own. */
+    <T> T locked(String key, Function<Connection, T> work) {
+        return apart(null, connection -> {
+            new Tx(connection).script("SELECT pg_advisory_lock(" + key + ")");
+            return work.apply(connection);
+        });
     }
 
     /** How the records of the tenants are kept apart. */
@@ -109,8 +145,43 @@ public final class Database implements AutoCloseable {
     /** Runs work in one transaction: all of it, or nothing. */
     public <T> T inTx(Reach reach, Function<Tx, T> work) {
         Function<Tx, T> selected = selecting(reach, work);
-        try (Connection connection = pool.getConnection()) {
-            return inTx(connection, selected);
+        return connected(reach, connection -> inTx(connection, selected));
+    }
+
+    private interface Work<T> {
+        T on(Connection connection) throws SQLException;
+    }
+
+    /** Runs work with a connection to where the records are: those of a tenant can have a database of their own. */
+    private <T> T connected(Reach reach, Work<T> work) {
+        Tenant tenant = reach == Reach.TENANT ? Request.current().tenant() : null;
+        if (tenant != null && (tenancy == Tenancy.OWN_DATABASES || tenancy == Tenancy.SOME_OWN_DATABASES && tenant.dedicated())) {
+            return homes.use(tenant.id(), home -> connected(() -> alive(home), work));
+        }
+        return connected(pool::getConnection, work);
+    }
+
+    /**
+     * The server ends the connections to a database that is restored or moved while the service runs. The pool would hand out
+     * one that was busy a moment ago without a look at it.
+     */
+    private static Connection alive(HikariDataSource home) throws SQLException {
+        while (true) { // each one that has ended leaves the pool, and a new one that cannot be made is an error
+            Connection connection = home.getConnection();
+            if (connection.isValid((int) CONNECT.toSeconds())) {
+                return connection;
+            }
+            home.evictConnection(connection);
+        }
+    }
+
+    private interface Source {
+        Connection connect() throws SQLException;
+    }
+
+    private static <T> T connected(Source source, Work<T> work) {
+        try (Connection connection = source.connect()) {
+            return work.on(connection);
         } catch (SQLException unreachable) {
             throw new DatabaseException(unreachable);
         }
@@ -148,15 +219,13 @@ public final class Database implements AutoCloseable {
     /** Runs statements that change nothing. */
     public <T> T read(Reach reach, Function<Tx, T> work) {
         Function<Tx, T> selected = selecting(reach, work);
-        try (Connection connection = pool.getConnection()) {
+        return connected(reach, connection -> {
             if (!multiTenant() || reach == Reach.PLATFORM) {
                 return work.apply(new Tx(connection));
             }
             connection.setReadOnly(true); // the pool takes this back
             return inTx(connection, selected);
-        } catch (SQLException unreachable) {
-            throw new DatabaseException(unreachable);
-        }
+        });
     }
 
     /** Selects the tenant of the current request before the work begins. */
@@ -170,14 +239,14 @@ public final class Database implements AutoCloseable {
         }
         confine();
         return tenant == null ? work : tx -> {
-            tx.one(tenancy.select(tenant), row -> row.text(1));
+            tenancy.select(tx, tenant);
             return work.apply(tx);
         };
     }
 
     /** Refuses a role that row-level security does not apply to, where tenants depend on it. */
     public void confine() {
-        if (tenancy != Tenancy.SHARED_TABLES || confined) {
+        if (!tenancy.sharesTables() || confined) {
             return;
         }
         if (read(Reach.PLATFORM, tx -> tx.one(new Sql("SELECT rolsuper OR rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = current_user"), row -> row.flag(1)))) {
@@ -195,5 +264,8 @@ public final class Database implements AutoCloseable {
     @Override
     public void close() {
         pool.close();
+        if (homes != null) {
+            homes.close();
+        }
     }
 }
