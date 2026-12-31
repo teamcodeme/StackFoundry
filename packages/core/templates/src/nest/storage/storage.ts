@@ -6,6 +6,7 @@
  */
 import type { EntityModel, ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
 
 /** Entities with file fields. */
 export const fileEntities = (m: ProjectModel): EntityModel[] => m.entities.filter(e => e.files?.length);
@@ -51,6 +52,11 @@ export function objectStorage(m: ProjectModel): string {
     '  return undefined;',
     '}',
     '',
+    "const CACHE_CONTROL = 'private, no-store';",
+    '',
+    '/** Images open in the browser; anything else is saved, so a browser never renders a stranger\'s page under the address of the bucket. */',
+    "const disposition = (filename: string, inline: boolean): string => `${inline ? 'inline' : 'attachment'}; filename=\"${filename.replace(/[^A-Za-z0-9._-]/g, '_')}\"`;",
+    '',
     '@Injectable()',
     'export class ObjectStorage implements OnApplicationShutdown {',
     '  private readonly config = loadConfig().storage;',
@@ -68,11 +74,13 @@ export function objectStorage(m: ProjectModel): string {
     '  }',
     '',
     '  /** Stores the bytes; the bucket checks the SHA-256 the API computed, so a corrupted upload is refused. */',
-    '  async put(key: string, body: Buffer, contentType: string): Promise<StoredFile> {',
+    '  async put(key: string, body: Buffer, contentType: string, filename: string, inline: boolean): Promise<StoredFile> {',
     '    const digest = createHash(\'sha256\').update(body).digest();',
     '    try {',
     '      await this.client.send(new PutObjectCommand({',
     '        Bucket: this.config.bucket, Key: key, Body: body, ContentType: contentType, ContentLength: body.length,',
+    '        // Kept with the object as well, because some servers (SeaweedFS) ignore what a presigned URL says about them.',
+    '        ContentDisposition: disposition(filename, inline), CacheControl: CACHE_CONTROL,',
     '        // The store refuses a body that arrived damaged. Google Cloud Storage knows only the older header.',
     "        ...(this.config.checksum === 'md5' ? { ContentMD5: createHash('md5').update(body).digest('base64') } : { ChecksumSHA256: digest.toString('base64') }),",
     "        ...(this.config.serverSideEncryption ? { ServerSideEncryption: this.config.serverSideEncryption } : {}),",
@@ -84,13 +92,12 @@ export function objectStorage(m: ProjectModel): string {
     "    return { key, contentType, size: body.length, sha256: digest.toString('hex') };",
     '  }',
     '',
-    '  /** A presigned GET for the file; non-images are sent as attachments so a browser never renders them in the API origin. */',
+    '  /** A presigned GET for the file. */',
     '  async url(file: StoredFile, filename: string, inline: boolean): Promise<string> {',
-    '    const safe = filename.replace(/[^A-Za-z0-9._-]/g, \'_\');',
     '    return getSignedUrl(this.signer, new GetObjectCommand({',
     '      Bucket: this.config.bucket, Key: file.key, ResponseContentType: file.contentType,',
-    "      ResponseContentDisposition: `${inline ? 'inline' : 'attachment'}; filename=\"${safe}\"`,",
-    "      ResponseCacheControl: 'private, no-store',",
+    '      ResponseContentDisposition: disposition(filename, inline),',
+    '      ResponseCacheControl: CACHE_CONTROL,',
     '    }), { expiresIn: this.config.urlTtlSeconds });',
     '  }',
     '',
@@ -168,7 +175,7 @@ export function fileServiceMethods(e: EntityModel, o: { owned: boolean; scopeArg
     "    if (spec.image && declared !== sniffed) throw new UnsupportedMediaTypeException(`The image is ${sniffed}, but Content-Type says ${declared || 'nothing'}.`);",
     "    if (!MEDIA_TYPE.test(declared)) throw new UnsupportedMediaTypeException('Send the media type of the file in Content-Type.');",
     `    await this.uow.run(manager => this.load(id, manager${act('update')})${o.scopeArg});`,
-    '    const stored = await this.storage.put(this.storage.key(RESOURCE, id, spec.kebab), body, declared);',
+    '    const stored = await this.storage.put(this.storage.key(RESOURCE, id, spec.kebab), body, declared, spec.kebab, spec.image);',
     '    let previous: StoredFile | null = null;',
     '    try {',
     '      await this.uow.run(async manager => {',
@@ -194,7 +201,7 @@ export function fileServiceMethods(e: EntityModel, o: { owned: boolean; scopeArg
     policed ? "    if (spec.read && !spec.read.some(r => currentRoles(`${POLICY_ENTITY}:read`).includes(r))) throw new NotFoundException('No file.');" : undefined,
     '    const stored = entity[field];',
     "    if (!stored) throw new NotFoundException('No file.');",
-    '    return this.storage.url(stored, `${spec.kebab}`, spec.image);',
+    '    return this.storage.url(stored, spec.kebab, spec.image);',
     '  }',
     '',
     `  async removeFile(id: string, field: ${e.name}FileField): Promise<void> {`,
@@ -323,6 +330,11 @@ export function checkObjectsTool(m: ProjectModel): string {
     'let bad = 0;',
     'try {',
     '  await pg.connect();',
+    m.tenancy.mode === 'single' ? undefined : lines(
+      '  // Row-level security would hide the rows of every tenant, and the check would find nothing wrong.',
+      "  const { rows: [role] } = await pg.query('SELECT rolsuper OR rolbypassrls AS free FROM pg_roles WHERE rolname = current_user');",
+      "  if (!role.free) die('DATABASE_URL needs a role that sees every tenant (BYPASSRLS), such as the one that makes the backups');",
+    ),
     '  for (const { table, column } of SOURCES) {',
     '    // Identifiers come from the schema (generated), never from input.',
     '    const { rows } = await pg.query(`SELECT id, "${column}" AS file FROM "${table}" WHERE "${column}" IS NOT NULL`);',
@@ -379,12 +391,12 @@ The database and the bucket must be restored to matching points in time.
 3. Check that they agree:
 
    \`\`\`sh
-   DATABASE_URL=... STORAGE_BUCKET=... node disaster-recovery/storage/check-objects.generated.mjs
+   ${stackOf(m).checkFiles}
    \`\`\`
 
    Exit 0 means every file a row names exists with the recorded size. Fix any \`missing\` line (restore that
    object's version) before traffic returns.
-4. \`--orphans\` lists objects that no row names (uploads whose row change failed, or files replaced while the
+4. With \`--orphans\` it also lists objects that no row names (uploads whose row change failed, or files replaced while the
    delete failed). They are safe to delete once you have checked them.
 `;
 }
@@ -466,7 +478,7 @@ export function storageTest(m: ProjectModel): string {
     "    process.env['STORAGE_CHECKSUM'] = 'md5';",
     '    try {',
     '      const store = new ObjectStorage();',
-    "      const file = await store.put('global/check/' + randomUUID(), PNG, TYPE);",
+    "      const file = await store.put('global/check/' + randomUUID(), PNG, TYPE, 'check', true);",
     '      assert.equal((await s3.send(new HeadObjectCommand({ Bucket: BUCKET, Key: file.key }))).ContentLength, PNG.length);',
     '      assert.equal(await store.ping(), true);',
     '      store.onApplicationShutdown();',

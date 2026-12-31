@@ -92,3 +92,8 @@ returns the same presigned URL as JSON, because a browser app cannot read a cros
 and an `<img>` cannot send the bearer token. The typed SDK gains `put<Field>(id, data, contentType)`,
 `<field>Url(id)` and `remove<Field>(id)` per file field; uploads send the raw body with its own media type.
 
+## Update: headers, and the check after a restore
+
+SeaweedFS ignores the headers that a presigned link asks for, so `Content-Disposition` and `Cache-Control` are stored with the
+object as well. `check-objects` refuses a database role that row-level security binds, because it would see no rows and report
+success. Both are part of [ADR 0086](0086-go-file-storage.md).

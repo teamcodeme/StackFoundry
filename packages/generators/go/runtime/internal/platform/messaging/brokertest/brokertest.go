@@ -143,6 +143,14 @@ func Check(t *testing.T, connect Connect, settings config.Messaging, all func(pr
 		two.Until(t, "a", "b")
 	})
 
+	t.Run("one event after the other leaves fast, also to a service that listens", func(t *testing.T) {
+		broker, started := Start(t, connect, settings, &Heard{}), time.Now()
+		publish(t, broker, make([]string, 50)...)
+		if took := time.Since(started); took > time.Second {
+			t.Errorf("50 events took %s", took)
+		}
+	})
+
 	t.Run("a consumer gets what came while it was away, in order", func(t *testing.T) {
 		broker, name := Start(t, connect, settings, &Heard{}), "away-"+request.NewUUID()[:8]
 		before, stop := consume(t, broker, name, done)

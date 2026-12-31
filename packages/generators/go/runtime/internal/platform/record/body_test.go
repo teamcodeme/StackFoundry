@@ -21,7 +21,7 @@ const (
 
 func product(t *testing.T) *Service {
 	t.Helper()
-	records, err := New(nil, nil, nil, nil, []*Entity{{
+	records, err := New(Parts{}, []*Entity{{
 		Name: "Product", Key: "product", Resource: "products", Table: "product", Version: "version",
 		Fields: []Field{
 			{Name: "name", Kind: Text, Required: true, MinLength: 2, MaxLength: 5, Pattern: "^[^!]*$"},

@@ -57,6 +57,8 @@ type Defaults struct {
 	// Tracing sends spans to a collector (ADR 0033).
 	Tracing bool
 	Cache   CacheDefaults
+	// Storage keeps the content of file fields in a bucket (ADR 0050).
+	Storage bool
 }
 
 // RateLimitDefaults come from security.rateLimiting. Without Offered there is no limit, whatever the environment says.
@@ -93,6 +95,7 @@ type Config struct {
 	Metering     Metering
 	Tracing      Tracing
 	Cache        Cache
+	Storage      Storage
 }
 
 // Log says what is logged and how (ADR 0064). Environment names the deployment, such as staging.
@@ -182,6 +185,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Metering:    r.metering(defaults.Metering),
 		Tracing:     r.tracing(defaults.Tracing, defaults.Project, production),
 		Cache:       r.cache(defaults.Cache, defaults.Project, production),
+		Storage:     r.storage(defaults.Storage, production),
 	}
 	if defaults.AccessRules {
 		c.RulesRefresh = time.Duration(r.integer("ACCESS_RULES_REFRESH_MS", 5000, 100, 60000)) * time.Millisecond
@@ -200,6 +204,14 @@ func LoadDatabase(lookup func(string) (string, bool)) (database Database, err er
 	defer recoverError(&err)
 	r := reader{lookup}
 	return r.database(r.text("NODE_ENV", "development") == "production"), nil
+}
+
+// LoadFiles reads what the check of the stored files needs.
+func LoadFiles(lookup func(string) (string, bool)) (database Database, storage Storage, err error) {
+	defer recoverError(&err)
+	r := reader{lookup}
+	production := r.text("NODE_ENV", "development") == "production"
+	return r.database(production), r.storage(true, production), nil
 }
 
 // reader stops at the first bad setting by panicking with an Error, which Load turns back into an error.

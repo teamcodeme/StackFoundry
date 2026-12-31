@@ -4,6 +4,7 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -63,6 +64,9 @@ func (s *Service) Run(ctx context.Context, settings config.GRPC, patience time.D
 	err = server.Serve(listening)
 	if !stop() {
 		<-stopped
+		if errors.Is(err, grpc.ErrServerStopped) {
+			return nil // asked to stop after the port was open and before the first call was awaited
+		}
 	}
 	return err
 }

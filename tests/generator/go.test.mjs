@@ -58,7 +58,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
   assert.ok(shared.length > 20);
   const start = 'tests/conformance/model.generated.json';
   for (const path of shared.filter(p => p !== start)) assert.equal(own[path], nest[path], path);
-  const withoutStart = text => { const model = JSON.parse(text); delete model.service.start; return model; };
+  const withoutStart = text => { const model = JSON.parse(text); delete model.service.start; delete model.service.files; return model; };
   assert.deepEqual(withoutStart(own[start]), withoutStart(nest[start]), 'the suites expect the same of both services');
   const tables = text => [...text.matchAll(/CREATE TABLE "(\w+)"/g)].map(x => x[1]);
   assert.deepEqual(tables(own['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']), tables(nest['apps/api/src/database/migrations/0001-initial-schema.generated.ts']));
@@ -68,7 +68,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
 for (const [name, tenancy, messaging] of [['go-store', 'single', 'nats'], ['go-tenant-store', 'shared', 'mqtt']]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateGo(ir, cfg, options);
-  const selection = { mode: 'api', tenancy, messaging, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, backend: { language: 'golang', framework: 'gin', provider: 'native' } };
+  const selection = { mode: 'api', tenancy, messaging, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true, ...(name === 'go-tenant-store' ? { storage: true } : {}), backend: { language: 'golang', framework: 'gin', provider: 'native' } };
   const planned = planProjectLayout(selection);
   const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
@@ -164,6 +164,18 @@ test('the examples in your own files call functions that exist', () => {
     .flatMap(([p, text]) => [...text.matchAll(/\bproblem\.([A-Z]\w*)\(/g)].map(x => [p, x[1]]));
   assert.ok(used.length > 0);
   for (const [path, name] of used) assert.ok(known.has(name), `${path}: problem.${name} does not exist`);
+});
+
+test('Go: files are described apart from fields, and only their projects get the S3 client', () => {
+  const schema = 'entity Shop { name String required, logo ImageBlob maxbytes(1000), priceList Blob }';
+  const [kept, inline] = ['integrations: { storage: s3 }\n', ''].map(config => generated(schema, config));
+  const app = files => files['apps/api/internal/app/app.generated.go'];
+  assert.match(app(kept), /Storage: +s3\.New/);
+  assert.doesNotMatch(app(inline), /s3/);
+  const shop = files => Object.entries(files).find(([path]) => /shop.*\.go$/.test(path) && !path.includes('platform'))[1];
+  assert.match(shop(kept), /Files: \[\]record\.File\{[^]*Path: "logo"[^]*Image: true, MaxBytes: 1000[^]*Path: "price-list"[^]*MaxBytes: 10485760/);
+  assert.doesNotMatch(shop(inline), /record\.File\{/);
+  assert.ok(kept['disaster-recovery/runbooks/object-storage-recovery.md'].includes('api files'));
 });
 
 test('tenants: the platform is out of reach of their administrators, and a service without tenants has none of it', () => {

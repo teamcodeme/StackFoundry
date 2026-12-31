@@ -577,6 +577,7 @@ func (s *Service) anonymize(ctx context.Context, id string) (*Anonymized, error)
 	for _, field := range s.entity.Personal {
 		out.Fields = append(out.Fields, field.Property)
 	}
+	var files []string
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		statement := new(query.Statement).Add(s.selection())
 		statement.Where(append([]string{query.Column(idName) + " = " + statement.Bind(id)}, s.own(ctx, statement)...))
@@ -605,12 +606,14 @@ func (s *Service) anonymize(ctx context.Context, id string) (*Anonymized, error)
 			if err := s.save(ctx, tx, record, values, nil); err != nil {
 				return err
 			}
+			files = append(files, s.dropped(record, values)...)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.records.files.Drop(ctx, files...)
 	s.committed(ctx, "anonymize", id, nil)
 	return out, nil
 }

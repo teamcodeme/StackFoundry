@@ -48,6 +48,7 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
     put('disaster-recovery/runbooks/scheduled-jobs.md', nest.jobsRunbook(m));
   }
 
+  if (m.storage) put('disaster-recovery/runbooks/object-storage-recovery.md', nest.storageRunbook(m));
   if (m.security.accessRules) put('disaster-recovery/runbooks/access-rules.md', nest.accessRulesRunbook(m));
 
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));

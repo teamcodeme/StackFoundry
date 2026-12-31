@@ -7,11 +7,13 @@
 //   CONFORMANCE_COMMAND             how to start the service (default: "service.start" of model.generated.json)
 //   CONFORMANCE_PORT                its port (default 3997); the next three serve the signing key, the metrics and gRPC
 //   CONFORMANCE_OWNER_DATABASE_URL  the owner of the database, where tenants get their own schema or database
+//   TEST_STORAGE_URL                an S3-compatible server for the files (http://key:secret@host:port); each run makes a bucket
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createBucket, deleteBucket } from './lib/s3.mjs';
 import { createSecrets, startProject } from './lib/service.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -39,10 +41,14 @@ const wanted = process.argv.slice(2);
 const files = readdirSync(join(HERE, 'suites')).filter(file => wanted.length === 0 || wanted.includes(suiteName(file)));
 if (files.length === 0) throw new Error(`There is no suite ${wanted.join(', ')}.`);
 const secrets = createSecrets(model.auth === 'jwt');
+const bucket = model.features.storage ? secrets.storage : undefined;
+if (bucket) await createBucket(bucket);
 // The suite of the limits needs a service with a tight one; all others share a service.
 const limited = files.filter(file => suiteName(file) === 'limits');
 let passed = true;
 for (const [chosen, settings] of [[files.filter(file => !limited.includes(file)), ROOMY], [limited, TIGHT]]) {
   if (chosen.length) passed = (await runRound(chosen.map(file => join(HERE, 'suites', file)), settings, secrets)) && passed;
 }
+// Some servers keep a bucket that still holds objects; it only takes a little space.
+if (bucket) await deleteBucket(bucket).catch(() => {});
 process.exitCode = passed ? 0 : 1;

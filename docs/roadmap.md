@@ -241,6 +241,7 @@ Part 5 ([ADR 0082](adr/0082-go-messagepack-and-access-rules.md)): MessagePack ne
 Part 6 ([ADR 0083](adr/0083-go-scheduled-jobs.md)): scheduled jobs.
 Part 7 ([ADR 0084](adr/0084-go-metering-and-tracing.md)): usage metering and OpenTelemetry traces.
 Part 8 ([ADR 0085](adr/0085-go-cache-and-shared-rate-limits.md)): the response cache, and rate limits shared by all replicas.
+Part 9 ([ADR 0086](adr/0086-go-file-storage.md)): files of records in an S3-compatible bucket.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

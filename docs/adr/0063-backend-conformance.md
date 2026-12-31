@@ -51,6 +51,7 @@ command in `model.generated.json`, or with `CONFORMANCE_COMMAND`, and talks to i
 | grpc | gRPC and gRPC-Web: the same records and rules as REST, health, tenants, broken and large requests ([ADR 0081](0081-go-grpc.md)) |
 | http, limits | headers, problem+json, CORS, body size, health, rate limits |
 | cache | answers that show every change at once, belong to one tenant and caller, and are encrypted in the server |
+| files | what may be uploaded, who may read it and through which links, and that nothing is left behind or missing |
 | graphql, messagepack, offline, operations | the read API, the second format, sync and safe writes, metrics, jobs, status, usage |
 
 **Not in it yet:** event consumers and sagas, search, file uploads, questions in plain

@@ -70,3 +70,9 @@ wait. When it lost them, `replay-events.generated.sh` sends them again with the 
 The CI job `generated-go` runs `go-store` with NATS and `go-tenant-store` with MQTT: the tests of the runtime with the race
 detector, the conformance suites with live events, and the recovery drills. The job counts skipped tests, so a missing broker
 cannot pass unnoticed. A generator test keeps the tables in the runtime's tests equal to those of the generated migrations.
+
+## Update: two connections for MQTT
+
+A service that publishes on the connection it listens on gets its own event back before the acknowledgement. TCP then holds the
+acknowledgement up for 40 ms, so at most 25 events left in a second. The service now has one connection for each. The broker
+tests publish 50 events, one after the other, and allow a second for them.

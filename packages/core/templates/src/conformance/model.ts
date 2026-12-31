@@ -19,6 +19,8 @@ export interface ServiceCommands {
   readonly start: readonly string[];
   /** Gives a new tenant, whose id is added, its own database, as the owner of the database. Only where the service may not. */
   readonly provision?: readonly string[] | undefined;
+  /** Compares the files of the records with the bucket (ADR 0050); `--orphans` names the objects of no record, too. */
+  readonly files?: readonly string[] | undefined;
 }
 
 interface Field {
@@ -68,6 +70,7 @@ function recordEntity(e: EntityModel, m: ProjectModel) {
       free: FREE_TEXT.includes(f.kind) && f.pattern === undefined, maxLength: f.maxLength, filters: f.filters,
       examples: f.version ? [] : examplesOf(f.example, f.example2, ...(f.unique ? f.examples : [])), read: f.access?.read, write: f.access?.write,
     })),
+    files: (e.files ?? []).map(f => ({ name: f.name, path: f.kebab, image: f.image, maxBytes: f.maxBytes, read: f.access?.read, write: f.access?.write, personal: f.personal !== undefined })),
     references: [
       ...e.relations.filter(r => ownerSingle(r) || ownerMany(r)).map((r): Reference => ({
         name: r.name, property: r.dtoProperty!, target: r.target, required: r.required, many: ownerMany(r), single: r.side === 'one-to-one-owner', include: includes.includes(r),
@@ -132,7 +135,7 @@ export function conformanceModel(m: ProjectModel, service: ServiceCommands) {
     features: {
       accessRules: m.security.accessRules === true, graphql: m.graphql === true, messagePack: m.messagePack === true, jobs: m.jobs === true,
       offline: m.offline?.entities ?? [], metrics: m.observability.metrics, metering: m.observability.metering === true, tracing: m.observability.tracing,
-      cache: m.cache !== undefined,
+      cache: m.cache !== undefined, storage: m.storage !== undefined,
     },
     ...(m.grpc ? { grpc: grpcModel(m) } : {}),
     entities: [...m.entities.map(e => recordEntity(e, m)), ...(m.documents?.entities ?? []).map(d => documentEntity(d, m))],

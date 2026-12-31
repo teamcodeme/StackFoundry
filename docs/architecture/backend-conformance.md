@@ -4,7 +4,7 @@ The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a l
 it. Go has its first eight parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
 [ADR 0080](../adr/0080-go-events-between-services.md), [ADR 0081](../adr/0081-go-grpc.md),
 [ADR 0082](../adr/0082-go-messagepack-and-access-rules.md), [ADR 0083](../adr/0083-go-scheduled-jobs.md),
-[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
+[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md), [ADR 0086](../adr/0086-go-file-storage.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
 
 "Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
 `npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects and two Go projects; ADR 0063 lists its
@@ -35,8 +35,8 @@ for every language too.
 | Background work | Jobs on a schedule, run by one replica, also started by an HTTP call | yes | Tested ([ADR 0071](../adr/0071-scheduled-jobs.md)) | Tested ([ADR 0083](../adr/0083-go-scheduled-jobs.md)) |
 | Documents | MongoDB next to PostgreSQL, embedded entities | yes | Tested | Not yet |
 | Search | Elasticsearch through a queue table | yes | Tested | Not yet |
-| Files | One storage interface over the S3 API: AWS S3 and self-hosted stores | yes | Tested on SeaweedFS | Not yet |
-| Files | Google Cloud Storage through its S3-compatible API | yes | Not tested on a real bucket | Not yet |
+| Files | One storage interface over the S3 API: AWS S3 and self-hosted stores | yes | Tested on SeaweedFS | Tested on SeaweedFS ([ADR 0086](../adr/0086-go-file-storage.md)) |
+| Files | Google Cloud Storage through its S3-compatible API | yes | Not tested on a real bucket | Not tested on a real bucket |
 | Cache | Redis or Valkey, keys per tenant and service | yes | Tested | Tested ([ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md)) |
 | Performance | Connection pools, limits on page size, statement timeouts | yes | Tested | Tested |
 | Performance | Rate limit for each address or user | yes | Tested | Tested |

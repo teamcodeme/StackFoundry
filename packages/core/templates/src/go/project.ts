@@ -1,4 +1,4 @@
-import type { ProjectModel } from '../nest/model.js';
+import type { EntityModel, ProjectModel } from '../nest/model.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { jobsRoute } from '../nest/jobs/model.js';
@@ -60,6 +60,7 @@ export function appFile(m: ProjectModel): string {
       ['Metering', when(m.observability.metering)],
       ['Tracing', when(m.observability.tracing)],
       ['Cache', m.cache && `config.CacheDefaults{Server: ${str(m.cache.provider)}${m.security.encryptionAtRest ? ', Encrypted: true' : ''}}`],
+      ['Storage', when(m.storage !== undefined)],
     ]))],
     ['MultiTenant', when(m.tenancy.mode !== 'single')],
     ['Policies', 'security.Policies()'],
@@ -71,6 +72,7 @@ export function appFile(m: ProjectModel): string {
     ['Jobs', when(m.jobs, 'Jobs')],
     ['Tracing', when(m.observability.tracing, 'otlp.New')],
     ['Cache', when(m.cache !== undefined, 'redis.New')],
+    ['Storage', when(m.storage !== undefined, 's3.New')],
     ['GRPC', when(m.grpc, 'remote')],
   ]));
   return `${GENERATED_GO}
@@ -81,6 +83,7 @@ package app
 ${imports(own, [
     ...['contract', 'database/migrations', 'platform/config', 'platform/record', 'platform/service', 'security'].map(name => `${own}/internal/${name}`),
     ...(m.cache ? [`${own}/internal/platform/cache/redis`] : []),
+    ...(m.storage ? [`${own}/internal/platform/storage/s3`] : []),
     ...(broker ? [`${own}/internal/platform/messaging/${broker.name}`] : []),
     ...(m.observability.tracing ? [`${own}/internal/platform/tracing/otlp`] : []),
     ...packages.map(name => `${own}/internal/modules/${m.domain}/${name}`),
@@ -228,6 +231,9 @@ func Jobs(_ service.Tools) []jobs.Job {
 `;
 }
 
+/** Fields and files that not everybody may see or change. */
+const policed = (e: EntityModel) => [...e.fields, ...(e.files ?? [])].filter(f => f.access);
+
 /** internal/security/policies.generated.go: the same policies as security/policies/access-policies.generated.yaml. */
 export function policiesFile(m: ProjectModel): string {
   const permission = (open: boolean, roles: readonly string[]) => `{${[open ? 'Public: true' : '', roles.length ? `Roles: ${strings(roles)}` : ''].filter(Boolean).join(', ')}}`;
@@ -247,10 +253,10 @@ export function policiesFile(m: ProjectModel): string {
     ...(rules ? [[str(rules.permission), permission(false, [rules.role])] as const] : []),
   ];
   const owned = m.entities.filter(e => e.policy.rows === 'owner').map((e): Pair => [str(e.kebab), `{${e.policy.rowsBypass.length ? `Bypass: ${strings(e.policy.rowsBypass)}` : ''}}`]);
-  const guarded = m.entities.filter(e => e.fields.some(f => f.access)).map((e): Pair => [str(e.kebab), block('{', pairs(e.fields.filter(f => f.access).flatMap(f => {
+  const guarded = m.entities.filter(e => policed(e).length).map((e): Pair => [str(e.kebab), block('{', pairs(policed(e).flatMap(f => {
     const rule = `{${[f.access!.read ? `Read: ${strings(f.access!.read)}` : '', f.access!.write ? `Write: ${strings(f.access!.write)}` : ''].filter(Boolean).join(', ')}}`;
     // The content type of an image travels with it.
-    return [f.name, ...(f.kind === 'imageBlob' ? [`${f.name}ContentType`] : [])].map((name): Pair => [str(name), rule]);
+    return [f.name, ...('kind' in f && f.kind === 'imageBlob' ? [`${f.name}ContentType`] : [])].map((name): Pair => [str(name), rule]);
   })))]);
   const set = block('policy.Set{', pairs([
     ['Permissions', block('map[string]policy.Permission{', pairs(permissions))],

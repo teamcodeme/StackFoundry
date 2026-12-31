@@ -102,9 +102,11 @@ func (s *Service) Draft(ctx context.Context, id string) (Object, error) {
 }
 
 // Publish replaces the original with the content of a draft and removes the draft. Fields that the caller may not set keep
-// the value of the original, so publishing cannot get around a field policy.
+// the value of the original, so publishing cannot get around a field policy. Files are no part of a draft: the original
+// keeps its own, and those of the draft go.
 func (s *Service) Publish(ctx context.Context, id string) (Object, error) {
 	target := id
+	var files []string
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		draft, err := s.load(ctx, tx, id, true)
 		if err != nil {
@@ -121,7 +123,7 @@ func (s *Service) Publish(ctx context.Context, id string) (Object, error) {
 		if err != nil {
 			return err
 		}
-		target = original.id
+		target, files = original.id, s.keys(draft)
 		values, links := s.content(draft, s.records.policies.ReadOnly(ctx, s.entity.Key))
 		if err := s.save(ctx, tx, original, values, links); err != nil {
 			return err
@@ -132,6 +134,7 @@ func (s *Service) Publish(ctx context.Context, id string) (Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.records.files.Drop(ctx, files...)
 	if target != id {
 		s.committed(ctx, "delete", id, nil)
 	}

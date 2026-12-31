@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 9 (ADR 0086): `integrations.storage: s3` works for Go services. `Blob` and `ImageBlob` fields are files in a private bucket, with the routes, checks, settings and keys of NestJS services. `api files [--orphans]` compares rows and bucket after a restore.
+- Conformance suite for files, for every language. It needs `TEST_STORAGE_URL`, a disposable S3-compatible server.
+- Security fix for NestJS services with `integrations.storage: s3`: on SeaweedFS, the server of the generated Compose file, an uploaded HTML file opened in the browser instead of being saved. `Content-Disposition` and `Cache-Control` are now stored with the object. Files that were uploaded before keep the old behaviour until they are uploaded again.
+- Fix: `check-objects` reported success without looking at any file when its database role was bound by row-level security. It now refuses such a role.
+- Fix: Go services published at most 25 events a second over MQTT, because TCP held up each acknowledgement for 40 ms. They now publish and listen on connections of their own.
+- Fix: changing a field between a binary type and another one, such as turning storage on in an existing project, made a migration that PostgreSQL refuses. The column is now made again; the step stays destructive and needs approval.
 - Go backend, part 8 (ADR 0085): `integrations.cache: redis | valkey` works for Go services. Pages and records are kept for a short time, apart per tenant and encrypted, and all replicas count one rate limit, with the settings of NestJS services.
 - Conformance suite for the cache, for every language: changes show at once, nobody gets the answer of somebody else, and values are encrypted. It uses `CACHE_URL` or `TEST_CACHE_URL`.
 - Go backend, part 7 (ADR 0084): `observability.metering: true` and `observability.tracing: true` work for Go services, with the table, reports, spans and settings of NestJS services. The conformance suites now check that an event carries the trace of its change, in every language.

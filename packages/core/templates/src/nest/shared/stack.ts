@@ -41,6 +41,8 @@ export interface Stack {
   /** Where your event handlers are, and what a step of a saga calls its idempotency key. */
   readonly eventHandlers: string;
   readonly idempotencyKey: string;
+  /** Compares the files of the records with the bucket (ADR 0050), as a runbook shows it. */
+  readonly checkFiles: string;
   /** Where your scheduled jobs are, what a job calls the id of its run, and how it hears that it must stop. */
   readonly jobs: { readonly file: string; readonly runId: string; readonly end: string };
   /** Lines for AGENTS.md and the architecture page. */
@@ -78,6 +80,7 @@ const NODE: Stack = {
   runtimeMetrics: '`process_*`, `nodejs_*`',
   eventHandlers: 'apps/api/src/messaging/event-handlers.ts',
   idempotencyKey: 'ctx.idempotencyKey',
+  checkFiles: 'DATABASE_URL=... STORAGE_BUCKET=... node disaster-recovery/storage/check-objects.generated.mjs',
   jobs: { file: 'apps/api/src/jobs/jobs.ts', runId: 'ctx.runId', end: 'its `signal`' },
   customFiles: domain => [
     `- Change behaviour in the custom files next to them: \`apps/api/src/modules/${domain}/entities/<entity>/services/<entity>.service.ts\` (extends the`,
@@ -127,6 +130,7 @@ const GO: Stack = {
   runtimeMetrics: '`process_*`, `go_*`',
   eventHandlers: 'apps/api/internal/app/event-handlers.go',
   idempotencyKey: 'work.IdempotencyKey',
+  checkFiles: 'DATABASE_URL=... STORAGE_BUCKET=... apps/api/bin/api files',
   jobs: { file: 'apps/api/internal/app/jobs.go', runId: 'run.ID', end: 'the end of its `ctx`' },
   customFiles: domain => [
     `- Change behaviour in the custom files next to them: \`apps/api/internal/modules/${domain}/<entity>/<entity>.go\` (rules that run`,
