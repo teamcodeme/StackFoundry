@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 18 (ADR 0095): `tenancy.federation` works for Go services. Platform administrators read the records of many tenants in one list (`GET /api/<resource>/federated`, shared tables), and save one record in many tenants (`POST /api/<resource>/broadcast`, every mode with tenants), with a result for each, as in NestJS services.
 - Go backend, part 17 (ADR 0094): `tenancy.mode: database` and `hybrid` work for Go services. Every tenant, or each tenant that you choose, has a PostgreSQL database of its own, with the migrations, restore and export of NestJS services. `apps/api/bin/api tenants` makes, lists, upgrades and moves them.
 - The API contract of projects with `tenancy.mode: database` or `hybrid` names the answer 503, which a tenant gets while its database is moved or upgraded.
 - The Helm chart takes the command for databases of tenants from `values.yaml` (`tenantsCommand`). If you keep a values file of your own that replaces a whole component, add it there.

@@ -16,7 +16,8 @@ gRPC [ADR 0081](../../../docs/adr/0081-go-grpc.md), MessagePack and access rules
 [ADR 0091](../../../docs/adr/0091-go-questions-in-plain-language.md), offline clients
 [ADR 0092](../../../docs/adr/0092-go-offline-clients.md), a schema for each tenant
 [ADR 0093](../../../docs/adr/0093-go-schema-per-tenant.md), databases for tenants
-[ADR 0094](../../../docs/adr/0094-go-tenant-databases.md).
+[ADR 0094](../../../docs/adr/0094-go-tenant-databases.md),
+reads and broadcasts across tenants [ADR 0095](../../../docs/adr/0095-go-reads-and-broadcasts-across-tenants.md).
 
 - `src/`: the `Backend` of Go for the shared generator core (`packages/generators/nest/src/generate.ts`): commands, files,
   and `check.ts`, which refuses by name what Go does not offer yet.

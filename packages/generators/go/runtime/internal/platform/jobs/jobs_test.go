@@ -229,8 +229,15 @@ func TestAnotherReplicaTakesOverWhenAProcessDies(t *testing.T) {
 	first := begin(t, here)
 	time.Sleep(1200 * time.Millisecond)
 	expect(t, "while the lease is renewed", finish(t, there))
-	dbtest.Run(t, db, "UPDATE job_run SET locked_until = now() - interval '1 second'")
-	expect(t, "after the lease", finish(t, there), succeeded)
+	// The first process still lives here and may renew the lease that this ends, so it is ended until the other one gets it.
+	var taken []outcome
+	for try := 0; len(taken) == 0 && try < 100; try++ {
+		dbtest.Run(t, db, "UPDATE job_run SET locked_until = now() - interval '1 second'")
+		taken = finish(t, there)
+	}
+	if !slices.Equal(taken, []outcome{succeeded}) {
+		t.Fatalf("after the lease: got %v, want %v", taken, []outcome{succeeded})
+	}
 	if ended := <-first[0]; ended != retry {
 		t.Errorf("the first process did not notice that the run is no longer its own: %s", ended)
 	}
