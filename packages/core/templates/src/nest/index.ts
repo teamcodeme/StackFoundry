@@ -41,6 +41,7 @@ export * from './entity/model-files.js';
 export * from './entity/logic-files.js';
 export * from './entity/includes.js';
 export * from './contracts/contracts.js';
+export * from './contracts/postman.js';
 export * from './contracts/sdk.js';
 export * from './contracts/sdk-angular.js';
 export * from './gateway/wso2.js';

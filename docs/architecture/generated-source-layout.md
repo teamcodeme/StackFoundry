@@ -36,6 +36,7 @@ my-app/
 ├── services/<service>/                   P5 microservices: each one laid out like apps/api for its stack
 ├── packages/contracts/
 │   ├── openapi/openapi.generated.yaml    generated shared API contract
+│   ├── postman/{collection,environment}.generated.json   the same requests for Postman and Newman (ADR 0074)
 │   └── src/<domain>/…contract.generated.ts
 ├── infrastructure/
 │   ├── docker/compose.generated.yaml     generated (compose.override.yaml is custom)

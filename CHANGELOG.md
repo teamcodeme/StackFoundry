@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Postman collection (ADR 0074): `packages/contracts/postman/` holds a collection and a local environment made from the API contract. The requests carry valid bodies, keep the ids they make, and check that each answer is one that the contract names. CI runs it with Newman against running apps.
+- The API contract now names every route: tenant administration, federated reads, MongoDB entities, GraphQL, live events, and the tenant header. A test compares it with the controllers.
+- Fix: the contract asked for a version in a clone request, which the API refuses.
 - Broadcasts (ADR 0073): with `tenancy.federation: true`, `POST /api/<resource>/broadcast` saves one record of a `@Federated` entity in many tenants, in every multi-tenant mode. A unique field says which record is meant; tenants that have it get it replaced. Every tenant has its own result and retries, the newest version always wins, and `/api/platform/broadcasts` shows what came of it. Platform role only. `@Federated` is no longer refused in schema, database and hybrid tenancy; reads across tenants still need shared tenancy.
 - Fix: an entity whose table has the name of a table that a feature brings (such as `job_run` or `outbox_event`) is refused at generation instead of failing in the migration.
 - Access rules at runtime (ADR 0072): with `security.accessRules: true` an administrator can allow or deny a permission to a role or one person while the application runs, with a reason, for a time, and with tenants for one tenant. The rules hold for REST, GraphQL, gRPC, exports and live events, count on every replica within seconds, and cannot open public access, platform permissions, other tenants, rows or fields. `/api/admin/access-rules` (with tenants `/api/platform/access-rules`, platform role); the policy simulation shows which rule decided.

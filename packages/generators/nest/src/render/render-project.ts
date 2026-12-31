@@ -39,6 +39,8 @@ function renderSources(m: ProjectModel): Rendered[] {
 
   // Contracts
   put('packages/contracts/openapi/openapi.generated.yaml', t.openapi(m));
+  put('packages/contracts/postman/collection.generated.json', t.postmanCollection(m));
+  put('packages/contracts/postman/environment.generated.json', t.postmanEnvironment(m));
   put('packages/contracts/src/index.generated.ts', t.contractsIndex(m));
   put('packages/contracts/tsconfig.generated.json', t.contractsTsconfig());
   for (const en of m.enums) put(`packages/contracts/src/${m.domain}/${en.kebab}.enum.contract.generated.ts`, t.enumContract(en));

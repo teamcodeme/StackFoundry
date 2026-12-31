@@ -74,11 +74,5 @@ export function filterFields(e: EntityModel): { field: FieldModel; op: 'contains
   return out;
 }
 
-/** TypeScript literal -> JSON value (examples are TS literals that are also valid JSON, or numbers/strings). */
-export function exampleValue(literal: string | undefined): unknown {
-  if (literal === undefined) return undefined;
-  try { return JSON.parse(literal.replace(/^'(.*)'$/s, (_m, s: string) => JSON.stringify(s.replace(/\\'/g, "'")))); } catch { return undefined; }
-}
-
-/** Single-quoted TypeScript string literal (same rules as the NestJS templates). */
-export { q } from '../nest/shared/code.js';
+/** TypeScript literals of the model, as in the NestJS templates. */
+export { exampleValue, q } from '../nest/shared/code.js';

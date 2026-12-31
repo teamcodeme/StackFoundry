@@ -22,10 +22,10 @@ const tenantScoped = (m: ProjectModel, d: DocumentEntityModel): boolean => m.ten
 const UP = (d: DocumentEntityModel) => d.name.toUpperCase();
 const UUID_PATTERN = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
 const DATE_PATTERN = '^\\d{4}-\\d{2}-\\d{2}$';
-const MAX_LIST = 1000;
+export const MAX_LIST = 1000;
 
 /** Every nested object class of a document, deepest first (so each class is declared before it is used). */
-function objectClasses(fields: readonly DocumentFieldModel[]): DocumentFieldModel[] {
+export function objectClasses(fields: readonly DocumentFieldModel[]): DocumentFieldModel[] {
   const out: DocumentFieldModel[] = [];
   const walk = (fs: readonly DocumentFieldModel[]) => {
     for (const f of fs) {

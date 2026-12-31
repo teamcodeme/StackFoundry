@@ -387,7 +387,7 @@ export function agentsMd(m: ProjectModel): string {
     '- `POST`, `PATCH` and `PUT /api/<resource>/bulk`, `/bulk-delete` and, for a status, `/bulk-transition`: 1 to 100 records, all or nothing.',
     '- `?include=<relation>` on reads expands references into full records.',
     '- Errors are `application/problem+json`. The contract is `packages/contracts/openapi/openapi.generated.yaml`; clients',
-    '  use the typed SDK in `packages/contracts/src/sdk/`.',
+    '  use the typed SDK in `packages/contracts/src/sdk/`. To try requests by hand, import both files of `packages/contracts/postman/`.',
     '',
     '## Entities',
     '',
