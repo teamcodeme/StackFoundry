@@ -20,6 +20,8 @@ import (
 // Metrics is the registry of the service and what it measures itself.
 type Metrics struct {
 	registry *prometheus.Registry
+	// labelled adds the labels of the project to what registers with it.
+	labelled prometheus.Registerer
 	requests *prometheus.HistogramVec
 	events   *prometheus.CounterVec
 }
@@ -40,8 +42,8 @@ func New(project, environment, generator string) *Metrics {
 	}
 	info := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "stackfoundry_app_info", Help: "Generated application (always 1)."}, []string{"generator"})
 	info.WithLabelValues(generator).Set(1)
-	prometheus.WrapRegistererWith(prometheus.Labels{"project": project, "environment": environment}, m.registry).
-		MustRegister(m.requests, m.events, info, collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	m.labelled = prometheus.WrapRegistererWith(prometheus.Labels{"project": project, "environment": environment}, m.registry)
+	m.labelled.MustRegister(m.requests, m.events, info, collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
 
