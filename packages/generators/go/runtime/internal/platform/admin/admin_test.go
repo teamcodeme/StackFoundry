@@ -51,6 +51,28 @@ func TestTheSimulationTellsMembershipsFromTokens(t *testing.T) {
 	}
 }
 
+func TestTheSimulationTakesAPersonWhereThereAreRules(t *testing.T) {
+	const body = `{"roles":["clerk"],"permissions":["order:read"],"subject":"ann"}`
+	if _, err := simulate(operations(false), body); problem.From(err).Status != http.StatusBadRequest {
+		t.Errorf("a service without rules takes a person: %v", err)
+	}
+	policies := policy.New(policy.Set{ManageRules: "admin:access-rules", Permissions: map[string]policy.Permission{"order:read": {Roles: []string{"clerk"}}}}, nil)
+	policies.UseRules([]policy.Rule{{ID: "1", Permission: "*", Subject: "ann"}})
+	a := New(policies, operations(false).audit, nil, false)
+	answer, err := simulate(a, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := answer.Body.([]policy.Decision)[0]; got.Allowed || got.Reason != "rule" {
+		t.Errorf("got %+v", got)
+	}
+	for _, subject := range []string{`""`, `"` + strings.Repeat("a", 256) + `"`} {
+		if _, err := simulate(a, `{"roles":[],"subject":`+subject+`}`); problem.From(err).Status != http.StatusBadRequest {
+			t.Errorf("%.10s was accepted", subject)
+		}
+	}
+}
+
 func TestTheStatusBelongsToThoseWhoRunTheService(t *testing.T) {
 	for multiTenant, want := range map[bool]string{true: "platform:status", false: "admin:status"} {
 		for _, route := range operations(multiTenant).Routes(true) {

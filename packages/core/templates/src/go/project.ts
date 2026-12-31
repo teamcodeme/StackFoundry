@@ -2,6 +2,7 @@ import type { ProjectModel } from '../nest/model.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
+import { accessRulesRoute } from '../nest/security/access-rules.js';
 import { ADMIN_PERMISSIONS, eventReaders, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
 import { GO_RELEASE, goPackage } from '../nest/shared/stack.js';
@@ -52,6 +53,8 @@ export function appFile(m: ProjectModel): string {
       ['Metrics', when(m.observability.metrics)],
       ['Broker', broker && `config.${broker.setting}`],
       ['GRPC', when(m.grpc)],
+      ['MessagePack', when(m.messagePack)],
+      ['AccessRules', when(m.security.accessRules)],
     ]))],
     ['MultiTenant', when(m.tenancy.mode !== 'single')],
     ['Policies', 'security.Policies()'],
@@ -190,12 +193,14 @@ export function policiesFile(m: ProjectModel): string {
   const permission = (open: boolean, roles: readonly string[]) => `{${[open ? 'Public: true' : '', roles.length ? `Roles: ${strings(roles)}` : ''].filter(Boolean).join(', ')}}`;
   const status = systemStatusRoute(m);
   const platform = platformPermissions(m);
+  const rules = m.security.accessRules ? accessRulesRoute(m) : undefined;
   const permissions: Pair[] = [
     ...m.entities.flatMap(e => e.actions.map((a): Pair => [str(`${e.kebab}:${a}`), permission(e.publicActions.includes(a), e.policy.roles[a] ?? [])])),
     ...ADMIN_PERMISSIONS.map((name): Pair => [str(name), permission(false, ['ROLE_ADMIN'])]),
     ...(platform.includes('platform:tenants') ? [[str('platform:tenants'), permission(false, [m.tenancy.platformRole])] as const] : []),
     ...(m.messaging ? [[str('events:read'), permission(false, eventReaders(m))] as const] : []),
     ...(hasSystemStatus(m) ? [[str(status.permission), permission(false, [status.role])] as const] : []),
+    ...(rules ? [[str(rules.permission), permission(false, [rules.role])] as const] : []),
   ];
   const owned = m.entities.filter(e => e.policy.rows === 'owner').map((e): Pair => [str(e.kebab), `{${e.policy.rowsBypass.length ? `Bypass: ${strings(e.policy.rowsBypass)}` : ''}}`]);
   const guarded = m.entities.filter(e => e.fields.some(f => f.access)).map((e): Pair => [str(e.kebab), block('{', pairs(e.fields.filter(f => f.access).flatMap(f => {
@@ -208,6 +213,7 @@ export function policiesFile(m: ProjectModel): string {
     ['Rows', whenAny(owned, all => block('map[string]policy.Rows{', pairs(all)))],
     ['Fields', whenAny(guarded, all => block('map[string]map[string]policy.Field{', pairs(all)))],
     ['Platform', whenAny(platform, all => block('&policy.Platform{', pairs([['Role', str(m.tenancy.platformRole)], ['Permissions', strings(all)]])))],
+    ['ManageRules', rules && str(rules.permission)],
   ]));
   return `${GENERATED_GO}
 

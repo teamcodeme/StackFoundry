@@ -43,7 +43,7 @@ func TestAccessIsDeniedUnlessGranted(t *testing.T) {
 		if got := policies.Allowed(test.roles, test.permission); got != test.allowed {
 			t.Errorf("%v %s: got %v", test.roles, test.permission, got)
 		}
-		if got := policies.Simulate(test.permission, test.roles, nil).Allowed; got != test.allowed {
+		if got := policies.Simulate(test.permission, test.roles, nil, Caller{}).Allowed; got != test.allowed {
 			t.Errorf("the simulation of %v %s says %v", test.roles, test.permission, got)
 		}
 	}
@@ -111,7 +111,7 @@ func TestRolesOfTheTokenAndOfTheMembershipAreKeptApart(t *testing.T) {
 		if got := tenants.Allows(ctx, test.permission); got != test.allowed {
 			t.Errorf("%s: got %v", test.name, got)
 		}
-		if got := tenants.Simulate(test.permission, test.token, test.member).Allowed; got != test.allowed {
+		if got := tenants.Simulate(test.permission, test.token, test.member, Caller{}).Allowed; got != test.allowed {
 			t.Errorf("%s: the simulation says %v", test.name, got)
 		}
 	}

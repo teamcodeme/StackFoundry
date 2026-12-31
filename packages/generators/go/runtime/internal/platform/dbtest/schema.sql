@@ -56,3 +56,23 @@ CREATE TABLE "saga_instance" (
   CONSTRAINT "uq_saga_instance_saga_key" UNIQUE ("saga", "saga_key"),
   CONSTRAINT "ck_saga_instance_status" CHECK ("status" IN ('running', 'compensating', 'completed', 'compensated', 'failed'))
 );
+
+CREATE TABLE "access_rule" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "permission" varchar(128) NOT NULL,
+  "effect" varchar(8) NOT NULL,
+  "role" varchar(64),
+  "subject" varchar(255),
+  "tenant_id" uuid,
+  "reason" varchar(500) NOT NULL,
+  "active" boolean NOT NULL DEFAULT true,
+  "expires_at" timestamptz,
+  "version" integer NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" varchar(255),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_by" varchar(255),
+  CONSTRAINT "pk_access_rule" PRIMARY KEY ("id"),
+  CONSTRAINT "ck_access_rule_effect" CHECK ("effect" IN ('allow', 'deny')),
+  CONSTRAINT "ck_access_rule_who" CHECK (("role" IS NULL) <> ("subject" IS NULL))
+);

@@ -21,9 +21,11 @@ import (
 	"stackfoundry/api/internal/platform/config"
 	"stackfoundry/api/internal/platform/logging"
 	"stackfoundry/api/internal/platform/metrics"
+	"stackfoundry/api/internal/platform/msgpack"
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/request"
+	"stackfoundry/api/internal/platform/rules"
 	"stackfoundry/api/internal/platform/status"
 	"stackfoundry/api/internal/platform/tenant"
 	"stackfoundry/api/internal/platform/token"
@@ -41,6 +43,8 @@ type Parts struct {
 	Monitor  *status.Monitor
 	// Tenants is nil in a service without them.
 	Tenants *tenant.Register
+	// Rules is nil in a service without access rules.
+	Rules *rules.Store
 	// Contract is the OpenAPI document that the API docs show.
 	Contract []byte
 }
@@ -183,7 +187,7 @@ func (s *Server) handle(route web.Route) gin.HandlerFunc {
 			s.fail(c, err)
 			return
 		}
-		answer, err := route.Handle(&web.Call{Request: c.Request, Param: c.Param})
+		answer, err := route.Handle(&web.Call{Request: c.Request, Param: c.Param, MessagePack: s.Config.MessagePack})
 		if err != nil {
 			s.fail(c, err)
 			return
@@ -207,6 +211,11 @@ func (s *Server) admit(r *http.Request, route web.Route) error {
 		}
 	}
 	ctx := r.Context()
+	if s.Rules != nil && request.From(ctx).Principal != nil {
+		if err := s.Rules.Fresh(ctx); err != nil {
+			return err
+		}
+	}
 	if !route.Open && route.Permission != "" && !s.Policies.Allows(ctx, route.Permission) {
 		s.Audit.Security(ctx, "authorization.denied", false, audit.Details{"permission": route.Permission})
 		return problem.Forbidden("You do not have permission to perform this action.")
@@ -257,13 +266,27 @@ func (s *Server) answer(c *gin.Context, answer *web.Answer) {
 		c.Status(answer.Status)
 		c.Writer.WriteHeaderNow()
 	default:
-		body, err := encode(answer.Body)
-		if err != nil {
-			s.fail(c, err)
-			return
-		}
-		c.Data(answer.Status, "application/json; charset=utf-8", body)
+		s.sendValue(c, answer)
 	}
+}
+
+// sendValue writes the body in the format that the caller prefers.
+func (s *Server) sendValue(c *gin.Context, answer *web.Answer) {
+	format, preferred := "application/json; charset=utf-8", ""
+	if s.Config.MessagePack {
+		c.Writer.Header().Add("Vary", "Accept")
+		preferred = msgpack.Preferred(strings.Join(c.Request.Header.Values("Accept"), ","))
+	}
+	body, err := encode(answer.Body)
+	if err == nil && preferred != "" {
+		format = preferred
+		body, err = msgpack.FromJSON(body)
+	}
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	c.Data(answer.Status, format, body)
 }
 
 func encode(body any) ([]byte, error) {

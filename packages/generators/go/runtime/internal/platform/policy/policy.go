@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"stackfoundry/api/internal/platform/request"
 )
@@ -48,6 +49,8 @@ type Set struct {
 	Fields      map[string]map[string]Field
 	// Platform is set in a service with tenants.
 	Platform *Platform
+	// ManageRules is the permission to manage access rules (ADR 0072); empty in a service without them.
+	ManageRules string
 }
 
 // Platform separates those who run the service from the administrators of its tenants.
@@ -62,6 +65,8 @@ type Platform struct {
 type Policies struct {
 	generated   Set
 	permissions map[string]Permission
+	// rules are read by every request and replaced as a whole.
+	rules atomic.Pointer[[]Rule]
 }
 
 // New joins the generated policies with extensions, which replace the entry of the same permission.
@@ -81,14 +86,18 @@ func holds(roles, granting []string) bool {
 // Public tells whether the schema opens a permission to callers without a token. An extension cannot.
 func (p *Policies) Public(permission string) bool { return p.generated.Permissions[permission].Public }
 
-// Allowed tells whether one of the roles grants the permission. Names are compared exactly.
+// Allowed tells whether one of the roles grants the permission in the code. Names are compared exactly.
 func (p *Policies) Allowed(roles []string, permission string) bool {
 	return holds(roles, p.permissions[permission].Roles)
 }
 
-// Allows is Allowed for the caller of the current request.
+// Allows decides for the caller of the current request, with the access rules in force.
 func (p *Policies) Allows(ctx context.Context, permission string) bool {
-	return p.Allowed(p.roles(ctx, permission), permission)
+	if request.From(ctx).Principal == nil {
+		return false
+	}
+	allowed, _ := p.decide(p.roles(ctx, permission), permission, CallerOf(ctx))
+	return allowed
 }
 
 // roles returns the roles of the current caller that count for a permission; none without a signed-in caller.
@@ -181,10 +190,12 @@ func (p *Policies) withheld(entity string, roles []string, granting func(Field) 
 type Decision struct {
 	Permission string `json:"permission"`
 	Allowed    bool   `json:"allowed"`
-	// Reason is public (open by schema), granted, denied or unknown (no such permission).
+	// Reason is public (open by schema), granted, denied, rule (an access rule decided) or unknown (no such permission).
 	Reason        string   `json:"reason"`
 	RequiredAnyOf []string `json:"requiredAnyOf"`
 	GrantedBy     []string `json:"grantedBy"`
+	// Rules are the access rules that say something about this caller. It is nil in a service without them.
+	Rules *[]string `json:"rules,omitempty"`
 	// Rows (all or own) and the fields are given for permissions of an entity.
 	Rows           string    `json:"rows,omitempty"`
 	HiddenFields   *[]string `json:"hiddenFields,omitempty"`
@@ -192,10 +203,14 @@ type Decision struct {
 }
 
 // Simulate decides with the same functions that protect the API, so its answer cannot differ from what happens. The
-// roles of a membership count in a service with tenants only.
-func (p *Policies) Simulate(permission string, token, tenant []string) Decision {
+// roles of a membership count in a service with tenants only, and the caller only where there are access rules.
+func (p *Policies) Simulate(permission string, token, tenant []string, caller Caller) Decision {
 	roles := p.effective(permission, token, tenant)
 	d := Decision{Permission: permission, Reason: "unknown", RequiredAnyOf: []string{}, GrantedBy: []string{}}
+	allowed, rules := p.decide(roles, permission, caller)
+	if p.generated.ManageRules != "" {
+		d.Rules = &rules
+	}
 	known, found := p.permissions[permission]
 	if !found {
 		return d
@@ -205,7 +220,9 @@ func (p *Policies) Simulate(permission string, token, tenant []string) Decision 
 	switch {
 	case p.Public(permission):
 		d.Allowed, d.Reason = true, "public"
-	case p.Allowed(roles, permission):
+	case allowed != (len(d.GrantedBy) > 0): // the code alone would have answered the other way
+		d.Allowed, d.Reason = allowed, "rule"
+	case allowed:
 		d.Allowed, d.Reason = true, "granted"
 	default:
 		d.Reason = "denied"

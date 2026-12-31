@@ -46,6 +46,10 @@ type Defaults struct {
 	Broker  Broker
 	// GRPC is offered as well, on a port of its own.
 	GRPC bool
+	// MessagePack is understood and spoken next to JSON (ADR 0075).
+	MessagePack bool
+	// AccessRules can be made while the service runs (ADR 0072).
+	AccessRules bool
 }
 
 // RateLimitDefaults come from security.rateLimiting. Without Offered there is no limit, whatever the environment says.
@@ -75,6 +79,9 @@ type Config struct {
 	Metrics     Metrics
 	Messaging   Messaging
 	GRPC        GRPC
+	MessagePack bool
+	// RulesRefresh is how old the access rules may be that a request is decided with; 0 in a service without them.
+	RulesRefresh time.Duration
 }
 
 // Log says what is logged and how (ADR 0064). Environment names the deployment, such as staging.
@@ -159,6 +166,10 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Metrics:     r.metrics(defaults.Metrics, production),
 		Messaging:   r.messaging(defaults, production),
 		GRPC:        r.grpc(defaults.GRPC, production),
+		MessagePack: defaults.MessagePack,
+	}
+	if defaults.AccessRules {
+		c.RulesRefresh = time.Duration(r.integer("ACCESS_RULES_REFRESH_MS", 5000, 100, 60000)) * time.Millisecond
 	}
 	if production && c.APIDocs {
 		fail("API_DOCS_ENABLED must be false in production")

@@ -5,11 +5,13 @@ package tenant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -84,16 +86,16 @@ func (r *Register) list(c *web.Call) (*web.Answer, error) {
 }
 
 func (r *Register) create(c *web.Call) (*web.Answer, error) {
-	body, err := bodyOf(c, "slug", "name")
+	body, err := c.Object("slug", "name")
 	if err != nil {
 		return nil, err
 	}
 	var slug string
-	if !body.read("slug", &slug) || !slugForm.MatchString(slug) {
-		body.refuse("slug must match " + slugForm.String())
+	if !body.Read("slug", &slug) || !slugForm.MatchString(slug) {
+		body.Refuse("slug must match " + slugForm.String())
 	}
-	name := body.name()
-	if err := body.result(); err != nil {
+	name := nameIn(body)
+	if err := body.Result(); err != nil {
 		return nil, err
 	}
 	created, err := r.one(c.Context(), "INSERT INTO tenant (slug, name) VALUES ($1, $2) RETURNING "+columns, slug, name)
@@ -119,18 +121,18 @@ func (r *Register) update(c *web.Call) (*web.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := bodyOf(c, "name", "status")
+	body, err := c.Object("name", "status")
 	if err != nil {
 		return nil, err
 	}
 	var name, status *string
-	if body.has("name") {
-		name = new(body.name())
+	if body.Has("name") {
+		name = new(nameIn(body))
 	}
-	if body.has("status") && (!body.read("status", &status) || !slices.Contains(statuses, *status)) {
-		body.refuse("status must be one of the following values: " + strings.Join(statuses, ", "))
+	if body.Has("status") && (!body.Read("status", &status) || !slices.Contains(statuses, *status)) {
+		body.Refuse("status must be one of the following values: " + strings.Join(statuses, ", "))
 	}
-	if err := body.result(); err != nil {
+	if err := body.Result(); err != nil {
 		return nil, err
 	}
 	changed, err := r.one(c.Context(), "UPDATE tenant SET name = coalesce($2, name), status = coalesce($3, status) WHERE id = $1 RETURNING "+columns, id, name, status)
@@ -139,6 +141,15 @@ func (r *Register) update(c *web.Call) (*web.Answer, error) {
 	}
 	r.audit.Change(c.Context(), "update", "tenant", id, nil)
 	return web.OK(changed), nil
+}
+
+// nameIn reads the name of a tenant.
+func nameIn(body *web.Object) string {
+	var name string
+	if !body.Read("name", &name) || name == "" || utf8.RuneCountInString(name) > longestName {
+		body.Refuse("name must be a text of 1 to 200 characters")
+	}
+	return name
 }
 
 // one runs a statement that returns one tenant, or a 404.
@@ -155,6 +166,14 @@ func (r *Register) one(ctx context.Context, sql string, args ...any) (*Tenant, e
 		return nil, notFound()
 	}
 	return found[0], nil
+}
+
+// known turns a missing row into a 404.
+func known(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound()
+	}
+	return err
 }
 
 func notFound() error { return problem.NotFound("Tenant not found.") }
@@ -175,26 +194,26 @@ func (r *Register) putQuotas(c *web.Call) (*web.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := bodyOf(c, "quotas")
+	body, err := c.Object("quotas")
 	if err != nil {
 		return nil, err
 	}
 	given := map[string]json.RawMessage{}
-	if !body.read("quotas", &given) {
-		body.refuse("quotas must be an object")
+	if !body.Read("quotas", &given) {
+		body.Refuse("quotas must be an object")
 	}
 	out := &Quotas{Quotas: map[string]int64{}}
 	for resource, raw := range given {
 		var limit float64
 		switch {
 		case !slices.Contains(r.resources, resource):
-			body.refuse("unknown resource " + query.Short(resource) + "; quotas apply to: " + strings.Join(r.resources, ", "))
+			body.Refuse("unknown resource " + query.Short(resource) + "; quotas apply to: " + strings.Join(r.resources, ", "))
 		case json.Unmarshal(raw, &limit) != nil || string(raw) == "null" || limit != math.Trunc(limit) || limit < 0 || limit > mostQuota:
-			body.refuse("the quota for " + resource + " must be an integer from 0 to 1000000000")
+			body.Refuse("the quota for " + resource + " must be an integer from 0 to 1000000000")
 		}
 		out.Quotas[resource] = int64(limit)
 	}
-	if err := body.result(); err != nil {
+	if err := body.Result(); err != nil {
 		return nil, err
 	}
 	done, err := r.db.Pool.Exec(c.Context(), "UPDATE tenant SET quotas = $2 WHERE id = $1", id, out.Quotas)
@@ -230,17 +249,17 @@ func (r *Register) putMember(c *web.Call) (*web.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := bodyOf(c, "roles")
+	body, err := c.Object("roles")
 	if err != nil {
 		return nil, err
 	}
 	var roles []string
-	if !body.read("roles", &roles) || len(roles) > mostRoles || slices.ContainsFunc(roles, func(role string) bool { return !roleForm.MatchString(role) }) {
-		body.refuse("roles must be an array of at most 20 names such as ROLE_USER")
+	if !body.Read("roles", &roles) || len(roles) > mostRoles || slices.ContainsFunc(roles, func(role string) bool { return !roleForm.MatchString(role) }) {
+		body.Refuse("roles must be an array of at most 20 names such as ROLE_USER")
 	} else if unique := slices.Compact(slices.Sorted(slices.Values(roles))); len(unique) < len(roles) {
-		body.refuse("roles must be different ones")
+		body.Refuse("roles must be different ones")
 	}
-	if err := body.result(); err != nil {
+	if err := body.Result(); err != nil {
 		return nil, err
 	}
 	if err := r.exists(c.Context(), id); err != nil {
