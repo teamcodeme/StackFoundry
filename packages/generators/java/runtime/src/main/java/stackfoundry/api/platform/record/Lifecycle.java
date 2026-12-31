@@ -5,6 +5,7 @@ package stackfoundry.api.platform.record;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.database.Tx;
@@ -136,7 +137,7 @@ final class Lifecycle {
             checks.refuse("receivers must be an array of 1 to %d texts", MOST_RECEIVERS);
         }
         checks.check();
-        List<String> receivers = sent.values().stream().map(JsonNode::stringValue).toList();
+        List<String> receivers = Objects.requireNonNull(sent).values().stream().map(JsonNode::stringValue).toList();
         if (receivers.stream().anyMatch(name -> name.isEmpty() || name.codePointCount(0, name.length()) > LONGEST_RECEIVER || name.indexOf(0) >= 0)) {
             checks.refuse("each value in receivers must be a text of 1 to %d characters", LONGEST_RECEIVER);
         }

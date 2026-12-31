@@ -2,9 +2,10 @@
  * What the files around the API say about its language: how it is built, started, tested and migrated. Everything else in a
  * project (contracts, compose, security, recovery, conformance suites) is the same for every backend (ADR 0078).
  */
+import { basePackage, packageName } from '../../java/names.js';
 import type { ProjectModel } from '../model.js';
 
-export type BackendLanguage = 'nodejs' | 'golang';
+export type BackendLanguage = 'nodejs' | 'golang' | 'java';
 
 export interface Stack {
   readonly language: BackendLanguage;
@@ -22,6 +23,8 @@ export interface Stack {
   readonly program: string;
   /** The built program that migrates, below the project folder. */
   readonly migrateProgram: string;
+  /** What runs that program, where it is not a program of the operating system. */
+  readonly launcher?: readonly string[] | undefined;
   readonly migrationsDir: string;
   /** npm scripts of the project root. The names are the same in every language. */
   readonly scripts: {
@@ -237,4 +240,74 @@ const GO_WORDS = new Set([
   'record', 'query', 'app', 'config', 'contract', 'enums', 'migrations', 'security', 'service', 'internal', 'testdata', 'vendor', 'main', 'time', 'json', 'string', 'nil', 'any', 'error', 'bool', 'true', 'false',
 ]);
 
-export const stackOf = (m: Pick<ProjectModel, 'language'>): Stack => (m.language === 'golang' ? GO : NODE);
+/** The Java release that the service is written for, in CI and in the container image. */
+export const JAVA_RELEASE = '21';
+/** Finds known vulnerabilities in the libraries of a pom.xml, also in those that come with others. */
+export const OSV_SCANNER = 'ghcr.io/google/osv-scanner:v2.8.1';
+const MAVEN = 'mvn -q -B -f apps/api/pom.xml';
+const JAR = 'java -jar apps/api/target/api.jar';
+
+function java(m: Pick<ProjectModel, 'name'>): Stack {
+  const own = `apps/api/src/main/java/${basePackage(m).replaceAll('.', '/')}`;
+  const command = (group: string) => (action: string, ...values: string[]) => [JAR, group, action, ...values].join(' ');
+  return {
+    language: 'java',
+    summary: 'Java API with Spring Boot and JDBC on PostgreSQL',
+    migrateInImage: ['java', '-jar', '/app/api.jar', 'migrate'],
+    migrateInCheckout: 'java -jar $ROOT/apps/api/target/api.jar migrate',
+    tenants: { inImage: ['java', '-jar', '/app/api.jar', 'tenants'], program: `${JAR} tenants`, command: command('tenants') },
+    users: command('users'),
+    program: JAR,
+    migrateProgram: 'apps/api/target/api.jar',
+    launcher: ['java', '-jar'],
+    migrationsDir: 'apps/api/src/main/resources/db/migrations/',
+    scripts: {
+      ...GO.scripts,
+      build: `${MAVEN} -DskipTests package`,
+      lint: `${MAVEN} compile spotbugs:check`,
+      unit: `${MAVEN} test`,
+      migrate: `${JAR} migrate`,
+      start: JAR,
+    },
+    buildOutput: ['apps/api/target/', 'coverage/'],
+    sonarExclusions: ['**/node_modules/**', 'apps/api/target/**', '**/coverage/**'],
+    containerUser: 'nonroot (uid 65532, no shell in the image)',
+    containerUid: 65532,
+    // AWS Lambda is refused for Java until its part is written.
+    lambda: { runtime: 'java21', handler: '', contents: 'with its libraries', build: [], ownAuthority: ['SSL_CERT_FILE', '/var/task/certificates/authority.pem'] },
+    ownAuthority: 'is not in the image, mount a trust store with its certificate as a secret and add `-Djavax.net.ssl.trustStore` to the command',
+    supplyChain: { lockfile: 'exact versions in apps/api/pom.xml; commit package-lock.json', audit: 'osv-scanner and npm audit --audit-level=high in CI' },
+    validation: 'entity descriptions from schema constraints; unknown properties rejected',
+    policyExtensions: `${own}/security/OwnPolicies.java`,
+    runtimeMetrics: '`process_*`, `jvm_*`',
+    eventHandlers: `${own}/app/EventHandlers.java`,
+    idempotencyKey: 'work.idempotencyKey()',
+    checkFiles: `DATABASE_URL=... STORAGE_BUCKET=... ${JAR} files`,
+    jobs: { file: `${own}/app/OwnJobs.java`, runId: 'run.id()', end: 'an interrupt' },
+    documents: {
+      tenants: 'java -jar "$DR_DIR/../apps/api/target/api.jar" documents', reindex: 'java -jar "$DR_DIR/../apps/api/target/api.jar" documents reindex', needs: 'java',
+      prepared: `the API built (\`${JAR} documents\` does the work)`,
+    },
+    customFiles: domain => [
+      `- Change behaviour in the custom files next to them: \`${own}/modules/${packageName(domain, 'domain')}/<entity>/<Entity>Rules.java\``,
+      '  (rules that run before a record is saved or deleted, and after the change is stored), `app/OwnRoutes.java` (your own routes),',
+      '  `security/OwnPolicies.java`, `security/policies/custom/`, `tests/custom/`. Components of your own go in any package below',
+      `  \`${own}/\`. A Java file is named after its class, so its first line says whether it is generated.`,
+    ],
+    entityFolder: (domain, kebab) => `${own}/modules/${packageName(domain, 'domain')}/${packageName(kebab, 'entity')}/`,
+    folders: domain => [
+      `- \`${own}/Application.java\`: the program; it serves, and \`migrate\` changes the database`,
+      `- \`${own}/modules/${packageName(domain, 'domain')}/<entity>/\`: one package per entity with its class, its description and your rules`,
+      `- \`${own}/platform/\`: what every entity uses: records, queries, policies, audit log, HTTP server (generated)`,
+      `- \`${own}/{app,security,enums}/\`: how this project puts it together`,
+    ],
+    requestPath: [
+      'The server assigns a request id, applies body limits and sets security headers',
+      'Checks run in order',
+      'The body is checked against the description of the entity (unknown properties rejected), then the change runs in a transaction.',
+    ],
+    codeRule: GO.codeRule,
+  };
+}
+
+export const stackOf = (m: Pick<ProjectModel, 'language' | 'name'>): Stack => (m.language === 'golang' ? GO : m.language === 'java' ? java(m) : NODE);

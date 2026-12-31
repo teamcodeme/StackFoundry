@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import stackfoundry.api.platform.problem.Problem;
@@ -81,7 +82,7 @@ final class Transitions {
         if (!body.has("to")) {
             checks.refuse("to is required");
         }
-        Move move = new Move(ids, state.field(), body.has("to") ? value(checks, state, body.get("to")) : null, from(checks, state, body.get("from")), remarks(checks, body.get("remarks")));
+        Move move = new Move(ids, Objects.requireNonNull(state).field(), body.has("to") ? value(checks, state, body.get("to")) : null, from(checks, state, body.get("from")), remarks(checks, body.get("remarks")));
         Bodies.strangers(checks, body, Set.of("ids", "field", "to", "from", "remarks"));
         checks.check();
         return move;

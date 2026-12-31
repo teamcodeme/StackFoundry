@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What SpotBugs leaves out in this project. Add entries of your own here, each with its reason. -->
+<FindBugsFilter>
+  <!-- The parts of a service hand each other their collections and components on purpose; the lists are unmodifiable. -->
+  <Match>
+    <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+  </Match>
+  <!-- The servlet of the service is never written to a stream. -->
+  <Match>
+    <Bug pattern="SE_NO_SERIALVERSIONID"/>
+  </Match>
+  <!-- Linux keeps the memory limit of a container at these places. -->
+  <Match>
+    <Class name="stackfoundry.api.platform.status.Process"/>
+    <Bug pattern="DMI_HARDCODED_ABSOLUTE_FILENAME"/>
+  </Match>
+</FindBugsFilter>

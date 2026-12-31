@@ -1,0 +1,34 @@
+import { FileList, type RenderedFile } from '@teamcodeme/stackfoundry-generator-nest';
+import { java, nest } from '@teamcodeme/stackfoundry-templates';
+
+/** The files of a Java API: its code, the runtime in the platform package, and the test of its migrations. */
+export function javaFiles(m: nest.ProjectModel): RenderedFile[] {
+  const { files, put } = new FileList();
+  const api = 'apps/api/';
+  const own = java.basePackage(m);
+  const source = (folder: string, name: string, content: string) => put(api + java.sourceOf(folder, name), content);
+
+  // The program and what puts it together
+  for (const [path, content] of Object.entries(java.runtimeFiles(m))) put(api + path, content);
+  source(own, 'Application', java.applicationFile(m));
+  source(`${own}.app`, 'ServiceDefinition', java.definitionFile(m));
+  source(`${own}.app`, 'OwnRoutes', java.routesFile(m));
+  source(`${own}.security`, 'AccessPolicies', java.policiesFile(m));
+  source(`${own}.security`, 'OwnPolicies', java.ownPoliciesFile(m));
+  put(`${api}src/main/resources/contract/openapi.generated.json`, java.contractDocument(m));
+  put(`${api}Dockerfile.generated`, java.dockerfile());
+  put(`${api}Dockerfile.generated.dockerignore`, java.dockerignore());
+
+  // Domain enums and entities
+  for (const e of m.enums) source(java.enumPackage(m), e.name, java.enumFile(e, m));
+  for (const e of m.entities) {
+    const folder = java.entityPackage(m, e.kebab);
+    const { record, description, rules } = java.entityClasses(e);
+    source(folder, record, java.entityFile(e, m));
+    source(folder, description, java.entityDescription(e, m));
+    source(folder, rules, java.entityRules(e, m));
+  }
+
+  put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
+  return files;
+}

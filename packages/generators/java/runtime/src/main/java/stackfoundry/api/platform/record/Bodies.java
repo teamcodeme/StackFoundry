@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import stackfoundry.api.platform.problem.Problem;
@@ -56,7 +57,7 @@ final class Bodies {
         checks.check();
         List<Change> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        for (JsonNode item : items) {
+        for (JsonNode item : Objects.requireNonNull(items)) {
             checks.prefix("items." + out.size() + ".");
             if (!item.isObject()) {
                 checks.refuse("the record must be an object");

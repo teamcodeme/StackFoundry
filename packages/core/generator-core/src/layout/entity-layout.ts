@@ -24,7 +24,15 @@ export interface EntityLayoutOptions {
   readonly route?: string;
   /** The Go package of the entity; default: its name without dashes. */
   readonly goPackage?: string;
+  /** The class of an entity or enum, and the package of an entity below its domain. Default: from the name. */
+  readonly className?: string;
+  readonly javaPackage?: string;
 }
+
+const pascal = (kebab: string): string => kebab.split('-').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('');
+
+/** The folder of the Java packages of a project. Its first part comes from the project name. */
+export const javaRoot = (selection: { readonly javaPackage?: string | undefined }): string => 'apps/api/src/main/java/' + (selection.javaPackage ?? 'app/api') + '/';
 
 /** Pure path contract, not a file writer. Domain/module and entity names are normalized upstream. */
 export function planEntityLayout(domain: string, entity: string, value: unknown, options: EntityLayoutOptions = {}): readonly LayoutEntry[] {
@@ -42,7 +50,14 @@ export function planEntityLayout(domain: string, entity: string, value: unknown,
   const g = (base: string, file: string): LayoutEntry => ({ path: base + '/' + file, ownership: 'generated' });
   const c = (base: string, file: string): LayoutEntry => ({ path: base + '/' + file, ownership: 'custom' });
   const go = 'apps/api/internal/modules/' + domain + '/' + (options.goPackage ?? entity.replaceAll('-', ''));
-  const paths: LayoutEntry[] = backend.ownership !== 'native-layout' ? [] : backend.selection.language === 'golang' ? [
+  const java = javaRoot(selection) + 'modules/' + domain.replaceAll('-', '') + '/' + (options.javaPackage ?? entity.replaceAll('-', ''));
+  const className = options.className ?? pascal(entity);
+  const paths: LayoutEntry[] = backend.ownership !== 'native-layout' ? [] : backend.selection.language === 'java' ? [
+    // A Java file is named after its class; its first line says whether it is generated.
+    g(java, className + '.java'),
+    g(java, className + 'Description.java'),
+    c(java, className + 'Rules.java'),
+  ] : backend.selection.language === 'golang' ? [
     g(go, entity + '.generated.go'),
     c(go, entity + '.go'),
   ] : [
@@ -118,14 +133,14 @@ export function planEntityLayout(domain: string, entity: string, value: unknown,
 }
 
 /** Domain-level enum files: one enum for the API and one string-union contract for clients. */
-export function planEnumLayout(domain: string, enumName: string, value: unknown): readonly LayoutEntry[] {
+export function planEnumLayout(domain: string, enumName: string, value: unknown, options: Pick<EntityLayoutOptions, 'className'> = {}): readonly LayoutEntry[] {
   const selection = validateSelection(value);
   const backend = planBackend(selection.backend);
   checkSegment(domain);
   checkSegment(enumName);
   const paths: LayoutEntry[] = [];
   if (backend.ownership === 'native-layout') {
-    const path = backend.selection.language === 'golang' ? 'apps/api/internal/enums/' + enumName + '.generated.go' : 'apps/api/src/modules/' + domain + '/enums/' + enumName + '.enum.generated.ts';
+    const path = backend.selection.language === 'java' ? javaRoot(selection) + 'enums/' + (options.className ?? pascal(enumName)) + '.java' : backend.selection.language === 'golang' ? 'apps/api/internal/enums/' + enumName + '.generated.go' : 'apps/api/src/modules/' + domain + '/enums/' + enumName + '.enum.generated.ts';
     paths.push({ path, ownership: 'generated' });
   }
   paths.push({ path: 'packages/contracts/src/' + domain + '/' + enumName + '.enum.contract.generated.ts', ownership: 'generated' });

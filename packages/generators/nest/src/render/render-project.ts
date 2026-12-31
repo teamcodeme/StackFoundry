@@ -1,6 +1,6 @@
 import type { GeneratedFile, LayoutEntry } from '@teamcodeme/stackfoundry-generator-core';
 import { isFrontendPath, planEntityLayout, planEnumLayout, planProjectLayout } from '@teamcodeme/stackfoundry-generator-core';
-import { nest } from '@teamcodeme/stackfoundry-templates';
+import { java, nest } from '@teamcodeme/stackfoundry-templates';
 import type { Backend } from '../backend.js';
 import type { RenderedFile } from './files.js';
 import { projectFiles } from './project-files.js';
@@ -9,7 +9,8 @@ type ProjectModel = nest.ProjectModel;
 
 /** The selection the layout planners need, from the model (mode, frontend, auth and tenancy). */
 export function selectionOf(m: ProjectModel): Record<string, unknown> {
-  const backend = m.language === 'golang' ? { backend: { language: 'golang', framework: 'gin', provider: 'native' } } : {};
+  const backend = m.language === 'golang' ? { backend: { language: 'golang', framework: 'gin', provider: 'native' } }
+    : m.language === 'java' ? { backend: { language: 'java', framework: 'spring-boot', provider: 'native' }, javaPackage: java.basePackage(m).replaceAll('.', '/') } : {};
   const cache = { ...backend, ...(m.cache ? { cache: m.cache.provider } : {}), ...(m.messaging ? { messaging: m.messaging.provider } : {}), ...(m.observability.metrics ? { metrics: true } : {}), ...(m.observability.tracing ? { tracing: true } : {}), ...(m.search ? { search: true } : {}), ...(m.topology?.references?.length ? { references: true } : {}), ...(m.graphql ? { graphql: true } : {}), ...(m.grpc ? { grpc: true } : {}), ...(m.documents ? { documents: true } : {}), ...(m.storage ? { storage: true } : {}), ...(m.kubernetes && !m.topology ? { kubernetes: true } : {}), ...(m.serverless === 'aws-lambda' ? { serverless: true } : m.serverless ? { cloudRun: true } : {}), ...(m.observability.metering ? { metering: true } : {}), ...(m.jobs ? { jobs: true } : {}), ...(m.messagePack ? { messagePack: true } : {}), ...(m.ask ? { ask: true } : {}), ...(m.offline ? { offline: true } : {}), ...(m.security.accessRules ? { accessRules: true } : {}), ...(nest.hasBroadcast(m) ? { broadcast: true } : {}), ...(nest.sharesRateLimits(m) ? { sharedRateLimits: true } : {}), ...(m.mobile ? { mobile: true } : {}), ...(m.apiManager ? { wso2: true } : {}) };
   return m.frontend
     ? { mode: 'fullstack', frontend: m.frontend.framework, frontendGenerator: m.frontend.provider, auth: m.auth.mode, tenancy: m.tenancy.mode, ...cache }
@@ -21,8 +22,8 @@ export function plannedLayout(m: ProjectModel): LayoutEntry[] {
   const selection = selectionOf(m);
   return [
     ...planProjectLayout(selection),
-    ...m.entities.flatMap(e => planEntityLayout(m.domain, e.kebab, selection, { route: e.resource, goPackage: nest.goPackage(e.kebab) })),
-    ...m.enums.flatMap(en => planEnumLayout(m.domain, en.kebab, selection)),
+    ...m.entities.flatMap(e => planEntityLayout(m.domain, e.kebab, selection, { route: e.resource, goPackage: nest.goPackage(e.kebab), className: e.name, javaPackage: java.packageName(e.kebab, 'entity') })),
+    ...m.enums.flatMap(en => planEnumLayout(m.domain, en.kebab, selection, { className: en.name })),
   ];
 }
 

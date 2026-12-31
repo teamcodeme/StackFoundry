@@ -132,10 +132,10 @@ public final class Server extends HttpServlet implements AutoCloseable {
         }
         response.setHeader("Vary", "Origin");
         String origin = sent.getHeader("Origin");
-        if (origin != null && parts.config.corsOrigins().contains(origin)) {
-            response.setHeader("Access-Control-Allow-Origin", origin);
+        parts.config.corsOrigins().stream().filter(listed -> listed.equals(origin)).findFirst().ifPresent(listed -> {
+            response.setHeader("Access-Control-Allow-Origin", listed);
             response.setHeader("Access-Control-Expose-Headers", "x-request-id");
-        }
+        });
         if (!sent.getMethod().equals("OPTIONS") || sent.getHeader("Access-Control-Request-Method") == null) {
             return false;
         }

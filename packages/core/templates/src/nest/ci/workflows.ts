@@ -1,6 +1,6 @@
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, file } from '../shared/code.js';
-import { GO_RELEASE, stackOf } from '../shared/stack.js';
+import { GO_RELEASE, JAVA_RELEASE, OSV_SCANNER, stackOf, type BackendLanguage } from '../shared/stack.js';
 
 // Actions are pinned to full commit SHAs (supply-chain baseline).
 const CHECKOUT = 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4';
@@ -8,15 +8,27 @@ const SETUP_NODE = 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 
 
 const SETUP_GO = 'actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5';
 
-/** Node for the contracts, the suites and the scripts of the project; and the language of the API. */
-const toolchain = (m: ProjectModel): string => `      - uses: ${SETUP_NODE}
-        with:
-          node-version: 22${stackOf(m).language === 'golang' ? `
+/** The language of the API, where Node.js is not enough. */
+const LANGUAGE: Readonly<Record<BackendLanguage, string>> = {
+  nodejs: '',
+  golang: `
       - uses: ${SETUP_GO}
         with:
           go-version: '${GO_RELEASE}'
           check-latest: true
-          cache-dependency-path: apps/api/go.sum` : ''}`;
+          cache-dependency-path: apps/api/go.sum`,
+  // The runners of GitHub have these releases of Java, and Maven.
+  java: `
+      - name: Java ${JAVA_RELEASE}
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_${JAVA_RELEASE}_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_${JAVA_RELEASE}_X64/bin" >> "$GITHUB_PATH"`,
+};
+
+/** Node for the contracts, the suites and the scripts of the project; and the language of the API. */
+const toolchain = (m: ProjectModel): string => `      - uses: ${SETUP_NODE}
+        with:
+          node-version: 22${LANGUAGE[stackOf(m).language]}`;
 
 const install = `      - name: Install
         run: if [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund; else npm install --ignore-scripts --no-audit --no-fund; fi`;
@@ -149,19 +161,19 @@ ${postgres(db)}${m.cache ? cacheService(m.cache.provider) : ''}
     env:
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/${db}
-      DATABASE_SSL: 'false'${stackOf(m).language === 'golang' ? `
-      # The tests of apps/api/internal/platform make themselves a schema here.
+      DATABASE_SSL: 'false'${stackOf(m).language !== 'nodejs' ? `
+      # The tests of ${stackOf(m).language === 'golang' ? 'apps/api/internal/platform' : 'the platform package'} make themselves a schema here.
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/${db}?sslmode=disable` : ''}${m.cache ? `
-      # ${stackOf(m).language === 'golang' ? 'The tests of the cache run' : 'The response cache suite (tests/generated/security/cache.test.ts) runs'} against this disposable server.
+      # ${stackOf(m).language !== 'nodejs' ? 'The tests of the cache run' : 'The response cache suite (tests/generated/security/cache.test.ts) runs'} against this disposable server.
       TEST_CACHE_URL: redis://localhost:6379` : ''}${m.messaging ? `
       # The messaging tests run against this disposable ${m.messaging.provider === 'mqtt' ? 'MQTT' : 'NATS'} server.
-      TEST_MESSAGING_URL: ${ciBroker(m)}${stackOf(m).language === 'golang' ? `
+      TEST_MESSAGING_URL: ${ciBroker(m)}${stackOf(m).language !== 'nodejs' ? `
       MESSAGING_URL: ${ciBroker(m)}` : ''}` : ''}${m.search ? `
-      # ${stackOf(m).language === 'golang' ? 'The tests of the search run' : 'The search suite (tests/generated/search/search.test.ts) runs'} against this disposable Elasticsearch.
+      # ${stackOf(m).language !== 'nodejs' ? 'The tests of the search run' : 'The search suite (tests/generated/search/search.test.ts) runs'} against this disposable Elasticsearch.
       TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200` : ''}${m.documents ? `
       # Document entities (ADR 0044) and their recovery drill run against this disposable MongoDB.
       TEST_MONGO_URL: mongodb://ci:ci-only-password@localhost:27017/?authSource=admin` : ''}${m.storage ? `
-      # ${stackOf(m).language === 'golang' ? 'The tests of the files run' : 'The object storage suite (tests/generated/storage/object-storage.test.ts) runs'} against this disposable S3 server.
+      # ${stackOf(m).language !== 'nodejs' ? 'The tests of the files run' : 'The object storage suite (tests/generated/storage/object-storage.test.ts) runs'} against this disposable S3 server.
       TEST_STORAGE_URL: http://ci:ci-only-password@localhost:8333` : ''}
     steps:
       - uses: ${CHECKOUT}
@@ -194,7 +206,7 @@ ${m.search ? `      - name: Elasticsearch (security on, single node)
           # mongodump/mongorestore for the recovery drill, the same version as the server.
           command -v mongodump >/dev/null || { sudo docker cp mongo:/usr/bin/mongodump /usr/local/bin/ && sudo docker cp mongo:/usr/bin/mongorestore /usr/local/bin/; }
 ` : ''}      - name: Unit, API contract${m.tenancy.mode !== 'single' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
-        run: ${stackOf(m).language === 'golang' ? 'npm run migration:run && npm test' : 'npm test'}
+        run: ${stackOf(m).language !== 'nodejs' ? 'npm run migration:run && npm test' : 'npm test'}
 ${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' && stackOf(m).language === 'nodejs' ? keycloak + '\n' : ''}${pgTools}
       - name: Disaster recovery (encrypted backup, restore${m.dr.pointInTimeRecovery ? ', point-in-time recovery' : ''}${m.tenancy.mode !== 'single' ? ', tenant restore' : ''}, RPO/RTO)
         run: npm run test:dr
@@ -226,7 +238,9 @@ ${install}
       - name: Known vulnerabilities (high and critical fail the build)
         run: npm audit --audit-level=high${stackOf(m).language === 'golang' ? `
       - name: Known vulnerabilities that the Go code can reach
-        run: go run -C apps/api golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...` : ''}
+        run: go run -C apps/api golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...` : stackOf(m).language === 'java' ? `
+      - name: Known vulnerabilities in the Java libraries
+        run: docker run --rm -v "$PWD/apps/api:/src:ro" ${OSV_SCANNER} scan source --lockfile /src/pom.xml` : ''}
       - name: No secrets committed
         run: |
           if git ls-files | grep -E '(^|/)\\.env$|\\.pem$|\\.key$|id_rsa'; then echo "secret-like files are tracked" && exit 1; fi

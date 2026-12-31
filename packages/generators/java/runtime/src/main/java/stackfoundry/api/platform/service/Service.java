@@ -67,13 +67,13 @@ public final class Service {
 
     /** What went wrong, from the outside in, without repeating what an outer message says already. */
     private static String reasons(Throwable error) {
-        String text = String.valueOf(error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        StringBuilder text = new StringBuilder(error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
         for (Throwable cause = error.getCause(); cause != null; cause = cause.getCause()) {
-            if (cause.getMessage() != null && !text.contains(cause.getMessage())) {
-                text += ": " + cause.getMessage();
+            if (cause.getMessage() != null && text.indexOf(cause.getMessage()) < 0) {
+                text.append(": ").append(cause.getMessage());
             }
         }
-        return text;
+        return text.toString();
     }
 
     /** Starts to serve. Closing the context ends it, once the requests that have begun are answered. */

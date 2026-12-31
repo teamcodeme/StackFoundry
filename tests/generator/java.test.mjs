@@ -1,0 +1,183 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { compile, parseConfig } from '../../packages/core/compiler/dist/index.js';
+import { planEntityLayout, planEnumLayout, planProjectLayout, sha256 } from '../../packages/core/generator-core/dist/index.js';
+import { java } from '../../packages/core/templates/dist/index.js';
+import { generateJava } from '../../packages/generators/java/dist/index.js';
+import { generateNest } from '../../packages/generators/nest/dist/index.js';
+import { ok } from '../helpers/compiler.mjs';
+
+const fixtures = new URL('../fixtures/generator/', import.meta.url);
+const runtime = new URL('../../packages/generators/java/runtime/', import.meta.url);
+const read = (path, root) => readFileSync(new URL(path, root), 'utf8');
+const options = { generatorVersion: '0.0.0' };
+const BACKEND = { language: 'java', framework: 'spring-boot', provider: 'native' };
+const SHOP = 'apps/api/src/main/java/shop/api/';
+
+function config(extra = '', name = 'shop') {
+  const r = parseConfig(`configVersion: 1\nproject: { name: ${name} }\nbackend: { language: java, framework: spring-boot, provider: native }\n${extra}`, 'c.yaml');
+  if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
+  return r.config;
+}
+function project(name) {
+  const base = new URL(`${name}/`, fixtures);
+  const parsed = parseConfig(read('config/stackfoundry.config.yaml', base), 'stackfoundry.config.yaml');
+  const gdl = readdirSync(new URL('gdl/', base)).filter(f => f.endsWith('.gdl')).sort();
+  const compiled = compile([{ file: 'jdl/store.jdl', source: read('jdl/store.jdl', base) }, ...gdl.map(f => ({ file: `gdl/${f}`, source: read(`gdl/${f}`, base) }))]);
+  assert.ok(parsed.ok && compiled.ok);
+  return { ir: compiled.ir, config: parsed.config };
+}
+function generated(schema, extra = '', name = 'shop') {
+  const r = generateJava(ok('m.jdl', schema), config(extra, name), options);
+  assert.ok(r.ok, r.errors?.join('\n'));
+  return Object.fromEntries(r.files.map(f => [f.path, f.content]));
+}
+const errorsOf = (schema, extra = '') => generateJava(ok('m.jdl', schema), config(extra), options).errors ?? [];
+
+test('java-store output matches the golden file list and hashes', () => {
+  const goldenFile = new URL('../fixtures/golden/java/java-store.files.json', import.meta.url);
+  const { ir, config: cfg } = project('java-store');
+  const r = generateJava(ir, cfg, options);
+  assert.ok(r.ok, r.errors?.join('\n'));
+  const actual = Object.fromEntries([...r.files].sort((a, b) => a.path.localeCompare(b.path)).map(f => [f.path, `${f.ownership} ${sha256(f.content)}`]));
+  if (process.env.UPDATE_GOLDEN) writeFileSync(goldenFile, JSON.stringify(actual, null, 2) + '\n');
+  const golden = JSON.parse(readFileSync(goldenFile, 'utf8'));
+  assert.deepEqual(Object.keys(actual), Object.keys(golden), 'file list changed: UPDATE_GOLDEN=1 npm test, then review');
+  for (const [path, value] of Object.entries(actual)) assert.equal(value, golden[path], `${path} changed: UPDATE_GOLDEN=1 npm test, then review`);
+  assert.deepEqual(generateJava(ir, cfg, options).files, r.files, 'a second run is byte-identical');
+});
+
+test('the Java service has the contract, the suites and the tables of the NestJS service', () => {
+  const { ir, config: cfg } = project('java-store');
+  const files = r => Object.fromEntries(r.files.map(f => [f.path, f.content]));
+  const own = files(generateJava(ir, cfg, options));
+  const nest = files(generateNest(ir, { ...cfg, backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' } }, options));
+  const shared = Object.keys(own).filter(p => p.startsWith('packages/contracts/openapi/') || p.startsWith('packages/contracts/src/') || p.startsWith('tests/conformance/'));
+  assert.ok(shared.length > 20);
+  const start = 'tests/conformance/model.generated.json';
+  for (const path of shared.filter(p => p !== start)) assert.equal(own[path], nest[path], path);
+  const withoutStart = text => { const model = JSON.parse(text); delete model.service.start; return model; };
+  assert.deepEqual(withoutStart(own[start]), withoutStart(nest[start]), 'the suites expect the same of both services');
+  const tables = text => [...text.matchAll(/CREATE TABLE "(\w+)"/g)].map(x => x[1]);
+  assert.deepEqual(tables(own['apps/api/src/main/resources/db/migrations/0001-initial-schema.generated.sql']), tables(nest['apps/api/src/database/migrations/0001-initial-schema.generated.ts']));
+  assert.deepEqual(Object.keys(own).filter(p => p.startsWith('apps/api/') && p.endsWith('.ts')), [], 'no TypeScript in the service');
+});
+
+test('java-store holds exactly the files that the layout plans', () => {
+  const { ir, config: cfg } = project('java-store');
+  const { files } = generateJava(ir, cfg, options);
+  const selection = { mode: 'api', backend: BACKEND, javaPackage: 'javastore/api' };
+  const planned = planProjectLayout(selection);
+  const base = 'apps/api/src/main/java/javastore/api/';
+  const unplanned = files.map(f => f.path).filter(p => p.startsWith('apps/api/') && !p.startsWith(`${base}modules/`) && !p.startsWith(`${base}enums/`)
+    && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
+  assert.deepEqual(unplanned, []);
+  const entity = planEntityLayout('core', 'product-order', selection, { className: 'ProductOrder' }).filter(x => x.path.startsWith('apps/api/'));
+  assert.deepEqual(entity, [
+    { path: `${base}modules/core/productorder/ProductOrder.java`, ownership: 'generated' },
+    { path: `${base}modules/core/productorder/ProductOrderDescription.java`, ownership: 'generated' },
+    { path: `${base}modules/core/productorder/ProductOrderRules.java`, ownership: 'custom' },
+  ]);
+  for (const { path, ownership } of entity) assert.equal(files.find(f => f.path === path)?.ownership, ownership, path);
+  assert.ok(planEnumLayout('core', 'order-status', selection, { className: 'OrderStatus' }).some(x => x.path === `${base}enums/OrderStatus.java`));
+  for (const f of files) assert.ok(!f.path.split('/').includes('..') && !f.path.startsWith('/'), f.path);
+});
+
+test('the first line of each Java file says whose it is', () => {
+  const { ir, config: cfg } = project('java-store');
+  for (const f of generateJava(ir, cfg, options).files.filter(x => x.path.endsWith('.java'))) {
+    assert.match(f.content, f.ownership === 'custom' ? /^\/\/ Scaffolded once by StackFoundry\. This file is yours/ : /^\/\/ Code generated by StackFoundry\. DO NOT EDIT\.\n/, f.path);
+  }
+});
+
+test('the runtime arrives complete, with its tests, in the packages of the project', () => {
+  const files = generated('entity A { name String }');
+  const sources = readdirSync(new URL('src/', runtime), { recursive: true }).filter(p => p.endsWith('.java'));
+  assert.ok(sources.some(p => p.endsWith('Test.java')));
+  for (const path of sources) assert.ok(files[`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}`], path);
+  assert.match(files['apps/api/pom.xml'], /<groupId>shop<\/groupId>/);
+  assert.match(files['apps/api/pom.xml'], /<start-class>shop\.api\.Application<\/start-class>/);
+  assert.deepEqual(Object.entries(files).filter(([p, text]) => p.startsWith('apps/api/') && /stackfoundry[./]api/.test(p + text)).map(([p]) => p), []);
+  assert.deepEqual(Object.keys(files).filter(p => p.includes('/target/')), []);
+});
+
+test('a project whose name Java keeps for itself gets a package of another name', () => {
+  assert.ok(generated('entity A { name String }', '', 'new')['apps/api/src/main/java/newservice/api/Application.java']);
+  assert.ok(generated('entity A { name String }', '', 'java')['apps/api/src/main/java/javaservice/api/Application.java']);
+  assert.ok(generated('entity A { name String }', '', 'my-shop')['apps/api/src/main/java/myshop/api/Application.java']);
+});
+
+test('an entity is a class with getters, and with setters for what your rules may change', () => {
+  const files = generated('/** What we sell. */\nentity Item { name String required, count Integer, price BigDecimal, day LocalDate, tags TextBlob }\nenum Size { SMALL, LARGE }\nentity Box { size Size }\nrelationship ManyToOne { Item{box} to Box }');
+  const item = files[`${SHOP}modules/core/item/Item.java`];
+  assert.match(item, /\/\*\* What we sell\. \*\/\npublic final class Item \{/);
+  assert.match(item, /private BigDecimal price;/);
+  assert.match(item, /public LocalDate getDay\(\) \{\n {8}return day;/);
+  assert.match(item, /public void setBoxId\(UUID boxId\)/);
+  assert.match(item, /public UUID getId\(\)/);
+  assert.doesNotMatch(item, /setId\(/);
+  assert.match(item, /record\.price = values\.get\("price", BigDecimal\.class\);/);
+  assert.match(item, /values\.set\("boxId", boxId\);/);
+  assert.match(files[`${SHOP}modules/core/box/Box.java`], /import shop\.api\.enums\.Size;/);
+  assert.match(files[`${SHOP}modules/core/item/ItemRules.java`], /class ItemRules implements Rules<Item>/);
+});
+
+test('names of the schema that Java uses too do not clash', () => {
+  const files = generated('enum List { native, NEW }\nentity Field { class String, new String, kind List, id2 UUID }\nentity Values { a String }\nentity Package { a String }');
+  const field = files[`${SHOP}modules/core/field/Field.java`];
+  assert.match(field, /private String classValue;/);
+  assert.match(field, /getClassValue\(\)/);
+  assert.match(field, /values\.get\("new", String\.class\)/);
+  assert.match(files[`${SHOP}modules/core/field/FieldDescription.java`], /shop\.api\.platform\.record\.Field\.of\(/);
+  assert.match(files[`${SHOP}modules/core/values/Values.java`], /read\(shop\.api\.platform\.record\.Values values\)/);
+  assert.ok(files[`${SHOP}modules/core/packageentity/Package.java`]);
+  const list = files[`${SHOP}enums/List.java`];
+  assert.match(list, /native_\("native"\)/);
+  assert.match(list, /return stored;/, 'toString gives the stored name');
+  assert.match(errorsOf('entity Double { a Integer }').join('\n'), /Double: the name is taken in Java/);
+  assert.match(errorsOf('entity Package { a String }\nentity PackageEntity { a String }').join('\n'), /same Java package/);
+});
+
+test('what the Java backend does not offer yet is refused by name, never left out silently', () => {
+  for (const [extra, name] of [
+    ['tenancy: { mode: shared }\n', 'tenancy.mode'],
+    ['integrations: { cache: redis }\n', 'integrations.cache'],
+    ['integrations: { messaging: nats }\n', 'integrations.messaging'],
+    ['jobs: true\n', 'jobs'],
+    ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
+    ['mode: fullstack\nfrontend: { framework: react }\n', 'mode: fullstack'],
+  ]) {
+    const errors = errorsOf('entity A { name String }', extra);
+    assert.ok(errors.some(e => e.startsWith(name)), `${name}: ${errors.join('\n')}`);
+  }
+});
+
+test('patterns without a meaning in RE2 are refused, and the others keep theirs', () => {
+  assert.match(errorsOf('entity A { code String pattern(/^(?=.*\\d).+$/) }').join('\n'), /A\.code/);
+  assert.match(generated('entity A { code String pattern(/^\\s"\\d{3}$/) }')[`${SHOP}modules/core/a/ADescription.java`], /\.pattern\("\^\[\\\\t[^\n]*\]\\"\\\\d\{3\}\$"\)/);
+});
+
+test('text of the schema cannot leave its comment or string', () => {
+  assert.equal(java.comment('ends */ here \\u002a/ <b> {@link X}'), 'ends *&#47; here &#92;u002a/ &lt;b&gt; {&#64;link X}');
+  assert.equal(java.str('a"b\\u0041\n\u2028'), '"a\\"b\\\\u0041\\n\u2028"');
+  const files = generated('/** one\n * static { System.exit(1); } \\u002a/ int x; */\nentity A {\n  /** two\n   * lines */\n  name String\n}');
+  const lines = files[`${SHOP}modules/core/a/A.java`].split('\n').filter(l => l.includes('System.exit'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^\/\*\* .*&#92;u002a\/ int x;.* \*\/$/);
+});
+
+test('security settings of the project reach the service', () => {
+  const app = extra => generated('entity A { name String }', extra)[`${SHOP}app/ServiceDefinition.java`];
+  assert.match(app(''), /\.rateLimit\(\d+, true\)/);
+  assert.match(app('auth: { mode: keycloak }\n'), /AuthMode\.KEYCLOAK/);
+  assert.match(app('auth: { mode: oidc }\n'), /AuthMode\.OIDC/);
+  assert.doesNotMatch(app('security: { level: standard, acceptReducedSecurity: true, rateLimiting: false }\n'), /rateLimit/);
+  const policies = generated('entity A { name String }', 'security: { policies: { A: { read: [ROLE_X], rows: owner, fields: { name: { read: [ROLE_Y] } } } } }\n')[`${SHOP}security/AccessPolicies.java`];
+  assert.match(policies, /\.permission\("a:read", "ROLE_X"\)/);
+  assert.match(policies, /\.ownRows\("a"/);
+  assert.match(policies, /\.readField\("a", "name", "ROLE_Y"\)/);
+  const docker = generated('entity A { name String }')['apps/api/Dockerfile.generated'];
+  assert.match(docker, /^USER 65532:65532$/m);
+  assert.match(docker, /distroless\/java21-debian12:nonroot/);
+});

@@ -1,7 +1,7 @@
 /**
  * Patterns of the schema are JavaScript regular expressions, because the contract (JSON Schema) and the web clients use them
- * as they are. Go's regexp package has no look-around and no back-references, and reads some escapes in another way. This
- * writes the same pattern for Go, or says why there is none.
+ * as they are. RE2, the engine of Go's regexp package and of RE2/J, has no look-around and no back-references, and reads some
+ * escapes in another way. This writes the same pattern for RE2, or says why there is none.
  */
 export type GoPattern = { readonly pattern: string; readonly error?: never } | { readonly error: string; readonly pattern?: never };
 
@@ -33,13 +33,13 @@ function convert(source: string): string {
       out += set.text;
       i += set.length;
     } else if (/^\(\?<?[=!]/.test(rest)) {
-      throw new Unsupported('Go has no look-ahead and no look-behind');
+      throw new Unsupported('RE2 has no look-ahead and no look-behind');
     } else if (rest.startsWith('.')) {
       out += '[^\\n\\r\\x{2028}\\x{2029}]';
       i++;
     } else {
       const repeat = /^\{(\d+)(?:,(\d*))?\}/.exec(rest);
-      if (repeat && [repeat[1], repeat[2]].some(n => Number(n ?? 0) > MOST_REPEATS)) throw new Unsupported(`Go repeats at most ${MOST_REPEATS} times`);
+      if (repeat && [repeat[1], repeat[2]].some(n => Number(n ?? 0) > MOST_REPEATS)) throw new Unsupported(`RE2 repeats at most ${MOST_REPEATS} times`);
       out += repeat ? repeat[0] : rest[0]!;
       i += repeat ? repeat[0].length : 1;
     }
@@ -58,7 +58,7 @@ function readEscape(rest: string, inClass: boolean): Part {
   if (control) return { text: hex((control[1]!.toUpperCase().charCodeAt(0) - 64).toString(16)), length: 3 };
   const char = rest[1];
   if (char === undefined) throw new Unsupported('the pattern ends with a backslash');
-  if (/[1-9]/.test(char) || (char === 'k' && rest.includes('<'))) throw new Unsupported('Go has no back-references');
+  if (/[1-9]/.test(char) || (char === 'k' && rest.includes('<'))) throw new Unsupported('RE2 has no back-references');
   if (/[dDwW]/.test(char)) return { text: `\\${char}`, length: 2, many: true };
   if (char === 's') return { text: inClass ? SPACE : `[${SPACE}]`, length: 2, many: true };
   // Inside a set Go cannot leave out a set: there its own \S has to do, which lacks only the rare spaces.

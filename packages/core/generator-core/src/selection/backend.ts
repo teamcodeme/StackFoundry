@@ -1,5 +1,5 @@
 import { readSelection } from './read-selection.js';
-/** The backends a project can choose. NestJS and Go have a native generator (ADR 0078). */
+/** The backends a project can choose. NestJS, Go and Java have a native generator (ADR 0078, 0100). */
 export const BACKEND_PROFILES = Object.freeze([
   { language: 'nodejs', framework: 'nestjs', provider: 'native' },
   { language: 'golang', framework: 'gin-kratos', provider: 'go-duck' },
@@ -31,7 +31,7 @@ export function planBackend(selection: unknown = DEFAULT_BACKEND): BackendPlan {
     profile.provider === input.provider);
   if (!match) throw new Error('Unsupported backend language/framework/provider combination');
   const external = match.provider !== 'native';
-  const designed = !external && (match.language === 'nodejs' || match.language === 'golang');
+  const designed = !external && (match.language === 'nodejs' || match.language === 'golang' || match.language === 'java');
   const adapter = external ? 'integration-' + match.provider : ({
     nodejs: 'generator-nest',
     golang: 'generator-go',

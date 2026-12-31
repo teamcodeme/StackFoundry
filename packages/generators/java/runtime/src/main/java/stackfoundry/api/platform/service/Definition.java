@@ -14,7 +14,7 @@ import stackfoundry.api.platform.record.Entity;
 
 /** What makes this service different from every other one. */
 public final class Definition {
-    private static final String CONTRACT = "contract/openapi.json";
+    private static final String CONTRACT = "contract/openapi.generated.json";
 
     final Defaults defaults;
     private PolicySet policies = new PolicySet();

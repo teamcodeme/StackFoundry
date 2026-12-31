@@ -134,6 +134,23 @@ const goRules: Record<string, CapabilityRule> = {
   'dr.*': SUPPORTED,
 };
 
+/** What the Java generator (generator-java, ADR 0100) produces and tests: the core of the contract with one tenant. */
+const javaRules: Record<string, CapabilityRule> = {
+  '*': planned('P5'),
+  'entity.crud': SUPPORTED, 'access.public': SUPPORTED, 'field.default': SUPPORTED, 'field.version': SUPPORTED,
+  'type.*': SUPPORTED, 'type.object': planned('P5', 'nested documents need MongoDB'), 'relationship.*': SUPPORTED,
+  'feature.readOnly': SUPPORTED, 'feature.filterable': SUPPORTED, 'feature.pagination': SUPPORTED,
+  'feature.audited': SUPPORTED, 'feature.softDelete': SUPPORTED, 'feature.draftable': SUPPORTED,
+  'feature.trackViews': SUPPORTED, 'feature.archiveStatus': SUPPORTED, 'feature.activeStatus': SUPPORTED, 'feature.markedForDeletion': SUPPORTED,
+  'feature.skipClient': notApplicable('API-only generation has no client'), 'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY,
+  'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P5', 'server sessions'),
+  'tenancy.single': SUPPORTED,
+  'deployment.docker': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
+  'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
+  'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,
+  'dr.*': SUPPORTED, 'dr.backup.mongodb': planned('P5'), 'dr.tenantRestore': planned('P5'),
+};
+
 /** What the native Angular and React generators (P4) produce and test: the UI-facing capabilities. */
 const angularRules: Record<string, CapabilityRule> = {
   '*': planned('P4'),
@@ -164,7 +181,13 @@ export const PROVIDERS: readonly ProviderEntry[] = Object.freeze([
     // verified: the CI job generated-go builds, lints and tests a generated service and runs the conformance suites on it.
     versions: [{ version: 'stackfoundry', verified: true, source: 'packages/generators/go (P5), CI job generated-go', rules: goRules }],
   },
-  ...([['java', 'spring-boot', 'Spring Boot'], ['python', 'fastapi', 'FastAPI']] as const).map(([language, framework, title]) => ({
+  {
+    id: 'native-spring-boot', kind: 'backend', title: 'StackFoundry Java (Spring Boot)',
+    match: { language: 'java', framework: 'spring-boot', provider: 'native' },
+    // verified: the CI job generated-java builds, analyses and tests a generated service and runs the conformance suites on it.
+    versions: [{ version: 'stackfoundry', verified: true, source: 'packages/generators/java (P5), CI job generated-java', rules: javaRules }],
+  },
+  ...([['python', 'fastapi', 'FastAPI']] as const).map(([language, framework, title]) => ({
     id: `native-${framework}`, kind: 'backend' as const, title: `StackFoundry ${title}`,
     match: { language, framework, provider: 'native' },
     versions: [{ version: 'stackfoundry', verified: false, source: 'docs/roadmap.md (ADR 0060)', rules: { '*': planned('P5'), 'feature.dto': JAVA_ONLY, 'feature.service': JAVA_ONLY } }],

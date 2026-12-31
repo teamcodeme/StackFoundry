@@ -311,6 +311,7 @@ import { MIGRATIONS } from '../../../apps/api/src/database/migrations/index.gene
 
 /** A service that is one program: the suite runs its migrate command and looks at the database with psql. */
 function programRollback(m: ProjectModel): RollbackParts {
+  const [command, ...before] = [...(stackOf(m).launcher ?? []).map(word => `'${word}'`), 'program'];
   return {
     imports: '',
     admin: `  const program = join(root, '${stackOf(m).migrateProgram}');
@@ -322,7 +323,7 @@ function programRollback(m: ProjectModel): RollbackParts {
 
   it('runs every migration, reverts every one, and runs them again', { skip: url && has(psql) && existsSync(program) ? false : 'needs DATABASE_URL (CREATEDB), psql and a built API (npm run build)' }, async () => {
     const target = await scratch('down');
-    const migrate = (...args: string[]) => execFileSync(program, ['migrate', ...args], { env: { ...process.env, DATABASE_URL: target, DATABASE_SSL: 'false' }, stdio: 'pipe' });
+    const migrate = (...args: string[]) => execFileSync(${command}, [${[...before, `'migrate'`].join(', ')}, ...args], { env: { ...process.env, DATABASE_URL: target, DATABASE_SSL: 'false' }, stdio: 'pipe' });
     const applied = () => query(target, 'SELECT count(*) FROM migrations');
     migrate();
     assert.equal(applied(), String(migrations));

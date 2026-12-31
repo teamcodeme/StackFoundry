@@ -49,7 +49,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     const taken = new Set(['Query', 'Mutation', 'Subscription', 'Reference', 'String', 'Int', 'Float', 'Boolean', 'ID']);
     for (const e of ir.entities) if (taken.has(e.name) || ir.entities.some(o => o.name + 'Page' === e.name)) errors.push(`${e.name}: the name is taken in the GraphQL schema (api.graphql); rename the entity`);
   }
-  if (config.backend.provider !== 'native' || !['nodejs', 'golang'].includes(config.backend.language)) errors.push('there is a generator for the backends nodejs/nestjs/native and golang/gin/native');
+  if (config.backend.provider !== 'native' || !['nodejs', 'golang', 'java'].includes(config.backend.language)) errors.push('there is a generator for the backends nodejs/nestjs/native, golang/gin/native and java/spring-boot/native');
   const frontend = config.mode === 'fullstack' ? config.frontend : undefined;
   if (frontend && frontend.framework !== 'angular' && frontend.framework !== 'react' && frontend.framework !== 'nextjs') errors.push(`frontend.framework ${frontend.framework} is not supported; use angular, react or nextjs, or mode: api`);
   if (frontend && frontend.provider === 'crudforge') errors.push('frontend.provider crudforge is not available yet: CRUDForge 1.0.4 needs numeric ids (issue #51); use provider: native');
@@ -358,7 +358,7 @@ export function buildModel(ir: SchemaIR, config: ProjectConfig, options: ModelOp
     description: config.project.description ?? '',
     generator: { name: 'stackfoundry', version: options.generatorVersion, layoutVersion: PROJECT_LAYOUT_VERSION, entityLayoutVersion: LAYOUT_VERSION },
     domain: DOMAIN,
-    ...(config.backend.language === 'golang' ? { language: 'golang' as const } : {}),
+    ...(config.backend.language === 'golang' || config.backend.language === 'java' ? { language: config.backend.language } : {}),
     auth: { mode: config.auth.mode as nest.AuthMode },
     tenancy: { mode: config.tenancy.mode === 'schema' || config.tenancy.mode === 'database' || config.tenancy.mode === 'hybrid' ? config.tenancy.mode : shared ? 'shared' : 'single', header: 'X-Tenant-ID', platformRole: PLATFORM_ROLE },
     security: {
