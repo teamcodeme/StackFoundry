@@ -41,6 +41,9 @@ func newHomes(c config.Database) (*homes, error) {
 		return nil, err
 	}
 	settings.MaxConnIdleTime = idleHome
+	// The server ends the connections to a database that is restored or moved while the service runs. The pool would hand out
+	// one that was busy a moment ago without a look at it.
+	settings.ShouldPing = func(context.Context, pgxpool.ShouldPingParams) bool { return true }
 	return &homes{settings: settings, most: c.Tenants.Databases, open: map[string]*list.Element{}, recent: list.New()}, nil
 }
 
