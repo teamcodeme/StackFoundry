@@ -21,7 +21,7 @@ import (
 
 // history returns the changes of a record from the audit log, newest first.
 func (s *Service) history(ctx context.Context, id string) ([]audit.Entry, error) {
-	if _, err := s.load(ctx, s.records.db.Pool, id, false); err != nil {
+	if _, err := s.stored(ctx, id); err != nil {
 		return nil, err
 	}
 	return s.records.audit.History(ctx, s.entity.Resource, id)
@@ -195,10 +195,19 @@ func (s *Service) seen(ctx context.Context, q database.Querier, id string) ([]Re
 
 // receipts tells who was asked to read the record, and whether they have.
 func (s *Service) receipts(ctx context.Context, id string) ([]Receipt, error) {
-	if _, err := s.load(ctx, s.records.db.Pool, id, false); err != nil {
+	if _, err := s.stored(ctx, id); err != nil {
 		return nil, err
 	}
-	return s.seen(ctx, s.records.db.Pool, id)
+	return s.receiptsOf(ctx, id)
+}
+
+// receiptsOf is seen outside a transaction of the caller.
+func (s *Service) receiptsOf(ctx context.Context, id string) (receipts []Receipt, err error) {
+	err = s.read(ctx, func(q database.Querier) error {
+		receipts, err = s.seen(ctx, q, id)
+		return err
+	})
+	return receipts, err
 }
 
 // view returns the record and marks it seen when the caller is one of its receivers. The first view keeps its time.
@@ -208,7 +217,10 @@ func (s *Service) view(ctx context.Context, id string) (Object, error) {
 		return nil, err
 	}
 	if caller := request.Subject(ctx); caller != nil {
-		_, err = s.records.db.Pool.Exec(ctx, "UPDATE "+query.Quote(s.entity.Receipts)+` SET "is_seen" = true, "seen_at" = now() WHERE "record_id" = $1 AND "receiver_subject" = $2 AND NOT "is_seen"`, id, *caller)
+		err = s.inTx(ctx, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "UPDATE "+query.Quote(s.entity.Receipts)+` SET "is_seen" = true, "seen_at" = now() WHERE "record_id" = $1 AND "receiver_subject" = $2 AND NOT "is_seen"`, id, *caller)
+			return err
+		})
 	}
 	return record, err
 }

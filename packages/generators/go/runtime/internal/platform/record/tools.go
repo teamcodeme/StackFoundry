@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"stackfoundry/api/internal/platform/audit"
+	"stackfoundry/api/internal/platform/database"
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/query"
@@ -193,11 +194,7 @@ func (s *Service) export(ctx context.Context, raw url.Values) (*web.File, error)
 func (s *Service) matching(ctx context.Context, list query.List) ([]string, error) {
 	statement := new(query.Statement).Add("SELECT ", expression(query.Row, idName, UUID), s.from())
 	statement.Where(s.visible(ctx, statement, list.Where)).OrderBy(list.Sort).Add(" LIMIT ", strconv.Itoa(mostRows+1))
-	rows, err := s.records.db.Pool.Query(ctx, statement.String(), statement.Args...)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	ids, err := collect(ctx, s, statement, pgx.RowTo[string])
 	if err == nil && len(ids) > mostRows {
 		return nil, problem.BadRequest("More than %d records match. Add filters.", mostRows)
 	}
@@ -218,11 +215,8 @@ func (s *Service) write(ctx context.Context, w io.Writer, format table.Format, c
 	for batch := range slices.Chunk(ids, batchSize) {
 		statement := new(query.Statement).Add(s.selection())
 		statement.Where(append(s.visible(ctx, statement, where), query.Column(idName)+" = ANY("+statement.Bind(batch)+"::uuid[])"))
-		found, err := s.rows(ctx, s.records.db.Pool, statement)
+		found, err := s.all(ctx, statement, true)
 		if err != nil {
-			return err
-		}
-		if err := s.withLinks(ctx, s.records.db.Pool, found); err != nil {
 			return err
 		}
 		byID := make(map[string]*stored, len(found))
@@ -345,8 +339,7 @@ func (s *Service) checkUnique(ctx context.Context, raw url.Values) (*Availabilit
 	if except != "" {
 		conditions = append(conditions, query.Column(idName)+" <> "+statement.Bind(except))
 	}
-	var taken bool
-	err = s.records.db.Pool.QueryRow(ctx, statement.Where(conditions).Add(")").String(), statement.Args...).Scan(&taken)
+	taken, err := scalar[bool](ctx, s, statement.Where(conditions).Add(")"))
 	return &Availability{Field: field, Available: !taken}, err
 }
 
@@ -396,11 +389,7 @@ func (s *Service) autocomplete(ctx context.Context, raw url.Values) (*Suggestion
 	statement := new(query.Statement).Add("SELECT ", column, s.from())
 	statement.Where(s.visible(ctx, statement, append(list.Where, condition)))
 	statement.Add(" GROUP BY ", column, " ORDER BY CASE WHEN ", column, " ILIKE ", statement.Bind(query.Starts(text)), ` ESCAPE '\' THEN 0 ELSE 1 END, `, column, " LIMIT ", strconv.Itoa(limit))
-	rows, err := s.records.db.Pool.Query(ctx, statement.String(), statement.Args...)
-	if err != nil {
-		return nil, err
-	}
-	values, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	values, err := collect(ctx, s, statement, pgx.RowTo[string])
 	return &Suggestions{Field: field.Name, Values: append([]string{}, values...)}, err
 }
 
@@ -421,8 +410,8 @@ func count(own map[string]string, name string, usual, most int) (int, error) {
 
 // Impact is what the delete of a record would do.
 type Impact struct {
-	// Deletable tells whether the delete would succeed.
-	Deletable  bool             `json:"deletable"`
+	// Deletable tells whether the delete would succeed; null when tenants may hold records that block it.
+	Deletable  *bool            `json:"deletable"`
 	Dependents []DependentCount `json:"dependents"`
 }
 
@@ -436,21 +425,30 @@ type DependentCount struct {
 
 // impact tells what deleting the record would do to the records that point at it.
 func (s *Service) impact(ctx context.Context, id string) (*Impact, error) {
-	if _, err := s.load(ctx, s.records.db.Pool, id, false); err != nil {
-		return nil, err
+	out := &Impact{Dependents: []DependentCount{}}
+	return out, s.read(ctx, func(q database.Querier) error { return s.weigh(ctx, q, id, out) })
+}
+
+func (s *Service) weigh(ctx context.Context, q database.Querier, id string, out *Impact) error {
+	if _, err := s.load(ctx, q, id, false); err != nil {
+		return err
 	}
-	out := &Impact{Deletable: true, Dependents: []DependentCount{}}
+	blocked, unknown := false, false
 	for _, dependent := range s.entity.Dependents {
 		target := s.records.services[dependent.Target]
-		if dependent.Effect == Blocks && out.Deletable {
-			// Counted by the rule of the database: a row that the caller cannot see blocks the delete as well.
-			var found bool
-			if err := s.records.db.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1"+target.pointing(dependent)+")", id).Scan(&found); err != nil {
-				return nil, err
-			}
-			out.Deletable = !found
-		}
 		row := DependentCount{Resource: target.entity.Resource, Relation: dependent.Relation, Effect: dependent.Effect}
+		if s.records.db.MultiTenant && s.entity.Global && !target.entity.Global {
+			// The records of every tenant count, and this request sees at most those of one.
+			unknown = unknown || dependent.Effect == Blocks
+			out.Dependents = append(out.Dependents, row)
+			continue
+		}
+		if dependent.Effect == Blocks && !blocked {
+			// Counted by the rule of the database: a row that the caller cannot see blocks the delete as well.
+			if err := q.QueryRow(ctx, "SELECT EXISTS (SELECT 1"+target.pointing(dependent)+")", id).Scan(&blocked); err != nil {
+				return err
+			}
+		}
 		if s.records.policies.MayRead(ctx, target.entity.Key) {
 			statement := &query.Statement{Args: []any{id}}
 			conditions := target.scope(ctx, statement)
@@ -461,13 +459,16 @@ func (s *Service) impact(ctx context.Context, id string) (*Impact, error) {
 			for _, condition := range conditions {
 				sql += " AND " + condition
 			}
-			if err := s.records.db.Pool.QueryRow(ctx, sql, statement.Args...).Scan(&row.Count); err != nil {
-				return nil, err
+			if err := q.QueryRow(ctx, sql, statement.Args...).Scan(&row.Count); err != nil {
+				return err
 			}
 		}
 		out.Dependents = append(out.Dependents, row)
 	}
-	return out, nil
+	if deletable := !blocked; blocked || !unknown {
+		out.Deletable = &deletable
+	}
+	return nil
 }
 
 // pointing selects the rows of this entity that point at the record $1.
@@ -526,7 +527,7 @@ func (s *Service) timeline(ctx context.Context, id string, raw url.Values) (*Tim
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.load(ctx, s.records.db.Pool, id, false); err != nil {
+	if _, err := s.stored(ctx, id); err != nil {
 		return nil, err
 	}
 	changes, more, err := s.records.audit.Timeline(ctx, s.entity.Resource, id, limit, before)
@@ -547,7 +548,7 @@ func (s *Service) timeline(ctx context.Context, id string, raw url.Values) (*Tim
 		out.Next = &oldest
 	}
 	if s.entity.Receipts != "" && s.records.policies.Allows(ctx, s.name(policy.Update)) {
-		receipts, err := s.seen(ctx, s.records.db.Pool, id)
+		receipts, err := s.receiptsOf(ctx, id)
 		if err != nil {
 			return nil, err
 		}

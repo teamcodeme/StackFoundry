@@ -25,6 +25,8 @@ export interface Stack {
     readonly test: string;
     readonly unit: string;
     readonly recovery: string;
+    /** Only in projects with tenants. */
+    readonly tenancy: string;
     readonly migrate: string;
     readonly start: string;
   };
@@ -58,6 +60,7 @@ const NODE: Stack = {
     test: 'npm test -w apps/api',
     unit: 'npm run test:unit -w apps/api',
     recovery: 'npm run test:dr -w apps/api',
+    tenancy: 'npm run test:tenancy -w apps/api',
     migrate: 'npm run migration:run -w apps/api',
     start: 'npm start -w apps/api',
   },
@@ -103,6 +106,7 @@ const GO: Stack = {
     test: 'npm run test:unit && npm run test:conformance',
     unit: 'go test -C apps/api ./...',
     recovery: 'cd apps/api && node --test --test-concurrency=1 "../../tests/generated/disaster-recovery/**/*.test.ts"',
+    tenancy: 'cd apps/api && node --test --test-concurrency=1 "../../tests/generated/tenancy/**/*.test.ts"',
     migrate: 'apps/api/bin/api migrate',
     start: 'apps/api/bin/api',
   },

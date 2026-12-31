@@ -46,6 +46,16 @@ type Set struct {
 	Permissions map[string]Permission
 	Rows        map[string]Rows
 	Fields      map[string]map[string]Field
+	// Platform is set in a service with tenants.
+	Platform *Platform
+}
+
+// Platform separates those who run the service from the administrators of its tenants.
+type Platform struct {
+	// Role is the only role of a token that counts. All others come from the membership in the selected tenant.
+	Role string
+	// Permissions are granted by the Role alone, whatever a membership or an extension says.
+	Permissions []string
 }
 
 // Policies answers for the generated policies and your own.
@@ -78,7 +88,40 @@ func (p *Policies) Allowed(roles []string, permission string) bool {
 
 // Allows is Allowed for the caller of the current request.
 func (p *Policies) Allows(ctx context.Context, permission string) bool {
-	return p.Allowed(request.Roles(ctx), permission)
+	return p.Allowed(p.roles(ctx, permission), permission)
+}
+
+// roles returns the roles of the current caller that count for a permission; none without a signed-in caller.
+func (p *Policies) roles(ctx context.Context, permission string) []string {
+	info := request.From(ctx)
+	switch {
+	case info.Principal == nil:
+		return nil
+	case info.Tenant == nil:
+		return p.effective(permission, info.Principal.Roles, nil)
+	default:
+		return p.effective(permission, info.Principal.Roles, info.Tenant.Roles)
+	}
+}
+
+// effective returns which roles of a token and of a membership count for a permission.
+func (p *Policies) effective(permission string, token, tenant []string) []string {
+	platform := p.generated.Platform
+	if platform == nil {
+		return token
+	}
+	var roles []string
+	if slices.Contains(token, platform.Role) {
+		roles = append(roles, platform.Role)
+	}
+	if p.platformOnly(permission) {
+		return roles
+	}
+	return append(roles, tenant...)
+}
+
+func (p *Policies) platformOnly(permission string) bool {
+	return p.generated.Platform != nil && slices.Contains(p.generated.Platform.Permissions, permission)
 }
 
 // MayRead tells whether the current caller may read an entity, with or without a token.
@@ -94,7 +137,7 @@ func (p *Policies) Owner(ctx context.Context, entity string) *string {
 	if known := request.Subject(ctx); known != nil {
 		subject = *known
 	}
-	return p.owner(entity, request.Roles(ctx), subject)
+	return p.owner(entity, p.roles(ctx, Name(entity, Read)), subject)
 }
 
 func (p *Policies) owner(entity string, roles []string, subject string) *string {
@@ -107,7 +150,7 @@ func (p *Policies) owner(entity string, roles []string, subject string) *string 
 
 // Hidden names the fields the current caller may not see. They are left out of answers, and refused as filters.
 func (p *Policies) Hidden(ctx context.Context, entity string) []string {
-	return p.hidden(entity, request.Roles(ctx))
+	return p.hidden(entity, p.roles(ctx, Name(entity, Read)))
 }
 
 func (p *Policies) hidden(entity string, roles []string) []string {
@@ -116,7 +159,7 @@ func (p *Policies) hidden(entity string, roles []string) []string {
 
 // ReadOnly names the fields the current caller may not set. Values sent for them are ignored.
 func (p *Policies) ReadOnly(ctx context.Context, entity string) []string {
-	return p.readOnly(entity, request.Roles(ctx))
+	return p.readOnly(entity, p.roles(ctx, Name(entity, Update)))
 }
 
 func (p *Policies) readOnly(entity string, roles []string) []string {
@@ -148,8 +191,10 @@ type Decision struct {
 	ReadOnlyFields *[]string `json:"readOnlyFields,omitempty"`
 }
 
-// Simulate decides with the same functions that protect the API, so its answer cannot differ from what happens.
-func (p *Policies) Simulate(permission string, roles []string) Decision {
+// Simulate decides with the same functions that protect the API, so its answer cannot differ from what happens. The
+// roles of a membership count in a service with tenants only.
+func (p *Policies) Simulate(permission string, token, tenant []string) Decision {
+	roles := p.effective(permission, token, tenant)
 	d := Decision{Permission: permission, Reason: "unknown", RequiredAnyOf: []string{}, GrantedBy: []string{}}
 	known, found := p.permissions[permission]
 	if !found {
@@ -216,7 +261,7 @@ type FieldView struct {
 func (p *Policies) Matrix() Matrix {
 	m := Matrix{Permissions: []PermissionView{}, Rows: map[string]RowsView{}, Fields: map[string]map[string]FieldView{}}
 	for _, name := range p.Names() {
-		m.Permissions = append(m.Permissions, PermissionView{Permission: name, Public: p.Public(name), Roles: sorted(p.permissions[name].Roles)})
+		m.Permissions = append(m.Permissions, PermissionView{Permission: name, Public: p.Public(name), Roles: sorted(p.permissions[name].Roles), PlatformOnly: p.platformOnly(name)})
 	}
 	for entity, rows := range p.generated.Rows {
 		m.Rows[entity] = RowsView{Rows: "owner", Bypass: sorted(rows.Bypass)}

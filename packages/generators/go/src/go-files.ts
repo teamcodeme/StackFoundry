@@ -1,7 +1,7 @@
 import { FileList, type RenderedFile } from '@teamcodeme/stackfoundry-generator-nest';
 import { go, nest } from '@teamcodeme/stackfoundry-templates';
 
-/** The files of a Go API: its code, the runtime below internal/platform, and the test of its migrations. */
+/** The files of a Go API: its code, the runtime below internal/platform, and the tests that need its program. */
 export function goFiles(m: nest.ProjectModel): RenderedFile[] {
   const { files, put } = new FileList();
   const api = 'apps/api/';
@@ -28,5 +28,12 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
   }
 
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
+  if (m.tenancy.mode !== 'single') {
+    put('tests/generated/support/tenant-service.ts', nest.tenantServiceSupport(m));
+    put('tests/generated/tenancy/row-level-security.test.ts', nest.serviceRowLevelSecurityTest(m));
+    put('tests/generated/tenancy/conformance.test.ts', nest.serviceTenantConformanceTest());
+    put('tests/generated/disaster-recovery/tenant-restore.test.ts', nest.serviceTenantRestoreTest(m));
+    put('tests/generated/disaster-recovery/tenant-export.test.ts', nest.serviceTenantExportTest(m));
+  }
   return files;
 }

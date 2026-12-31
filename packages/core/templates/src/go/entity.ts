@@ -189,6 +189,7 @@ function descriptor(e: EntityModel, m: ProjectModel): string {
     ['Resource', str(e.resource)],
     ['Table', str(pgName(e.table))],
     ['ReadOnly', when(e.readOnly)],
+    ['Global', when(m.tenancy.mode !== 'single' && e.scope === 'global')],
     ['Fields', each('record.Field', e.fields.flatMap(x => fieldLiterals(x, m)), x => x)],
     ['References', each('record.Reference', singles, r => reference(r))],
     ['Links', each('record.Links', manys, r => links(r))],

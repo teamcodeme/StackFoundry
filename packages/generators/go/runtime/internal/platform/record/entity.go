@@ -132,6 +132,8 @@ type Entity struct {
 	Key      string
 	Resource string
 	Table    string
+	// Global entities are reference data that all tenants share. The records of the others belong to one tenant.
+	Global bool
 	// ReadOnly entities have no routes that change them.
 	ReadOnly   bool
 	Fields     []Field

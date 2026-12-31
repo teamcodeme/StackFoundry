@@ -127,6 +127,15 @@ const NATIVE_API: readonly LayoutEntry[] = [
 /** Alert rules for the metrics (ADR 0032). */
 const ALERT_RULES: readonly LayoutEntry[] = [g('infrastructure/monitoring/alerts.generated.yaml')];
 
+/** What tenants add in every language: tests that they stay apart, and the recovery and export of one of them. */
+const TENANTS: readonly LayoutEntry[] = [
+  g('tests/generated/tenancy/'),
+  g('disaster-recovery/restore/restore-tenant.generated.sh'),
+  s('disaster-recovery/runbooks/tenant-restore.md'),
+  g('disaster-recovery/export/export-tenant.generated.sh'),
+  s('disaster-recovery/runbooks/tenant-export.md'),
+];
+
 /** NestJS reference backend: project-level wiring around apps/api/src/modules (entity paths come from planEntityLayout).
  * `.generated` files are rewritten; `tsconfig.json`, `eslint.config.mjs`, `main.ts`, `app.module.ts` and
  * `policy-extensions.ts` are yours and extend or import their generated counterpart. */
@@ -139,11 +148,6 @@ const NEST_SHARED_TENANCY: readonly LayoutEntry[] = [
   g('apps/api/src/platform/platform.controller.generated.ts'),
   g('apps/api/src/platform/platform.service.generated.ts'),
   g('apps/api/src/platform/dto/platform.dto.generated.ts'),
-  g('tests/generated/tenancy/'),
-  g('disaster-recovery/restore/restore-tenant.generated.sh'),
-  s('disaster-recovery/runbooks/tenant-restore.md'),
-  g('disaster-recovery/export/export-tenant.generated.sh'),
-  s('disaster-recovery/runbooks/tenant-export.md'),
 ];
 
 /** Response cache (ADR 0026): Redis/Valkey client with per-tenant key namespaces. */
@@ -636,9 +640,9 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   const paths: LayoutEntry[] = [...ROOT];
   // External providers own apps/api. Other native targets get paths once their renderer is designed.
   if (backend.ownership === 'native-layout') paths.push(...NATIVE_API, ...(selection.metrics ? ALERT_RULES : []));
-  if (backend.ownership === 'native-layout' && backend.selection.language === 'golang') paths.push(...GO_API, ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.mobile ? NEST_MOBILE : []));
+  if (backend.ownership === 'native-layout' && backend.selection.language === 'golang') paths.push(...GO_API, ...(multiTenant(selection.tenancy) ? [...TENANTS, g('tests/generated/support/')] : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.mobile ? NEST_MOBILE : []));
   else if (backend.ownership === 'native-layout') {
-    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? NEST_SHARED_TENANCY : []), ...(selection.tenancy === 'hybrid' ? NEST_HYBRID_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' || selection.tenancy === 'hybrid' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.messaging ? NEST_CONSUMERS : []), ...(selection.search ? NEST_SEARCH : []), ...(selection.documents ? NEST_DOCUMENTS : []), ...(selection.storage ? NEST_STORAGE : []), ...(selection.serverless ? NEST_SERVERLESS : NEST_SYSTEM_STATUS), ...(selection.cloudRun ? NEST_CLOUD_RUN : []), ...(selection.sharedRateLimits ? NEST_SHARED_RATE_LIMITS : []), ...(selection.metering ? NEST_METERING : []), ...(selection.jobs ? NEST_JOBS : []), ...(selection.messagePack ? NEST_MESSAGE_PACK : []), ...(selection.ask ? NEST_ASK : []), ...(selection.offline ? NEST_OFFLINE : []), ...(selection.accessRules ? NEST_ACCESS_RULES : []), ...(selection.broadcast ? NEST_BROADCAST : []), ...(selection.mobile ? NEST_MOBILE : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.search && selection.documents ? NEST_DOCUMENT_SEARCH : []), ...(selection.references ? NEST_REFERENCES : []), ...(selection.graphql ? NEST_GRAPHQL : []), ...(selection.grpc ? NEST_GRPC : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []));
+    paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? [...NEST_SHARED_TENANCY, ...TENANTS] : []), ...(selection.tenancy === 'hybrid' ? NEST_HYBRID_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' || selection.tenancy === 'hybrid' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.messaging ? NEST_CONSUMERS : []), ...(selection.search ? NEST_SEARCH : []), ...(selection.documents ? NEST_DOCUMENTS : []), ...(selection.storage ? NEST_STORAGE : []), ...(selection.serverless ? NEST_SERVERLESS : NEST_SYSTEM_STATUS), ...(selection.cloudRun ? NEST_CLOUD_RUN : []), ...(selection.sharedRateLimits ? NEST_SHARED_RATE_LIMITS : []), ...(selection.metering ? NEST_METERING : []), ...(selection.jobs ? NEST_JOBS : []), ...(selection.messagePack ? NEST_MESSAGE_PACK : []), ...(selection.ask ? NEST_ASK : []), ...(selection.offline ? NEST_OFFLINE : []), ...(selection.accessRules ? NEST_ACCESS_RULES : []), ...(selection.broadcast ? NEST_BROADCAST : []), ...(selection.mobile ? NEST_MOBILE : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.search && selection.documents ? NEST_DOCUMENT_SEARCH : []), ...(selection.references ? NEST_REFERENCES : []), ...(selection.graphql ? NEST_GRAPHQL : []), ...(selection.grpc ? NEST_GRPC : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []));
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));
   }
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));

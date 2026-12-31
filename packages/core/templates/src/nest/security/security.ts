@@ -176,6 +176,22 @@ export class AuthorizationGuard implements CanActivate {
 /** Admin permissions: the policy and audit APIs under /api/admin (ADR 0021). Never public. */
 export const ADMIN_PERMISSIONS = ['admin:audit', 'admin:policies'] as const;
 
+/** With tenants: what the platform role alone grants, whatever a membership or an extension says. */
+export function platformPermissions(m: ProjectModel): readonly string[] {
+  if (m.tenancy.mode === 'single') return [];
+  const reference = [...m.entities, ...(m.documents?.entities ?? [])].filter(e => e.scope === 'global');
+  return [
+    'platform:tenants',
+    ...(m.tenancy.mode === 'shared' && m.entities.some(e => e.features.federated) ? ['platform:federated'] : []),
+    ...(hasBroadcast(m) ? [BROADCAST_PERMISSION] : []),
+    ...(m.observability.metering ? ['platform:usage'] : []),
+    ...(m.jobs ? [jobsRoute(m).permission] : []),
+    ...(m.security.accessRules ? [accessRulesRoute(m).permission] : []),
+    ...(hasSystemStatus(m) ? [systemStatusRoute(m).permission] : []),
+    ...reference.flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`)),
+  ];
+}
+
 /** apps/api/src/security/policies/policies.generated.ts — RBAC, row and field policies from the IR and config. */
 export function policies(m: ProjectModel): string {
   const shared = m.tenancy.mode !== 'single';
@@ -213,9 +229,7 @@ export function policies(m: ProjectModel): string {
   const federated = m.tenancy.mode === 'shared' && m.entities.some(e => e.features.federated);
   if (hasBroadcast(m)) rows.push(`  ${q(BROADCAST_PERMISSION)}: { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
   if (federated) rows.push(`  'platform:federated': { public: false, roles: [${q(m.tenancy.platformRole)}] },`);
-  const platformPermissions = shared
-    ? ['platform:tenants', ...(federated ? ['platform:federated'] : []), ...(hasBroadcast(m) ? [BROADCAST_PERMISSION] : []), ...(m.observability.metering ? ['platform:usage'] : []), ...(m.jobs ? [jobs.permission] : []), ...(m.security.accessRules ? [rules.permission] : []), ...(hasSystemStatus(m) ? ['platform:status'] : []), ...policyEntities.filter(e => e.scope === 'global').flatMap(e => e.actions.filter(a => a !== 'read' && !e.publicActions.includes(a)).map(a => `${e.kebab}:${a}`))]
-    : [];
+  const platform = platformPermissions(m);
   const rowPolicies = policyEntities.filter(e => e.policy.rows === 'owner')
     .map(e => `  ${q(e.kebab)}: { rows: 'owner', bypass: [${e.policy.rowsBypass.map(q).join(', ')}] },`);
   const fieldPolicies = [...m.entities, ...((m.documents?.entities ?? []) as unknown as typeof m.entities)].filter(e => e.fields.some(f => f.access)).map(e => lines(
@@ -259,7 +273,7 @@ ${rows.join('\n')}
 };
 
 /** Permissions that only the platform role from the token can grant (admin boundary). */
-export const PLATFORM_PERMISSIONS: ReadonlySet<string> = new Set([${platformPermissions.map(q).join(', ')}]);
+export const PLATFORM_PERMISSIONS: ReadonlySet<string> = new Set([${platform.map(q).join(', ')}]);
 const PLATFORM_ROLE = ${shared ? q(m.tenancy.platformRole) : 'undefined as string | undefined'};
 
 /** Row policies per entity (kebab name). Entities without an entry: every permitted caller sees every row. */

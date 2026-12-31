@@ -21,13 +21,13 @@ func TestRequestIDs(t *testing.T) {
 	}
 }
 
-func TestWithoutACallerThereAreNoRoles(t *testing.T) {
+func TestWithoutACallerThereIsNoSubjectAndNoTenant(t *testing.T) {
 	ctx := With(context.Background(), &Info{})
-	if Subject(ctx) != nil || Roles(ctx) != nil {
-		t.Error("a caller appeared from nowhere")
+	if Subject(ctx) != nil || TenantID(ctx) != nil || Subject(context.Background()) != nil {
+		t.Error("a caller or a tenant appeared from nowhere")
 	}
-	From(ctx).Principal = &Principal{Subject: "ann", Roles: []string{"admin"}}
-	if *Subject(ctx) != "ann" || Roles(ctx)[0] != "admin" {
-		t.Error("the caller was lost")
+	From(ctx).Principal, From(ctx).Tenant = &Principal{Subject: "ann"}, &Tenant{ID: "t1"}
+	if *Subject(ctx) != "ann" || *TenantID(ctx) != "t1" {
+		t.Error("the caller or the tenant was lost")
 	}
 }

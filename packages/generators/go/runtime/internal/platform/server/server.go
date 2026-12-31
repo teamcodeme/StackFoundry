@@ -24,6 +24,7 @@ import (
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/request"
 	"stackfoundry/api/internal/platform/status"
+	"stackfoundry/api/internal/platform/tenant"
 	"stackfoundry/api/internal/platform/token"
 	"stackfoundry/api/internal/platform/web"
 )
@@ -37,6 +38,8 @@ type Parts struct {
 	Policies *policy.Policies
 	Audit    *audit.Log
 	Monitor  *status.Monitor
+	// Tenants is nil in a service without them.
+	Tenants *tenant.Register
 	// Contract is the OpenAPI document that the API docs show.
 	Contract []byte
 }
@@ -145,7 +148,11 @@ func (s *Server) crossOrigin(c *gin.Context) {
 	}
 	if c.Request.Method == http.MethodOptions && c.GetHeader("Access-Control-Request-Method") != "" {
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
-		c.Header("Access-Control-Allow-Headers", "authorization, content-type, x-request-id")
+		headers := "authorization, content-type, x-request-id"
+		if s.Tenants != nil {
+			headers += ", " + strings.ToLower(tenant.Header)
+		}
+		c.Header("Access-Control-Allow-Headers", headers)
 		c.Header("Access-Control-Max-Age", "600")
 		c.AbortWithStatus(http.StatusNoContent)
 		c.Writer.WriteHeaderNow()
@@ -167,11 +174,9 @@ func (s *Server) handle(route web.Route) gin.HandlerFunc {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, s.Config.BodyLimit)
-		if !route.Open {
-			if err := s.admit(c.Request, route.Permission); err != nil {
-				s.fail(c, err)
-				return
-			}
+		if err := s.admit(c.Request, route); err != nil {
+			s.fail(c, err)
+			return
 		}
 		answer, err := route.Handle(&web.Call{Request: c.Request, Param: c.Param})
 		if err != nil {
@@ -184,8 +189,28 @@ func (s *Server) handle(route web.Route) gin.HandlerFunc {
 
 var bearer = regexp.MustCompile(`^Bearer ([A-Za-z0-9._~+/=-]+)$`)
 
-// admit checks the token of a request and the permission of its caller.
-func (s *Server) admit(r *http.Request, permission string) error {
+// admit checks the token of a request, then the tenant it selects, and then the permission of its caller there.
+func (s *Server) admit(r *http.Request, route web.Route) error {
+	if !route.Open {
+		if err := s.identify(r); err != nil {
+			return err
+		}
+	}
+	if s.Tenants != nil {
+		if err := s.Tenants.Select(r, route.Tenant, route.Open); err != nil {
+			return err
+		}
+	}
+	ctx := r.Context()
+	if !route.Open && route.Permission != "" && !s.Policies.Allows(ctx, route.Permission) {
+		s.Audit.Security(ctx, "authorization.denied", false, audit.Details{"permission": route.Permission})
+		return problem.Forbidden("You do not have permission to perform this action.")
+	}
+	return nil
+}
+
+// identify finds out who calls.
+func (s *Server) identify(r *http.Request) error {
 	ctx := r.Context()
 	found := bearer.FindStringSubmatch(r.Header.Get("Authorization"))
 	if found == nil {
@@ -198,10 +223,6 @@ func (s *Server) admit(r *http.Request, permission string) error {
 		return problem.Unauthorized("Invalid or expired token.")
 	}
 	request.From(ctx).Principal = caller
-	if permission != "" && !s.Policies.Allows(ctx, permission) {
-		s.Audit.Security(ctx, "authorization.denied", false, audit.Details{"permission": permission})
-		return problem.Forbidden("You do not have permission to perform this action.")
-	}
 	return nil
 }
 

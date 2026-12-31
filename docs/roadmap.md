@@ -234,6 +234,7 @@ and blocks made at runtime in the composer, with their own store, audit log and 
 plans, versions, a usage report and declared requests ([ADR 0061](adr/0061-gateway-plans-versions-usage.md)), and an
 admin screen at `/gateway/` ([ADR 0062](adr/0062-gateway-admin-screen.md)). The native Go backend, part 1
 ([ADR 0078](adr/0078-native-go-backend.md)): REST, one tenant, through the same conformance suites as NestJS (fixture `go-store`).
+Part 2 ([ADR 0079](adr/0079-go-shared-tenancy.md)): tenants in a shared database (fixture `go-tenant-store`).
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

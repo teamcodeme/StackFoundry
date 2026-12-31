@@ -43,7 +43,7 @@ func TestAccessIsDeniedUnlessGranted(t *testing.T) {
 		if got := policies.Allowed(test.roles, test.permission); got != test.allowed {
 			t.Errorf("%v %s: got %v", test.roles, test.permission, got)
 		}
-		if got := policies.Simulate(test.permission, test.roles).Allowed; got != test.allowed {
+		if got := policies.Simulate(test.permission, test.roles, nil).Allowed; got != test.allowed {
 			t.Errorf("the simulation of %v %s says %v", test.roles, test.permission, got)
 		}
 	}
@@ -77,5 +77,53 @@ func TestFields(t *testing.T) {
 	}
 	if got := policies.Hidden(as("eve", "admin"), "order"); len(got) != 0 {
 		t.Errorf("hidden from an administrator: %v", got)
+	}
+}
+
+// tenants are policies of a service with tenants. The extension tries to give a tenant's administrators the platform.
+var tenants = New(Set{
+	Permissions: map[string]Permission{
+		"order:read":       {Roles: []string{"admin", "operator"}},
+		"country:create":   {Roles: []string{"operator"}},
+		"platform:tenants": {Roles: []string{"operator"}},
+	},
+	Fields:   map[string]map[string]Field{"order": {"margin": {Read: []string{"admin"}}}},
+	Platform: &Platform{Role: "operator", Permissions: []string{"platform:tenants", "country:create"}},
+}, map[string]Permission{"platform:tenants": {Roles: []string{"operator", "admin"}}})
+
+func TestRolesOfTheTokenAndOfTheMembershipAreKeptApart(t *testing.T) {
+	admin, operator := []string{"admin"}, []string{"operator"}
+	for _, test := range []struct {
+		name          string
+		token, member []string
+		permission    string
+		allowed       bool
+	}{
+		{"a role of the membership counts", nil, admin, "order:read", true},
+		{"a role of the token does not", admin, nil, "order:read", false},
+		{"the platform's role counts in the token", operator, nil, "platform:tenants", true},
+		{"and not in a membership", nil, operator, "platform:tenants", false},
+		{"nor for shared reference data", nil, operator, "country:create", false},
+		{"an extension does not open the platform to tenants", nil, admin, "platform:tenants", false},
+		{"nor to a token", admin, admin, "platform:tenants", false},
+	} {
+		ctx := request.With(context.Background(), &request.Info{Principal: &request.Principal{Subject: "ann", Roles: test.token}, Tenant: &request.Tenant{ID: "t1", Roles: test.member}})
+		if got := tenants.Allows(ctx, test.permission); got != test.allowed {
+			t.Errorf("%s: got %v", test.name, got)
+		}
+		if got := tenants.Simulate(test.permission, test.token, test.member).Allowed; got != test.allowed {
+			t.Errorf("%s: the simulation says %v", test.name, got)
+		}
+	}
+	if got := tenants.Hidden(as("ann", "admin"), "order"); !slices.Equal(got, []string{"margin"}) {
+		t.Errorf("a role of the token shows the fields of a tenant: %v", got)
+	}
+}
+
+func TestTheMatrixNamesWhatBelongsToThePlatform(t *testing.T) {
+	for _, p := range tenants.Matrix().Permissions {
+		if p.PlatformOnly != (p.Permission != "order:read") {
+			t.Errorf("%s: platformOnly is %v", p.Permission, p.PlatformOnly)
+		}
 	}
 }

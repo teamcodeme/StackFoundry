@@ -25,9 +25,22 @@ type Route struct {
 	// Permission is checked before Handle runs. A route with none needs a signed-in caller, or nobody when it is Open.
 	Permission string
 	// Open lets callers without a token in. Other routes always need one, also where the permission is public.
-	Open   bool
+	Open bool
+	// Tenant says whether the route is about a tenant. It makes no difference in a service without them.
+	Tenant Tenant
 	Handle Handler
 }
+
+// Tenant is what a route needs to know of the tenant that the caller selects.
+type Tenant int
+
+// OneTenant is needed unless a route says otherwise. AnyTenant: the caller may select one, for reference data that all of
+// them share. NoTenant: the route is about the service itself.
+const (
+	OneTenant Tenant = iota
+	AnyTenant
+	NoTenant
+)
 
 // Handler does the work. The server turns the error into a problem document.
 type Handler func(call *Call) (*Answer, error)
