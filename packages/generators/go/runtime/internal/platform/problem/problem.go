@@ -93,7 +93,7 @@ func From(err error) *Error {
 			return Conflict("A record with the same unique value already exists.")
 		case "23503": // foreign_key_violation
 			return Conflict("The record is referenced by, or references, another record.")
-		case "22P02", "22021", "22023", "22003", "23502", "23514": // values the column cannot hold
+		case "22P02", "22P05", "22021", "22023", "22003", "23502", "23514": // values the column cannot hold
 			return BadRequest("The request contains an invalid value.")
 		}
 	}

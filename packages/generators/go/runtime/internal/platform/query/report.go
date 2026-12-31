@@ -218,13 +218,16 @@ func ParsePivot(raw url.Values, spec *Spec, hidden []string) (Pivot, error) {
 	return q, err
 }
 
-// SQL is the measure as an expression that returns text. Function and column come from the whitelists.
-func (m Measure) SQL() string {
+// Expression is the measure in SQL. Function and column come from the whitelists.
+func (m Measure) Expression() string {
 	if m.Field == nil {
-		return "COUNT(*)::text"
+		return "COUNT(*)"
 	}
-	return "(" + strings.ToUpper(m.Fn) + "(" + Column(m.Field.Column) + "))::text"
+	return strings.ToUpper(m.Fn) + "(" + Column(m.Field.Column) + ")"
 }
+
+// SQL is the measure as text, the form that Value reads.
+func (m Measure) SQL() string { return "(" + m.Expression() + ")::text" }
 
 // Value turns a measured text into JSON. Averages and NUMERIC results stay text, so that no precision is lost.
 func (m Measure) Value(text *string) any {
