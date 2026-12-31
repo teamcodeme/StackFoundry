@@ -1,5 +1,6 @@
 // The edge of the service: headers, errors, CORS, and requests that are broken or too large.
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import { afterEach, before, describe, it } from 'node:test';
 import { Api, model, usable } from '../lib/api.mjs';
 
@@ -41,10 +42,30 @@ describe('http', () => {
   });
 
   it('refuses a body that is too large', async () => {
-    const response = await fetch(`${process.env.CONFORMANCE_URL}${records.base}`, {
-      method: 'POST', headers: { authorization: `Bearer ${records.caller.token}`, 'content-type': 'application/json', ...(records.caller.tenant ? { [model.tenancy.header]: records.caller.tenant } : {}) },
-      body: JSON.stringify({ big: 'x'.repeat(model.bodyLimitBytes + 1024) }),
-    });
-    assert.equal(response.status, 413);
+    const body = JSON.stringify({ big: 'x'.repeat(model.bodyLimitBytes + 1024) });
+    assert.equal(await statusOfLarge(`${process.env.CONFORMANCE_URL}${records.base}`, body, {
+      authorization: `Bearer ${records.caller.token}`, 'content-type': 'application/json', ...(records.caller.tenant ? { [model.tenancy.header]: records.caller.tenant } : {}),
+    }), 413);
   });
 });
+
+/**
+ * Posts a large body, headers first. A service may refuse the announced size and close the connection at once: a client
+ * that is still sending then loses the answer. The body follows only when the service waits for it.
+ */
+function statusOfLarge(url, body, headers) {
+  return new Promise((resolve, reject) => {
+    const call = request(url, { method: 'POST', agent: false, headers: { ...headers, 'content-length': Buffer.byteLength(body) } });
+    const send = setTimeout(() => call.end(body), 500);
+    call.once('response', response => {
+      clearTimeout(send);
+      resolve(response.statusCode);
+      call.destroy();
+    });
+    call.on('error', error => {
+      clearTimeout(send);
+      reject(error);
+    });
+    call.flushHeaders();
+  });
+}
