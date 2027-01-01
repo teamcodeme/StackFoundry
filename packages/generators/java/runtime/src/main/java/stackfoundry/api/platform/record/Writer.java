@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import stackfoundry.api.platform.database.Tx;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.Sql;
@@ -19,6 +20,7 @@ final class Writer {
     private final Scope scope;
     private final Rows rows;
     private final Reader reader;
+    private final Repeats repeats;
 
     /** One change inside a transaction. */
     @FunctionalInterface
@@ -30,12 +32,42 @@ final class Writer {
         this.scope = scope;
         this.rows = rows;
         this.reader = reader;
+        repeats = new Repeats(scope, rows);
     }
 
     /** Stores new records and returns them. */
     List<Shown> create(List<Change> changes) {
         changes.forEach(this::dropWhatIsReadOnly);
         return finish("create", scope.inTx(tx -> changes.stream().map(change -> create(tx, change)).toList()));
+    }
+
+    /** Stores one new record. With a key it gets this id, and is stored once however often the request comes. */
+    Shown create(Change change, Terms terms) {
+        if (terms.key() == null) {
+            return create(List.of(change)).getFirst();
+        }
+        dropWhatIsReadOnly(change);
+        boolean repeated = scope.inTx(tx -> {
+            if (repeats.created(tx, terms.key())) {
+                return true;
+            }
+            create(tx, change.about(terms.key()));
+            return false;
+        });
+        return repeated ? reader.find(terms.key()) : finish("create", List.of(terms.key())).getFirst();
+    }
+
+    /** Changes one record, unless the same request has changed it already. */
+    Shown change(Change change, Step step, Terms terms) {
+        dropWhatIsReadOnly(change);
+        boolean repeated = scope.inTx(tx -> {
+            if (repeats.written(tx, change.id(), terms)) {
+                return true;
+            }
+            step.run(tx, change);
+            return false;
+        });
+        return repeated ? reader.find(change.id()) : finish("update", List.of(change.id())).getFirst();
     }
 
     /** Changes records and returns them. */
@@ -73,11 +105,15 @@ final class Writer {
             values.put(Entity.ACTIVE, true); // new records are always active
         }
         checkReferences(tx, change);
-        return insert(tx, values, change.links());
+        return insert(tx, change.id(), values, change.links());
     }
 
     /** Stores a new row and its links. Properties without a value get what the database gives them. */
     String insert(Tx tx, Values values, Map<String, List<String>> links) {
+        return insert(tx, null, values, links);
+    }
+
+    private String insert(Tx tx, String own, Values values, Map<String, List<String>> links) {
         checkQuota(tx);
         if (scope.entity.version != null) {
             values.put(scope.entity.version, 1L);
@@ -89,6 +125,10 @@ final class Writer {
         scope.hooks().beforeSave(tx, null, values);
         List<String> names = new ArrayList<>();
         List<Object> stored = new ArrayList<>();
+        if (own != null) {
+            names.add(Sql.quote(Entity.ID));
+            stored.add(own);
+        }
         for (StoredColumn column : scope.columns) {
             if (values.has(column.name())) {
                 names.add(Sql.quote(column.sql()));
@@ -221,11 +261,21 @@ final class Writer {
         return column + " = " + column + " + 1";
     }
 
-    /** Deletes records. Their files go afterwards, unless the records can be restored. */
+    /** Deletes records. */
     void delete(List<String> ids) {
+        delete(ids, tx -> rows.lockAll(tx, ids));
+    }
+
+    /** Deletes one record. */
+    void delete(String id, Terms terms) {
+        delete(List.of(id), tx -> repeats.written(tx, id, terms));
+    }
+
+    /** The files of the records go afterwards, unless the records can be restored. */
+    private void delete(List<String> ids, Consumer<Tx> before) {
         List<Stored> gone = new ArrayList<>();
         scope.inTx(tx -> {
-            rows.lockAll(tx, ids);
+            before.accept(tx);
             for (String id : ids) {
                 Stored record = rows.lock(tx, id);
                 remove(tx, record);

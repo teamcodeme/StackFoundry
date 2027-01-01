@@ -345,6 +345,14 @@ class ConfigTest {
     }
 
     @Test
+    void howLongDevicesMayBeAway() {
+        assertThat(load(shop(), "SYNC_RETENTION_DAYS=x").syncRetention()).as("a project without offline clients").isNull();
+        assertThat(load(shop().offline(true)).syncRetention()).isEqualTo(Duration.ofDays(90));
+        assertThat(load(shop().offline(true), "SYNC_RETENTION_DAYS=7").syncRetention()).isEqualTo(Duration.ofDays(7));
+        refused("SYNC_RETENTION_DAYS", shop().offline(true), "SYNC_RETENTION_DAYS=0");
+    }
+
+    @Test
     void whatTheProjectDoesNotOfferStaysOff() {
         Config config = load(new Defaults("shop").signIn(AuthMode.JWT), "NODE_ENV=production", "RATE_LIMIT_ENABLED=true", "METRICS_ENABLED=true");
         assertThat(config.rateLimit().enabled()).isFalse();

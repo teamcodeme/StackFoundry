@@ -61,7 +61,8 @@ class ServerTest {
     private static Server start(Config.RateLimit limit, boolean withTenants, boolean messagePack, AccessRules rules, Cache cache, Route... more) {
         Config.Log log = new Config.Log(true, "error", false, "shop-api", "test", false);
         Config config = new Config(false, "shop", "dev", log, "127.0.0.1", 0, 0, true, List.of("https://shop.example"), limit, 64, null,
-            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null, null, null, null, null, null, null, null, null);
+            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null, null, null, null, null, null, null, null, null,
+            withTenants ? Duration.ofDays(90) : null);
         Metrics metrics = new Metrics("shop", "test", "dev");
         List<Route> routes = new java.util.ArrayList<>(List.of(
             Route.get("/open").open().handle(call -> Answer.ok(Map.of("ip", Request.current().address()))),
@@ -149,7 +150,7 @@ class ServerTest {
             assertThat(ask(tenants, "GET", "/api/health", null).getStatus()).isEqualTo(200);
             assertThat(ask(tenants, "GET", "/api/countries", null).getStatus()).isEqualTo(200);
             assertThat(ask(tenants, "OPTIONS", "/api/open", null, "Origin: https://shop.example", "Access-Control-Request-Method: GET").getHeader("Access-Control-Allow-Headers"))
-                .contains("x-tenant-id");
+                .isEqualTo("authorization, content-type, x-request-id, x-tenant-id, idempotency-key, if-match");
         }
         assertThat(get("/api/open").getStatus()).isEqualTo(200);
     }

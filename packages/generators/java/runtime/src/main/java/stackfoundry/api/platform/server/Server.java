@@ -189,7 +189,8 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
         }
         response.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE");
         response.header("Access-Control-Allow-Headers", "authorization, content-type, x-request-id" + (parts.tenants == null ? "" : ", x-tenant-id")
-            + (parts.config.grpc() != null && parts.config.grpc().web() ? ", x-grpc-web, x-user-agent" : ""));
+            + (parts.config.grpc() != null && parts.config.grpc().web() ? ", x-grpc-web, x-user-agent" : "")
+            + (parts.config.syncRetention() == null ? "" : ", idempotency-key, if-match"));
         response.header("Access-Control-Max-Age", "600");
         response.status(HttpServletResponse.SC_NO_CONTENT);
         return true;

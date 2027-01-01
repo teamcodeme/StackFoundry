@@ -30,6 +30,7 @@ public final class Defaults {
     private boolean search;
     private boolean graphql;
     private AskProvider ask;
+    private boolean offline;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -164,6 +165,12 @@ public final class Defaults {
         return this;
     }
 
+    /** Lets devices keep records while they are offline (ADR 0077). */
+    public Defaults offline(boolean offered) {
+        offline = offered;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -265,5 +272,9 @@ public final class Defaults {
 
     AskProvider ask() {
         return ask;
+    }
+
+    boolean offline() {
+        return offline;
     }
 }

@@ -66,8 +66,8 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 });
 
 for (const [name, selected] of [
-  ['java-store', { tenancy: 'single', cache: 'redis', search: true, graphql: true, ask: true, messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
-  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', search: true, graphql: true, ask: true, broadcast: true, messaging: 'mqtt', storage: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-store', { tenancy: 'single', cache: 'redis', search: true, graphql: true, ask: true, offline: true, messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', search: true, graphql: true, ask: true, offline: true, broadcast: true, messaging: 'mqtt', storage: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
   ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true }],
@@ -158,7 +158,6 @@ test('names of the schema that Java uses too do not clash', () => {
 
 test('what the Java backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
-    ['offline: { entities: all }\n', 'offline'],
     ['deployment: { serverless: aws-lambda }\nsecurity: { secrets: { provider: aws-secrets-manager } }\n', 'deployment.serverless: aws-lambda'],
     ['mode: fullstack\nfrontend: { framework: react }\n', 'mode: fullstack'],
   ]) {
@@ -423,4 +422,30 @@ test('the service sends the instructions that every language sends, and holds th
   const without = generated(schema);
   assert.equal(without[`${SHOP}app/PlainQuestions.java`], undefined);
   assert.deepEqual(clients(without), []);
+});
+
+test('devices may keep the named entities only, and their role may ask what changed', () => {
+  const schema = 'entity Item { name String }\nentity Secret { code String }';
+  const files = generated(schema, 'offline: { entities: [Item] }\n');
+  const code = (name, of = files) => of[Object.keys(of).find(p => p.endsWith(`/${name}.java`))];
+  assert.match(code('ItemDescription'), /\.offline\("[0-9a-f]{12}"\)/);
+  assert.doesNotMatch(code('SecretDescription'), /offline/);
+  assert.match(code('ServiceDefinition'), /\.offline\(true\)/);
+  assert.match(code('AccessPolicies'), /\.permission\("sync:pull", "ROLE_/);
+  for (const path of ['packages/contracts/src/sdk/offline.generated.ts', 'disaster-recovery/runbooks/offline-clients.md']) assert.ok(files[path], path);
+  const without = generated(schema);
+  assert.doesNotMatch(code('ServiceDefinition', without) + code('AccessPolicies', without) + code('ItemDescription', without), /offline|sync:pull/);
+});
+
+test('the sync tests of the runtime use the tables and the trigger that the generated migrations make', () => {
+  const plain = text => text.replaceAll('"', '').replace(/\s+/g, ' ');
+  const files = generated('entity A { name String }', 'tenancy: { mode: shared }\noffline: { entities: all }\n');
+  const migration = plain(files['apps/api/src/main/resources/db/migrations/0001-initial-schema.generated.sql']);
+  const schema = plain(read('src/test/java/stackfoundry/api/platform/offline/SyncTest.java', runtime));
+  for (const name of ['sync_change', 'sync_state']) {
+    const table = text => new RegExp(`CREATE TABLE ${name} \\( ?(.*?) ?\\);`).exec(text)[1];
+    assert.equal(table(schema), table(migration), name);
+  }
+  const trigger = text => /FUNCTION sync_record\(\) .*?(AS \$fn\$.*?\$fn\$);/.exec(text)[1];
+  assert.equal(trigger(schema), trigger(migration));
 });

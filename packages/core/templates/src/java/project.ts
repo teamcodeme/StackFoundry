@@ -7,6 +7,7 @@ import { graphqlSdl } from '../nest/graphql/graphql.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { jobsRoute } from '../nest/jobs/model.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
+import { SYNC_PERMISSION, syncRoles } from '../nest/offline/model.js';
 import { accessRulesRoute } from '../nest/security/access-rules.js';
 import { ADMIN_PERMISSIONS, eventReaders, graphqlReaders, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
@@ -136,6 +137,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.search ? ['search(true)'] : []),
     ...(m.graphql ? ['graphql(true)'] : []),
     ...(m.ask ? [`ask(${java.use(`${own}.platform.config.AskProvider`)}.${m.ask.provider.toUpperCase().replace('-', '_')})`] : []),
+    ...(m.offline ? ['offline(true)'] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
@@ -355,6 +357,7 @@ export function policiesFile(m: ProjectModel): string {
     ...(m.messaging ? [permission('events:read', false, eventReaders(m))] : []),
     ...(m.graphql ? [permission('graphql:query', false, graphqlReaders(m))] : []),
     ...(m.ask ? [permission(ASK_PERMISSION, false, askRoles(m))] : []),
+    ...(m.offline ? [permission(SYNC_PERMISSION, false, syncRoles(m))] : []),
     ...(platform.includes('platform:tenants') ? [permission('platform:tenants', false, [m.tenancy.platformRole])] : []),
     ...['platform:usage', 'platform:federated', BROADCAST_PERMISSION].filter(name => platform.includes(name)).map(name => permission(name, false, [m.tenancy.platformRole])),
     ...(hasSystemStatus(m) ? [permission(status.permission, false, [status.role])] : []),

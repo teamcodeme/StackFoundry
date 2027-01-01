@@ -51,6 +51,16 @@ public final class Problem extends RuntimeException {
         return detailed(409, text, values);
     }
 
+    /** A 410. */
+    public static Problem gone(String text, Object... values) {
+        return detailed(410, text, values);
+    }
+
+    /** A 412. */
+    public static Problem preconditionFailed(String text, Object... values) {
+        return detailed(412, text, values);
+    }
+
     /** A 413. */
     public static Problem tooLarge() {
         return new Problem(413, null, null);

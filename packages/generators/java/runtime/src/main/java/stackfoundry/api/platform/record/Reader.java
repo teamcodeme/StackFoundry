@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import stackfoundry.api.platform.database.Tx;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.Include;
 import stackfoundry.api.platform.query.ListQuery;
@@ -100,11 +101,17 @@ final class Reader {
     /** One page of the records that match. */
     Page page(ListQuery list) {
         List<Sql> conditions = scope.visible(list.where());
+        return scope.read(tx -> new Page(list(tx, conditions, list), list.page(), list.size(), rows.count(tx, conditions)));
+    }
+
+    /** The records of one page, without the number of all. */
+    List<Shown> list(ListQuery list) {
+        return scope.read(tx -> list(tx, scope.visible(list.where()), list));
+    }
+
+    private List<Shown> list(Tx tx, List<Sql> conditions, ListQuery list) {
         Set<String> hidden = scope.hidden();
-        return scope.read(tx -> {
-            List<Shown> items = rows.linked(tx, rows.page(conditions, list)).stream().map(record -> show(record, hidden, true)).toList();
-            return new Page(items, list.page(), list.size(), rows.count(tx, conditions));
-        });
+        return rows.linked(tx, rows.page(conditions, list)).stream().map(record -> show(record, hidden, true)).toList();
     }
 
     /** Checks `include` (ADR 0049), and that the caller may read every target that it names. */

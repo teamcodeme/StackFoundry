@@ -148,7 +148,7 @@ const javaRules: Record<string, CapabilityRule> = {
   'tenancy.federation': SUPPORTED, 'feature.federated': SUPPORTED,
   'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED, 'api.graphql': SUPPORTED, 'api.grpc': SUPPORTED, 'api.messagepack': SUPPORTED,
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED, 'integration.storage.s3': SUPPORTED,
-  'ai.anthropic': SUPPORTED, 'ai.openai-compatible': SUPPORTED,
+  'ai.anthropic': SUPPORTED, 'ai.openai-compatible': SUPPORTED, 'offline': SUPPORTED,
   'feature.searchable': SUPPORTED, 'integration.search.elasticsearch': SUPPORTED,
   'deployment.docker': SUPPORTED, 'deployment.kubernetes': SUPPORTED, 'deployment.serverless.google-cloud-run': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,

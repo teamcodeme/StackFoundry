@@ -93,7 +93,11 @@ public final class RecordService {
 
     /** Checks a body, stores the record and returns it. */
     public Shown create(JsonNode body) {
-        return writer.create(List.of(bodies.one(body, Bodies.Mode.WHOLE))).getFirst();
+        return create(body, Terms.NONE);
+    }
+
+    Shown create(JsonNode body, Terms terms) {
+        return writer.create(bodies.one(body, Bodies.Mode.WHOLE), terms);
     }
 
     /** The values that a body gives a new record, or an error that says what is wrong with it. Nothing is stored. */
@@ -109,12 +113,20 @@ public final class RecordService {
 
     /** Changes the properties that a body names. */
     public Shown update(String id, JsonNode body) {
-        return writer.change(List.of(bodies.one(body, Bodies.Mode.PARTIAL).about(id)), writer::patch).getFirst();
+        return update(id, body, Terms.NONE);
+    }
+
+    Shown update(String id, JsonNode body, Terms terms) {
+        return writer.change(bodies.one(body, Bodies.Mode.PARTIAL).about(id), writer::patch, terms);
     }
 
     /** Gives a record the content of a body. */
     public Shown replace(String id, JsonNode body) {
-        return writer.change(List.of(bodies.one(body, Bodies.Mode.WHOLE).about(id)), writer::replace).getFirst();
+        return replace(id, body, Terms.NONE);
+    }
+
+    Shown replace(String id, JsonNode body, Terms terms) {
+        return writer.change(bodies.one(body, Bodies.Mode.WHOLE).about(id), writer::replace, terms);
     }
 
     /** Creates the records of {"items": [...]}: all of them, or none. */
@@ -135,6 +147,10 @@ public final class RecordService {
     /** Deletes records: all of them, or none. */
     public void delete(List<String> ids) {
         writer.delete(ids);
+    }
+
+    void delete(String id, Terms terms) {
+        writer.delete(id, terms);
     }
 
     /** Brings back a deleted record (@SoftDelete). */

@@ -7,7 +7,6 @@ const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] 
   ['mode: fullstack', m => m.frontend !== undefined],
   ['a gateway topology', m => m.topology !== undefined],
   ['persistence.document', m => m.documents !== undefined],
-  ['offline', m => m.offline !== undefined],
   ['deployment.serverless: aws-lambda', m => m.serverless === 'aws-lambda'],
 ];
 

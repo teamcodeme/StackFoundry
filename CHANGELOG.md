@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Java backend, part 16 (ADR 0115): `offline.entities` works for Java services: `GET /api/sync` gives a device each record and change once, and `Idempotency-Key` and `If-Match` make single writes safe to repeat, with the cursors, answers and settings of NestJS and Go services. The client of the SDK and the runbook are the same. Tenancy `single` and `shared`, as in the other languages.
 - Java backend, part 15 (ADR 0114): `ai.provider: anthropic` and `openai-compatible` work for Java services: `POST /api/ask` answers questions in plain language with the settings, limits and guarantees of NestJS and Go services. The model only chooses a read of the REST API, which runs as the caller. A project has the client of its own provider only, and none without `ai`.
 - Java backend, part 14 (ADR 0113): `deployment.kubernetes: true` and `deployment.serverless: google-cloud-run` work for Java services, with the Helm chart, secret stores, deploy script, drills and runbooks of NestJS and Go services. A Java container gets 768 MB, and its heap may use 60% of it instead of 75%.
 - Java backend, part 13 (ADR 0112): `api.graphql: true` works for Java services: `POST /api/graphql` answers questions with the schema, settings, limits and error codes of NestJS and Go services, and every field reads what a GET shows the same caller. A project without GraphQL has none of its library.

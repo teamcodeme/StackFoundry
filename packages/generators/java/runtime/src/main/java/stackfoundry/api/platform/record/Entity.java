@@ -60,6 +60,8 @@ public final class Entity<T> {
     List<String> includes = List.of();
     List<String> suggest = List.of();
     List<String> search = List.of();
+    /** Names the form of the records that devices keep; null when none does. */
+    String offline;
     List<String> unique = List.of();
     List<String> mustChange = List.of();
     List<String> copied = List.of();
@@ -193,6 +195,12 @@ public final class Entity<T> {
     /** The texts that a search looks through (ADR 0034). Every reader of the entity may see them. */
     public Entity<T> search(String... names) {
         search = List.of(names);
+        return this;
+    }
+
+    /** Lets devices keep the records (ADR 0077). The shape changes with each release that changes what a record holds. */
+    public Entity<T> offline(String shape) {
+        offline = shape;
         return this;
     }
 

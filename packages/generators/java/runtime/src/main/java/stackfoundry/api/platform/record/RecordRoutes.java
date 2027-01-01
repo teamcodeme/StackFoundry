@@ -11,6 +11,7 @@ import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Handler;
 import stackfoundry.api.platform.web.Route;
+import tools.jackson.databind.JsonNode;
 
 /** The operations of an entity. */
 final class RecordRoutes {
@@ -67,12 +68,12 @@ final class RecordRoutes {
             about(Route.get(path("/:id")), Action.READ, this::one)));
         if (!scope.entity.readOnly) {
             out.addAll(List.of(
-                about(Route.post(path("")), Action.CREATE, call -> Answer.created(service.create(call.json()))),
-                about(Route.put(path("/:id")), Action.UPDATE, call -> Answer.ok(service.replace(call.id(), call.json()))),
-                about(Route.patch(path("/:id")), Action.UPDATE, call -> Answer.ok(service.update(call.id(), call.json()))),
-                about(Route.delete(path("/:id")), Action.DELETE, call -> deleted(List.of(call.id()))),
+                about(Route.post(path("")), Action.CREATE, this::create),
+                about(Route.put(path("/:id")), Action.UPDATE, change(service::replace)),
+                about(Route.patch(path("/:id")), Action.UPDATE, change(service::update)),
+                about(Route.delete(path("/:id")), Action.DELETE, this::delete),
                 about(Route.post(path("/bulk")), Action.CREATE, call -> Answer.created(service.createAll(call.json()))),
-                about(Route.post(path("/bulk-delete")), Action.DELETE, call -> deleted(Bodies.ids(call.json())))));
+                about(Route.post(path("/bulk-delete")), Action.DELETE, this::deleteAll)));
         }
         out.addAll(files.routes());
         if (!scope.entity.search.isEmpty()) {
@@ -160,8 +161,32 @@ final class RecordRoutes {
         return Answer.ok(record);
     }
 
-    private Answer deleted(List<String> ids) {
-        service.delete(ids);
+    private Answer create(Call call) {
+        Terms terms = Terms.of(scope.entity, call);
+        return Answer.created(service.create(call.json(), terms));
+    }
+
+    /** A change of one record. */
+    @FunctionalInterface
+    private interface Edit {
+        Shown apply(String id, JsonNode body, Terms terms);
+    }
+
+    private Handler change(Edit edit) {
+        return call -> {
+            String id = call.id();
+            Terms terms = Terms.of(scope.entity, call);
+            return Answer.ok(edit.apply(id, call.json(), terms));
+        };
+    }
+
+    private Answer delete(Call call) {
+        service.delete(call.id(), Terms.of(scope.entity, call));
+        return Answer.noContent();
+    }
+
+    private Answer deleteAll(Call call) {
+        service.delete(Bodies.ids(call.json()));
         return Answer.noContent();
     }
 }

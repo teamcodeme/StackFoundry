@@ -52,6 +52,9 @@ integrations:
 # Questions in plain language (ADR 0076, 0114), POST /api/ask, through the Claude API.
 ai:
   provider: anthropic
+# Records that devices keep (ADR 0077, 0115), GET /api/sync.
+offline:
+  entities: [Article, Customer, Product, ProductCategory, ProductOrder, Tag]
 # Work on a schedule (ADR 0071, 0107).
 jobs: true
 observability:

@@ -104,6 +104,11 @@ public final class Records implements Catalogue {
         return scopes.values().stream().filter(scope -> !scope.entity.search.isEmpty()).map(RecordSearch::index).toList();
     }
 
+    /** The entities whose records devices keep, in the order of the schema. */
+    public List<Synced> synced() {
+        return scopes.values().stream().filter(scope -> scope.entity.offline != null).map(Synced::new).toList();
+    }
+
     /** The operations of every entity. */
     public List<Route> routes() {
         return services.values().stream().flatMap(service -> service.routes().stream()).toList();

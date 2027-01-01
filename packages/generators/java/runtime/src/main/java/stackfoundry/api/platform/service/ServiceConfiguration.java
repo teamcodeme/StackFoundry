@@ -26,6 +26,7 @@ import stackfoundry.api.platform.jobs.Runner;
 import stackfoundry.api.platform.messaging.EventHandler;
 import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.policy.Permission;
+import stackfoundry.api.platform.offline.Sync;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.policy.PolicyExtensions;
 import stackfoundry.api.platform.problem.Problem;
@@ -136,6 +137,9 @@ class ServiceConfiguration {
         }
         if (config.ask() != null) {
             features.routes.add(definition.questions(config.ask(), records));
+        }
+        if (config.syncRetention() != null) {
+            features.routes.add(new Sync(database, records.synced(), config.syncRetention()).route());
         }
         if (config.messaging() != null) {
             features.events(new Events(definition, config, database, policies, metrics, tracing, sagas.getObject(), new Events.Own(handlers, ownSagas)));
