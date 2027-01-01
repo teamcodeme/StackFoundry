@@ -228,6 +228,31 @@ class ConfigTest {
     }
 
     @Test
+    void questionsNeedAProviderThatIsSetUp() {
+        Defaults claude = shop().ask(AskProvider.ANTHROPIC);
+        Defaults completions = shop().ask(AskProvider.OPENAI_COMPATIBLE);
+        Duration usual = Duration.ofSeconds(25);
+        assertThat(load(shop(), "AI_API_KEY=k", "AI_TIMEOUT_MS=1").ask()).as("a project without questions").isNull();
+        assertThat(load(claude).ask()).isEqualTo(new Config.Ask(false, null, null, "claude-opus-5-6", "low", usual, 4, 10));
+        assertThat(load(claude, "AI_API_KEY=k", "AI_EFFORT=", "AI_MODEL=claude-haiku-5-5").ask()).isEqualTo(new Config.Ask(true, null, "k", "claude-haiku-5-5", null, usual, 4, 10));
+        assertThat(load(completions, "AI_BASE_URL=https://models.example/v1//").ask()).isEqualTo(new Config.Ask(false, "https://models.example/v1", null, null, null, usual, 4, 10));
+        assertThat(load(completions, "NODE_ENV=production", "DATABASE_SSL=true", "METRICS_TOKEN=" + "m".repeat(32), "AI_BASE_URL=http://ollama:11434/v1", "AI_TLS_EXEMPT_PRIVATE_NETWORK=true",
+            "AI_MODEL=m", "AI_EFFORT=high", "AI_TIMEOUT_MS=100", "AI_CONCURRENCY=1", "AI_REQUESTS_PER_MINUTE=2").ask())
+            .isEqualTo(new Config.Ask(true, "http://ollama:11434/v1", null, "m", "high", Duration.ofMillis(100), 1, 2));
+        assertThat(load(claude, "AI_API_KEY=short-secret").ask().toString()).doesNotContain("short-secret");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "AI_BASE_URL=ftp://short-secret|AI_BASE_URL must be an http(s) URL", "AI_BASE_URL=short-secret|AI_BASE_URL must be an http(s) URL", "AI_BASE_URL=http://short-secret|AI_BASE_URL must use https://",
+        "AI_BASE_URL=https://short-secret@models.example|AI_BASE_URL takes no credentials", "AI_BASE_URL=https://models.example?key=short-secret|AI_BASE_URL takes no credentials or parameters",
+        "AI_BASE_URL=https://models.example#short-secret|AI_BASE_URL takes no credentials or parameters", "AI_EFFORT=short-secret|AI_EFFORT must be one of low, medium, high, xhigh, max, or empty",
+        "AI_TIMEOUT_MS=99|AI_TIMEOUT_MS must be an integer", "AI_CONCURRENCY=101|AI_CONCURRENCY must be an integer", "AI_REQUESTS_PER_MINUTE=0|AI_REQUESTS_PER_MINUTE must be an integer"})
+    void badSettingsOfQuestionsAreRefusedWithoutRepeatingThem(String wrong, String message) {
+        refused(message, shop().ask(AskProvider.OPENAI_COMPATIBLE), "NODE_ENV=production", "DATABASE_SSL=true", "METRICS_TOKEN=" + "m".repeat(32), wrong);
+    }
+
+    @Test
     void aServiceRunsWithoutABrokerInDevelopment() {
         Messaging messaging = load(shop().messaging(BrokerKind.NATS)).messaging();
         assertThat(messaging.address()).isNull();

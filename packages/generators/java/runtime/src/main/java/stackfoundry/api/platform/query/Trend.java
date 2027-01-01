@@ -3,13 +3,11 @@
 package stackfoundry.api.platform.query;
 
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.SortedMap;
-import java.util.regex.Pattern;
 import stackfoundry.api.platform.problem.Problem;
 
 /**
@@ -22,7 +20,6 @@ public record Trend(Measure measure, Filter date, String interval, String timeZo
     public static final int MOST_POINTS = 1000;
 
     private static final List<String> INTERVALS = List.of("day", "week", "month", "quarter", "year");
-    private static final Pattern ZONE_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_+/-]{1,63}");
 
     /** Checks the parameters of a trend. */
     public static Trend parse(SortedMap<String, List<String>> raw, ListSpec spec, Set<String> hidden) {
@@ -44,12 +41,8 @@ public record Trend(Measure measure, Filter date, String interval, String timeZo
         return new Trend(Measure.parse(parts.own(), spec, hidden), date, interval, zone, parts.where(spec, hidden));
     }
 
-    /** Accepts names only: PostgreSQL reads the sign of a bare offset such as +05:30 the other way round. */
     private static String zone(String name) {
-        if (!ZONE_NAME.matcher(name).matches() || !ZoneId.getAvailableZoneIds().contains(name)) {
-            throw Problem.badRequest("Parameter 'timeZone' must be a time zone name such as Asia/Colombo.");
-        }
-        return name;
+        return Zones.named(name).orElseThrow(() -> Problem.badRequest("Parameter 'timeZone' must be a time zone name such as Asia/Colombo.")).getId();
     }
 
     /** The first day of a record's period, as text. */

@@ -49,6 +49,9 @@ integrations:
   cache: redis
   # Records found by their text (ADR 0034, 0111): @Searchable entities, kept up to date through a queue table.
   search: elasticsearch
+# Questions in plain language (ADR 0076, 0114), POST /api/ask, through the Claude API.
+ai:
+  provider: anthropic
 # Work on a schedule (ADR 0071, 0107).
 jobs: true
 observability:

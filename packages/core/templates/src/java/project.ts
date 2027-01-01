@@ -1,4 +1,6 @@
 import type { ProjectModel } from '../nest/model.js';
+import { INSTRUCTIONS } from '../nest/ask/instructions.js';
+import { ASK_PERMISSION, askEntities, askRoles } from '../nest/ask/model.js';
 import { BROADCAST_PERMISSION, type BroadcastTarget, broadcastTargets, hasBroadcast } from '../nest/broadcast/model.js';
 import { movableTables } from '../nest/disaster-recovery/scripts.js';
 import { graphqlSdl } from '../nest/graphql/graphql.js';
@@ -37,6 +39,14 @@ const STORAGE_LIBRARIES = ['s3', 'sts', 'awssdk'];
 /** What only GraphQL needs (ADR 0112). */
 const GRAPHQL_LIBRARIES = ['graphql-java'];
 
+/** The clients for the providers of models (ADR 0114). The chat completions API needs no library. */
+const ASK_CLIENTS = {
+  anthropic: { name: 'claude.Claude', libraries: ['anthropic-java'] },
+  'openai-compatible': { name: 'chat.Completions', libraries: [] },
+} as const;
+const askClient = (m: ProjectModel) => m.ask && ASK_CLIENTS[m.ask.provider];
+const askClientsWithout = (m: ProjectModel) => Object.values(ASK_CLIENTS).filter(client => client !== askClient(m));
+
 /** Whether a file of the runtime is of no use to the project. */
 function superfluous(m: ProjectModel): (path: string) => boolean {
   const packages = [
@@ -46,6 +56,7 @@ function superfluous(m: ProjectModel): (path: string) => boolean {
     ...(m.cache ? [] : ['/platform/cache/redis/']),
     ...(m.storage ? [] : ['/platform/storage/s3/']),
     ...(m.graphql ? [] : ['/platform/graphql/']),
+    ...(m.ask ? askClientsWithout(m).map(client => `/platform/ask/${client.name.split('.')[0]}/`) : ['/platform/ask/']),
   ];
   return path => packages.some(folder => path.includes(folder)) || (!m.messaging && path.endsWith('/platform/messaging/BrokerContract.java'));
 }
@@ -60,6 +71,7 @@ function pom(m: ProjectModel, text: string, group: string): string {
     ...(m.cache ? [] : CACHE_LIBRARIES),
     ...(m.storage ? [] : STORAGE_LIBRARIES),
     ...(m.graphql ? [] : GRAPHQL_LIBRARIES),
+    ...askClientsWithout(m).flatMap(client => client.libraries),
   ];
   return unused.reduce((left, library) => left
     .replace(new RegExp(` *<${library}\\.version>.*\\n`), '')
@@ -97,7 +109,7 @@ const TENANCY = { shared: 'SHARED_TABLES', schema: 'OWN_SCHEMAS', database: 'OWN
 /** <package>/app/ServiceDefinition.java */
 export function definitionFile(m: ProjectModel): string {
   const own = basePackage(m);
-  const java = new JavaFile(`${own}.app`, ['ServiceDefinition', 'OwnRoutes', 'RemoteMethods']);
+  const java = new JavaFile(`${own}.app`, ['ServiceDefinition', 'OwnRoutes', 'RemoteMethods', 'PlainQuestions']);
   const [definition, defaults, auth, policies] = ['platform.service.Definition', 'platform.config.Defaults', 'platform.config.AuthMode', 'security.AccessPolicies'].map(name => java.use(`${own}.${name}`));
   const { security } = m;
   const { mode } = m.tenancy;
@@ -123,6 +135,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.storage ? ['storage(true)'] : []),
     ...(m.search ? ['search(true)'] : []),
     ...(m.graphql ? ['graphql(true)'] : []),
+    ...(m.ask ? [`ask(${java.use(`${own}.platform.config.AskProvider`)}.${m.ask.provider.toUpperCase().replace('-', '_')})`] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
@@ -141,6 +154,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.cache ? [`.cache(${java.use(`${own}.platform.cache.redis.Redis`)}::new)`] : []),
     ...(m.storage ? [`.storage(${java.use(`${own}.platform.storage.s3.S3`)}::new)`] : []),
     ...(m.graphql ? [`.graphql(${java.use(`${own}.platform.graphql.Graphql`)}::route)`] : []),
+    ...(m.ask ? ['.ask(PlainQuestions::route)'] : []),
   ];
   return java.text(GENERATED_JAVA, `/** Puts this service together. */
 public final class ServiceDefinition {
@@ -170,6 +184,32 @@ final class RemoteMethods {
     static ${map}<String, String> routes() {
         return ${map}.ofEntries(
 ${indent(routes.join(',\n'), 12)});
+    }
+}`);
+}
+
+/** <package>/app/PlainQuestions.java: only the client of the chosen provider is in the program. */
+export function plainQuestionsFile(m: ProjectModel): string {
+  const own = basePackage(m);
+  const java = new JavaFile(`${own}.app`, ['PlainQuestions']);
+  const [ask, words, config, catalogue, route, client] = ['ask.Ask', 'ask.Words', 'config.Config', 'record.Catalogue', 'web.Route', `ask.${askClient(m)!.name}`].map(name => java.use(`${own}.platform.${name}`));
+  const about = askEntities(m).flatMap(e => {
+    const { record } = entityClasses(e);
+    return [...(e.doc ? [[record, e.doc]] : []), ...e.fields.filter(f => f.doc).map(f => [record, f.name, f.doc!])];
+  });
+  return java.text(GENERATED_JAVA, `/** Answers questions in plain language (ADR 0076): the model chooses a read of the REST API, which runs as the caller. */
+final class PlainQuestions {
+    /** Tells the model what to do with a question. Services in every language send this text. */
+    private static final String INSTRUCTIONS = """
+${indent(INSTRUCTIONS, 8)}""";
+
+    private PlainQuestions() {
+    }
+
+    static ${route} route(${config}.Ask settings, ${catalogue} records) {
+        // What the schema says about the records. The model reads it.
+        ${words} words = new ${words}(INSTRUCTIONS)${about.map(texts => `\n            .about(${strings(texts)})`).join('')};
+        return ${ask}.route(settings, words, records, settings.ready() ? new ${client}(settings) : null);
     }
 }`);
 }
@@ -314,6 +354,7 @@ export function policiesFile(m: ProjectModel): string {
     ...(m.observability.metering ? [permission('admin:usage', false, ['ROLE_ADMIN'])] : []),
     ...(m.messaging ? [permission('events:read', false, eventReaders(m))] : []),
     ...(m.graphql ? [permission('graphql:query', false, graphqlReaders(m))] : []),
+    ...(m.ask ? [permission(ASK_PERMISSION, false, askRoles(m))] : []),
     ...(platform.includes('platform:tenants') ? [permission('platform:tenants', false, [m.tenancy.platformRole])] : []),
     ...['platform:usage', 'platform:federated', BROADCAST_PERMISSION].filter(name => platform.includes(name)).map(name => permission(name, false, [m.tenancy.platformRole])),
     ...(hasSystemStatus(m) ? [permission(status.permission, false, [status.role])] : []),

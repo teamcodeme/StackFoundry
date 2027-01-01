@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -204,6 +206,34 @@ class RecordsTest {
 
     JsonNode find(String route, String query) {
         return ask("admin", route, null, query, null);
+    }
+
+    @Test
+    void theCatalogueHoldsWhatTheCallerMayRead() {
+        made("POST /products", "{\"name\":\"Tea\",\"stock\":3}");
+        as("clerk", () -> {
+            assertThat(records.readable()).extracting(View::resource).containsExactly("categories", "tags", "notes", "products");
+            View products = records.readable().getLast();
+            assertThat(products.entity()).isEqualTo("Product");
+            assertThat(products.links()).containsExactly(Map.entry("categoryId", "Category"));
+            assertThat(products.hidden()).containsExactly("cost");
+            SortedMap<String, List<String>> sum = new TreeMap<>(Map.of("fn", List.of("sum"), "field", List.of("stock")));
+            assertThat(Json.write(records.report("Product", "aggregate", sum))).contains("\"value\":3");
+            assertThat(refused(() -> records.report("Product", "trends", new TreeMap<>())).detail()).contains("'date'");
+            assertThat(refused(() -> records.report("Product", "pivot", new TreeMap<>())).status()).isEqualTo(400);
+            assertThat(refused(() -> records.report("Product", "secrets", new TreeMap<>())).status()).isEqualTo(404);
+        });
+        as("visitor", () -> {
+            assertThat(records.readable()).isEmpty();
+            assertThat(refused(() -> records.report("Product", "aggregate", new TreeMap<>())).status()).isEqualTo(403);
+        });
+    }
+
+    /** Runs something as a caller with one role. */
+    private static void as(String role, Runnable work) {
+        Request request = new Request("request-1", "10.0.0.1");
+        request.principal(new Principal(role, List.of(role), Instant.MAX, Map.of()));
+        request.run(work::run);
     }
 
     Problem refused(Runnable work) {

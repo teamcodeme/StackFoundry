@@ -61,6 +61,9 @@ integrations:
   storage: s3
   # Full-text search (ADR 0034, 0111) of @Searchable entities: tenants and owners find only their own records.
   search: elasticsearch
+# Questions in plain language (ADR 0076, 0114), POST /api/ask, through a server with the OpenAI chat completions API.
+ai:
+  provider: openai-compatible
 # Work on a schedule (ADR 0071, 0107).
 jobs: true
 observability:

@@ -19,6 +19,7 @@ import stackfoundry.api.platform.database.Migration;
 import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.messaging.Broker;
 import stackfoundry.api.platform.policy.PolicySet;
+import stackfoundry.api.platform.record.Catalogue;
 import stackfoundry.api.platform.record.Entity;
 import stackfoundry.api.platform.record.Reading;
 import stackfoundry.api.platform.storage.Files;
@@ -45,6 +46,7 @@ public final class Definition {
     private Function<Config.Cache, CacheServer> cache;
     private Function<Config.Storage, Store> storage;
     private BiFunction<Config.Graphql, Reading, Route> questions;
+    private BiFunction<Config.Ask, Catalogue, Route> plainQuestions;
     private Supplier<List<Migration>> migrations = Migration::all;
 
     /** A service with these defaults, and without entities. */
@@ -118,6 +120,12 @@ public final class Definition {
         return this;
     }
 
+    /** What answers questions in plain language, from its settings and the records (ADR 0076). */
+    public Definition ask(BiFunction<Config.Ask, Catalogue, Route> made) {
+        plainQuestions = made;
+        return this;
+    }
+
     /** Uses these migrations instead of the files of the program. */
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
@@ -181,6 +189,10 @@ public final class Definition {
 
     Route questions(Config.Graphql settings, Reading records) {
         return questions.apply(settings, records);
+    }
+
+    Route questions(Config.Ask settings, Catalogue records) {
+        return plainQuestions.apply(settings, records);
     }
 
     List<Migration> migrations() {

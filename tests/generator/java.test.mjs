@@ -66,8 +66,8 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 });
 
 for (const [name, selected] of [
-  ['java-store', { tenancy: 'single', cache: 'redis', search: true, graphql: true, messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
-  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', search: true, graphql: true, broadcast: true, messaging: 'mqtt', storage: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-store', { tenancy: 'single', cache: 'redis', search: true, graphql: true, ask: true, messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', search: true, graphql: true, ask: true, broadcast: true, messaging: 'mqtt', storage: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
   ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true }],
@@ -105,7 +105,7 @@ test('the runtime arrives complete, with its tests, in the packages of the proje
   const files = generated('entity A { name String }');
   const sources = readdirSync(new URL('src/', runtime), { recursive: true }).filter(p => p.endsWith('.java'));
   assert.ok(sources.some(p => p.endsWith('Test.java')));
-  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\/|cache\/redis\/|storage\/s3\/|platform\/graphql\//.test(path); // only a project with events, gRPC, tracing, a cache, a bucket or GraphQL has them
+  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\/|cache\/redis\/|storage\/s3\/|platform\/(graphql|ask)\//.test(path); // only a project with events, gRPC, tracing, a cache, a bucket, GraphQL or questions in plain language has them
   for (const path of sources) assert.equal(`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}` in files, !optional(path), path);
   assert.match(files['apps/api/pom.xml'], /<groupId>shop<\/groupId>/);
   assert.match(files['apps/api/pom.xml'], /<start-class>shop\.api\.Application<\/start-class>/);
@@ -399,4 +399,28 @@ test('GraphQL is a schema and a library, in a project that asks for it', () => {
   assert.ok(files['docs/api/graphql.generated.md']);
   assert.doesNotMatch(without['apps/api/pom.xml'], /graphql/);
   assert.deepEqual(Object.keys(without).filter(p => /graphql/i.test(p) && !p.startsWith('tests/conformance/')), []);
+});
+
+test('the service sends the instructions that every language sends, and holds the client of its own provider only', () => {
+  const schema = '/** What we sell. */ entity Item { name String, /** Before "tax". */ price BigDecimal }\nentity Shelf { code String }';
+  const claude = generated(schema, 'ai: { provider: anthropic }\n');
+  const questions = claude[`${SHOP}app/PlainQuestions.java`];
+  const sent = questions.split('"""\n')[1].split('"""')[0].replace(/^ {8}/gm, '');
+  const nest = Object.fromEntries(generateNest(ok('m.jdl', schema), { ...config('ai: { provider: anthropic }\n'), backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' } }, options).files.map(f => [f.path, f.content]));
+  assert.equal(sent, nest['apps/api/src/ask/ask.plan.generated.ts'].split('export const INSTRUCTIONS = `')[1].split('`')[0]);
+  assert.match(questions, /new Words\(INSTRUCTIONS\)\n +\.about\("Item", "What we sell\."\)\n +\.about\("Item", "price", "Before \\"tax\\"\."\);/);
+  assert.match(questions, /settings\.ready\(\) \? new Claude\(settings\) : null/);
+  assert.match(claude[`${SHOP}app/ServiceDefinition.java`], /\.ask\(AskProvider\.ANTHROPIC\)[^]*\.ask\(PlainQuestions::route\)/);
+  assert.match(claude[`${SHOP}security/AccessPolicies.java`], /"ask:query"/);
+  assert.match(claude['apps/api/pom.xml'], /<anthropic-java\.version>[^]*<artifactId>anthropic-java</);
+  const clients = files => Object.keys(files).filter(p => /platform\/ask\/(claude|chat)\/[A-Za-z]+(?<!Test)\.java$/.test(p)).map(p => p.split('/').at(-1)).sort();
+  assert.deepEqual(clients(claude), ['Bounded.java', 'Claude.java']);
+  const own = generated(schema, 'ai: { provider: openai-compatible }\n');
+  assert.match(own[`${SHOP}app/PlainQuestions.java`], /new Completions\(settings\)/);
+  assert.match(own[`${SHOP}app/ServiceDefinition.java`], /AskProvider\.OPENAI_COMPATIBLE/);
+  assert.deepEqual(clients(own), ['Completions.java']);
+  assert.doesNotMatch(own['apps/api/pom.xml'], /anthropic/);
+  const without = generated(schema);
+  assert.equal(without[`${SHOP}app/PlainQuestions.java`], undefined);
+  assert.deepEqual(clients(without), []);
 });

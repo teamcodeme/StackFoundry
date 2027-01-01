@@ -45,6 +45,16 @@ public final class ListSpec {
         return name == null ? null : filters.get(name);
     }
 
+    /** Every entry, in the order of the schema. */
+    public List<Filter> filters() {
+        return List.copyOf(filters.values());
+    }
+
+    /** Whether lists can be sorted by the property. */
+    public boolean sorts(String name) {
+        return sortable.containsKey(name);
+    }
+
     String sortColumn(String name) {
         return sortable.get(name);
     }

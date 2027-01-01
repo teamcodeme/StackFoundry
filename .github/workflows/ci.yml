@@ -521,7 +521,8 @@ jobs:
     # security. java-schema-store has a PostgreSQL schema for each tenant, and the schema change must reach the tables of a tenant
     # that is there already (ADR 0101). java-db-store has a database for each tenant, and java-hybrid-store shared tables with databases
     # for some (ADR 0102). java-store sends its events through NATS JetStream and java-tenant-store through an MQTT 5 broker
-    # (ADR 0104); both offer gRPC (ADR 0105) and GraphQL (ADR 0112). All of them offer MessagePack and access rules (ADR 0106), scheduled jobs (ADR 0107)
+    # (ADR 0104); both offer gRPC (ADR 0105) and GraphQL (ADR 0112), and answer questions in plain language:
+    # java-store through the Claude API and java-tenant-store through chat completions (ADR 0114). All of them offer MessagePack and access rules (ADR 0106), scheduled jobs (ADR 0107)
     # and metering (ADR 0108); java-store and java-tenant-store also send traces and have a cache (ADR 0109).
     # java-tenant-store keeps its files in a bucket (ADR 0110). Both find records by their text with Elasticsearch
     # (ADR 0111). The npm test of the projects with tenants makes the role that the service needs, and runs the suites with it.

@@ -25,6 +25,11 @@ final class Settings {
         return value == null || value.isEmpty() ? fallback : value;
     }
 
+    /** Whether the environment has the setting, even an empty one. */
+    boolean given(String key) {
+        return lookup.apply(key) != null;
+    }
+
     String required(String key) {
         String value = text(key, null);
         if (value == null) {

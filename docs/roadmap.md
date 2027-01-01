@@ -270,6 +270,7 @@ Part 11 ([ADR 0110](adr/0110-java-file-storage.md)): file storage.
 Part 12 ([ADR 0111](adr/0111-java-search.md)): search.
 Part 13 ([ADR 0112](adr/0112-java-graphql.md)): GraphQL.
 Part 14 ([ADR 0113](adr/0113-java-kubernetes-and-cloud-run.md)): Kubernetes and Google Cloud Run.
+Part 15 ([ADR 0114](adr/0114-java-questions-in-plain-language.md)): questions in plain language.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

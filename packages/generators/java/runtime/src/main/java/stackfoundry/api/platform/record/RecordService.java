@@ -6,7 +6,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.concurrent.Semaphore;
+import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.ListQuery;
+import stackfoundry.api.platform.query.TextForm;
 import stackfoundry.api.platform.web.Route;
 import tools.jackson.databind.JsonNode;
 
@@ -19,6 +21,7 @@ public final class RecordService {
     private final Lifecycle lifecycle;
     private final RecordFiles files;
     private final Kept kept;
+    private final RecordReports reports;
     private final RecordRoutes routes;
 
     RecordService(Scope scope, Semaphore exports) {
@@ -31,7 +34,8 @@ public final class RecordService {
         files = new RecordFiles(scope, rows, reader, writer);
         kept = new Kept(scope, reader);
         Tools tools = new Tools(scope, rows, reader, writer, lifecycle);
-        routes = new RecordRoutes(scope, this, reader, lifecycle, tools, new Transitions(scope, rows, reader, writer), new Exporter(scope, rows, reader, exports), new RecordReports(scope),
+        reports = new RecordReports(scope);
+        routes = new RecordRoutes(scope, this, reader, lifecycle, tools, new Transitions(scope, rows, reader, writer), new Exporter(scope, rows, reader, exports), reports,
             new Federation(scope, rows, reader), files, new RecordSearch(scope, rows, reader));
     }
 
@@ -57,6 +61,16 @@ public final class RecordService {
     /** The page that a GET with these parameters shows, from the cache when it is there. */
     Page kept(SortedMap<String, List<String>> parameters) {
         return kept.page(parameters, ListQuery.parse(parameters, scope.entity.list, scope.hidden()));
+    }
+
+    /** The report with this name: aggregate, trends or pivot. */
+    Object report(String name, SortedMap<String, List<String>> parameters) {
+        return switch (name) {
+            case "aggregate" -> reports.aggregate(parameters);
+            case "trends" -> reports.trends(parameters);
+            case "pivot" -> reports.pivot(parameters);
+            default -> throw Problem.notFound("There is no report '%s'.", TextForm.brief(name));
+        };
     }
 
     /**

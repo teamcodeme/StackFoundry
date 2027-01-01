@@ -23,7 +23,7 @@ import stackfoundry.api.platform.web.Route;
  * Keeps the records of every entity: it checks bodies, reads and changes rows under the access rules of the caller, and
  * serves the tools and reports. An {@link Entity} says what is particular about one of them.
  */
-public final class Records implements Reading {
+public final class Records implements Catalogue {
     private static final int MOST_EXPORTS = 4;
 
     final Database database;
@@ -75,6 +75,16 @@ public final class Records implements Reading {
     @Override
     public Page many(String entity, SortedMap<String, List<String>> parameters) {
         return readable(entity).kept(parameters);
+    }
+
+    @Override
+    public Object report(String entity, String report, SortedMap<String, List<String>> parameters) {
+        return readable(entity).report(report, parameters);
+    }
+
+    @Override
+    public List<View> readable() {
+        return scopes.values().stream().filter(scope -> policies.mayRead(scope.entity.key)).map(View::of).toList();
     }
 
     private RecordService readable(String entity) {

@@ -134,6 +134,9 @@ class ServiceConfiguration {
         if (config.graphql() != null) {
             features.routes.add(definition.questions(config.graphql(), records));
         }
+        if (config.ask() != null) {
+            features.routes.add(definition.questions(config.ask(), records));
+        }
         if (config.messaging() != null) {
             features.events(new Events(definition, config, database, policies, metrics, tracing, sagas.getObject(), new Events.Own(handlers, ownSagas)));
         }

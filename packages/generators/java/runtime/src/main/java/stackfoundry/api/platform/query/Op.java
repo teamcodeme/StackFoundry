@@ -15,6 +15,11 @@ public enum Op {
         this.text = text;
     }
 
+    /** What ends the name of a parameter with this filter. */
+    public String text() {
+        return text;
+    }
+
     /** The operator that ends the name of a parameter. */
     static Optional<Op> of(String text) {
         for (Op op : values()) {

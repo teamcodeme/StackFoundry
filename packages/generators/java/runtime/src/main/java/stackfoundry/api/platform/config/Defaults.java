@@ -29,6 +29,7 @@ public final class Defaults {
     private boolean storage;
     private boolean search;
     private boolean graphql;
+    private AskProvider ask;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -157,6 +158,12 @@ public final class Defaults {
         return this;
     }
 
+    /** Answers questions in plain language with a model of this provider (ADR 0076). */
+    public Defaults ask(AskProvider provider) {
+        ask = provider;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -254,5 +261,9 @@ public final class Defaults {
 
     boolean graphql() {
         return graphql;
+    }
+
+    AskProvider ask() {
+        return ask;
     }
 }

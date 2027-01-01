@@ -46,6 +46,7 @@ export function javaFiles(m: nest.ProjectModel): RenderedFile[] {
     put(`${api}src/main/resources/contract/graphql.generated.graphql`, java.graphqlDocument(m));
     put('docs/api/graphql.generated.md', nest.graphqlDoc(m));
   }
+  if (m.ask) source(`${own}.app`, 'PlainQuestions', java.plainQuestionsFile(m));
   if (m.jobs) {
     source(`${own}.app`, 'OwnJobs', java.jobsFile(m));
     put('disaster-recovery/runbooks/scheduled-jobs.md', nest.jobsRunbook(m));

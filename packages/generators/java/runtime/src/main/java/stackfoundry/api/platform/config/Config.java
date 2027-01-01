@@ -28,11 +28,12 @@ import javax.crypto.SecretKey;
  * @param storage null in a service without file fields
  * @param search null without an engine: changes wait in the queue
  * @param graphql null in a service without GraphQL
+ * @param ask null in a service without questions in plain language
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
     List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
     Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh, Jobs jobs,
-    Metering metering, Tracing tracing, Cache cache, Storage storage, Search search, Graphql graphql) {
+    Metering metering, Tracing tracing, Cache cache, Storage storage, Search search, Graphql graphql, Ask ask) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -198,6 +199,24 @@ public record Config(boolean production, String project, String generator, Log l
     public record Graphql(boolean introspection, int maxLength, int maxDepth, int maxFields, int maxRootFields) {
     }
 
+    /**
+     * Questions in plain language (ADR 0076).
+     *
+     * @param ready false while no provider is set up. The service runs then, and answers questions with a 503.
+     * @param baseUrl null for the usual address of the provider
+     * @param effort null for a model without this setting
+     * @param timeout is for the whole question, a second try included
+     * @param concurrency the most questions at the same time in this process
+     * @param perMinute the most questions of one caller
+     */
+    public record Ask(boolean ready, String baseUrl, String apiKey, String model, String effort, Duration timeout, int concurrency, int perMinute) {
+        /** Without the key, because settings can end up in a log. */
+        @Override
+        public String toString() {
+            return model + " at " + baseUrl;
+        }
+    }
+
     /** Reads every setting. lookup is System::getenv, or a stand-in for tests. */
     public static Config load(UnaryOperator<String> lookup, Defaults defaults) {
         Settings settings = new Settings(lookup);
@@ -222,7 +241,8 @@ public record Config(boolean production, String project, String generator, Log l
             defaults.cache() == null ? null : CacheSettings.load(settings, defaults, production),
             defaults.storage() ? StorageSettings.load(settings, production) : null,
             defaults.search() ? SearchSettings.load(settings, defaults.project(), production) : null,
-            defaults.graphql() ? graphql(settings, production) : null);
+            defaults.graphql() ? graphql(settings, production) : null,
+            defaults.ask() == null ? null : AskSettings.load(settings, defaults.ask(), production));
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */
