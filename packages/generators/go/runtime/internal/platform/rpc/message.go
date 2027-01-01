@@ -12,8 +12,8 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
-// reference is the message for a related record: its id, and the text that people know it by.
-const reference = "Reference"
+// relatedName is the message for a related record: its id, and the text that people know it by.
+const relatedName = "Reference"
 
 type object = map[string]any
 
@@ -30,7 +30,7 @@ func messageOf(about protoreflect.MessageDescriptor, body []byte) (*dynamicpb.Me
 }
 
 func filled(about protoreflect.MessageDescriptor, from object) (*dynamicpb.Message, error) {
-	if about.Name() == reference {
+	if about.Name() == relatedName {
 		from = labelled(from)
 	}
 	message := dynamicpb.NewMessage(about)

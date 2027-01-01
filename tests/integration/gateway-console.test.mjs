@@ -8,7 +8,8 @@ import { after, before, describe, it } from 'node:test';
 const GATEWAY = process.env.GATEWAY_E2E_URL;
 const KEYCLOAK = process.env.GATEWAY_E2E_KEYCLOAK;
 const SHOTS = process.env.GATEWAY_E2E_SCREENSHOTS;
-const ADMIN = `${KEYCLOAK}/admin/realms/micro-store`;
+const PROJECT = process.env.GATEWAY_E2E_PROJECT || 'micro-store';
+const ADMIN = `${KEYCLOAK}/admin/realms/${PROJECT}`;
 const suffix = randomBytes(4).toString('hex');
 const password = `${randomBytes(12).toString('hex')}-Aa1`;
 
@@ -120,7 +121,7 @@ describe('the admin screen in a browser', { skip: GATEWAY && KEYCLOAK ? false : 
   });
 
   it('gives that client a token that works until its plan is used up, and counts the calls', async () => {
-    const res = await fetch(`${KEYCLOAK}/realms/micro-store/protocol/openid-connect/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'client_credentials', client_id: client, client_secret: secret }) });
+    const res = await fetch(`${KEYCLOAK}/realms/${PROJECT}/protocol/openid-connect/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'client_credentials', client_id: client, client_secret: secret }) });
     const { access_token: token } = await res.json();
     // The browser and this client call from one address, and the edge limits an address before the plan is asked: let its burst (20 calls, 5 a second) pass.
     await new Promise(r => { setTimeout(r, 4500); });
@@ -156,7 +157,7 @@ describe('the admin screen in a browser', { skip: GATEWAY && KEYCLOAK ? false : 
     await shot('services');
     await open('APIs', 'APIs');
     await page.getByRole('link', { name: 'Copy an API' }).first().click();
-    await page.getByLabel('Copy of').selectOption('catalog-api.micro-store/products');
+    await page.getByLabel('Copy of').selectOption(`catalog-api.${PROJECT}/products`);
     await page.getByLabel('Name', { exact: false }).first().fill(`other-${suffix}`);
     await page.getByLabel('Address', { exact: false }).first().fill(`/other/${suffix}/products`);
     await page.getByLabel('name', { exact: true }).check();

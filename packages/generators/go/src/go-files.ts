@@ -67,6 +67,11 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
     put('packages/contracts/proto/api.generated.proto', nest.grpcProto(m));
   }
 
+  if (nest.remoteReferences(m).length) {
+    put('disaster-recovery/federation/check-references.generated.sh', nest.referencesCheckScript(m), true);
+    put('disaster-recovery/runbooks/cross-service-references.md', nest.referencesRunbook(m));
+  }
+
   if (m.jobs) {
     put(`${api}internal/app/jobs.go`, go.jobsFile(m));
     put('disaster-recovery/runbooks/scheduled-jobs.md', nest.jobsRunbook(m));

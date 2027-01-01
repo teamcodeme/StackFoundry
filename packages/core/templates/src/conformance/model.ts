@@ -12,6 +12,7 @@ import { documentIncludes } from '../nest/documents/documents.js';
 import { recordToolsOf } from '../nest/records/model.js';
 import { documentSearchFields, searchFields } from '../nest/search/search.js';
 import { exampleValue } from '../nest/shared/code.js';
+import { grpcReferences, referenceGrpcVariable, referenceUrlVariable, referencedServices, remotePath } from '../nest/federation/references.js';
 import { adminRoles } from '../nest/tests/support.js';
 
 /** How the service of a backend language is started. Commands run in `directory`, relative to the project. */
@@ -45,6 +46,8 @@ interface Reference {
   readonly property: string;
   /** Undefined: a record of another service. */
   readonly target?: string | undefined;
+  /** That service, and where it is asked: a resource of its REST API or a method of its gRPC API. */
+  readonly owner?: { readonly service: string; readonly path: string } | undefined;
   readonly required: boolean;
   readonly many: boolean;
   readonly single: boolean;
@@ -76,7 +79,7 @@ function recordEntity(e: EntityModel, m: ProjectModel) {
       ...e.relations.filter(r => ownerSingle(r) || ownerMany(r)).map((r): Reference => ({
         name: r.name, property: r.dtoProperty!, target: r.target, required: r.required, many: ownerMany(r), single: r.side === 'one-to-one-owner', include: includes.includes(r),
       })),
-      ...remote.map((r): Reference => ({ name: r.property, property: r.property, required: r.required, many: false, single: false, include: false })),
+      ...remote.map((r): Reference => ({ name: r.property, property: r.property, owner: { service: r.service, path: remotePath(r) }, required: r.required, many: false, single: false, include: false })),
     ],
     features: { ...e.features, searchable: e.features.searchable && m.search !== undefined },
     search: m.search && e.features.searchable ? searchFields(e).map(f => f.name) : [],
@@ -141,6 +144,10 @@ export function conformanceModel(m: ProjectModel, service: ServiceCommands) {
       cache: m.cache !== undefined, storage: m.storage !== undefined, search: m.search !== undefined,
     },
     ...(m.grpc ? { grpc: grpcModel(m) } : {}),
+    ...(m.topology?.references?.length ? { remote: {
+      grpc: grpcReferences(m),
+      owners: referencedServices(m).map(s => ({ service: s, url: referenceUrlVariable(s), address: referenceGrpcVariable(s) })),
+    } } : {}),
     ...(m.ask ? { ask: { provider: m.ask.provider } } : {}),
     entities: [...m.entities.map(e => recordEntity(e, m)), ...(m.documents?.entities ?? []).map(d => documentEntity(d, m))],
   };

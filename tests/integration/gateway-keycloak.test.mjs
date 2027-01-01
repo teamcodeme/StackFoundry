@@ -8,8 +8,9 @@ import { before, describe, it } from 'node:test';
 
 const GATEWAY = process.env.GATEWAY_E2E_URL;
 const KEYCLOAK = process.env.GATEWAY_E2E_KEYCLOAK;
-const REALM = `${KEYCLOAK}/realms/micro-store`;
-const ADMIN = `${KEYCLOAK}/admin/realms/micro-store`;
+const PROJECT = process.env.GATEWAY_E2E_PROJECT || 'micro-store';
+const REALM = `${KEYCLOAK}/realms/${PROJECT}`;
+const ADMIN = `${KEYCLOAK}/admin/realms/${PROJECT}`;
 const suffix = randomBytes(4).toString('hex');
 
 const json = async (url, { method = 'GET', token, body } = {}) => {

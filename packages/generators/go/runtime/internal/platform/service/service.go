@@ -33,6 +33,7 @@ import (
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/record"
+	"stackfoundry/api/internal/platform/reference"
 	"stackfoundry/api/internal/platform/rules"
 	"stackfoundry/api/internal/platform/saga"
 	"stackfoundry/api/internal/platform/search"
@@ -79,6 +80,8 @@ type Definition struct {
 	GraphQL func(settings config.GraphQL, records Reader, logger *slog.Logger) (web.Route, error)
 	// Ask answers questions in plain language; nil in a service without them.
 	Ask func(settings config.Ask, records *record.Records, logger *slog.Logger) web.Route
+	// References asks other services for the records that this one points at; nil in a service without such references.
+	References func(settings config.References) (reference.Reader, error)
 	// GRPC is nil in a service that only speaks HTTP.
 	GRPC func(api *server.Server) (Remote, error)
 }
@@ -280,7 +283,16 @@ func serve(ctx context.Context, definition Definition) error {
 		defer engine.Close()
 		dependencies = append(dependencies, status.Dependency{Name: "search", Kind: "elasticsearch", Probe: engine.Answers})
 	}
-	records, err := record.New(record.Parts{Database: db, Policies: definition.Policies, Audit: trail, Cache: answers, Files: files, Engine: engine}, definition.Entities)
+	var others *reference.Checker
+	if definition.References != nil {
+		asking, err := definition.References(settings.References)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = asking.Close() }()
+		others = reference.New(settings.References, asking)
+	}
+	records, err := record.New(record.Parts{Database: db, Policies: definition.Policies, Audit: trail, Cache: answers, Files: files, Engine: engine, Remote: others}, definition.Entities)
 	if err != nil {
 		return err
 	}

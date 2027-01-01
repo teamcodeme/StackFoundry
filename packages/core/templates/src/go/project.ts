@@ -3,6 +3,7 @@ import { ASK_PERMISSION, askEntities, askRoles } from '../nest/ask/model.js';
 import { INSTRUCTIONS } from '../nest/ask/instructions.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
 import { tenantRestoreOrder } from '../nest/disaster-recovery/scripts.js';
+import { grpcReferences, referencedServices } from '../nest/federation/references.js';
 import { graphqlSdl } from '../nest/graphql/graphql.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { BROADCAST_PERMISSION, broadcastTargets, hasBroadcast } from '../nest/broadcast/model.js';
@@ -79,6 +80,7 @@ export function appFile(m: ProjectModel): string {
       ['Storage', when(m.storage !== undefined)],
       ['Search', when(m.search !== undefined)],
       ['Documents', when(m.documents !== undefined)],
+      ['References', whenAny(referencedServices(m), all => `config.ReferenceDefaults{Services: ${strings(all)}${grpcReferences(m) ? ', GRPC: true' : ''}}`)],
       ['Offline', when(m.offline !== undefined)],
       ['CloudLogging', when(m.serverless === 'google-cloud-run')],
     ]))],
@@ -102,6 +104,7 @@ export function appFile(m: ProjectModel): string {
     ['Storage', when(m.storage !== undefined, 's3.New')],
     ['GraphQL', when(m.graphql, 'questions')],
     ['Ask', when(m.ask !== undefined, 'plainQuestions')],
+    ['References', whenAny(referencedServices(m), () => (grpcReferences(m) ? 'rpc.NewReader' : 'reference.OverHTTP'))],
     ['GRPC', when(m.grpc, 'remote')],
   ]));
   return `${GENERATED_GO}
@@ -119,6 +122,7 @@ ${imports(own, [
     ...(m.storage ? [`${own}/internal/platform/storage/s3`] : []),
     ...(broker ? [`${own}/internal/platform/messaging/${broker.name}`] : []),
     ...(m.observability.tracing ? [`${own}/internal/platform/tracing/otlp`] : []),
+    ...(referencedServices(m).length ? [`${own}/internal/platform/${grpcReferences(m) ? 'rpc' : 'reference'}`] : []),
     ...packages.map(name => `${own}/internal/modules/${m.domain}/${name}`),
   ])}
 

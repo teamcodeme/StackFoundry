@@ -69,6 +69,8 @@ type Defaults struct {
 	Search bool
 	// Documents keeps some of the entities in MongoDB (ADR 0044).
 	Documents bool
+	// References are the services that own records which this one points at (ADR 0035).
+	References ReferenceDefaults
 	// Offline lets devices keep records, and tells them what changed (ADR 0077).
 	Offline bool
 	// CloudLogging gives the level of a log line the name that Google Cloud Logging reads (ADR 0067).
@@ -117,6 +119,7 @@ type Config struct {
 	Storage      Storage
 	Search       Search
 	Documents    Documents
+	References   References
 }
 
 // Log says what is logged and how (ADR 0064). Environment names the deployment, such as staging.
@@ -230,6 +233,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Storage:     r.storage(defaults.Storage, production),
 		Search:      r.search(defaults.Search, defaults.Project, production),
 		Documents:   r.documents(defaults.Documents, defaults.Project, production),
+		References:  r.references(defaults, production),
 	}
 	if defaults.AccessRules {
 		c.RulesRefresh = time.Duration(r.integer("ACCESS_RULES_REFRESH_MS", 5000, 100, 60000)) * time.Millisecond

@@ -17,6 +17,8 @@ export const referenceUrlVariable = (service: string): string => `REFERENCE_${se
 
 /** True when the reference checks go over gRPC (api.grpc in a topology, ADR 0046). */
 export const grpcReferences = (m: ProjectModel): boolean => remoteReferences(m).some(r => r.rpc);
+/** Where the owner is asked for a record: a resource of its REST API, or a method of its gRPC API. */
+export const remotePath = (r: RemoteReferenceModel): string => (r.rpc ? `/${r.rpc.package}.${r.rpc.service}/${r.rpc.method}` : `/api/${r.resource}`);
 /** REFERENCE_<SERVICE>_GRPC_ADDR: host:port of a referenced service's gRPC listener. */
 export const referenceGrpcVariable = (service: string): string => `REFERENCE_${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_GRPC_ADDR`;
 

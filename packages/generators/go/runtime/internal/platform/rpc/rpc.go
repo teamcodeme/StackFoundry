@@ -63,7 +63,7 @@ type caller struct {
 }
 
 // passed are the headers that reach the REST API. All others stay behind, above all those that proxies set.
-var passed = []string{"Authorization", "X-Request-Id", "X-Tenant-Id"}
+var passed = []string{"Authorization", "X-Request-Id", "X-Tenant-Id", "Traceparent", "Tracestate"}
 
 // New returns the service of a contract. It fails when the contract contradicts itself.
 func New(contract Contract, api API) (*Service, error) {

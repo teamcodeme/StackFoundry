@@ -529,11 +529,19 @@ jobs:
 
   generated-microservices:
     # Proves gateway topologies (P5, ADRs 0027 and 0028): generate micro-store (a gateway and two NestJS services from
-    # JDL application blocks), then install, lint, build, migrate and test every service on its own PostgreSQL
+    # JDL application blocks) and go-micro-store (the same with Go services, ADR 0097), then install, lint, build, migrate and test every service on its own PostgreSQL
     # database, start both services behind the generated nginx gateway and run the generated smoke test through it.
-    name: Generated microservices (micro-store, PostgreSQL 17)
+    name: Generated microservices (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fixture: micro-store
+            start: node dist/main.js
+          - fixture: go-micro-store
+            start: ./bin/api
     services:
       postgres:
         image: postgres:17-alpine
@@ -549,7 +557,11 @@ jobs:
           --health-timeout 3s
           --health-retries 20
     env:
-      APP_DIR: /tmp/micro-store
+      APP_DIR: /tmp/${{ matrix.fixture }}
+      PROJECT: ${{ matrix.fixture }}
+      GATEWAY_E2E_PROJECT: ${{ matrix.fixture }}
+      # How a service is started, in its apps/api.
+      START: ${{ matrix.start }}
       DATABASE_SSL: 'false'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified v4 ref
@@ -559,11 +571,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # verified v5 ref
+        if: startsWith(matrix.fixture, 'go-')
+        with:
+          go-version: '1.27'
+          check-latest: true
+          cache-dependency-path: packages/generators/go/runtime/go.sum
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
       - name: Generate the topology (and check that regenerating changes nothing)
         run: |
-          cp -R tests/fixtures/generator/micro-store "$APP_DIR"
+          cp -R "tests/fixtures/generator/$PROJECT" "$APP_DIR"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml"
           node packages/core/cli/bin/stackfoundry.mjs generate --config "$APP_DIR/config/stackfoundry.config.yaml" | grep -q 'Nothing changed.'
           shellcheck -S warning "$APP_DIR"/infrastructure/docker/*.sh "$APP_DIR"/tests/generated/gateway/*.sh "$APP_DIR"/services/orders/disaster-recovery/federation/*.sh "$APP_DIR"/disaster-recovery/gateway/*/*.sh
@@ -582,6 +600,13 @@ jobs:
             npm test
             echo "::endgroup::"
           done
+      - name: Orders asks the real catalog about products, over gRPC (ADR 0035)
+        run: |
+          for s in catalog orders; do psql "postgres://postgres:postgres@localhost:5432/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE refs_$s"; done
+          CATALOG_DIR="$APP_DIR/services/catalog" ORDERS_DIR="$APP_DIR/services/orders" \
+            CATALOG_DATABASE_URL=postgres://postgres:postgres@localhost:5432/refs_catalog ORDERS_DATABASE_URL=postgres://postgres:postgres@localhost:5432/refs_orders \
+            node --test --test-reporter=tap tests/integration/service-references.test.mjs | tee /tmp/service-references.log
+          grep -q '^# skipped 0$' /tmp/service-references.log
       - name: Composer (composed APIs, ADR 0046, and the managed gateway, ADR 0059)
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
@@ -602,27 +627,27 @@ jobs:
             cd "$APP_DIR/services/$s/apps/api"
             NODE_ENV=production PORT=$port HOST=127.0.0.1 TRUST_PROXY=true DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true \
               DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_$s" \
-              OIDC_ISSUER_URL=https://issuer.example.com/realms/micro-store OIDC_AUDIENCE=$s-api KEYCLOAK_CLIENT_ID=$s-api \
+              OIDC_ISSUER_URL=https://issuer.example.com/realms/$PROJECT OIDC_AUDIENCE=$s-api KEYCLOAK_CLIENT_ID=$s-api \
               REFERENCE_CATALOG_URL=http://127.0.0.1:8081 REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK=true \
               METRICS_PORT=$((port + 1000)) METRICS_AUTH_EXEMPT_PRIVATE_NETWORK=true \
-              nohup node dist/main.js > "/tmp/api-$s.log" 2>&1 &
+              nohup $START > "/tmp/api-$s.log" 2>&1 &
             echo $! > "/tmp/api-$s.pid"
             for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:$port/api/health/live" >/dev/null && break; sleep 1; done
             port=$((port + 1))
           done
           # The composer behind the gateway (ADR 0046 build 5): routing and token checks need no identity provider.
           (cd "$APP_DIR/apps/composer" && NODE_ENV=production PORT=8085 HOST=127.0.0.1 TRUST_PROXY=true \
-            OIDC_ISSUER_URL=https://issuer.example.com/realms/micro-store COMPOSER_CLIENT_SECRET="$(openssl rand -hex 24)" \
+            OIDC_ISSUER_URL=https://issuer.example.com/realms/$PROJECT COMPOSER_CLIENT_SECRET="$(openssl rand -hex 24)" \
             DATABASE_URL=postgres://app:app@localhost:5432/composer DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true COMPOSER_ADMIN_CLIENT_SECRET="$(openssl rand -hex 24)" \
             CATALOG_URL=http://127.0.0.1:8081 ORDERS_URL=http://127.0.0.1:8082 COMPOSER_TLS_EXEMPT_PRIVATE_NETWORK=true \
             nohup node src/main.generated.mjs > /tmp/api-composer.log 2>&1 &)
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8085/healthz >/dev/null && break; sleep 1; done
           cd "$APP_DIR"
-          docker build -f apps/gateway/Dockerfile.generated -t micro-store-gateway:ci .
-          docker run --rm --read-only --tmpfs /tmp micro-store-gateway:ci sh -c '/docker-entrypoint.sh nginx -t'
+          docker build -f apps/gateway/Dockerfile.generated -t $PROJECT-gateway:ci .
+          docker run --rm --read-only --tmpfs /tmp $PROJECT-gateway:ci sh -c '/docker-entrypoint.sh nginx -t'
           docker run -d --name gateway --network host --read-only --tmpfs /tmp \
             -e CATALOG_UPSTREAM=http://127.0.0.1:8081 -e ORDERS_UPSTREAM=http://127.0.0.1:8082 \
-            -e COMPOSER_UPSTREAM=http://127.0.0.1:8085 micro-store-gateway:ci
+            -e COMPOSER_UPSTREAM=http://127.0.0.1:8085 $PROJECT-gateway:ci
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
           GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh
       - name: Partial failure (one service down at a time) and recovery
@@ -634,10 +659,10 @@ jobs:
             GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/partial-failure.generated.sh "$s"
             (cd "services/$s/apps/api" && NODE_ENV=production PORT=$port HOST=127.0.0.1 TRUST_PROXY=true DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true \
               DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_$s" \
-              OIDC_ISSUER_URL=https://issuer.example.com/realms/micro-store OIDC_AUDIENCE=$s-api KEYCLOAK_CLIENT_ID=$s-api \
+              OIDC_ISSUER_URL=https://issuer.example.com/realms/$PROJECT OIDC_AUDIENCE=$s-api KEYCLOAK_CLIENT_ID=$s-api \
               REFERENCE_CATALOG_URL=http://127.0.0.1:8081 REFERENCES_TLS_EXEMPT_PRIVATE_NETWORK=true \
               METRICS_PORT=$((port + 1000)) METRICS_AUTH_EXEMPT_PRIVATE_NETWORK=true \
-              nohup node dist/main.js >> "/tmp/api-$s.log" 2>&1 &)
+              nohup $START >> "/tmp/api-$s.log" 2>&1 &)
             for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:$port/api/health/live" >/dev/null && break; sleep 1; done
             GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/smoke.generated.sh
             port=$((port + 1))
@@ -648,7 +673,7 @@ jobs:
           GATEWAY_URL=http://127.0.0.1:8080 bash tests/generated/gateway/partial-failure.generated.sh composer
       - name: Service account against a real Keycloak (realm import, client credentials, ADR 0046)
         env:
-          KC: http://localhost:8180/realms/micro-store
+          KC: http://localhost:8180/realms/${{ matrix.fixture }}
         run: |
           secret=$(openssl rand -hex 24)
           docker run -d --name keycloak -p 8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
@@ -670,7 +695,7 @@ jobs:
           (cd "$APP_DIR/services/catalog/apps/api" && NODE_ENV=development PORT=8091 HOST=127.0.0.1 \
             DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_catalog" \
             OIDC_ISSUER_URL="$KC" OIDC_AUDIENCE=catalog-api KEYCLOAK_CLIENT_ID=catalog-api METRICS_PORT=9191 \
-            nohup node dist/main.js > /tmp/api-catalog-kc.log 2>&1 &)
+            nohup $START > /tmp/api-catalog-kc.log 2>&1 &)
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8091/api/health/live >/dev/null && break; sleep 1; done
           code() { curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $token" "$@"; }
           test "$(code http://127.0.0.1:8091/api/products)" = 200
@@ -694,38 +719,38 @@ jobs:
           (cd "$APP_DIR/services/orders/apps/api" && NODE_ENV=development PORT=8092 HOST=127.0.0.1 \
             DATABASE_URL="postgres://postgres:postgres@localhost:5432/ms_orders" REFERENCE_CATALOG_URL=http://127.0.0.1:8091 \
             OIDC_ISSUER_URL="$KC" OIDC_AUDIENCE=orders-api KEYCLOAK_CLIENT_ID=orders-api METRICS_PORT=9192 \
-            nohup node dist/main.js > /tmp/api-orders-kc.log 2>&1 &)
+            nohup $START > /tmp/api-orders-kc.log 2>&1 &)
           # Services of other projects (ADR 0068): a token for one service is worth nothing at another, and it can be taken away.
           docker exec keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user admin --password admin
-          allow() { REALM=micro-store KCADM="docker exec -i keycloak /opt/keycloak/bin/kcadm.sh" bash "$APP_DIR/infrastructure/keycloak/allow-gateway.generated.sh" "$@"; }
+          allow() { REALM=$PROJECT KCADM="docker exec -i keycloak /opt/keycloak/bin/kcadm.sh" bash "$APP_DIR/infrastructure/keycloak/allow-gateway.generated.sh" "$@"; }
           found() { curl -s -u "composer-discovery:$secret-d" -d grant_type=client_credentials -d "scope=$1" "$tokenurl" | jq -r '.access_token // .error'; }
-          test "$(found catalog-api.micro-store)" = invalid_scope
+          test "$(found catalog-api.$PROJECT)" = invalid_scope
           allow; allow
           reads() { curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $(found "$1")" http://127.0.0.1:8091/api/products; }
-          test "$(reads catalog-api.micro-store)" = 200
-          test "$(reads orders-api.micro-store)" = 401
+          test "$(reads catalog-api.$PROJECT)" = 200
+          test "$(reads orders-api.$PROJECT)" = 401
           allow --revoke
-          test "$(found catalog-api.micro-store)" = invalid_scope
+          test "$(found catalog-api.$PROJECT)" = invalid_scope
           allow
           echo "composer-discovery: products 200 with a token for catalog, 401 with one for orders, none after --revoke"
           # The gateway finds the services in a stand-in for the Kubernetes API; the kind job has the real one.
           export KUBERNETES_TOKEN_DIR=/tmp/kubernetes-token
-          echo '127.0.0.1 catalog-api.micro-store.svc.cluster.local orders-api.micro-store.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
-          nohup node "$GITHUB_WORKSPACE/tests/integration/cluster-stand-in.mjs" 8096 "$APP_DIR/deploy/helm/micro-store/values.yaml" micro-store \
+          echo "127.0.0.1 catalog-api.$PROJECT.svc.cluster.local orders-api.$PROJECT.svc.cluster.local" | sudo tee -a /etc/hosts >/dev/null
+          nohup node "$GITHUB_WORKSPACE/tests/integration/cluster-stand-in.mjs" 8096 "$APP_DIR/deploy/helm/$PROJECT/values.yaml" $PROJECT \
             catalog-api=8091 orders-api=8092 > /tmp/cluster-stand-in.log 2>&1 &
           for _ in $(seq 1 30); do grep -q '2 services' /tmp/cluster-stand-in.log && break; sleep 1; done
           (cd "$APP_DIR/apps/composer" && PORT=8095 HOST=127.0.0.1 OIDC_ISSUER_URL="$KC" CATALOG_URL=http://127.0.0.1:8091 \
-            GATEWAY_DISCOVERY_NAMESPACES=micro-store KUBERNETES_API_URL=http://127.0.0.1:8096 COMPOSER_DISCOVERY_CLIENT_SECRET="$secret-d" \
+            GATEWAY_DISCOVERY_NAMESPACES=$PROJECT KUBERNETES_API_URL=http://127.0.0.1:8096 COMPOSER_DISCOVERY_CLIENT_SECRET="$secret-d" \
             ORDERS_URL=http://127.0.0.1:8092 COMPOSER_CLIENT_SECRET="$secret-c" \
             DATABASE_URL=postgres://app:app@localhost:5432/composer COMPOSER_ADMIN_CLIENT_SECRET="$secret-a" nohup node src/main.generated.mjs > /tmp/api-composer.log 2>&1 &)
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8092/api/health/live >/dev/null && curl -sf http://127.0.0.1:8095/healthz >/dev/null && break; sleep 1; done
           admin=$(curl -sf -d client_id=admin-cli -d username=admin -d password=admin -d grant_type=password http://localhost:8180/realms/master/protocol/openid-connect/token | jq -r .access_token)
           A="authorization: Bearer $admin"
           seedsecret=$(openssl rand -hex 24)
-          curl -sf -X POST -H "$A" -H 'content-type: application/json' http://localhost:8180/admin/realms/micro-store/clients -d '{"clientId":"ci-seed","publicClient":false,"serviceAccountsEnabled":true,"standardFlowEnabled":false,"secret":"'"$seedsecret"'","protocolMappers":[{"name":"aud","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.client.audience":"catalog-api","access.token.claim":"true"}}]}'
-          cid=$(curl -sf -H "$A" "http://localhost:8180/admin/realms/micro-store/clients?clientId=ci-seed" | jq -r '.[0].id')
-          uid=$(curl -sf -H "$A" "http://localhost:8180/admin/realms/micro-store/clients/$cid/service-account-user" | jq -r .id)
-          curl -sf -X POST -H "$A" -H 'content-type: application/json' "http://localhost:8180/admin/realms/micro-store/users/$uid/role-mappings/realm" -d "[$(curl -sf -H "$A" http://localhost:8180/admin/realms/micro-store/roles/ROLE_ADMIN)]"
+          curl -sf -X POST -H "$A" -H 'content-type: application/json' http://localhost:8180/admin/realms/$PROJECT/clients -d '{"clientId":"ci-seed","publicClient":false,"serviceAccountsEnabled":true,"standardFlowEnabled":false,"secret":"'"$seedsecret"'","protocolMappers":[{"name":"aud","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.client.audience":"catalog-api","access.token.claim":"true"}}]}'
+          cid=$(curl -sf -H "$A" "http://localhost:8180/admin/realms/$PROJECT/clients?clientId=ci-seed" | jq -r '.[0].id')
+          uid=$(curl -sf -H "$A" "http://localhost:8180/admin/realms/$PROJECT/clients/$cid/service-account-user" | jq -r .id)
+          curl -sf -X POST -H "$A" -H 'content-type: application/json' "http://localhost:8180/admin/realms/$PROJECT/users/$uid/role-mappings/realm" -d "[$(curl -sf -H "$A" http://localhost:8180/admin/realms/$PROJECT/roles/ROLE_ADMIN)]"
           seed=$(curl -sf -u "ci-seed:$seedsecret" -d grant_type=client_credentials "$tokenurl" | jq -r .access_token)
           pid=$(curl -sf -H "authorization: Bearer $seed" -H 'content-type: application/json' -X POST http://127.0.0.1:8091/api/products -d '{"sku":"CI-1","name":"Lamp","price":"19.90","stock":5}' | jq -r .id)
           # The open API: no token; the composer reads with its own account and returns only the mapped fields.
@@ -744,7 +769,7 @@ jobs:
           docker rm -f gateway
           docker run -d --name gateway --network host --read-only --tmpfs /tmp \
             -e CATALOG_UPSTREAM=http://127.0.0.1:8091 -e ORDERS_UPSTREAM=http://127.0.0.1:8092 \
-            -e COMPOSER_UPSTREAM=http://127.0.0.1:8095 micro-store-gateway:ci
+            -e COMPOSER_UPSTREAM=http://127.0.0.1:8095 $PROJECT-gateway:ci
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz >/dev/null && break; sleep 1; done
           test "$(curl -sf "http://127.0.0.1:8080/open/products/$pid/card" | jq -c 'keys')" = '["id","name","price"]'
           test "$(curl -sf -H "authorization: Bearer $ptoken" "http://127.0.0.1:8080/api/compose/products/$pid/sales" | jq -r .product.sku)" = CI-1
@@ -785,7 +810,7 @@ jobs:
           docker logs keycloak 2>&1 | tail -100 || true
 
   generated-kubernetes:
-    # Proves the Kubernetes target (P5, ADR 0029): generate a gateway topology (micro-store) a full-stack app with a
+    # Proves the Kubernetes target (P5, ADR 0029): generate a gateway topology (micro-store, and go-micro-store with Go services), a full-stack app with a
     # cache (kube-store) and a Go service (go-kube-store), lint and schema-check the Helm chart, then deploy each to a kind cluster with throwaway
     # databases and run the generated checks: routing, auth at the API and NetworkPolicy denials.
     name: Generated Kubernetes (${{ matrix.fixture }}, kind)
@@ -794,7 +819,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [micro-store, kube-store, go-kube-store, doc-store, go-doc-store, hybrid-store, go-hybrid-store]
+        fixture: [micro-store, go-micro-store, kube-store, go-kube-store, doc-store, go-doc-store, hybrid-store, go-hybrid-store]
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
     steps:

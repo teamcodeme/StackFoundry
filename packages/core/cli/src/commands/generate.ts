@@ -68,7 +68,7 @@ export function applyPrepared(p: Prepared, host: Host, version: string, diff: bo
   ].join('\n');
   const api = p.loaded.config?.backend.language === 'golang' ? 'Go' : 'NestJS';
   const stack = p.services.length
-    ? `gateway + ${p.services.length} NestJS service${p.services.length > 1 ? 's' : ''}`
+    ? `gateway + ${p.services.length} ${api} service${p.services.length > 1 ? 's' : ''}`
     : p.loaded.config?.mode === 'fullstack' ? `NestJS + ${({ react: 'React', nextjs: 'Next.js' } as Record<string, string>)[p.loaded.config.frontend?.framework ?? ''] ?? 'Angular'}` : api;
   const summary = p.services.length ? all.map(x => `${label(x)}: ${fileSummary(x.plan)}`).join('; ') : fileSummary(plan);
   return result(0, [

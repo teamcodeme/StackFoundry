@@ -109,6 +109,22 @@ func TestARouteNeedsATokenAndItsPermission(t *testing.T) {
 	}
 }
 
+func TestTheTokenIsKeptOnlyToAskOtherServices(t *testing.T) {
+	for _, others := range []map[string]string{nil, {"catalog": "catalog-api:50051"}} {
+		s := start(t, func(c *config.Config) { c.References.Services = others })
+		bearer := bearerOf(t, "admin")
+		r := httptest.NewRequest(http.MethodGet, "/api/orders/1", nil)
+		r.Header.Set("Authorization", strings.TrimPrefix(bearer, "Authorization: "))
+		info := &request.Info{}
+		if err := s.identify(r.WithContext(request.With(r.Context(), info))); err != nil {
+			t.Fatal(err)
+		}
+		if kept := info.Token != ""; kept != (others != nil) || kept && !strings.HasSuffix(bearer, "Bearer "+info.Token) {
+			t.Errorf("with %v the token is %q", others, info.Token)
+		}
+	}
+}
+
 func TestTheTenantComesAfterTheTokenAndBeforeThePermission(t *testing.T) {
 	s := start(t, nil)
 	s.Tenants = tenant.New(nil, s.Audit, nil)
@@ -174,7 +190,8 @@ func TestEachRequestHasASpanAndItsTraceInTheLog(t *testing.T) {
 	names := []string{}
 	for _, span := range spans.GetSpans() {
 		names = append(names, span.Name+" "+span.Status.Code.String())
-		if text := fmt.Sprintf("%+v", span); strings.Contains(text, "4711") || strings.Contains(text, "private") || strings.Contains(text, "ann") {
+		// Not the whole span: the digits of its ids and times can be those of the record.
+		if text := fmt.Sprint(span.Name, span.Attributes, span.Events, span.Status); strings.Contains(text, "4711") || strings.Contains(text, "private") || strings.Contains(text, "ann") {
 			t.Errorf("a span tells too much: %s", text)
 		}
 	}

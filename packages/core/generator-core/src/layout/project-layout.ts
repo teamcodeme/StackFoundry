@@ -52,8 +52,8 @@ const ROOT: readonly LayoutEntry[] = [
 /** One black-box suite for a service in any language (ADR 0063). */
 const CONFORMANCE: readonly LayoutEntry[] = [
   'run.generated.mjs', 'model.generated.json', 'contract.generated.json',
-  ...['api', 'contract', 'grpc', 'messagepack', 'provider', 'redis', 's3', 'search', 'service'].map(name => `lib/${name}.generated.mjs`),
-  ...['access', 'ask', 'cache', 'documents', 'events', 'files', 'graphql', 'grpc', 'http', 'lifecycle', 'limits', 'messagepack', 'offline', 'operations', 'records', 'reports', 'rules', 'search', 'tenancy', 'tools'].map(name => `suites/${name}.generated.test.mjs`),
+  ...['api', 'contract', 'grpc', 'messagepack', 'owner', 'provider', 'redis', 's3', 'search', 'service'].map(name => `lib/${name}.generated.mjs`),
+  ...['access', 'ask', 'cache', 'documents', 'events', 'files', 'graphql', 'grpc', 'http', 'lifecycle', 'limits', 'messagepack', 'offline', 'operations', 'records', 'references', 'reports', 'rules', 'search', 'tenancy', 'tools'].map(name => `suites/${name}.generated.test.mjs`),
 ].map(name => g(`tests/conformance/${name}`));
 
 /** High security by default (ADR 0013): resolved baseline, IR policies, threat model and security runbooks. */
@@ -352,6 +352,12 @@ const NEST_REFERENCES: readonly LayoutEntry[] = [
   g('disaster-recovery/federation/check-references.generated.sh'),
   s('disaster-recovery/runbooks/cross-service-references.md'),
   g('tests/generated/federation/'),
+];
+
+/** The same for a Go service (ADR 0097); the checks themselves are in internal/platform/reference. */
+const GO_REFERENCES: readonly LayoutEntry[] = [
+  g('disaster-recovery/federation/check-references.generated.sh'),
+  s('disaster-recovery/runbooks/cross-service-references.md'),
 ];
 
 /** Document entities in MongoDB (ADR 0044): the store, the document modules, backups and their tests. */
@@ -698,7 +704,7 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   const paths: LayoutEntry[] = [...ROOT];
   // External providers own apps/api. Other native targets get paths once their renderer is designed.
   if (backend.ownership === 'native-layout') paths.push(...NATIVE_API, ...(selection.metrics ? ALERT_RULES : []), ...(selection.messagePack ? MESSAGE_PACK : []), ...(selection.accessRules ? ACCESS_RULES : []), ...(selection.offline ? OFFLINE : []));
-  if (backend.ownership === 'native-layout' && backend.selection.language === 'golang') paths.push(...GO_API, ...(multiTenant(selection.tenancy) ? TENANTS : []), ...(selection.tenancy === 'hybrid' ? HYBRID_TENANCY : []), ...(selection.documents ? GO_DOCUMENTS : []), ...(multiTenant(selection.tenancy) || selection.cloudRun || selection.documents ? [g('tests/generated/support/')] : []), ...(selection.cloudRun ? CLOUD_RUN : []), ...(selection.messaging ? GO_MESSAGING : []), ...(selection.graphql ? GO_GRAPHQL : []), ...(selection.ask ? GO_ASK : []), ...(selection.grpc ? GO_GRPC : []), ...(selection.jobs ? GO_JOBS : []), ...(selection.broadcast ? GO_BROADCAST : []), ...(selection.storage ? GO_STORAGE : []), ...(selection.search ? SEARCH_RECOVERY : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.mobile ? NEST_MOBILE : []));
+  if (backend.ownership === 'native-layout' && backend.selection.language === 'golang') paths.push(...GO_API, ...(multiTenant(selection.tenancy) ? TENANTS : []), ...(selection.tenancy === 'hybrid' ? HYBRID_TENANCY : []), ...(selection.documents ? GO_DOCUMENTS : []), ...(multiTenant(selection.tenancy) || selection.cloudRun || selection.documents ? [g('tests/generated/support/')] : []), ...(selection.cloudRun ? CLOUD_RUN : []), ...(selection.messaging ? GO_MESSAGING : []), ...(selection.graphql ? GO_GRAPHQL : []), ...(selection.ask ? GO_ASK : []), ...(selection.grpc ? GO_GRPC : []), ...(selection.references ? GO_REFERENCES : []), ...(selection.jobs ? GO_JOBS : []), ...(selection.broadcast ? GO_BROADCAST : []), ...(selection.storage ? GO_STORAGE : []), ...(selection.search ? SEARCH_RECOVERY : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.mobile ? NEST_MOBILE : []));
   else if (backend.ownership === 'native-layout') {
     paths.push(...NEST_API, ...(multiTenant(selection.tenancy) ? [...NEST_SHARED_TENANCY, ...TENANTS] : []), ...(selection.tenancy === 'hybrid' ? HYBRID_TENANCY : []), ...(selection.tenancy === 'schema' ? NEST_SCHEMA_TENANCY : []), ...(selection.tenancy === 'database' || selection.tenancy === 'hybrid' ? NEST_DATABASE_TENANCY : []), ...(selection.cache ? NEST_CACHE : []), ...(selection.messaging ? NEST_MESSAGING : []), ...(selection.messaging ? NEST_CONSUMERS : []), ...(selection.search ? [...NEST_SEARCH, ...SEARCH_RECOVERY] : []), ...(selection.documents ? NEST_DOCUMENTS : []), ...(selection.storage ? NEST_STORAGE : []), ...(selection.serverless ? NEST_SERVERLESS : NEST_SYSTEM_STATUS), ...(selection.cloudRun ? CLOUD_RUN : []), ...(selection.sharedRateLimits ? NEST_SHARED_RATE_LIMITS : []), ...(selection.metering ? NEST_METERING : []), ...(selection.jobs ? NEST_JOBS : []), ...(selection.messagePack ? NEST_MESSAGE_PACK : []), ...(selection.ask ? NEST_ASK : []), ...(selection.offline ? NEST_OFFLINE : []), ...(selection.accessRules ? NEST_ACCESS_RULES : []), ...(selection.broadcast ? NEST_BROADCAST : []), ...(selection.mobile ? NEST_MOBILE : []), ...(selection.wso2 ? NEST_WSO2 : []), ...(selection.search && selection.documents ? NEST_DOCUMENT_SEARCH : []), ...(selection.references ? NEST_REFERENCES : []), ...(selection.graphql ? NEST_GRAPHQL : []), ...(selection.grpc ? NEST_GRPC : []), ...(selection.metrics ? NEST_OBSERVABILITY : []), ...(selection.tracing ? NEST_TRACING : []));
     if (selection.mode === 'fullstack') paths.push(...NEST_FULLSTACK, ...((selection.auth ?? 'jwt') === 'jwt' ? NEST_IDENTITY : []));

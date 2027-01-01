@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 20 (ADR 0097): gateway topologies work with Go services, with the gateway, composer, managed gateway, Compose files and Helm chart of NestJS services. A record may point at a record of another service, and each write asks that service with the token of the caller, over gRPC or REST.
+- Conformance suite for references between services, for every language. The runner uses two more ports, `CONFORMANCE_PORT` + 5 and + 6.
+- The API contract names the answer 503 for writes that check a record in another service. Services gave it before, but the contract did not say so.
 - Go backend, part 19 (ADR 0096): `persistence.document: mongodb` works for Go services. `@Document` entities, with objects and lists inside them, are kept in MongoDB next to PostgreSQL, with the collections, routes, settings, backups and restores of NestJS services. `api documents` exports and restores the documents of one tenant.
 - Conformance suite for documents, for every language. It needs `TEST_MONGO_URL`, a disposable MongoDB server.
 - Fix: in NestJS services, `restore-tenant-documents.generated.sh` and its tool deleted the live documents of the tenant when the database to restore from was misspelt or empty. They now refuse a database without collections. Generate again to get the fix.
@@ -21,6 +24,7 @@
 - Go backend, part 11 (ADR 0088): `api.graphql: true` works for Go services: read-only GraphQL at `POST /api/graphql`, with the schema, permissions, settings, limits and error codes of NestJS services.
 - Security fix for NestJS services with `api.graphql: true`: a short question could keep the service busy without end through fragments that use each other twice, and `GRAPHQL_MAX_ROOT_FIELDS` did not count fields inside a fragment. It needed a signed-in caller who may read something. Generate again to get the fix.
 - Fix: in GraphQL of NestJS services, an id that is no UUID and a missing variable were reported as `INTERNAL`; they are now `BAD_USER_INPUT`. Where introspection is off, messages no longer suggest names from the schema. A role that may only read documents can ask, too.
+- Fix: `deploy/kind/up.generated.sh` could report a failed release while a pod was still starting, because Helm 4 can stop waiting too early. The script and the guide now wait with `kubectl rollout status`, which works with Helm 3 and 4.
 - Go backend, part 10 (ADR 0087): `integrations.search: elasticsearch` works for Go services. Records of `@Searchable` entities are found by their text at `GET /api/<resource>/search`, with the route, settings, queue and indexes of NestJS services.
 - Conformance suite for search, for every language. It needs `TEST_SEARCH_URL`, a disposable Elasticsearch server.
 - Fix: with several replicas of a NestJS service, the search index could keep an older state of a record. One replica now updates it at a time.
