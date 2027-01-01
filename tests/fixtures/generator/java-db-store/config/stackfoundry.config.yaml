@@ -36,6 +36,9 @@ api:
   messagepack: true
 # Work on a schedule (ADR 0071, 0107).
 jobs: true
+observability:
+  # Requests of each caller and route, hour by hour (ADR 0055, 0108).
+  metering: true
 disasterRecovery:
   tier: standard
   restoreDrill: weekly

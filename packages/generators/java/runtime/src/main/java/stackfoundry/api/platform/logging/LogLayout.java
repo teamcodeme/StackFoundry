@@ -70,6 +70,9 @@ final class LogLayout extends LayoutBase<ILoggingEvent> {
         if (!Request.current().id().isEmpty()) {
             line.put("requestId", Request.current().id());
         }
+        if (Request.current().trace() != null) {
+            line.put("traceId", Request.current().trace().id());
+        }
         return (settings.json() ? Json.write(line) : plain(line)) + "\n";
     }
 

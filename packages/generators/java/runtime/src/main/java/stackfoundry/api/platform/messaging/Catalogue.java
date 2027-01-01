@@ -21,11 +21,15 @@ public final class Catalogue {
     private final Map<String, String> tokens = new HashMap<>();
 
     /** One change in the outbox. */
-    record Entry(String id, String event, String occurred, String tenant, String resource, String action, String record) {
+    record Entry(String id, String event, String occurred, String tenant, String resource, String action, String record, String traceparent) {
     }
 
-    /** An event and where it is published. */
-    record Letter(String subject, CloudEvent event) {
+    /**
+     * An event and where it is published.
+     *
+     * @param name what happened, without the project and the tenant
+     */
+    record Letter(String subject, String name, CloudEvent event) {
     }
 
     /** The events of a project. Every subject begins with the prefix. */
@@ -39,13 +43,14 @@ public final class Catalogue {
         return project;
     }
 
-    /** What Entry reads. Only an outbox with tenants knows whose record changed. */
-    static String columns(boolean multiTenant) {
-        return "id, event_id, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), " + (multiTenant ? "tenant_id" : "NULL") + ", resource, action, resource_id";
+    /** What Entry reads. Only an outbox with tenants knows whose record changed, and only one with traces which request did it. */
+    static String columns(Database database) {
+        return "id, event_id, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), " + (database.multiTenant() ? "tenant_id" : "NULL")
+            + ", resource, action, resource_id, " + (database.traced() ? "traceparent" : "NULL");
     }
 
     static Entry entry(Row row) {
-        return new Entry(row.text(1), row.text(2), row.text(3), row.text(4), row.text(5), row.text(6), row.text(7));
+        return new Entry(row.text(1), row.text(2), row.text(3), row.text(4), row.text(5), row.text(6), row.text(7), row.text(8));
     }
 
     /** The event of a change; null for an entity that is no longer in the schema. */
@@ -60,9 +65,9 @@ public final class Catalogue {
             data.put("tenantId", change.tenant);
             place += change.tenant == null ? ".global" : ".t." + change.tenant;
         }
-        String what = "." + token + "." + change.action;
-        return new Letter(place + what,
-            new CloudEvent("1.0", change.event, "/" + project, prefix + what, change.record, change.occurred, "application/json", data, null));
+        String name = token + "." + change.action;
+        return new Letter(place + "." + name, name,
+            new CloudEvent("1.0", change.event, "/" + project, prefix + "." + name, change.record, change.occurred, "application/json", data, change.traceparent));
     }
 
     /**
@@ -77,7 +82,7 @@ public final class Catalogue {
         Sql mine = multiTenant ? new Sql(" AND (tenant_id IS NULL OR tenant_id = ?::uuid)", tenant) : new Sql("");
         List<Entry> found = database.read(Reach.PLATFORM, tx -> {
             String after = tx.one(new Sql("SELECT id FROM outbox_event WHERE event_id = ?", id).add(mine), row -> row.text(1));
-            return after == null ? null : tx.list(new Sql("SELECT " + columns(multiTenant) + " FROM outbox_event WHERE id > ?", after).add(mine)
+            return after == null ? null : tx.list(new Sql("SELECT " + columns(database) + " FROM outbox_event WHERE id > ?", after).add(mine)
                 .add(" ORDER BY id LIMIT ?", most + 1), Catalogue::entry);
         });
         if (found == null || found.size() > most) {

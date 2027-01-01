@@ -5,6 +5,7 @@ package stackfoundry.api.platform.request;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import stackfoundry.api.platform.tracing.Trace;
 
 /**
  * What is known about the current request: its id, the caller, their address and their tenant. It belongs to the thread that
@@ -20,6 +21,7 @@ public final class Request {
     private final String address;
     private Principal principal;
     private Tenant tenant;
+    private Trace trace;
 
     /** A request that nobody has signed in for yet. */
     public Request(String id, String address) {
@@ -76,6 +78,16 @@ public final class Request {
     /** Selects the tenant, once the caller's membership has been checked. */
     public void tenant(Tenant selected) {
         tenant = selected;
+    }
+
+    /** The place of the request in a trace; null when it belongs to none. */
+    public Trace trace() {
+        return trace;
+    }
+
+    /** Names the place of the request in a trace. */
+    public void trace(Trace place) {
+        trace = place;
     }
 
     /** The subject of the current caller; null without one. */

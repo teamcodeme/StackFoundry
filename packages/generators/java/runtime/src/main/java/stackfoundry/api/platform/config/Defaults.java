@@ -22,6 +22,8 @@ public final class Defaults {
     private boolean messagePack;
     private boolean accessRules;
     private boolean jobs;
+    private boolean metering;
+    private boolean tracing;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -113,6 +115,18 @@ public final class Defaults {
         return this;
     }
 
+    /** Counts what callers use (ADR 0055). */
+    public Defaults metering(boolean offered) {
+        metering = offered;
+        return this;
+    }
+
+    /** Sends spans to a collector that the environment names (ADR 0033). */
+    public Defaults tracing(boolean offered) {
+        tracing = offered;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -181,5 +195,13 @@ public final class Defaults {
 
     boolean jobs() {
         return jobs;
+    }
+
+    boolean metering() {
+        return metering;
+    }
+
+    boolean tracing() {
+        return tracing;
     }
 }

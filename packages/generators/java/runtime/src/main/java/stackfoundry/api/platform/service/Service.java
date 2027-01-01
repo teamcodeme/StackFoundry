@@ -83,7 +83,7 @@ public final class Service {
     static ConfigurableApplicationContext start(Class<?> application, Definition definition, UnaryOperator<String> lookup, PrintStream out) {
         Config config = Config.load(lookup, definition.defaults);
         Logging logging = Logging.start(config.log(), out);
-        Database database = Database.open(config.database(), definition.tenancy());
+        Database database = Database.open(config.database(), definition.tenancy(), config.tracing() != null && config.messaging() != null);
         try {
             Schema schema = new Schema(definition, config.database(), database);
             if (config.database().migrationsRun()) {

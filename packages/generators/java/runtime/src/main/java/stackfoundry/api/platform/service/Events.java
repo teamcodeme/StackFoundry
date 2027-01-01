@@ -28,6 +28,7 @@ import stackfoundry.api.platform.saga.Saga;
 import stackfoundry.api.platform.saga.Sagas;
 import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.task.Loop;
+import stackfoundry.api.platform.tracing.Tracing;
 import stackfoundry.api.platform.web.Route;
 
 /** Events between services, live updates and sagas (ADR 0031): what of them runs next to the API. */
@@ -45,7 +46,7 @@ final class Events {
     record Own(ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> sagas) {
     }
 
-    Events(Definition definition, Config config, Database database, Policies policies, Metrics metrics, Sagas sagas, Own own) {
+    Events(Definition definition, Config config, Database database, Policies policies, Metrics metrics, Tracing tracing, Sagas sagas, Own own) {
         settings = config.messaging();
         List<Resource> resources = definition.entities().stream().map(Entity::topic).toList();
         Catalogue catalogue = new Catalogue(config.project(), settings.prefix(), resources);
@@ -61,7 +62,7 @@ final class Events {
             return;
         }
         if (settings.relay().enabled()) {
-            loops.add(new Relay(database, broker, catalogue, settings.relay(), metrics.outbox()).loop());
+            loops.add(new Relay(database, broker, catalogue, settings.relay(), metrics.outbox(), tracing).loop());
         }
         Inbox inbox = new Inbox(database, broker, config.project(), settings.consumers(), own.handlers.orderedStream().toList());
         if (settings.consumers().enabled()) {

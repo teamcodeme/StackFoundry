@@ -96,6 +96,11 @@ class EventsTest {
         }
 
         @Override
+        public String system() {
+            return "loopback";
+        }
+
+        @Override
         public boolean exclusive() {
             return false;
         }

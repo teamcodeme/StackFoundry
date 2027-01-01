@@ -5,15 +5,22 @@ package stackfoundry.api.platform.messaging;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import stackfoundry.api.platform.config.Messaging;
+import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.Reach;
 import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.database.TestDatabase;
 import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.query.Sql;
+import stackfoundry.api.platform.request.Request;
+import stackfoundry.api.platform.tracing.Passing;
+import stackfoundry.api.platform.tracing.Span;
+import stackfoundry.api.platform.tracing.Trace;
+import stackfoundry.api.platform.tracing.Tracing;
 
 class RelayTest {
     private static final Duration INTERVAL = Duration.ofSeconds(1);
@@ -31,7 +38,7 @@ class RelayTest {
 
     private Relay open(Tenancy tenancy) {
         test = Bench.database(tenancy);
-        return new Relay(test.get(), broker, SHOP, new Messaging.Relay(true, INTERVAL, 3, Duration.ofHours(1)), new Metrics("shop", "test", "dev").outbox());
+        return new Relay(test.get(), broker, SHOP, new Messaging.Relay(true, INTERVAL, 3, Duration.ofHours(1)), new Metrics("shop", "test", "dev").outbox(), new Passing(false));
     }
 
     private String change(String resource, String action) {
@@ -55,6 +62,60 @@ class RelayTest {
             + "\",\"source\":\"/shop\",\"type\":\"sf.shop.product.created\",\"subject\":\"" + record + "\",\"time\":\"" + first.event().time()
             + "\",\"datacontenttype\":\"application/json\",\"data\":{\"resource\":\"product\",\"action\":\"created\",\"id\":\"" + record + "\"}}");
         assertThat(first.event().time()).matches("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z");
+    }
+
+    @Test
+    void anEventHasTheTraceOfItsChange() {
+        open(Tenancy.NONE);
+        test.script("ALTER TABLE outbox_event ADD COLUMN traceparent varchar(55)");
+        String caller = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+        List<String> spans = new ArrayList<>();
+        Tracing tracing = new Tracing() {
+            @Override
+            public Span request(Trace from, String method, String route) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Span publish(String system, String event, Trace change) {
+                return new Span() {
+                    @Override
+                    public Trace trace() {
+                        return change;
+                    }
+
+                    @Override
+                    public void answered(int status) {
+                        throw new UnsupportedOperationException();
+                    }
+
+                    @Override
+                    public void sent(boolean arrived) {
+                        spans.add(system + " " + event + " " + (change == null ? "-" : change.traceparent()) + " " + arrived);
+                    }
+                };
+            }
+
+            @Override
+            public void close() {
+                // Nothing is open.
+            }
+        };
+        try (Database traced = Database.open(test.settings(), Tenancy.NONE, true)) {
+            Sql add = new Sql("INSERT INTO outbox_event (resource, action, resource_id, traceparent) VALUES ('Product', 'created', gen_random_uuid(), "
+                + "nullif(current_setting('stackfoundry.traceparent', true), ''))"); // as the trigger does
+            Request request = new Request("request-1", "10.0.0.1");
+            request.trace(Trace.read(caller, null));
+            request.run(() -> traced.inTx(tx -> tx.update(add)));
+            traced.inTx(tx -> tx.update(add));
+            broker.down = true;
+            Relay relay = new Relay(traced, broker, SHOP, new Messaging.Relay(true, INTERVAL, 3, Duration.ofHours(1)), new Metrics("shop", "test", "dev").outbox(), tracing);
+            relay.pass();
+            broker.down = false;
+            relay.pass();
+        }
+        assertThat(broker.sent).extracting(one -> one.event().traceparent()).containsExactly(caller, null);
+        assertThat(spans).containsExactly("fake product.created " + caller + " false", "fake product.created " + caller + " true", "fake product.created - true");
     }
 
     @Test

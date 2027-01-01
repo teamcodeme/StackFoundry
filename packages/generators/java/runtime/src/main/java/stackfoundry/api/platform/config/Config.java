@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
@@ -20,10 +21,13 @@ import java.util.regex.Pattern;
  * @param messagePack understands and speaks MessagePack next to JSON (ADR 0075)
  * @param rulesRefresh how old access rules may be before a request reads them again (ADR 0072); null in a service without them
  * @param jobs null in a service without scheduled jobs
+ * @param metering null in a service that does not count its use
+ * @param tracing null in a service without tracing
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
     List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
-    Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh, Jobs jobs) {
+    Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh, Jobs jobs,
+    Metering metering, Tracing tracing) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -103,6 +107,27 @@ public record Config(boolean production, String project, String generator, Log l
     public record Jobs(boolean scheduler, String triggerToken, Duration poll, Duration lease, Duration retry, int concurrency, Duration retention) {
     }
 
+    /** Counts the requests of each caller to each route, hour by hour (ADR 0055). */
+    public record Metering(boolean enabled, Duration flush, Duration retention) {
+    }
+
+    /**
+     * Sends spans to a collector (ADR 0033).
+     *
+     * @param endpoint null without a collector: nothing leaves the service then
+     * @param headers hold the credentials of the collector
+     * @param sampleRatio the part of the traces that begin here and are sent, from 0 to 1
+     * @param trustParent continues the trace of the caller, and does with it what the caller decided. An outside caller could
+     *     make the service send every request that way.
+     */
+    public record Tracing(String endpoint, Map<String, String> headers, String service, double sampleRatio, boolean trustParent) {
+        /** Without the headers, because settings can end up in a log. */
+        @Override
+        public String toString() {
+            return service + " to " + endpoint;
+        }
+    }
+
     /** Reads every setting. lookup is System::getenv, or a stand-in for tests. */
     public static Config load(UnaryOperator<String> lookup, Defaults defaults) {
         Settings settings = new Settings(lookup);
@@ -122,7 +147,8 @@ public record Config(boolean production, String project, String generator, Log l
             metrics(settings, defaults.metrics(), production), defaults.broadcast() ? broadcast(settings) : null,
             defaults.messaging() == null ? null : Messaging.load(settings, defaults, production), defaults.grpc() ? Grpc.load(settings, production) : null,
             defaults.messagePack(), defaults.accessRules() ? settings.milliseconds("ACCESS_RULES_REFRESH_MS", 5000, 100, 60_000) : null,
-            defaults.jobs() ? jobs(settings) : null);
+            defaults.jobs() ? jobs(settings) : null, defaults.metering() ? metering(settings) : null,
+            defaults.tracing() ? TracingSettings.load(settings, defaults.project(), production) : null);
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */
@@ -256,6 +282,11 @@ public record Config(boolean production, String project, String generator, Log l
         return new Jobs(settings.flag("JOBS_SCHEDULER", true), token, settings.milliseconds("JOBS_POLL_MS", 5000, 100, 60_000),
             settings.milliseconds("JOBS_LEASE_MS", 60_000, 1000, 3_600_000), settings.milliseconds("JOBS_RETRY_MS", 30_000, 10, 3_600_000),
             settings.integer("JOBS_CONCURRENCY", 5, 1, 100), Duration.ofDays(settings.integer("JOBS_RETENTION_DAYS", 30, 1, 3650)));
+    }
+
+    private static Metering metering(Settings settings) {
+        return new Metering(settings.flag("METERING_ENABLED", true), settings.milliseconds("METERING_FLUSH_MS", 10_000, 100, 300_000),
+            Duration.ofDays(settings.integer("METERING_RETENTION_DAYS", 400, 1, 3650)));
     }
 
     private static StatsD statsD(Settings settings) {

@@ -15,6 +15,9 @@ import stackfoundry.api.platform.metrics.Outbox;
 import stackfoundry.api.platform.query.Sql;
 import stackfoundry.api.platform.task.Failure;
 import stackfoundry.api.platform.task.Loop;
+import stackfoundry.api.platform.tracing.Span;
+import stackfoundry.api.platform.tracing.Trace;
+import stackfoundry.api.platform.tracing.Tracing;
 
 /**
  * Publishes the events that wait in the outbox. One instance does it at a time, in the order of the changes. An event that
@@ -32,6 +35,7 @@ public final class Relay {
     private final Catalogue catalogue;
     private final Messaging.Relay settings;
     private final Outbox metrics;
+    private final Tracing tracing;
     private final Loop loop = Loop.paced("messaging", AFTER_FAILURE, this::pass);
     private int failures;
     private long backlog = -1;
@@ -43,12 +47,13 @@ public final class Relay {
     }
 
     /** A relay. Its loop starts it. */
-    public Relay(Database database, Broker broker, Catalogue catalogue, Messaging.Relay settings, Outbox metrics) {
+    public Relay(Database database, Broker broker, Catalogue catalogue, Messaging.Relay settings, Outbox metrics, Tracing tracing) {
         this.database = database;
         this.broker = broker;
         this.catalogue = catalogue;
         this.settings = settings;
         this.metrics = metrics;
+        this.tracing = tracing;
     }
 
     /** The work beside the requests. */
@@ -77,7 +82,7 @@ public final class Relay {
         if (!tx.one(new Sql("SELECT pg_try_advisory_xact_lock(hashtext(?))", catalogue.project() + ":outbox-relay"), row -> row.flag(1))) {
             return new Batch(0, 0, false);
         }
-        List<Catalogue.Entry> waiting = tx.list(new Sql("SELECT " + Catalogue.columns(database.multiTenant())
+        List<Catalogue.Entry> waiting = tx.list(new Sql("SELECT " + Catalogue.columns(database)
             + " FROM outbox_event WHERE published_at IS NULL ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED", settings.batch()), Catalogue::entry);
         List<String> published = new ArrayList<>();
         List<String> unknown = new ArrayList<>();
@@ -91,10 +96,13 @@ public final class Relay {
                 unknown.add(change.id());
                 continue;
             }
+            Span span = tracing.publish(broker.system(), letter.name(), Trace.read(change.traceparent(), null));
             try {
                 broker.publish(letter.subject(), change.event(), letter.event().bytes());
+                span.sent(true);
                 published.add(change.id());
             } catch (BrokerException refused) {
+                span.sent(false);
                 failed = true;
                 LOG.atWarn().addKeyValue("event", change.event()).addKeyValue("error", Failure.text(refused)).log("an event could not be published and holds up those behind it");
                 tx.update(new Sql("UPDATE outbox_event SET attempts = attempts + 1, last_error = ? WHERE id = ?", Failure.text(refused), change.id()));

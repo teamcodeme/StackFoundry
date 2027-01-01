@@ -81,6 +81,11 @@ public final class Bench {
         }
 
         @Override
+        public String system() {
+            return "fake";
+        }
+
+        @Override
         public boolean exclusive() {
             return false;
         }

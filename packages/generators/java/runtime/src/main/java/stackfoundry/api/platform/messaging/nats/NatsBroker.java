@@ -82,6 +82,11 @@ public final class NatsBroker implements Broker {
     }
 
     @Override
+    public String system() {
+        return "nats";
+    }
+
+    @Override
     public boolean exclusive() {
         return false;
     }

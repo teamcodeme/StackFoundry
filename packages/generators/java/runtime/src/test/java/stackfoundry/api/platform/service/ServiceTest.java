@@ -46,6 +46,10 @@ import stackfoundry.api.platform.jobs.Job;
 import stackfoundry.api.platform.jobs.JobRun;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.query.Sql;
+import stackfoundry.api.platform.tracing.Passing;
+import stackfoundry.api.platform.tracing.Span;
+import stackfoundry.api.platform.tracing.Trace;
+import stackfoundry.api.platform.tracing.Tracing;
 import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Event;
@@ -228,6 +232,44 @@ class ServiceTest {
             }
         }
         assertThat(test.one("SELECT status || ' ' || attempts || ' ' || last_error FROM job_run")).isEqualTo("queued 0 the service is stopping");
+    }
+
+    @Test
+    void aServiceThatStopsCountsItsLastRequestsAndSendsItsLastSpans() throws Exception {
+        String table = "CREATE TABLE usage_counter (period_start timestamptz, subject varchar(255), route varchar(255), requests bigint, client_errors bigint, "
+            + "server_errors bigint, duration_ms bigint, PRIMARY KEY (period_start, subject, route))";
+        List<String> spans = new CopyOnWriteArrayList<>();
+        Tracing tracing = new Tracing() {
+            @Override
+            public Span request(Trace caller, String method, String route) {
+                spans.add(method + " " + route);
+                return new Passing(true).request(caller, method, route);
+            }
+
+            @Override
+            public Span publish(String system, String event, Trace change) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void close() {
+                spans.add("closed");
+            }
+        };
+        settings.put("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://127.0.0.1:1/v1/traces");
+        settings.put("METERING_FLUSH_MS", "300000");
+        Definition definition = new Definition(new Defaults("shop").metering(true).tracing(true)).tracing((where, environment) -> tracing)
+            .policies(new PolicySet().permission("admin:usage", "clerk").permission("shelf:read", "clerk"))
+            .migrations(List.of(new Migration("Usage1700000000001", 1_700_000_000_001L, table, "DROP TABLE usage_counter")));
+        try (ConfigurableApplicationContext running = start(definition)) {
+            assertThat(running.isRunning()).isTrue();
+            assertThat(get("/api/shelves/1").statusCode()).isEqualTo(200);
+            assertThat(get("/api/admin/usage").body()).contains("{\"key\":\"GET /api/shelves/:id\",\"requests\":1,");
+            assertThat(get("/api/shelves/2").statusCode()).isEqualTo(200);
+        }
+        assertThat(test.one("SELECT string_agg(subject || ' ' || route || ' ' || requests, ', ' ORDER BY route) FROM usage_counter"))
+            .isEqualTo("ann GET /api/admin/usage 1, ann GET /api/shelves/:id 2");
+        assertThat(spans).containsExactly("GET /api/shelves/:id", "GET /api/admin/usage", "GET /api/shelves/:id", "closed");
     }
 
     /** Stands in for the gRPC API: it shows what it was asked to do. */

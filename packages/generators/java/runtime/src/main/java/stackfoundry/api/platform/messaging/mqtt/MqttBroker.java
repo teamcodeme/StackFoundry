@@ -72,6 +72,11 @@ public final class MqttBroker implements Broker {
         secure = settings.address().tls() ? MqttClientSslConfig.builder().trustManagerFactory(Authority.trust(settings.authority())).build() : null;
     }
 
+    @Override
+    public String system() {
+        return "mqtt";
+    }
+
     /** A second client with the same id would take the session over. */
     @Override
     public boolean exclusive() {

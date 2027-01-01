@@ -19,6 +19,8 @@ import stackfoundry.api.platform.record.Records;
 import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.task.Loop;
 import stackfoundry.api.platform.tenant.Tenants;
+import stackfoundry.api.platform.usage.Meter;
+import stackfoundry.api.platform.usage.UsageRoutes;
 import stackfoundry.api.platform.web.Remote;
 import stackfoundry.api.platform.web.Route;
 
@@ -35,6 +37,8 @@ final class Features {
     AccessRules rules;
     /** Null in a project without scheduled jobs. */
     Runner jobs;
+    /** Null in a project that does not count its use. */
+    Meter usage;
 
     /** Saving records in many tenants at once (ADR 0073). */
     void broadcasts(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit) {
@@ -55,6 +59,15 @@ final class Features {
         jobs = runner;
         routes.addAll(new JobRoutes(runner, audit).all());
         loops.add(runner.loop());
+    }
+
+    /** Counting what callers use (ADR 0055). */
+    void metering(Meter meter, Audit audit) {
+        usage = meter;
+        routes.addAll(new UsageRoutes(meter, audit).all());
+        if (meter.enabled()) {
+            loops.add(meter.loop());
+        }
     }
 
     /** Events between services, live updates and sagas (ADR 0031). */

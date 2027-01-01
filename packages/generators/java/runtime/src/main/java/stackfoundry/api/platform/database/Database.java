@@ -22,6 +22,7 @@ import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.query.Sql;
 import stackfoundry.api.platform.request.Request;
 import stackfoundry.api.platform.request.Tenant;
+import stackfoundry.api.platform.tracing.Trace;
 
 /** The connections to PostgreSQL. */
 public final class Database implements AutoCloseable {
@@ -36,22 +37,29 @@ public final class Database implements AutoCloseable {
     /** The databases of single tenants; null in a service without them. */
     private final Homes<HikariDataSource> homes;
     private final Tenancy tenancy;
+    private final boolean traced;
     /** Whether the role has been checked. It cannot change while the service runs without a new connection address. */
     private volatile boolean confined;
 
-    private Database(Config.Database settings, Tenancy tenancy) {
+    private Database(Config.Database settings, Tenancy tenancy, boolean traced) {
         this.settings = settings;
         this.tenancy = tenancy;
+        this.traced = traced;
         pool = pool("database", source("DATABASE_URL", settings.url(), settings), settings.poolSize());
         homes = tenancy.databases() ? new Homes<>(settings.tenants().databases(), this::home, unused -> Thread.startVirtualThread(unused::close)) : null;
     }
 
     /** Prepares the connections. The first one is made when the first statement runs. */
     public static Database open(Config.Database settings, Tenancy tenancy) {
+        return open(settings, tenancy, false);
+    }
+
+    /** Prepares the connections. traced says that the outbox keeps the trace of each change (ADR 0033). */
+    public static Database open(Config.Database settings, Tenancy tenancy, boolean traced) {
         if (tenancy.databases()) {
             source("TENANT_DATABASE_URL", settings.tenants().url(), settings); // a wrong one stops the start, not a request
         }
-        return new Database(settings, tenancy);
+        return new Database(settings, tenancy, traced);
     }
 
     private static HikariDataSource pool(String name, PGSimpleDataSource source, int most) {
@@ -163,6 +171,11 @@ public final class Database implements AutoCloseable {
         return tenancy != Tenancy.NONE;
     }
 
+    /** Whether the outbox keeps the trace of each change. */
+    public boolean traced() {
+        return traced;
+    }
+
     /** Runs work in one transaction: all of it, or nothing. With tenants it is about the selected one. */
     public <T> T inTx(Function<Tx, T> work) {
         return inTx(Reach.TENANT, work);
@@ -170,8 +183,17 @@ public final class Database implements AutoCloseable {
 
     /** Runs work in one transaction: all of it, or nothing. */
     public <T> T inTx(Reach reach, Function<Tx, T> work) {
-        Function<Tx, T> selected = selecting(reach, work);
+        Function<Tx, T> selected = selecting(reach, tracing(work));
         return connected(reach, connection -> inTx(connection, selected));
+    }
+
+    /** Tells the trigger that fills the outbox which trace a change belongs to. */
+    private <T> Function<Tx, T> tracing(Function<Tx, T> work) {
+        Trace trace = traced ? Request.current().trace() : null;
+        return trace == null ? work : tx -> {
+            tx.one(new Sql("SELECT set_config('stackfoundry.traceparent', ?, true)", trace.traceparent()), row -> true);
+            return work.apply(tx);
+        };
     }
 
     private interface Work<T> {

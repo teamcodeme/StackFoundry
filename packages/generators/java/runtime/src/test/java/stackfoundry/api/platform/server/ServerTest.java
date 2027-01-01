@@ -34,6 +34,8 @@ import stackfoundry.api.platform.request.Request;
 import stackfoundry.api.platform.status.Monitor;
 import stackfoundry.api.platform.tenant.Tenants;
 import stackfoundry.api.platform.token.Verifier;
+import stackfoundry.api.platform.tracing.Passing;
+import stackfoundry.api.platform.tracing.Tracing;
 import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Event;
 import stackfoundry.api.platform.web.Route;
@@ -52,7 +54,7 @@ class ServerTest {
     private static Server start(Config.RateLimit limit, boolean withTenants, boolean messagePack, AccessRules rules, Route... more) {
         Config.Log log = new Config.Log(true, "error", false, "shop-api", "test", false);
         Config config = new Config(false, "shop", "dev", log, "127.0.0.1", 0, 0, true, List.of("https://shop.example"), limit, 64, null,
-            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null, null);
+            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null, null, null, null);
         Metrics metrics = new Metrics("shop", "test", "dev");
         List<Route> routes = new java.util.ArrayList<>(List.of(
             Route.get("/open").open().handle(call -> Answer.ok(Map.of("ip", Request.current().address()))),
@@ -79,8 +81,10 @@ class ServerTest {
             }))));
         routes.addAll(List.of(more));
         return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), new Policies(new PolicySet().permission("order:read", "admin"), Map.of()),
-            new Audit(null, metrics, false), new Monitor(log), withTenants ? new Tenants(null, new Audit(null, metrics, false), List.of(), null) : null, rules, "{\"openapi\":\"3.1.0\"}".getBytes(StandardCharsets.UTF_8)), routes);
+            new Audit(null, metrics, false), new Monitor(log), withTenants ? new Tenants(null, new Audit(null, metrics, false), List.of(), null) : null, rules, "{\"openapi\":\"3.1.0\"}".getBytes(StandardCharsets.UTF_8), null, TRACING), routes);
     }
+
+    private static final Tracing TRACING = new Passing(true);
 
     private final Server server = start(new Config.RateLimit(false, 0));
 
@@ -151,6 +155,17 @@ class ServerTest {
             assertThat(own.ask("/missing", "10.0.0.3", admin).status()).isEqualTo(404);
             assertThat(own.ask("/broken", "10.0.0.4", admin).status()).isEqualTo(500);
             assertThat(own.ask("/half", "10.0.0.4", admin)).satisfies(cut -> assertThat(cut.status()).isEqualTo(500)).satisfies(cut -> assertThat(new String(cut.body(), StandardCharsets.UTF_8)).startsWith("{").doesNotContain("half"));
+        }
+    }
+
+    @Test
+    void theTraceOfACallerGoesOnWhenItWasSentOnce() throws Exception {
+        String caller = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+        try (Server traced = start(new Config.RateLimit(false, 0), Route.get("/trace").open().handle(call -> Answer.ok(String.valueOf(Request.current().trace()))))) {
+            assertThat(ask(traced, "GET", "/api/trace", null, "traceparent: " + caller, "tracestate: shop=1").getContentAsString()).contains("0af7651916cd43dd8448eb211c80319c", "shop=1");
+            assertThat(ask(traced, "GET", "/api/trace", null, "traceparent: " + caller, "traceparent: " + caller).getContentAsString()).isEqualTo("\"null\"");
+            assertThat(ask(traced, "GET", "/api/trace", null, "traceparent: " + caller, "tracestate: " + "a".repeat(600)).getContentAsString()).contains("state=null");
+            assertThat(ask(traced, "GET", "/api/trace", null).getContentAsString()).isEqualTo("\"null\"");
         }
     }
 

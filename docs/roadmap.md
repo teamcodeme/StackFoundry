@@ -264,6 +264,7 @@ Part 5 ([ADR 0104](adr/0104-java-events-between-services.md)): events between se
 Part 6 ([ADR 0105](adr/0105-java-grpc.md)): the read-only gRPC API and gRPC-Web.
 Part 7 ([ADR 0106](adr/0106-java-messagepack-and-access-rules.md)): MessagePack and access rules.
 Part 8 ([ADR 0107](adr/0107-java-scheduled-jobs.md)): scheduled jobs.
+Part 9 ([ADR 0108](adr/0108-java-metering-and-tracing.md)): usage metering and tracing.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

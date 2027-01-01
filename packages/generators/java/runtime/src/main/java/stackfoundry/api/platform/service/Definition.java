@@ -10,6 +10,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.core.io.ClassPathResource;
 import stackfoundry.api.platform.broadcast.Target;
+import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.config.Defaults;
 import stackfoundry.api.platform.config.Messaging;
 import stackfoundry.api.platform.database.Migration;
@@ -17,6 +18,8 @@ import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.messaging.Broker;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.record.Entity;
+import stackfoundry.api.platform.tracing.Passing;
+import stackfoundry.api.platform.tracing.Tracing;
 import stackfoundry.api.platform.web.Reads;
 import stackfoundry.api.platform.web.Remote;
 
@@ -32,6 +35,7 @@ public final class Definition {
     private List<Target> broadcasts = List.of();
     private BiFunction<Messaging, String, Broker> broker;
     private Function<Reads, Remote> remote;
+    private BiFunction<Config.Tracing, String, Tracing> collector;
     private Supplier<List<Migration>> migrations = Migration::all;
 
     /** A service with these defaults, and without entities. */
@@ -81,6 +85,12 @@ public final class Definition {
         return this;
     }
 
+    /** What sends spans, from its settings and the name of the environment (ADR 0033). */
+    public Definition tracing(BiFunction<Config.Tracing, String, Tracing> connection) {
+        collector = connection;
+        return this;
+    }
+
     /** Uses these migrations instead of the files of the program. */
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
@@ -109,6 +119,15 @@ public final class Definition {
 
     Broker connect(Messaging settings, String name) {
         return broker.apply(settings, name);
+    }
+
+    /** Spans go to the collector that the environment names, and nowhere without one. */
+    Tracing tracing(Config config) {
+        Config.Tracing settings = config.tracing();
+        if (settings == null || settings.endpoint() == null) {
+            return new Passing(settings != null && settings.trustParent());
+        }
+        return collector.apply(settings, config.log().environment());
     }
 
     Remote remote(Reads api) {

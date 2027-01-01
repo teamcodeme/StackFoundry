@@ -29,6 +29,7 @@ import stackfoundry.api.platform.metrics.StatsD;
 import stackfoundry.api.platform.server.Server;
 import stackfoundry.api.platform.status.Monitor;
 import stackfoundry.api.platform.task.Loop;
+import stackfoundry.api.platform.usage.Meter;
 import stackfoundry.api.platform.web.Remote;
 
 /** Opens the ports and starts the work beside the requests when everything else is ready, and ends both before anything else. */
@@ -54,6 +55,8 @@ final class Listener implements SmartLifecycle {
     private final Remote remote;
     /** Null in a project without scheduled jobs. */
     private final Runner jobs;
+    /** Null in a project that does not count its use. */
+    private final Meter usage;
     private WebServer api;
     private Remote.Port remotePort;
     private Thread watching;
@@ -70,6 +73,7 @@ final class Listener implements SmartLifecycle {
         events = features.events;
         remote = features.remote;
         jobs = features.jobs;
+        usage = features.usage;
     }
 
     @Override
@@ -131,6 +135,9 @@ final class Listener implements SmartLifecycle {
         loops.forEach(Loop::close);
         if (jobs != null) {
             jobs.close();
+        }
+        if (usage != null) {
+            usage.close(); // the last requests count too
         }
         if (events != null) {
             events.close();

@@ -9,6 +9,9 @@ import java.util.function.BooleanSupplier;
  * always and their events wait. Subjects are written with dots, whatever the broker uses.
  */
 public interface Broker extends AutoCloseable {
+    /** What kind of broker it is, as traces show it. */
+    String system();
+
     /** Connects, and goes on trying for as long as it takes. The audience hears what this service and its other instances publish. */
     void open(Audience audience);
 

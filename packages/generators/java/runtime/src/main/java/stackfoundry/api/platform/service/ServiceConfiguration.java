@@ -38,6 +38,8 @@ import stackfoundry.api.platform.status.Monitor;
 import stackfoundry.api.platform.tenant.TenantRoutes;
 import stackfoundry.api.platform.tenant.Tenants;
 import stackfoundry.api.platform.token.Verifier;
+import stackfoundry.api.platform.tracing.Tracing;
+import stackfoundry.api.platform.usage.Meter;
 import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Route;
 import stackfoundry.api.platform.web.Routes;
@@ -57,6 +59,11 @@ class ServiceConfiguration {
     @Bean
     Metrics metrics(Config config) {
         return new Metrics(config.project(), config.log().environment(), config.generator());
+    }
+
+    @Bean
+    Tracing tracing(Definition definition, Config config) {
+        return definition.tracing(config);
     }
 
     @Bean
@@ -88,7 +95,7 @@ class ServiceConfiguration {
 
     @Bean
     Features features(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit, Metrics metrics,
-        ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas, ObjectProvider<Job> jobs, ObjectProvider<Server> server) {
+        Tracing tracing, ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas, ObjectProvider<Job> jobs, ObjectProvider<Server> server) {
         Features features = new Features();
         if (config.broadcast() != null) {
             features.broadcasts(definition, config, database, records, tenants, policies, audit);
@@ -99,8 +106,11 @@ class ServiceConfiguration {
         if (config.jobs() != null) {
             features.jobs(new Runner(config.jobs(), database, tenants, metrics.jobs(), jobs.orderedStream().toList()), audit);
         }
+        if (config.metering() != null) {
+            features.metering(new Meter(database, config.metering()), audit);
+        }
         if (config.messaging() != null) {
-            features.events(new Events(definition, config, database, policies, metrics, sagas.getObject(), new Events.Own(handlers, ownSagas)));
+            features.events(new Events(definition, config, database, policies, metrics, tracing, sagas.getObject(), new Events.Own(handlers, ownSagas)));
         }
         if (config.grpc() != null) {
             features.grpc(definition.remote((path, address, headers) -> server.getObject().ask(path, address, headers)), config.grpc().web());
@@ -117,7 +127,7 @@ class ServiceConfiguration {
 
     @Bean
     Server server(Definition definition, Config config, Metrics metrics, Policies policies, Audit audit, Monitor monitor, Database database, Records records,
-        Tenants tenants, Features features, ObjectProvider<Routes> own) {
+        Tenants tenants, Tracing tracing, Features features, ObjectProvider<Routes> own) {
         List<Route> routes = new ArrayList<>(health(database));
         routes.addAll(records.routes());
         routes.addAll(new Admin(policies, audit, monitor, database.multiTenant()).routes(config.auditLog()));
@@ -127,7 +137,8 @@ class ServiceConfiguration {
         routes.addAll(features.routes);
         own.orderedStream().forEach(more -> routes.addAll(more.routes()));
         byte[] contract = config.apiDocs() ? definition.contract() : null;
-        return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), policies, audit, monitor, database.multiTenant() ? tenants : null, features.rules, contract), routes);
+        return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), policies, audit, monitor, database.multiTenant() ? tenants : null, features.rules, contract,
+            features.usage, tracing), routes);
     }
 
     @Bean

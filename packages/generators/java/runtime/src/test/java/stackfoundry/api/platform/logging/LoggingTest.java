@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.request.Request;
+import stackfoundry.api.platform.tracing.Trace;
 import stackfoundry.api.platform.web.Json;
 import tools.jackson.databind.JsonNode;
 
@@ -23,6 +24,17 @@ class LoggingTest {
             new Request("request-1", "10.0.0.1").run(() -> work.accept(logging.logger("test")));
         }
         return out.toString(StandardCharsets.UTF_8).lines().map(Json::read).toList();
+    }
+
+    @Test
+    void aLineNamesTheTraceOfItsRequest() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (Logging logging = Logging.start(settings("info", false), out)) {
+            Request request = new Request("request-1", "10.0.0.1");
+            request.trace(Trace.read("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", null));
+            request.run(() -> logging.logger("test").info("hello"));
+        }
+        assertThat(Json.read(out.toString(StandardCharsets.UTF_8).strip()).path("traceId").stringValue()).isEqualTo("0af7651916cd43dd8448eb211c80319c");
     }
 
     private static Config.Log settings(String level, boolean cloud) {

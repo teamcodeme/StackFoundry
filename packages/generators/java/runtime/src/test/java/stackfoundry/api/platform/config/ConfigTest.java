@@ -12,6 +12,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ConfigTest {
     private static final String SECRET = "0123456789abcdef0123456789abcdef";
@@ -76,6 +77,33 @@ class ConfigTest {
             new Config.Jobs(true, null, Duration.ofSeconds(5), Duration.ofMinutes(1), Duration.ofSeconds(30), 5, Duration.ofDays(30)));
         refused("JOBS_TRIGGER_TOKEN must be at least 32", shop().jobs(true), "JOBS_TRIGGER_TOKEN=short-secret");
         assertThat(load(shop(), "JOBS_TRIGGER_TOKEN=short-secret").jobs()).as("a project without jobs").isNull();
+    }
+
+    @Test
+    void usageIsKeptForYears() {
+        assertThat(load(shop().metering(true)).metering()).isEqualTo(new Config.Metering(true, Duration.ofSeconds(10), Duration.ofDays(400)));
+        refused("METERING_FLUSH_MS", shop().metering(true), "METERING_FLUSH_MS=1");
+        assertThat(load(shop(), "METERING_ENABLED=true").metering()).as("a project without metering").isNull();
+    }
+
+    @Test
+    void spansGoToACollector() {
+        String endpoint = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://collector:4318/v1/traces";
+        Config.Tracing tracing = load(shop().tracing(true), endpoint, "OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Bearer%20a=b, x-team = shop ,").tracing();
+        assertThat(tracing).isEqualTo(new Config.Tracing("http://collector:4318/v1/traces", Map.of("authorization", "Bearer a=b", "x-team", "shop"), "shop-api", 1, true));
+        assertThat(tracing.toString()).as("settings can end up in a log").doesNotContain("a=b");
+        assertThat(load(shop().tracing(true), endpoint, "TRACING_ENABLED=false").tracing().endpoint()).isNull();
+        assertThat(load(shop(), endpoint).tracing()).as("a project without tracing").isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=collector:4318", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=ftp://collector",
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://me:hidden@collector", "OTEL_EXPORTER_OTLP_TRACES_HEADERS=hidden", "OTEL_EXPORTER_OTLP_TRACES_HEADERS==hidden",
+        "OTEL_EXPORTER_OTLP_TRACES_HEADERS=a=hidden%zz", "OTEL_EXPORTER_OTLP_TRACES_HEADERS=a=hidden%0Ax", "OTEL_EXPORTER_OTLP_TRACES_HEADERS=a b=hidden",
+        "TRACING_SAMPLE_RATIO=2", "TRACING_SAMPLE_RATIO=-0.1", "TRACING_SAMPLE_RATIO=NaN", "TRACING_SAMPLE_RATIO=most"})
+    void tracingDoesNotStartWithAWrongSetting(String setting) {
+        assertThatExceptionOfType(ConfigException.class).isThrownBy(() -> load(shop().tracing(true), setting)).withMessageStartingWith(setting.substring(0, setting.indexOf('=')).replace("_ENDPOINT", ""))
+            .withMessageNotContaining("hidden");
     }
 
     @Test

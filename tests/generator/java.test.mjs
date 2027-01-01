@@ -66,11 +66,11 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 });
 
 for (const [name, selected] of [
-  ['java-store', { tenancy: 'single', messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true }],
-  ['java-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt', grpc: true, messagePack: true, accessRules: true, jobs: true }],
-  ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true }],
-  ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true }],
-  ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true }],
+  ['java-store', { tenancy: 'single', messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
+  ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
+  ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateJava(ir, cfg, options);
@@ -103,7 +103,7 @@ test('the runtime arrives complete, with its tests, in the packages of the proje
   const files = generated('entity A { name String }');
   const sources = readdirSync(new URL('src/', runtime), { recursive: true }).filter(p => p.endsWith('.java'));
   assert.ok(sources.some(p => p.endsWith('Test.java')));
-  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\//.test(path); // only a project with events or gRPC has them
+  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\//.test(path); // only a project with events, gRPC or tracing has them
   for (const path of sources) assert.equal(`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}` in files, !optional(path), path);
   assert.match(files['apps/api/pom.xml'], /<groupId>shop<\/groupId>/);
   assert.match(files['apps/api/pom.xml'], /<start-class>shop\.api\.Application<\/start-class>/);
@@ -158,7 +158,7 @@ test('what the Java backend does not offer yet is refused by name, never left ou
   for (const [extra, name] of [
     ['integrations: { cache: redis }\n', 'integrations.cache'],
     ['api: { graphql: true }\n', 'api.graphql'],
-    ['observability: { metering: true }\n', 'observability.metering'],
+    ['offline: { entities: all }\n', 'offline'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
     ['mode: fullstack\nfrontend: { framework: react }\n', 'mode: fullstack'],
   ]) {
@@ -193,6 +193,25 @@ test('scheduled jobs: a place for your own, and a permission for those who run t
   const plain = generated(schema);
   assert.doesNotMatch(plain[`${SHOP}app/ServiceDefinition.java`] + plain[`${SHOP}security/AccessPolicies.java`], /jobs/);
   assert.equal(plain[`${SHOP}app/OwnJobs.java`], undefined);
+});
+
+test('metering and tracing: reports for administrators, and the library of OpenTelemetry only where spans are sent', () => {
+  const schema = 'entity Order { note String }';
+  const libraries = files => [...files['apps/api/pom.xml'].matchAll(/<dependency>\n *<groupId>io\.opentelemetry<\/groupId>\n *<artifactId>([^<]+)</g)].map(x => x[1]);
+  const collector = `${SHOP}platform/tracing/otlp/Collector.java`;
+  const asked = generated(schema, 'observability: { metering: true, tracing: true }\n');
+  assert.match(asked[`${SHOP}app/ServiceDefinition.java`], /\.metering\(true\)\n *\.tracing\(true\)[^]*\.tracing\(Collector::new\)/);
+  assert.match(asked[`${SHOP}security/AccessPolicies.java`], /\.permission\("admin:usage", "ROLE_ADMIN"\)/);
+  assert.deepEqual(libraries(asked), ['opentelemetry-sdk-trace', 'opentelemetry-exporter-otlp', 'opentelemetry-exporter-sender-jdk']);
+  assert.ok(asked[collector]);
+  const tenants = generated(schema, 'tenancy: { mode: shared }\nobservability: { metering: true }\n');
+  assert.match(tenants[`${SHOP}security/AccessPolicies.java`], /\.permission\("admin:usage", "ROLE_ADMIN"\)[^]*\.permission\("platform:usage", "ROLE_PLATFORM_ADMIN"\)[^]*\.platform\([^)]*"platform:usage"/);
+  for (const files of [tenants, generated(schema)]) {
+    assert.doesNotMatch(files['apps/api/pom.xml'], /opentelemetry/);
+    assert.equal(files[collector], undefined);
+    assert.doesNotMatch(files[`${SHOP}app/ServiceDefinition.java`], /tracing|Collector/);
+  }
+  assert.doesNotMatch(generated(schema)[`${SHOP}security/AccessPolicies.java`], /usage/);
 });
 
 test('tenants: the platform is out of reach of their administrators, and a service without tenants has none of it', () => {

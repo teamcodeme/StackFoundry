@@ -33,6 +33,10 @@ import stackfoundry.api.platform.status.Monitor;
 import stackfoundry.api.platform.tenant.Tenants;
 import stackfoundry.api.platform.token.InvalidTokenException;
 import stackfoundry.api.platform.token.Verifier;
+import stackfoundry.api.platform.tracing.Span;
+import stackfoundry.api.platform.tracing.Trace;
+import stackfoundry.api.platform.tracing.Tracing;
+import stackfoundry.api.platform.usage.Meter;
 import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Event;
@@ -50,6 +54,7 @@ import stackfoundry.api.platform.web.Sent;
 public final class Server extends HttpServlet implements Reads, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger("server");
     private static final Logger REQUESTS = LoggerFactory.getLogger("request");
+    private static final int LONGEST_TRACE = 512;
     private static final String EVENT_STREAM = "text/event-stream";
     private static final Pattern BEARER = Pattern.compile("Bearer ([A-Za-z0-9._~+/=-]+)");
     private static final Pattern LINE_BREAKS = Pattern.compile("[\\r\\n]");
@@ -77,8 +82,10 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
      * @param tenants null in a service without tenants
      * @param rules null in a service without access rules
      * @param contract the OpenAPI document that the API docs show
+     * @param usage null in a service that does not count its use
      */
-    public record Parts(Config config, Metrics metrics, Verifier verifier, Policies policies, Audit audit, Monitor monitor, Tenants tenants, AccessRules rules, byte[] contract) {
+    public record Parts(Config config, Metrics metrics, Verifier verifier, Policies policies, Audit audit, Monitor monitor, Tenants tenants, AccessRules rules, byte[] contract,
+        Meter usage, Tracing tracing) {
     }
 
     /** Serves these routes, and the API docs where the settings allow them. */
@@ -127,6 +134,8 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
             Clients.address(sent.address(), sent.headers("X-Forwarded-For"), parts.config.trustProxy()));
         Router.Match match = router.find(sent.method(), sent.path());
         String route = match == null ? Metrics.UNMATCHED : Router.PREFIX + match.route().path();
+        Span span = parts.tracing.request(caller(sent), Request.method(sent.method()), route);
+        request.trace(span.trace());
         Throwable[] unfinished = new Throwable[1];
         request.run(() -> {
             try {
@@ -139,8 +148,18 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
                 unfinished[0] = fail(response, route, error);
             }
             note(sent, response, route, Duration.ofNanos(System.nanoTime() - started));
+            span.answered(response.status());
         });
         return unfinished[0];
+    }
+
+    /** The trace that the caller names. A header that was sent twice, or is longer than the standard allows, counts as none. */
+    private static Trace caller(Sent sent) {
+        return Trace.read(single(sent.headers("traceparent")), single(sent.headers("tracestate")));
+    }
+
+    private static String single(List<String> values) {
+        return values.size() == 1 && values.getFirst().length() <= LONGEST_TRACE ? values.getFirst() : null;
     }
 
     private void protect(Reply response) {
@@ -359,6 +378,9 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
     private void note(Sent sent, Reply response, String route, Duration elapsed) {
         String method = Request.method(sent.method());
         parts.metrics.request(method, route, response.status(), elapsed);
+        if (parts.usage != null) {
+            parts.usage.count(method, route, response.status(), elapsed);
+        }
         if (parts.config.log().requests()) {
             Logging.request(REQUESTS, method, route, response.status(), elapsed);
         }
