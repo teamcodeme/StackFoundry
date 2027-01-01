@@ -1,5 +1,6 @@
 import { entityClasses, type ProjectModel } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { poolOptions } from '../shared/pool.js';
 import { tenantRestoreOrder } from '../disaster-recovery/scripts.js';
 
 /**
@@ -51,7 +52,7 @@ export function tenantDatabasesRuntime(m: ProjectModel): string {
     '    migrationsRun: false,',
     '    synchronize: false,',
     '    logging: false,',
-    `    extra: { max: poolSize, statement_timeout: database.statementTimeoutMs, application_name: ${q(m.name + '-api')} },`,
+    ...poolOptions(m, 'poolSize'),
     '  };',
     '}',
     '',

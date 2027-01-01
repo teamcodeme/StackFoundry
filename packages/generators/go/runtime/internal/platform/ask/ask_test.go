@@ -91,12 +91,14 @@ type parrot struct {
 	heard []Prompt
 	fails error
 	waits bool
+	asked chan struct{} // told when a question that waits has arrived
 	model string
 }
 
 func (p *parrot) Plan(ctx context.Context, prompt Prompt) (Answer, error) {
 	p.heard = append(p.heard, prompt)
 	if p.waits {
+		p.asked <- struct{}{}
 		<-ctx.Done()
 		return Answer{}, ctx.Err()
 	}
@@ -329,8 +331,9 @@ func TestAFailureIsLoggedWithoutTheQuestion(t *testing.T) {
 
 func TestASlowModelAndTooManyQuestions(t *testing.T) {
 	log := new(bytes.Buffer)
-	parts := partsOf(&shop{}, &parrot{waits: true}, log)
-	parts.Settings.Timeout, parts.Settings.Concurrency = 50*time.Millisecond, 1
+	asked := make(chan struct{}, 2)
+	parts := partsOf(&shop{}, &parrot{waits: true, asked: asked}, log)
+	parts.Settings.Timeout, parts.Settings.Concurrency = time.Second, 1
 	route := Route(parts)
 	send := func() error {
 		r := httptest.NewRequest(http.MethodPost, "/api/ask", strings.NewReader(question))
@@ -340,7 +343,7 @@ func TestASlowModelAndTooManyQuestions(t *testing.T) {
 	}
 	first := make(chan error)
 	go func() { first <- send() }()
-	time.Sleep(20 * time.Millisecond)
+	<-asked
 	if err := send(); problem.From(err).Status != http.StatusServiceUnavailable || !strings.Contains(err.Error(), "Too many") {
 		t.Errorf("got %v", err)
 	}

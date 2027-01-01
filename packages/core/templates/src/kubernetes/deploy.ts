@@ -393,7 +393,9 @@ ${kindSecrets(k)}
   helm upgrade --install "$RELEASE" deploy/helm/${k.name} -n "$NS" \\
     --set global.imageTag="$TAG" --set global.singleReplica=true \\
 ${k.components.filter(c => c.database).map(c => `    --set components.${c.name}.env.DATABASE_SSL=false --set components.${c.name}.env.DATABASE_SSL_EXEMPT_PRIVATE_NETWORK=true${c.cache ? ` --set components.${c.name}.env.CACHE_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''}${c.messaging ? ` --set components.${c.name}.env.MESSAGING_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''}${c.documents ? ` --set components.${c.name}.env.MONGO_TLS_EXEMPT_PRIVATE_NETWORK=true` : ''} \\`).join('\n')}
-    --wait --timeout 6m
+    --timeout 6m
+  # Not "helm --wait": Helm 4 can stop waiting while a pod is still starting, and then reports the release as failed.
+  kubectl -n "$NS" rollout status deploy -l "app.kubernetes.io/instance=$RELEASE" --timeout=6m
   check
 }
 
@@ -547,7 +549,8 @@ export function kubernetesDoc(k: KubernetesModel): string {
     external
       ? `# Secrets come from ${k.secretsProvider} through the External Secrets Operator: set secrets.externalSecrets.storeName.`
       : '# Create the Secrets listed at the top of values.yaml (kubectl create secret generic ...).',
-    `helm upgrade --install ${k.name} deploy/helm/${k.name} -n ${k.name} -f my-values.yaml --set global.imageTag=<tag> --wait`,
+    `helm upgrade --install ${k.name} deploy/helm/${k.name} -n ${k.name} -f my-values.yaml --set global.imageTag=<tag> --timeout 6m`,
+    `kubectl -n ${k.name} rollout status deploy -l app.kubernetes.io/instance=${k.name} --timeout=6m   # fails when a pod does not become ready`,
     '```',
     '',
     'Migrations run in a `pre-install`/`pre-upgrade` hook Job with the schema owner role. A failed migration fails the',
