@@ -14,6 +14,8 @@ export interface Stack {
   readonly migrateInImage: readonly string[];
   /** Command from a checkout with a built API. `$ROOT` is the project folder. */
   readonly migrateInCheckout: string;
+  /** The tool for databases of tenants (ADR 0023, 0058): in the image, as a program below the project folder, and as people type it. */
+  readonly tenants: { readonly inImage: readonly string[]; readonly program: string; readonly command: (action: string, ...values: string[]) => string };
   /** The built program that migrates, below the project folder. */
   readonly migrateProgram: string;
   readonly migrationsDir: string;
@@ -62,6 +64,11 @@ const NODE: Stack = {
   summary: 'NestJS (Fastify) API with TypeORM on PostgreSQL',
   migrateInImage: ['node', 'dist/database/migrate.generated.js'],
   migrateInCheckout: 'node $ROOT/apps/api/dist/database/migrate.generated.js',
+  tenants: {
+    inImage: ['node', 'dist/database/tenants.generated.js'],
+    program: 'node apps/api/dist/database/tenants.generated.js',
+    command: (action, ...values) => [`npm run tenants:${action} -w apps/api`, ...(values.length ? ['--', ...values] : [])].join(' '),
+  },
   migrateProgram: 'apps/api/dist/database/migrate.generated.js',
   migrationsDir: 'apps/api/src/database/migrations/',
   scripts: {
@@ -114,6 +121,11 @@ const GO: Stack = {
   summary: 'Go API with Gin and pgx on PostgreSQL',
   migrateInImage: ['/app/api', 'migrate'],
   migrateInCheckout: '$ROOT/apps/api/bin/api migrate',
+  tenants: {
+    inImage: ['/app/api', 'tenants'],
+    program: 'apps/api/bin/api tenants',
+    command: (action, ...values) => ['apps/api/bin/api tenants', action, ...values].join(' '),
+  },
   migrateProgram: 'apps/api/bin/api',
   migrationsDir: 'apps/api/internal/database/migrations/',
   scripts: {

@@ -1,0 +1,9 @@
+/** Public announcements: anyone may read them, only administrators write. */
+entity Announcement {
+    string(200) title required
+    text        body
+    boolean     pinned default=FALSE
+    @Version int revision
+}
+
+open Announcement(read)

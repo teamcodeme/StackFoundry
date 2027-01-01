@@ -23,7 +23,7 @@ const ownerMany = (e: EntityModel) => e.relations.filter(r => r.side === 'many-t
 
 const hasFederatedReads = (e: EntityModel, m: ProjectModel): boolean => m.tenancy.mode === 'shared' && e.features.federated;
 
-interface Operation { readonly tags: readonly string[]; parameters?: { readonly name: string }[] }
+interface Operation { readonly tags: readonly string[]; parameters?: { readonly name: string }[]; readonly responses: Record<string, unknown> }
 
 /** Names the tenant header on every route that reads it. Reference data belongs to no tenant, so there it is optional, and so it is for the account. */
 function addTenantHeader(m: ProjectModel, paths: Record<string, Record<string, Operation>>): void {
@@ -35,6 +35,13 @@ function addTenantHeader(m: ProjectModel, paths: Record<string, Record<string, O
       const optional = operation.tags[0] === 'Account' || all.some(e => e.name === operation.tags[0] && e.scope === 'global');
       operation.parameters = [{ name: m.tenancy.header, in: 'header', required: !optional, schema: { type: 'string', format: 'uuid' } } as { name: string }, ...(operation.parameters ?? [])];
     }
+  }
+}
+
+/** A tenant with a database of its own is not served while that database is moved or brought up to date (ADR 0023, 0058). */
+function addUnreadyTenant(m: ProjectModel, paths: Record<string, Record<string, Operation>>, answer: unknown): void {
+  for (const operation of Object.values(paths).flatMap(methods => Object.values(methods))) {
+    if (operation.parameters?.some(p => p.name === m.tenancy.header)) operation.responses['503'] ??= answer;
   }
 }
 
@@ -345,6 +352,7 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
   paths['/api/health/ready'] = { get: { tags: ['Health'], operationId: 'ready', security: [], responses: { '200': { description: 'Ready' }, '503': problem('Not ready') } } };
   for (const part of contractParts(m)) Object.assign(paths, part.paths);
   if (m.tenancy.mode !== 'single') addTenantHeader(m, paths as Record<string, Record<string, Operation>>);
+  if (m.tenancy.mode === 'database' || m.tenancy.mode === 'hybrid') addUnreadyTenant(m, paths as Record<string, Record<string, Operation>>, problem('The database of the tenant is being moved or upgraded; try again shortly'));
   if (m.messagePack) addMessagePack(paths);
   const doc = {
     openapi: '3.0.3',

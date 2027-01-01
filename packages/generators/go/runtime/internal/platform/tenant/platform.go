@@ -99,9 +99,13 @@ func (r *Register) create(c *web.Call) (*web.Answer, error) {
 	if err := body.Result(); err != nil {
 		return nil, err
 	}
+	status := "active"
+	if r.db.Tenancy == database.OwnDatabases {
+		status = "provisioning"
+	}
 	var created *Tenant
 	err = pgx.BeginFunc(c.Context(), r.db.Pool, func(tx pgx.Tx) (err error) {
-		if created, err = one(c.Context(), tx, "INSERT INTO tenant (slug, name) VALUES ($1, $2) RETURNING "+columns, slug, name); err != nil || !r.db.Schemas {
+		if created, err = one(c.Context(), tx, "INSERT INTO tenant (slug, name, status) VALUES ($1, $2, $3) RETURNING "+columns, slug, name, status); err != nil || r.db.Tenancy != database.OwnSchemas {
 			return err
 		}
 		// A function of the database makes the tables, so this service needs no right to make any.
@@ -112,7 +116,19 @@ func (r *Register) create(c *web.Call) (*web.Answer, error) {
 		return nil, err
 	}
 	r.audit.Change(c.Context(), "create", "tenant", created.ID, nil)
+	if status == "provisioning" && r.Provision != nil {
+		if err := r.Provision(c.Context(), created.ID); err != nil {
+			return nil, err
+		}
+		if created, err = r.load(c.Context(), created.ID); err != nil {
+			return nil, err
+		}
+	}
 	return web.Created(created), nil
+}
+
+func (r *Register) load(ctx context.Context, id string) (*Tenant, error) {
+	return one(ctx, r.db.Pool, "SELECT "+columns+" FROM tenant WHERE id = $1", id)
 }
 
 func (r *Register) get(c *web.Call) (*web.Answer, error) {
@@ -120,7 +136,7 @@ func (r *Register) get(c *web.Call) (*web.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	found, err := one(c.Context(), r.db.Pool, "SELECT "+columns+" FROM tenant WHERE id = $1", id)
+	found, err := r.load(c.Context(), id)
 	return web.OK(found), err
 }
 
@@ -144,7 +160,14 @@ func (r *Register) update(c *web.Call) (*web.Answer, error) {
 	if err := body.Result(); err != nil {
 		return nil, err
 	}
-	changed, err := one(c.Context(), r.db.Pool, "UPDATE tenant SET name = coalesce($2, name), status = coalesce($3, status) WHERE id = $1 RETURNING "+columns, id, name, status)
+	// Only the provisioner activates a tenant that waits for its database.
+	changed, err := one(c.Context(), r.db.Pool, "UPDATE tenant SET name = coalesce($2, name), status = coalesce($3, status) WHERE id = $1 AND ($3::text IS NULL OR status NOT IN ('provisioning', 'failed')) RETURNING "+columns, id, name, status)
+	if problem.From(err).Status == http.StatusNotFound && status != nil {
+		if _, err := r.load(c.Context(), id); err != nil {
+			return nil, err
+		}
+		return nil, problem.Conflict("The database of this tenant is not ready yet.")
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -5,10 +5,8 @@ package database
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"regexp"
 	"slices"
@@ -20,7 +18,8 @@ import (
 
 // Migration is one change of the schema: a file <number>-<name>.generated.sql with a part for each direction. Within a part,
 // the line "-- in every tenant schema:" begins statements that run once for every tenant with tables of its own (ADR 0022),
-// and "-- once:" ends them.
+// and "-- once:" ends them. Statements after "-- in every tenant database:" are for the databases of tenants (ADR 0023), which
+// the Provisioner changes; they run here as well where other tenants share tables (ADR 0058).
 type Migration struct {
 	// Name is unique, and is what the table of applied migrations holds.
 	Name string
@@ -37,7 +36,7 @@ const lockKey = 7_303_014_100_000_001
 // makes the tables takes it too.
 const provisioning = "SELECT pg_advisory_xact_lock(hashtext('stackfoundry:tenant-schemas'))"
 
-var section = regexp.MustCompile(`(?m)^-- (in every tenant schema|once):\n`)
+var section = regexp.MustCompile(`(?m)^-- (in every tenant (?:schema|database)|once):\n`)
 
 var layout = regexp.MustCompile(`(?s)\n-- migration: ([A-Za-z]+(\d{13}))\n.*?\n-- up\n(.*)\n-- down\n(.*)$`)
 
@@ -93,7 +92,7 @@ func (m *Migrator) Run(ctx context.Context) (count int, err error) {
 			if slices.Contains(applied, migration.Name) {
 				continue
 			}
-			err := step(ctx, connection, migration.Up, `INSERT INTO "migrations" ("timestamp", "name") VALUES ($1, $2)`, migration.Timestamp, migration.Name)
+			err := m.step(ctx, connection, migration.Up, `INSERT INTO "migrations" ("timestamp", "name") VALUES ($1, $2)`, migration.Timestamp, migration.Name)
 			if err != nil {
 				return fmt.Errorf("migration %s: %w", migration.Name, err)
 			}
@@ -121,7 +120,7 @@ func (m *Migrator) Revert(ctx context.Context, count int) error {
 			if i < 0 {
 				return fmt.Errorf("migration %s is applied, but this version of the service does not know it", name)
 			}
-			if err := step(ctx, connection, m.migrations[i].Down, `DELETE FROM "migrations" WHERE "name" = $1`, name); err != nil {
+			if err := m.step(ctx, connection, m.migrations[i].Down, `DELETE FROM "migrations" WHERE "name" = $1`, name); err != nil {
 				return fmt.Errorf("migration %s: %w", name, err)
 			}
 		}
@@ -129,11 +128,29 @@ func (m *Migrator) Revert(ctx context.Context, count int) error {
 	})
 }
 
-// Status describes the applied and the pending migrations. It changes nothing.
-func (m *Migrator) Status(ctx context.Context, w io.Writer) error {
+// Last returns the names of the migrations that were applied last, newest first.
+func (m *Migrator) Last(ctx context.Context, count int) ([]string, error) {
+	rows, err := m.db.Pool.Query(ctx, `SELECT "name" FROM "migrations" ORDER BY "timestamp" DESC, "id" DESC LIMIT $1`, count)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// Status describes the applied and the pending migrations.
+type Status struct {
+	Applied int      `json:"applied"`
+	Pending int      `json:"pending"`
+	Names   []string `json:"names"`
+	// TenantsBehind counts the databases of tenants that a migration has to change; nil in a service without them.
+	TenantsBehind *int `json:"tenantsBehind,omitempty"`
+}
+
+// Status changes nothing.
+func (m *Migrator) Status(ctx context.Context) (*Status, error) {
 	connection, err := m.db.Pool.Acquire(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer connection.Release()
 	applied, err := appliedNames(ctx, connection.Conn())
@@ -142,7 +159,7 @@ func (m *Migrator) Status(ctx context.Context, w io.Writer) error {
 		err = nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	pending := []string{}
 	for _, migration := range m.migrations {
@@ -150,17 +167,17 @@ func (m *Migrator) Status(ctx context.Context, w io.Writer) error {
 			pending = append(pending, migration.Name)
 		}
 	}
-	return json.NewEncoder(w).Encode(struct {
-		Applied int      `json:"applied"`
-		Pending int      `json:"pending"`
-		Names   []string `json:"names"`
-	}{len(applied), len(pending), pending})
+	return &Status{Applied: len(applied), Pending: len(pending), Names: pending}, nil
+}
+
+func (m *Migrator) locked(ctx context.Context, work func(*pgx.Conn) error) error {
+	return m.db.locked(ctx, strconv.Itoa(lockKey), work)
 }
 
 // locked holds an advisory lock while work runs, without the limit on the time of a statement: an index on a large table
 // takes as long as it takes.
-func (m *Migrator) locked(ctx context.Context, work func(*pgx.Conn) error) error {
-	connection, err := m.db.Pool.Acquire(ctx)
+func (db *DB) locked(ctx context.Context, key string, work func(*pgx.Conn) error) error {
+	connection, err := db.Pool.Acquire(ctx)
 	if err != nil {
 		return err
 	}
@@ -170,7 +187,7 @@ func (m *Migrator) locked(ctx context.Context, work func(*pgx.Conn) error) error
 	if _, err := conn.Exec(ctx, "SET statement_timeout = 0"); err != nil {
 		return err
 	}
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", int64(lockKey)); err != nil {
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock("+key+")"); err != nil {
 		return err
 	}
 	return work(conn)
@@ -185,23 +202,38 @@ func appliedNames(ctx context.Context, connection *pgx.Conn) ([]string, error) {
 }
 
 // step runs the statements of a file and the note about it in one transaction.
-func step(ctx context.Context, connection *pgx.Conn, statements, note string, args ...any) error {
+func (m *Migrator) step(ctx context.Context, connection *pgx.Conn, statements, note string, args ...any) error {
 	return pgx.BeginFunc(ctx, connection, func(tx pgx.Tx) error {
-		from, everywhere := 0, false
-		for _, mark := range append(section.FindAllStringSubmatchIndex(statements, -1), []int{len(statements), len(statements), 0, 0}) {
-			part := statements[from:mark[0]]
+		for _, part := range partsOf(statements) {
 			work := once
-			if everywhere {
+			switch {
+			case part.ofTenants && m.db.Tenancy == OwnSchemas:
 				work = inEverySchema
+			case part.ofTenants && m.db.Tenancy == OwnDatabases:
+				continue
 			}
-			if err := work(ctx, tx, part); err != nil {
+			if err := work(ctx, tx, part.sql); err != nil {
 				return err
 			}
-			from, everywhere = mark[1], statements[mark[2]:mark[3]] == "in every tenant schema"
 		}
 		_, err := tx.Exec(ctx, note, args...)
 		return err
 	})
+}
+
+type part struct {
+	sql       string
+	ofTenants bool
+}
+
+// partsOf splits the statements of one direction where they change from shared tables to those of tenants, and back.
+func partsOf(statements string) (parts []part) {
+	from, ofTenants := 0, false
+	for _, mark := range section.FindAllStringSubmatchIndex(statements, -1) {
+		parts = append(parts, part{statements[from:mark[0]], ofTenants})
+		from, ofTenants = mark[1], statements[mark[2]:mark[3]] != "once"
+	}
+	return append(parts, part{statements[from:], ofTenants})
 }
 
 // once runs every statement of a text: without arguments, the simple protocol does.

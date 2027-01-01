@@ -158,6 +158,17 @@ test('kubernetes: the chart renders and refuses unsafe settings', { skip: helm ?
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('kubernetes: the chart makes, upgrades and moves databases of tenants with the program of the language', () => {
+  for (const [name, command] of [['hybrid-store', ['node', 'dist/database/tenants.generated.js']], ['go-hybrid-store', ['/app/api', 'tenants']]]) {
+    const dir = project(name);
+    try {
+      assert.equal(cli(dir, 'generate').exitCode, 0);
+      const [, items] = /\n    tenantsCommand:\n((?: {6}- .*\n)+)/.exec(read(dir, `deploy/helm/${name}/values.yaml`));
+      assert.deepEqual(items.trim().split(/\s*\n\s*/).map(x => x.slice(2).replaceAll('"', '')), command);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
 test('kubernetes: hybrid tenancy gets a suspended template for tenant moves, other modes do not', () => {
   const dir = project('hybrid-store');
   try {

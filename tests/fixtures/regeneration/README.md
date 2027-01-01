@@ -14,6 +14,8 @@ migration rollback test.
   that the first test run created; appends an enum value (its `down()` rebuilds the type across the schemas).
 - `db-store`: the same with database tenancy: the control migration is empty and the tenant migrator applies the
   `[tenant]` steps to every tenant database the first run created (global entities have no tenant relations).
+- `go-schema-store`, `go-db-store`, `go-hybrid-store`: the same renames and new entity on the Go backend. The CI job makes a tenant
+  with its own schema or database first, and looks for the new table in it.
 - `doc-store`: add a column to the relational entity of a project with MongoDB documents (ADR 0044); the document
   collections keep their data and validators.
 

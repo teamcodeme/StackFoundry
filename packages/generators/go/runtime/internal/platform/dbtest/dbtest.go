@@ -44,6 +44,23 @@ func OpenWithSchemas(t *testing.T) *database.DB {
 	return open(t, database.OwnSchemas)
 }
 
+// OpenWithDatabases is Open for a service whose tenants, or some of them, have a database of their own. The database of the
+// register is a new one then, and those of its tenants go away with it.
+func OpenWithDatabases(t *testing.T, tenancy database.Tenancy) *database.DB {
+	t.Helper()
+	return open(t, tenancy)
+}
+
+// Provisioner makes the databases of tenants as the owner, for the role that the tests use.
+func Provisioner(t *testing.T, db *database.DB, migrations []database.Migration, tables ...string) *database.Provisioner {
+	t.Helper()
+	provisioner, err := database.NewProvisioner(Owner(t, db), migrations, tables, config.Tenants{Role: bound, RoleRequired: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return provisioner
+}
+
 // Owner returns the same database as the role that owns the tables.
 func Owner(t *testing.T, db *database.DB) *database.DB {
 	t.Helper()
@@ -54,7 +71,7 @@ func Owner(t *testing.T, db *database.DB) *database.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return &database.DB{Pool: pool, MultiTenant: db.MultiTenant, Schemas: db.Schemas}
+	return &database.DB{Pool: pool, MultiTenant: db.MultiTenant, Tenancy: db.Tenancy}
 }
 
 func open(t *testing.T, tenancy database.Tenancy) *database.DB {
@@ -68,42 +85,88 @@ func open(t *testing.T, tenancy database.Tenancy) *database.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = owner.Close(ctx) })
 	name := "test_" + strings.ReplaceAll(request.NewUUID(), "-", "")
-	t.Cleanup(func() {
-		_, _ = owner.Exec(ctx, "DROP SCHEMA "+name+" CASCADE")
-		_ = owner.Close(ctx)
-	})
-	tables := schema
-	if tenancy == database.NoTenants { // the outbox, the queue of the search and the usage of a project without tenants know none
-		tables = strings.Replace(schema, "  \"tenant_id\" uuid,\n", "", 2)
-		tables = strings.NewReplacer("  \"tenant_id\" uuid NOT NULL,\n", "", `("period_start", "tenant_id", `, `("period_start", `, `("tenant_id", "period_start")`, `("period_start")`).Replace(tables)
-	}
-	for _, sql := range []string{
-		"DO $$ BEGIN CREATE ROLE " + bound + "; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$",
-		"CREATE SCHEMA " + name,
-		"SET search_path = " + name,
-		tables,
-		"GRANT USAGE ON SCHEMA " + name + " TO " + bound,
-		"GRANT ALL ON ALL TABLES IN SCHEMA " + name + " TO " + bound,
-	} {
-		if _, err := owner.Exec(ctx, sql); err != nil {
-			t.Fatal(err)
-		}
-	}
 	parsed, err := url.Parse(address)
 	if err != nil {
 		t.Fatal(err)
 	}
 	settings := parsed.Query()
-	settings.Set("search_path", name)
 	settings.Set("role", bound)
+	make, remove, place := "CREATE SCHEMA "+name, "DROP SCHEMA "+name+" CASCADE", name
+	if tenancy.Databases() {
+		owner, make, remove, place = ofDatabase(t, owner, parsed, name), "", "", "public"
+	} else {
+		settings.Set("search_path", name)
+	}
 	parsed.RawQuery = settings.Encode()
-	db, err := database.Open(ctx, config.Database{URL: parsed.String(), PoolSize: 8, StatementTimeout: 10 * time.Second}, tenancy)
+	t.Cleanup(func() { _, _ = owner.Exec(ctx, remove) })
+	tables := schema
+	if tenancy == database.NoTenants { // the outbox, the queue of the search and the usage of a project without tenants know none
+		tables = strings.Replace(schema, "  \"tenant_id\" uuid,\n", "", 2)
+		tables = strings.Replace(tables, "  \"tenant_id\" uuid NOT NULL,\n", "", 1)
+		tables = strings.NewReplacer(`("period_start", "tenant_id", `, `("period_start", `, `("tenant_id", "period_start")`, `("period_start")`).Replace(tables)
+	}
+	for _, sql := range []string{
+		"DO $$ BEGIN CREATE ROLE " + bound + "; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$",
+		make,
+		"SET search_path = " + place,
+		tables,
+		register[tenancy],
+		"GRANT USAGE ON SCHEMA " + place + " TO " + bound,
+		"GRANT ALL ON ALL TABLES IN SCHEMA " + place + " TO " + bound,
+	} {
+		if _, err := owner.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := database.Open(ctx, config.Database{
+		URL: parsed.String(), PoolSize: 8, StatementTimeout: 10 * time.Second, Tenants: config.Tenants{URL: parsed.String(), Databases: 2, PoolSize: 2},
+	}, tenancy)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
 	return db
+}
+
+// register is what the migrations add to the register of tenants that have a database of their own.
+var register = map[database.Tenancy]string{
+	database.OwnDatabases: named + `ALTER TABLE tenant DROP CONSTRAINT ck_tenant_status;
+		ALTER TABLE tenant ADD CONSTRAINT ck_tenant_status CHECK (status IN ('provisioning', 'active', 'suspended', 'failed'))`,
+	database.SomeOwnDatabases: named + `ALTER TABLE tenant ADD COLUMN placement varchar(16) NOT NULL DEFAULT 'shared' CHECK (placement IN ('shared', 'dedicated', 'moving'))`,
+}
+
+const named = `ALTER TABLE tenant ADD COLUMN database_name varchar(63) GENERATED ALWAYS AS ('t_' || replace(id::text, '-', '')) STORED,
+	ADD COLUMN schema_version integer NOT NULL DEFAULT 0;
+`
+
+// ofDatabase makes a database, points the address to it and connects as its owner.
+func ofDatabase(t *testing.T, server *pgx.Conn, address *url.URL, name string) *pgx.Conn {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := server.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	address.Path = "/" + name
+	owner, err := pgx.Connect(ctx, address.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		rows, _ := owner.Query(ctx, "SELECT d.datname::text FROM tenant t JOIN pg_database d ON d.datname = t.database_name")
+		names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Error(err)
+		}
+		_ = owner.Close(ctx)
+		for _, name := range append(names, name) {
+			if _, err := server.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	return owner
 }
 
 // One returns the only value of a query, which must have one row.

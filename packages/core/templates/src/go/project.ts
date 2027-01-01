@@ -2,6 +2,7 @@ import type { EntityModel, ProjectModel } from '../nest/model.js';
 import { ASK_PERMISSION, askEntities, askRoles } from '../nest/ask/model.js';
 import { INSTRUCTIONS } from '../nest/ask/instructions.js';
 import { openapiDocument } from '../nest/contracts/contracts.js';
+import { tenantRestoreOrder } from '../nest/disaster-recovery/scripts.js';
 import { graphqlSdl } from '../nest/graphql/graphql.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { jobsRoute } from '../nest/jobs/model.js';
@@ -38,6 +39,12 @@ func main() {
 `;
 }
 
+/** The tables of a tenant that moves, those that others point at first. Without an order that suits their foreign keys there are none. */
+function movableTables(m: ProjectModel): readonly string[] {
+  const { tables, joins, cyclic } = tenantRestoreOrder(m);
+  return cyclic ? [] : [...tables, ...joins];
+}
+
 /** Only the package of the broker that a project uses becomes part of its program. */
 const BROKERS = { nats: { setting: 'NATS', name: 'natsbroker' }, mqtt: { setting: 'MQTT', name: 'mqttbroker' } } as const;
 
@@ -71,7 +78,8 @@ export function appFile(m: ProjectModel): string {
       ['Offline', when(m.offline !== undefined)],
       ['CloudLogging', when(m.serverless === 'google-cloud-run')],
     ]))],
-    ['Tenancy', m.tenancy.mode === 'schema' ? 'database.OwnSchemas' : m.tenancy.mode === 'single' ? undefined : 'database.SharedTables'],
+    ['Tenancy', m.tenancy.mode === 'single' ? undefined : `database.${{ shared: 'SharedTables', schema: 'OwnSchemas', database: 'OwnDatabases', hybrid: 'SomeOwnDatabases' }[m.tenancy.mode]}`],
+    ['TenantTables', m.tenancy.mode === 'hybrid' ? whenAny(movableTables(m), strings) : undefined],
     ['Policies', 'security.Policies()'],
     ['Entities', block('[]*record.Entity{', packages.map(name => `${name}.Descriptor(),`))],
     ['Migrations', 'migrations.Files'],

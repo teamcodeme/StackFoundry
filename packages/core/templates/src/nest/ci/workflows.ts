@@ -102,7 +102,7 @@ ${m.identity ? '' : "        if: ${{ env.E2E_USERNAME != '' }}\n"}        env:
           ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO e2e_app;` : ''}
           SQL${users}${m.tenancy.mode === 'database' ? `
           # Database tenancy: the tenant provisioner (owner role) creates tenant databases for the e2e_app role.
-          TENANT_APP_ROLE=e2e_app nohup node apps/api/dist/database/tenants.generated.js watch 2 > tenants-e2e.log 2>&1 &` : ''}
+          TENANT_APP_ROLE=e2e_app nohup ${stackOf(m).tenants.program} watch 2 > tenants-e2e.log 2>&1 &` : ''}
           DATABASE_URL=postgres://e2e_app:e2e_app@localhost:5432/${db} DATABASE_MIGRATIONS_RUN=false TRUST_PROXY=true${m.identity ? ' RATE_LIMIT_LOGIN_PER_MINUTE=1000' : ''} \\
             nohup node apps/api/dist/main.js > api-e2e.log 2>&1 &
           docker build -f apps/web/Dockerfile.generated -t web-e2e .

@@ -11,7 +11,7 @@ import { ok } from '../helpers/compiler.mjs';
 const fixtures = new URL('../fixtures/generator/', import.meta.url);
 const runtime = new URL('../../packages/generators/go/runtime/', import.meta.url);
 const read = (path, root) => readFileSync(new URL(path, root), 'utf8');
-const FIXTURES = ['go-store', 'go-tenant-store', 'go-schema-store'];
+const FIXTURES = ['go-store', 'go-tenant-store', 'go-schema-store', 'go-db-store', 'go-hybrid-store'];
 const options = { generatorVersion: '0.0.0' };
 const BACKEND = 'backend: { language: golang, framework: gin, provider: native }\n';
 
@@ -58,9 +58,10 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
   assert.ok(shared.length > 20);
   const start = 'tests/conformance/model.generated.json';
   for (const path of shared.filter(p => p !== start)) assert.equal(own[path], nest[path], path);
-  const withoutStart = text => { const model = JSON.parse(text); delete model.service.start; delete model.service.files; return model; };
+  const withoutStart = text => { const model = JSON.parse(text); for (const command of ['start', 'provision', 'files']) delete model.service[command]; return model; };
   assert.deepEqual(withoutStart(own[start]), withoutStart(nest[start]), 'the suites expect the same of both services');
-  const tables = text => [...text.matchAll(/CREATE TABLE "(\w+)"/g)].map(x => x[1]);
+  // NestJS writes what runs for every tenant apart, so the same tables can stand in another order, or twice.
+  const tables = text => [...new Set([...text.matchAll(/CREATE TABLE "(\w+)"/g)].map(x => x[1]))].sort();
   assert.deepEqual(tables(own['apps/api/internal/database/migrations/0001-initial-schema.generated.sql']), tables(nest['apps/api/src/database/migrations/0001-initial-schema.generated.ts']));
   assert.deepEqual(Object.keys(own).filter(p => p.startsWith('apps/api/') && p.endsWith('.ts')), [], 'no TypeScript in the service');
 });
@@ -70,6 +71,8 @@ for (const [name, selected] of [
   ['go-store', { tenancy: 'single', messaging: 'nats', ...EVERYTHING }],
   ['go-tenant-store', { tenancy: 'shared', messaging: 'mqtt', storage: true, ...EVERYTHING }],
   ['go-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
+  ['go-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
+  ['go-hybrid-store', { tenancy: 'hybrid', messagePack: true, accessRules: true, jobs: true, metering: true, kubernetes: true }],
   ['go-run-store', { tenancy: 'shared', messaging: 'nats', storage: true, jobs: true, cloudRun: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
@@ -90,11 +93,37 @@ test('a migration says which statements run for every tenant with a schema of it
     step('one', undefined, ['A1', '/* every tenant schema */ A2'], ['a']),
     step('two', 'tenant', ['B1', 'B2;'], ['b']),
     step('three', undefined, ['C'], ['c']),
-  ]);
+  ], 'schema');
   assert.match(text, /^-- \[safe\] \[tenant\] two: two$/m);
   const [, up, down] = /\n-- up\n([^]*)\n\n-- down\n([^]*)$/.exec(text);
   assert.equal(up, 'A1;\n\n-- in every tenant schema:\n\nA2;\n\nB1;\n\nB2;\n\n-- once:\n\nC;');
   assert.equal(down, 'c;\n\n-- in every tenant schema:\n\nb;\n\n-- once:\n\na;\n');
+  for (const tenancy of ['database', 'hybrid']) {
+    assert.match(go.migrationFile({ seq: 2, slug: 'schema-update' }, [step('one', 'tenant', ['A'], ['a'])], tenancy), /\n-- up\n-- in every tenant database:\n\nA;\n\n-- down\n-- in every tenant database:\n\na;\n$/);
+  }
+});
+
+test('tenants with databases of their own: the service gets the tables that can move, and operators the commands of its program', () => {
+  const schema = 'entity Shelf { code String }\nentity Item { name String }\nentity Label { text String }\nrelationship ManyToOne { Item{shelf(code)} to Shelf }\nrelationship ManyToMany { Item{labels(text)} to Label{items} }';
+  const files = mode => generated(schema, `tenancy: { mode: ${mode} }\ndeployment: { kubernetes: true }\nsecurity: { secrets: { provider: kubernetes } }\n`);
+  const [database, hybrid] = [files('database'), files('hybrid')];
+  const app = own => own['apps/api/internal/app/app.generated.go'];
+  assert.match(app(database), /Tenancy: +database\.OwnDatabases,/);
+  assert.doesNotMatch(app(database), /TenantTables/);
+  assert.match(app(hybrid), /Tenancy: +database\.SomeOwnDatabases,/);
+  const [, moved] = /TenantTables: +\[\]string\{([^}]*)\}/.exec(app(hybrid));
+  const order = moved.replaceAll('"', '').split(/,\s*/).filter(Boolean);
+  assert.ok(order.indexOf('shelf') < order.indexOf('item') && order.indexOf('item') < order.findIndex(x => /label.*item|item.*label/.test(x)), moved);
+  const cycle = generated('entity Node { name String }\nrelationship ManyToOne { Node{parent(name)} to Node }', 'tenancy: { mode: hybrid }\n');
+  assert.doesNotMatch(app(cycle), /TenantTables/, 'tables whose keys form a circle cannot be moved');
+  assert.match(database['infrastructure/docker/compose.generated.yaml'], /command: \[\/app\/api, tenants, watch, "5"\]/);
+  assert.ok(hybrid['disaster-recovery/runbooks/tenant-move.md'].includes('apps/api/bin/api tenants move <tenant-id> dedicated'));
+  for (const own of [database, hybrid]) for (const [path, text] of Object.entries(own).filter(([p]) => !p.startsWith('tests/conformance/'))) {
+    assert.doesNotMatch(text, /tenants\.generated\.js|tenants:(move|migrate|status|watch)/, path);
+  }
+  const answers = own => Object.keys(JSON.parse(own['apps/api/internal/contract/openapi.generated.json']).paths['/api/items'].get.responses);
+  assert.ok(answers(database).includes('503') && answers(hybrid).includes('503') && !answers(files('shared')).includes('503'), 'the contract names the answer for a tenant whose database is not ready');
+  assert.deepEqual(JSON.parse(database['tests/conformance/model.generated.json']).service.provision, ['./bin/api', 'tenants', 'provision']);
 });
 
 test('the runtime arrives complete, with its tests, under the module path of the project', () => {
@@ -113,7 +142,7 @@ test('the tests of the runtime use the tables that the generated migrations make
   assert.ok(note, 'an entity for tests of records');
   const migration = generated('@Searchable\nentity A { name String }', 'tenancy: { mode: shared }\nintegrations: { messaging: nats, search: elasticsearch }\nsecurity: { accessRules: true }\njobs: true\noffline: { entities: all }\nobservability: { metering: true, tracing: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql'];
   const made = tables(migration);
-  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'search_queue', 'sync_change', 'sync_state', 'tenant', 'usage_counter']);
+  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'audit_log', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'search_queue', 'sync_change', 'sync_state', 'tenant', 'tenant_member', 'usage_counter']);
   for (const [name, columns] of Object.entries(own)) assert.equal(columns, made[name], name);
   const trigger = text => /FUNCTION "sync_record"\(\) RETURNS trigger LANGUAGE plpgsql(?: SET search_path = [\w, ]+)? (AS \$fn\$[^]*?\$fn\$)/.exec(text)[1];
   assert.equal(trigger(schema), trigger(migration));
@@ -185,7 +214,7 @@ test('the client of the cache is only in the program of a project that has a cac
 
 test('what the Go backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
-    ['tenancy: { mode: database }\n', 'tenancy.mode: database'],
+    ['deployment: { serverless: aws-lambda }\nsecurity: { secrets: { provider: aws-secrets-manager } }\n', 'deployment.serverless: aws-lambda'],
   ]) {
     const errors = errorsOf('entity A { name String }', extra).join('\n');
     assert.ok(errors.includes(name) && errors.includes('not available for the Go backend yet'), `${extra}: ${errors}`);

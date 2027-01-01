@@ -47,6 +47,7 @@ function componentValues(c: KubeComponent, k: KubernetesModel): Record<string, u
     ...(c.migrateCommand ? { migrateCommand: c.migrateCommand } : {}),
     tenantProvisioner: c.tenantProvisioner === true,
     ...(c.tenantMoves ? { tenantMoves: true } : {}),
+    ...(c.tenantsCommand ? { tenantsCommand: c.tenantsCommand } : {}),
     cachePeers: c.cache ? [{ podSelector: { matchLabels: { 'stackfoundry.io/cache': c.name } } }] : [],
     cachePort: 6379,
     messagingPeers: c.messaging ? [{ podSelector: { matchLabels: { 'stackfoundry.io/messaging': c.name } } }] : [],
@@ -454,7 +455,7 @@ spec:
         - name: tenant-provisioner
           image: {{ include "sf.image" $ctx }}
           imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
-          command: [node, dist/database/tenants.generated.js, watch, "5"]
+          command: {{ toJson (concat $c.tenantsCommand (list "watch" "5")) }}
           env:
             {{- include "sf.env" $ctx | nindent 12 }}
             - name: TENANT_APP_ROLE
@@ -573,7 +574,7 @@ spec:
             - name: tenant-move
               image: {{ include "sf.image" $ctx }}
               imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
-              command: [node, dist/database/tenants.generated.js, move, $(MOVE_TENANT), $(MOVE_TO)]
+              command: {{ toJson (concat $c.tenantsCommand (list "move" "$(MOVE_TENANT)" "$(MOVE_TO)")) }}
               env:
                 {{- include "sf.env" $ctx | nindent 16 }}
                 - name: TENANT_APP_ROLE

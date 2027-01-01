@@ -26,6 +26,8 @@ type Tenant struct {
 	Roles []string
 	// Quotas are the most records of a resource; one that is missing has no limit.
 	Quotas map[string]int64
+	// Dedicated is set when some tenants have a database of their own and this is one of them (ADR 0058).
+	Dedicated bool
 }
 
 // Info belongs to one request. The principal is set once the token has been checked, the tenant once the caller's

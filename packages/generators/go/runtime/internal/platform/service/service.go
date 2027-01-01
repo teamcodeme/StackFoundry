@@ -6,7 +6,6 @@ package service
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -53,6 +52,8 @@ type Definition struct {
 	Entities []*record.Entity
 	// Tenancy says whether the records belong to tenants, and what keeps them apart.
 	Tenancy database.Tenancy
+	// TenantTables are the tables that hold records of tenants, parents first. Only moving a tenant needs them (ADR 0058).
+	TenantTables []string
 	// Migrations is the folder with the files of the schema.
 	Migrations fs.FS
 	// Contract is the OpenAPI document.
@@ -103,6 +104,7 @@ const manual = `usage:
   api migrate               apply the pending migrations
   api migrate --status      describe them, and change nothing
   api migrate --revert n    take back the last n migrations
+  api tenants               describe the commands for databases of tenants
   api files                 compare the files of the records with the bucket
   api files --orphans       name the objects that no record points at, too
   api health                ask the running service whether it is alive`
@@ -117,6 +119,8 @@ func Main(definition Definition) int {
 		err = serve(ctx, definition)
 	case args[0] == "migrate":
 		err = migrate(ctx, definition, args[1:], os.Stdout)
+	case args[0] == "tenants" && definition.Tenancy.Databases():
+		err = tenants(ctx, definition, args[1:], os.Stdout)
 	case args[0] == "files" && definition.Storage != nil:
 		err = checkFiles(ctx, definition, args[1:], os.Stdout)
 	case len(args) == 1 && args[0] == "health":
@@ -129,47 +133,6 @@ func Main(definition Definition) int {
 		return 1
 	}
 	return 0
-}
-
-func migrate(ctx context.Context, definition Definition, args []string, out io.Writer) error {
-	flags := flag.NewFlagSet("migrate", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	describe := flags.Bool("status", false, "")
-	revert := flags.Int("revert", 0, "")
-	if err := flags.Parse(args); err != nil || flags.NArg() > 0 || (flags.NFlag() > 0 && !*describe && *revert < 1) || (*describe && *revert != 0) {
-		return errors.New(manual)
-	}
-	settings, err := config.LoadDatabase(os.LookupEnv)
-	if err != nil {
-		return err
-	}
-	db, err := database.Open(ctx, settings, definition.Tenancy)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	migrations, err := database.Migrations(definition.Migrations)
-	if err != nil {
-		return err
-	}
-	migrator := database.NewMigrator(db, migrations)
-	switch {
-	case *describe:
-		return migrator.Status(ctx, out)
-	case *revert > 0:
-		if err := migrator.Revert(ctx, *revert); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(out, "Reverted %d migration(s).\n", *revert)
-		return err
-	default:
-		count, err := migrator.Run(ctx)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(out, "Applied %d migration(s).\n", count)
-		return err
-	}
 }
 
 // checkFiles fails when a file is missing, so that a script stops before callers return.
@@ -260,12 +223,12 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	defer stopTracing()
 	db.Traced = tracer != nil && definition.Messaging != nil
+	tables, err := newSchema(definition, settings.Database, db)
+	if err != nil {
+		return err
+	}
 	if settings.Database.MigrationsRun {
-		migrations, err := database.Migrations(definition.Migrations)
-		if err != nil {
-			return err
-		}
-		if _, err := database.NewMigrator(db, migrations).Run(ctx); err != nil {
+		if err := tables.migrate(ctx, io.Discard); err != nil {
 			return err
 		}
 	}
@@ -329,16 +292,22 @@ func serve(ctx context.Context, definition Definition) error {
 		accessRules = rules.New(db, definition.Policies, trail, logger, settings.RulesRefresh)
 		routes = append(routes, accessRules.Routes()...)
 	}
-	var tenants *tenant.Register
+	var register *tenant.Register
 	if db.MultiTenant {
-		tenants = tenant.New(db, trail, records.OfTenants())
-		routes = append(routes, tenants.Routes()...)
+		register = tenant.New(db, trail, records.OfTenants())
+		if tables.provisioner != nil {
+			register.Version = tables.provisioner.Version()
+			if settings.Database.MigrationsRun { // the service runs as the owner
+				register.Provision = tables.provisioner.Provision
+			}
+		}
+		routes = append(routes, register.Routes()...)
 	}
 	var scheduled *jobs.Runner
 	if definition.Jobs != nil {
 		parts := jobs.Parts{Settings: settings.Jobs, Database: db, Audit: trail, Metrics: measured.Jobs(), Logger: logger}
-		if tenants != nil {
-			parts.Tenant = tenants.Active
+		if register != nil {
+			parts.Tenant = register.Active
 		}
 		if scheduled, err = jobs.New(parts, definition.Jobs(tools)); err != nil {
 			return err
@@ -367,7 +336,7 @@ func serve(ctx context.Context, definition Definition) error {
 		routes = append(routes, definition.Routes(tools)...)
 	}
 	handler := server.New(server.Parts{
-		Config: settings, Logger: logger, Metrics: measured, Verifier: verifier, Policies: definition.Policies, Audit: trail, Monitor: monitor, Tenants: tenants, Rules: accessRules,
+		Config: settings, Logger: logger, Metrics: measured, Verifier: verifier, Policies: definition.Policies, Audit: trail, Monitor: monitor, Tenants: register, Rules: accessRules,
 		Usage: meter, Tracer: tracer, Cache: answers, Contract: definition.Contract,
 	}, routes)
 	var remote Remote
