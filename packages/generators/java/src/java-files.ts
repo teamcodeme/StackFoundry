@@ -57,6 +57,10 @@ export function javaFiles(m: nest.ProjectModel): RenderedFile[] {
     put(`${api}src/main/resources/contract/graphql.generated.graphql`, java.graphqlDocument(m));
     put('docs/api/graphql.generated.md', nest.graphqlDoc(m));
   }
+  if (nest.remoteReferences(m).length) {
+    put('disaster-recovery/federation/check-references.generated.sh', nest.referencesCheckScript(m), true);
+    put('disaster-recovery/runbooks/cross-service-references.md', nest.referencesRunbook(m));
+  }
   if (m.ask) source(`${own}.app`, 'PlainQuestions', java.plainQuestionsFile(m));
   if (m.jobs) {
     source(`${own}.app`, 'OwnJobs', java.jobsFile(m));

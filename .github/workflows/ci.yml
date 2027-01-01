@@ -805,8 +805,9 @@ jobs:
 
   generated-microservices:
     # Proves gateway topologies (P5, ADRs 0027 and 0028): generate micro-store (a gateway and two NestJS services from
-    # JDL application blocks) and go-micro-store (the same with Go services, ADR 0097), then install, lint, build, migrate and test every service on its own PostgreSQL
-    # database, start both services behind the generated nginx gateway and run the generated smoke test through it.
+    # JDL application blocks), go-micro-store and java-micro-store (the same with Go services, ADR 0097, and with Java services, ADR 0117),
+    # then install, lint, build, migrate and test every service on its own PostgreSQL database,
+    # start both services behind the generated nginx gateway and run the generated smoke test through it.
     name: Generated microservices (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -818,6 +819,8 @@ jobs:
             start: node dist/main.js
           - fixture: go-micro-store
             start: ./bin/api
+          - fixture: java-micro-store
+            start: java -jar target/api.jar
     services:
       postgres:
         image: postgres:17-alpine
@@ -847,6 +850,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Java 21, which the runners have
+        if: startsWith(matrix.fixture, 'java-')
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # verified v5 ref
         if: startsWith(matrix.fixture, 'go-')
         with:
@@ -1086,7 +1094,7 @@ jobs:
           docker logs keycloak 2>&1 | tail -100 || true
 
   generated-kubernetes:
-    # Proves the Kubernetes target (P5, ADR 0029): generate a gateway topology (micro-store, and go-micro-store with Go services), a full-stack app with a
+    # Proves the Kubernetes target (P5, ADR 0029): generate a gateway topology (micro-store, go-micro-store with Go services and java-micro-store with Java services), a full-stack app with a
     # cache (kube-store) and a service in Go (go-kube-store) and in Java (java-kube-store), lint and schema-check the Helm chart, then deploy each to a kind cluster with throwaway
     # databases and run the generated checks: routing, auth at the API and NetworkPolicy denials.
     name: Generated Kubernetes (${{ matrix.fixture }}, kind)
@@ -1095,7 +1103,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [micro-store, go-micro-store, kube-store, go-kube-store, java-kube-store, doc-store, go-doc-store, java-doc-store, hybrid-store, go-hybrid-store]
+        fixture: [micro-store, go-micro-store, java-micro-store, kube-store, go-kube-store, java-kube-store, doc-store, go-doc-store, java-doc-store, hybrid-store, go-hybrid-store]
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
     steps:

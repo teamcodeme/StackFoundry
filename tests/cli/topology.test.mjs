@@ -9,6 +9,7 @@ import { run } from '../../packages/core/cli/dist/index.js';
 
 const fixture = new URL('../fixtures/generator/micro-store/', import.meta.url);
 const goFixture = new URL('../fixtures/generator/go-micro-store/', import.meta.url);
+const javaFixture = new URL('../fixtures/generator/java-micro-store/', import.meta.url);
 const cli = (cwd, ...args) => run(args, '0.0.0', { cwd });
 const at = (dir, path) => join(dir, ...path.split('/'));
 const read = (dir, path) => readFileSync(at(dir, path), 'utf8');
@@ -230,6 +231,41 @@ test('topology: Go services check references too, and the program of each has on
     assert.match(app(rest, 'orders'), /ReferenceDefaults\{Services: \[\]string\{"catalog"\}\}[^]*References: +reference\.OverHTTP/);
     assert.doesNotMatch(app(rest, 'orders'), /platform\/rpc/);
     assert.match(read(rest, line), /Resource: "products"\}/);
+  } finally { rmSync(rest, { recursive: true, force: true }); }
+});
+
+test('topology: Java services check references too, and the program of each has only what it needs (ADR 0117)', () => {
+  const source = service => `services/${service}/apps/api/src/main/java/${service}/api`;
+  const definition = (dir, service) => read(dir, `${source(service)}/app/ServiceDefinition.java`);
+  const line = `${source('orders')}/modules/core/orderline/OrderLineDescription.java`;
+  const has = (dir, service, path) => existsSync(at(dir, `${source(service)}/platform/${path}`));
+  const dir = project(javaFixture);
+  try {
+    const first = cli(dir, 'generate');
+    assert.equal(first.exitCode, 0, first.stderr);
+    assert.match(first.stdout, /^Generated \. \(gateway \+ 2 Java services, /);
+    for (const f of ['disaster-recovery/federation/check-references.generated.sh', 'disaster-recovery/runbooks/cross-service-references.md']) {
+      assert.ok(existsSync(at(dir, `services/orders/${f}`)), f);
+      assert.equal(existsSync(at(dir, `services/catalog/${f}`)), false, f);
+    }
+    assert.match(definition(dir, 'orders'), /\.references\(true, "catalog"\)[^]*\.references\(settings -> new Checker\(settings, new OverGrpc\(settings\)\)\)/);
+    assert.doesNotMatch(definition(dir, 'catalog'), /references/);
+    assert.deepEqual(['reference/Checker.java', 'rpc/OverGrpc.java', 'rpc/Rpc.java'].map(f => [has(dir, 'orders', f), has(dir, 'catalog', f)]), [[true, false], [true, false], [true, true]]);
+    assert.match(read(dir, line), /\.foreign\(\s+new ForeignReference\("productId", "catalog", "products", "catalog\.v1\.CatalogReadService\/GetProduct"\)\)/);
+    for (const f of ['docs/topology.generated.md', 'services/orders/.env.example']) assert.match(read(dir, f), /only inside `?Request\.current\(\)\.asService\(\)\.run\(\.\.\.\)/, f);
+    assert.ok('503' in JSON.parse(read(dir, 'services/orders/apps/api/src/main/resources/contract/openapi.generated.json')).paths['/api/order-lines'].post.responses);
+    assert.match(cli(dir, 'generate').stdout, /Nothing changed\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+
+  const rest = project(javaFixture);
+  try {
+    const cfg = join(rest, 'config/stackfoundry.config.yaml');
+    writeFileSync(cfg, readFileSync(cfg, 'utf8').replace(/api:\n(  .*\n)+/, ''));
+    const out = cli(rest, 'generate');
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.match(definition(rest, 'orders'), /\.references\(false, "catalog"\)[^]*new Checker\(settings, new OverHttp\(settings\)\)/);
+    assert.equal(has(rest, 'orders', 'rpc/OverGrpc.java'), false);
+    assert.match(read(rest, line), /"products", ""\)/);
   } finally { rmSync(rest, { recursive: true, force: true }); }
 });
 

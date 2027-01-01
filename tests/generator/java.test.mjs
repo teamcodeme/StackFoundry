@@ -108,7 +108,7 @@ test('the runtime arrives complete, with its tests, in the packages of the proje
   const files = generated('entity A { name String }');
   const sources = readdirSync(new URL('src/', runtime), { recursive: true }).filter(p => p.endsWith('.java'));
   assert.ok(sources.some(p => p.endsWith('Test.java')));
-  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\/|cache\/redis\/|storage\/s3\/|platform\/(graphql|ask|document)\//.test(path); // only a project with events, gRPC, tracing, a cache, a bucket, GraphQL, questions in plain language or documents has them
+  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/(rpc|reference)\/|tracing\/otlp\/|cache\/redis\/|storage\/s3\/|platform\/(graphql|ask|document)\//.test(path); // only a project with events, gRPC, references between services, tracing, a cache, a bucket, GraphQL, questions in plain language or documents has them
   for (const path of sources) assert.equal(`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}` in files, !optional(path), path);
   assert.match(files['apps/api/pom.xml'], /<groupId>shop<\/groupId>/);
   assert.match(files['apps/api/pom.xml'], /<start-class>shop\.api\.Application<\/start-class>/);

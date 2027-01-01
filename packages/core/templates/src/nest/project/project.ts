@@ -221,7 +221,7 @@ export function envExample(m: ProjectModel): string {
         'REFERENCES_GRPC_TLS=false',
       ] : []),
       'REFERENCES_TIMEOUT_MS=3000',
-      `# This service's own account (ADR 0046), used only inside runAsService (event handlers, sagas, jobs): the`,
+      `# This service's own account (ADR 0046), used only inside ${stackOf(m).ownAccount} (event handlers, sagas, jobs): the`,
       `# ${m.topology.service}-service client of the realm import, client credentials. Secret: 32+ random characters.`,
       `SERVICE_CLIENT_ID=${m.topology.service}-service`,
       'SERVICE_CLIENT_SECRET=',

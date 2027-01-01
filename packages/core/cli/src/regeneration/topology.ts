@@ -271,6 +271,7 @@ export function planTopology(input: PlanInput & { readonly outDir: string }): To
   ]))].sort();
   const realm: gw.RealmModel | undefined = config.auth.mode === 'keycloak' ? {
     realm: project,
+    ownAccount: nest.stackOf(prepared[0]!.model).ownAccount,
     services: prepared.map(p => ({
       name: p.name,
       roles: policyRoles(p.model),

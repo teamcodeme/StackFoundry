@@ -3,6 +3,7 @@ import { INSTRUCTIONS } from '../nest/ask/instructions.js';
 import { ASK_PERMISSION, askEntities, askRoles } from '../nest/ask/model.js';
 import { BROADCAST_PERMISSION, type BroadcastTarget, broadcastTargets, hasBroadcast } from '../nest/broadcast/model.js';
 import { movableTables } from '../nest/disaster-recovery/scripts.js';
+import { grpcReferences, referencedServices } from '../nest/federation/references.js';
 import { graphqlSdl } from '../nest/graphql/graphql.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
 import { jobsRoute } from '../nest/jobs/model.js';
@@ -57,6 +58,8 @@ function superfluous(m: ProjectModel): (path: string) => boolean {
   const packages = [
     ...brokersWithout(m).map(name => `/platform/messaging/${name}/`),
     ...(m.grpc ? [] : ['/platform/rpc/', '/test/resources/grpc/']),
+    ...(referencedServices(m).length ? [] : ['/platform/reference/']),
+    ...(grpcReferences(m) ? [] : ['/platform/rpc/OverGrpc']),
     ...(m.observability.tracing ? [] : ['/platform/tracing/otlp/']),
     ...(m.cache ? [] : ['/platform/cache/redis/']),
     ...(m.storage ? [] : ['/platform/storage/s3/']),
@@ -145,6 +148,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.ask ? [`ask(${java.use(`${own}.platform.config.AskProvider`)}.${m.ask.provider.toUpperCase().replace('-', '_')})`] : []),
     ...(m.offline ? ['offline(true)'] : []),
     ...(m.documents ? ['documents(true)'] : []),
+    ...(referencedServices(m).length ? [`references(${grpcReferences(m)}, ${strings(referencedServices(m))})`] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
@@ -165,6 +169,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.storage ? [`.storage(${java.use(`${own}.platform.storage.s3.S3`)}::new)`] : []),
     ...(m.graphql ? [`.graphql(${java.use(`${own}.platform.graphql.Graphql`)}::route)`] : []),
     ...(m.ask ? ['.ask(PlainQuestions::route)'] : []),
+    ...(referencedServices(m).length ? [`.references(settings -> new ${java.use(`${own}.platform.reference.Checker`)}(settings, new ${java.use(`${own}.platform.${grpcReferences(m) ? 'rpc.OverGrpc' : 'reference.OverHttp'}`)}(settings)))`] : []),
   ];
   return java.text(GENERATED_JAVA, `/** Puts this service together. */
 public final class ServiceDefinition {

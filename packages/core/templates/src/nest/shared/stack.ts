@@ -57,6 +57,8 @@ export interface Stack {
   readonly runtimeMetrics: string;
   /** Where your event handlers are, and what a step of a saga calls its idempotency key. */
   readonly eventHandlers: string;
+  /** Runs work with the service's own account (ADR 0046), as people write it. */
+  readonly ownAccount: string;
   readonly idempotencyKey: string;
   /** Compares the files of the records with the bucket (ADR 0050), as a runbook shows it. */
   readonly checkFiles: string;
@@ -127,6 +129,7 @@ const NODE: Stack = {
   policyExtensions: 'apps/api/src/security/policies/policy-extensions.ts',
   runtimeMetrics: '`process_*`, `nodejs_*`',
   eventHandlers: 'apps/api/src/messaging/event-handlers.ts',
+  ownAccount: 'runAsService(...)',
   idempotencyKey: 'ctx.idempotencyKey',
   checkFiles: 'DATABASE_URL=... STORAGE_BUCKET=... node disaster-recovery/storage/check-objects.generated.mjs',
   jobs: { file: 'apps/api/src/jobs/jobs.ts', runId: 'ctx.runId', end: 'its `signal`' },
@@ -203,6 +206,7 @@ const GO: Stack = {
   policyExtensions: 'apps/api/internal/security/policy-extensions.go',
   runtimeMetrics: '`process_*`, `go_*`',
   eventHandlers: 'apps/api/internal/app/event-handlers.go',
+  ownAccount: 'reference.AsService(ctx)',
   idempotencyKey: 'work.IdempotencyKey',
   checkFiles: 'DATABASE_URL=... STORAGE_BUCKET=... apps/api/bin/api files',
   jobs: { file: 'apps/api/internal/app/jobs.go', runId: 'run.ID', end: 'the end of its `ctx`' },
@@ -286,6 +290,7 @@ function java(m: Pick<ProjectModel, 'name'>): Stack {
     policyExtensions: `${own}/security/OwnPolicies.java`,
     runtimeMetrics: '`process_*`, `jvm_*`',
     eventHandlers: `${own}/app/OwnEventHandlers.java`,
+    ownAccount: 'Request.current().asService().run(...)',
     idempotencyKey: 'work.idempotencyKey()',
     checkFiles: `DATABASE_URL=... STORAGE_BUCKET=... ${JAR} files`,
     jobs: { file: `${own}/app/OwnJobs.java`, runId: 'run.id()', end: 'an interrupt' },

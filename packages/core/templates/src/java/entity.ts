@@ -4,6 +4,7 @@ import { pgName } from '../nest/database/schema.js';
 import { includableRelations } from '../nest/entity/includes.js';
 import { featureFilters, filterKind, sortableOf } from '../nest/entity/model-files.js';
 import { isBinary, ownerMany, ownerSingle } from '../nest/entity/types.js';
+import { referencesOf, remotePath } from '../nest/federation/references.js';
 import { isSynced, recordShape } from '../nest/offline/model.js';
 import { recordToolsOf, type RecordToolsModel } from '../nest/records/model.js';
 import { searchFields } from '../nest/search/search.js';
@@ -165,6 +166,7 @@ function descriptionSteps(e: EntityModel, m: ProjectModel, file: JavaFile): stri
     ...all('fields', e.fields.flatMap(x => fieldsOf(x, m, platform)), x => x),
     ...all('files', e.files ?? [], x => `new ${platform('record.FileField')}(${strings([x.name, x.kebab, x.column])}, ${x.image}, ${x.maxBytes})`),
     ...all('references', e.relations.filter(ownerSingle), r => `new ${platform('record.Reference')}(${strings([r.name, r.dtoProperty!, r.joinColumn!, r.target])}, ${display(r)}, ${r.required})`),
+    ...all('foreign', referencesOf(m, e), r => `new ${platform('record.ForeignReference')}(${strings([r.property, r.service, r.resource, r.rpc ? remotePath(r).slice(1) : ''])})`),
     ...all('links', e.relations.filter(ownerMany), r => `new ${platform('record.Links')}(${strings([r.name, r.dtoProperty!, pgName(r.joinTable!.name), r.joinTable!.ownerColumn, r.joinTable!.targetColumn, r.target])}, ${display(r)})`),
     ...when(e.versionField !== undefined, `version(${str(e.versionField ?? '')})`),
     ...when(f.audited, 'audited()'),

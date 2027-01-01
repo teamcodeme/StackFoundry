@@ -150,6 +150,7 @@ const javaRules: Record<string, CapabilityRule> = {
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED, 'integration.storage.s3': SUPPORTED,
   'ai.anthropic': SUPPORTED, 'ai.openai-compatible': SUPPORTED, 'offline': SUPPORTED,
   'feature.searchable': SUPPORTED, 'integration.search.elasticsearch': SUPPORTED,
+  'topology.gateway': SUPPORTED, 'topology.microservice': SUPPORTED,
   'deployment.docker': SUPPORTED, 'deployment.kubernetes': SUPPORTED, 'deployment.serverless.google-cloud-run': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,

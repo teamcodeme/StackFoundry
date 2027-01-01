@@ -22,6 +22,8 @@ export interface RealmServiceModel {
 export interface RealmModel {
   readonly realm: string;
   readonly services: readonly RealmServiceModel[];
+  /** How a service's code works with its own account, in its language. */
+  readonly ownAccount: string;
   /** Composed APIs (build 3): the composer-api audience client and an api:<name> role per API. */
   readonly composer?: {
     readonly roles: readonly string[];
@@ -223,7 +225,7 @@ export function realmDoc(r: RealmModel): string[] {
       '',
       `Client secrets are not in the file. Keycloak reads them from its environment at import (${callers.map(s => `\`${serviceSecretVariable(s.name)}\``).join(', ')}), and each service reads its own as \`SERVICE_CLIENT_SECRET\`. Use 32 or more random characters (\`openssl rand -base64 32\`). To rotate one: regenerate the secret on the client in Keycloak, update the service's secret, restart the service.`,
       '',
-      'A service uses its own account only inside `runAsService(...)` (event handlers, sagas, jobs). Requests from users always forward the caller\'s token, so a user can never read more through a service than they could directly.',
+      `A service uses its own account only inside \`${r.ownAccount}\` (event handlers, sagas, jobs). Requests from users always forward the caller's token, so a user can never read more through a service than they could directly.`,
     ] : []),
     ...(machines.length ? [
       '',
