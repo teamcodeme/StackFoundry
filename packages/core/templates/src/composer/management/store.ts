@@ -12,6 +12,10 @@ export function createStore(config, log) {
   // An idle connection that breaks (database restart) must not end the process.
   pool.on('error', err => log.warn({ err: err.message }, 'gateway store connection lost'));
 
+  // The pool listens only to idle connections. One that breaks in use, even in the moment between two statements, must not
+  // end the process either: the statement that runs or comes next reports it.
+  pool.on('connect', client => client.on('error', () => {}));
+
   /** Connection trouble at any point (SQLSTATE classes 08, 53, 57, or no SQLSTATE at all) means "unavailable"; the rest is a real error. */
   const wrap = err => {
     if (err instanceof StoreUnavailable || err.expected) return err;
