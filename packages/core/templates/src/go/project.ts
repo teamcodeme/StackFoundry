@@ -61,6 +61,7 @@ export function appFile(m: ProjectModel): string {
       ['Project', str(m.name)],
       ['Generator', str(`${m.generator.name} ${m.generator.version}`)],
       ['AuthMode', `config.${{ jwt: 'AuthJWT', oidc: 'AuthOIDC', keycloak: 'AuthKeycloak' }[m.auth.mode]}`],
+      ['Identity', when(m.identity)],
       ['CORSOrigins', whenAny(m.security.corsOrigins, strings)],
       ['BodyLimitBytes', String(m.bodyLimitBytes)],
       ['RateLimit', m.security.rateLimiting ? `config.RateLimitDefaults{Offered: true, Required: ${m.security.level === 'high'}, PerMinute: ${m.security.rateLimitPerMinute}}` : undefined],
@@ -95,6 +96,7 @@ export function appFile(m: ProjectModel): string {
     ['Migrations', 'migrations.Files'],
     ['Contract', 'contract.OpenAPI'],
     ['Routes', 'Routes'],
+    ['Account', when(m.frontend !== undefined)],
     ['Messaging', broker && block('&service.Messaging{', pairs([['Connect', `${broker.name}.New`], ['Handlers', 'EventHandlers'], ['Sagas', 'Sagas']]))],
     ['Jobs', when(m.jobs, 'Jobs')],
     ['Broadcasts', whenAny(broadcastTargets(m), targets => block('[]broadcast.Target{', targets.map(t =>

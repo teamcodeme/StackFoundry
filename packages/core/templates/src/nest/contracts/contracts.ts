@@ -288,7 +288,7 @@ export function openapiDocument(m: ProjectModel): { readonly paths: Record<strin
     }
   }
   if (m.frontend) {
-    paths['/api/account'] = { get: { tags: ['Account'], operationId: 'getAccount', responses: { '200': { description: 'The signed-in caller and their permissions', content: json('Account') }, '401': problem('Missing or invalid token') } } };
+    paths['/api/account'] = { get: { tags: ['Account'], operationId: 'getAccount', responses: { '200': { description: 'The signed-in caller and their permissions', content: json('Account') }, '401': problem('Missing or invalid token'), ...(m.tenancy.mode === 'single' ? {} : { '403': problem('Not a member of the selected tenant') }) } } };
     if (m.tenancy.mode !== 'single') paths['/api/account/tenants'] = { get: { tags: ['Account'], operationId: 'listMyTenants', responses: { '200': { description: 'Active tenants the caller belongs to', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/TenantMembership' } } } } }, '401': problem('Missing or invalid token') } } };
   }
   if (m.identity) {

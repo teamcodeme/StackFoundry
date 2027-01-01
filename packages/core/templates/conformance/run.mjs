@@ -27,7 +27,7 @@ const suiteName = file => basename(file).replace(/\..*$/, '');
 
 const ROOMY = { API_DOCS_ENABLED: 'false', RATE_LIMIT_PER_MINUTE: '100000', RATE_LIMIT_LOGIN_PER_MINUTE: '10000', ACCESS_RULES_REFRESH_MS: '100', JOBS_POLL_MS: '200', BROADCAST_POLL_MS: '200' };
 // In a cache the requests of the other suites still count, unless this service has keys of its own.
-const TIGHT = { RATE_LIMIT_PER_MINUTE: '5', AI_REQUESTS_PER_MINUTE: '2', AI_API_KEY: '', AI_BASE_URL: '', TRUST_PROXY: 'true', CACHE_KEY_PREFIX: `conformance:limits:${randomUUID()}` };
+const TIGHT = { RATE_LIMIT_PER_MINUTE: '5', RATE_LIMIT_LOGIN_PER_MINUTE: '2', AI_REQUESTS_PER_MINUTE: '2', AI_API_KEY: '', AI_BASE_URL: '', TRUST_PROXY: 'true', CACHE_KEY_PREFIX: `conformance:limits:${randomUUID()}` };
 
 async function runRound(files, settings, secrets) {
   const service = await startProject(ROOT, model, secrets, settings);

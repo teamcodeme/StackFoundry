@@ -34,9 +34,11 @@ const DefaultPort = 3000
 
 // Defaults come from the project (stackfoundry.config.yaml), not from the environment.
 type Defaults struct {
-	Project        string
-	Generator      string
-	AuthMode       AuthMode
+	Project   string
+	Generator string
+	AuthMode  AuthMode
+	// Identity keeps users of its own and signs their tokens (ADR 0018).
+	Identity       bool
 	CORSOrigins    []string
 	BodyLimitBytes int64
 	RateLimit      RateLimitDefaults
@@ -174,6 +176,7 @@ type Auth struct {
 	Secret         string
 	JWKSURL        string
 	ClockTolerance time.Duration
+	Identity       Identity
 }
 
 // Metrics are served on a port of their own (ADR 0032). Without a token only a private network protects them.
@@ -471,6 +474,7 @@ func (r reader) auth(defaults Defaults, production bool) Auth {
 			a.JWKSURL = a.Issuer + "/.well-known/jwks.json"
 		}
 	}
+	a.Identity = r.identity(defaults.Identity, a)
 	return a
 }
 

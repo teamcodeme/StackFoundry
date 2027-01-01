@@ -16,6 +16,10 @@ export interface Stack {
   readonly migrateInCheckout: string;
   /** The tool for databases of tenants (ADR 0023, 0058): in the image, as a program below the project folder, and as people type it. */
   readonly tenants: { readonly inImage: readonly string[]; readonly program: string; readonly command: (action: string, ...values: string[]) => string };
+  /** Manages the users that the service keeps itself (ADR 0018), as people and scripts type it in the project folder. */
+  readonly users: (action: string, ...values: string[]) => string;
+  /** Starts the built service, from the project folder. */
+  readonly program: string;
   /** The built program that migrates, below the project folder. */
   readonly migrateProgram: string;
   readonly migrationsDir: string;
@@ -74,6 +78,8 @@ const NODE: Stack = {
     program: 'node apps/api/dist/database/tenants.generated.js',
     command: (action, ...values) => [`npm run tenants:${action} -w apps/api`, ...(values.length ? ['--', ...values] : [])].join(' '),
   },
+  users: (action, ...values) => [`npm run user:${action} -w apps/api --`, ...values].join(' '),
+  program: 'node apps/api/dist/main.js',
   migrateProgram: 'apps/api/dist/database/migrate.generated.js',
   migrationsDir: 'apps/api/src/database/migrations/',
   scripts: {
@@ -135,6 +141,8 @@ const GO: Stack = {
     program: 'apps/api/bin/api tenants',
     command: (action, ...values) => ['apps/api/bin/api tenants', action, ...values].join(' '),
   },
+  users: (action, ...values) => ['apps/api/bin/api users', action, ...values].join(' '),
+  program: 'apps/api/bin/api',
   migrateProgram: 'apps/api/bin/api',
   migrationsDir: 'apps/api/internal/database/migrations/',
   scripts: {

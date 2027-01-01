@@ -287,14 +287,15 @@ jobs:
     # sends its events over NATS, the other over MQTT (ADR 0080). go-schema-store has a PostgreSQL schema for each tenant
     # (ADR 0093), go-db-store a database for each, and go-hybrid-store shared tables with databases for some (ADR 0094); the
     # schema change must reach the tables of a tenant that is there already. go-doc-store has the schema of doc-store, with
-    # documents in MongoDB (ADR 0096).
+    # documents in MongoDB (ADR 0096). go-fullstack-store has the schema of fullstack-store: the service keeps its own users,
+    # and the browser tests of the Angular app run against it (ADR 0098).
     name: Generated Go app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        fixture: [go-store, go-tenant-store, go-schema-store, go-db-store, go-hybrid-store, go-doc-store]
+        fixture: [go-store, go-tenant-store, go-schema-store, go-db-store, go-hybrid-store, go-doc-store, go-fullstack-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -423,6 +424,44 @@ jobs:
           SQL
           DATABASE_URL=postgres://conformance:conformance@localhost:5432/conformance npm run test:conformance 2>&1 | tee /tmp/conformance.log
           grep -Eq '^# pass [1-9][0-9]' /tmp/conformance.log
+      - name: Web unit tests and browser end-to-end tests (nginx + API + PostgreSQL)
+        if: matrix.fixture == 'go-fullstack-store'
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-only-secret-0123456789abcdef0123456789abcdef
+          E2E_BASE_URL: http://localhost:8080
+          E2E_USERNAME: e2e-user
+          E2E_PASSWORD: Browser-Test-Pass-0123456789
+          E2E_ADMIN_USERNAME: e2e-platform
+          E2E_ADMIN_PASSWORD: Platform-Admin-Pass-0123456789
+        run: |
+          shellcheck -S warning apps/web/nginx/*.sh
+          npm run test:web
+          "$PSQL" "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE e2e_app LOGIN PASSWORD 'e2e_app' NOSUPERUSER NOBYPASSRLS;
+          GRANT USAGE ON SCHEMA public TO e2e_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO e2e_app;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO e2e_app;
+          SQL
+          STACKFOUNDRY_USER_PASSWORD="$E2E_PASSWORD" apps/api/bin/api users create "$E2E_USERNAME" ROLE_USER
+          STACKFOUNDRY_USER_PASSWORD="$E2E_ADMIN_PASSWORD" apps/api/bin/api users create "$E2E_ADMIN_USERNAME" ROLE_PLATFORM_ADMIN
+          DATABASE_URL=postgres://e2e_app:e2e_app@localhost:5432/app_test DATABASE_MIGRATIONS_RUN=false TRUST_PROXY=true RATE_LIMIT_LOGIN_PER_MINUTE=1000 \
+            nohup apps/api/bin/api > /tmp/api-e2e.log 2>&1 &
+          api=$!
+          docker build -f apps/web/Dockerfile.generated -t web-e2e .
+          docker run -d --name web-e2e --network host --read-only --tmpfs /tmp -e API_UPSTREAM=http://127.0.0.1:3000 web-e2e
+          for i in $(seq 1 60); do curl -sf http://localhost:8080/api/health/ready >/dev/null && break; sleep 2; done
+          npm exec -w apps/web -- playwright install --with-deps chromium
+          npm run test:e2e 2>&1 | tee /tmp/e2e.log
+          grep -Eq '[1-9][0-9]* passed' /tmp/e2e.log && ! grep -Eq '[0-9]+ (failed|skipped)' /tmp/e2e.log
+          kill "$api"
+          docker rm -f web-e2e
+      - name: E2E logs
+        if: failure() && matrix.fixture == 'go-fullstack-store'
+        run: |
+          cat /tmp/api-e2e.log || true
+          docker logs web-e2e || true
       - name: Container image (non-root, read-only file system)
         if: matrix.fixture == 'go-store'
         working-directory: ${{ env.APP_DIR }}

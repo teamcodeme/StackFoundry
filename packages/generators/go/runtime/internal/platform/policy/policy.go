@@ -249,6 +249,9 @@ func (p *Policies) Simulate(permission string, token, tenant []string, caller Ca
 // Names lists every permission.
 func (p *Policies) Names() []string { return slices.Sorted(maps.Keys(p.permissions)) }
 
+// WithFields lists the entities with rules about their fields.
+func (p *Policies) WithFields() []string { return slices.Sorted(maps.Keys(p.generated.Fields)) }
+
 func sorted(items []string) []string {
 	out := append([]string{}, items...)
 	slices.Sort(out)

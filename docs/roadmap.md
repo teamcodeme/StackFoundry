@@ -254,6 +254,7 @@ Part 17 ([ADR 0094](adr/0094-go-tenant-databases.md)): a database for each tenan
 Part 18 ([ADR 0095](adr/0095-go-reads-and-broadcasts-across-tenants.md)): lists over many tenants, and one record saved in many tenants.
 Part 19 ([ADR 0096](adr/0096-go-mongodb-documents.md)): documents in MongoDB (fixture `go-doc-store`).
 Part 20 ([ADR 0097](adr/0097-go-several-services.md)): several services behind the gateway (fixture `go-micro-store`).
+Part 21 ([ADR 0098](adr/0098-go-full-stack.md)): full-stack projects with a Go service (fixture `go-fullstack-store`).
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

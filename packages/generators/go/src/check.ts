@@ -4,7 +4,6 @@ type Model = nest.ProjectModel;
 
 /** What the Go backend does not offer yet. Nothing is left out silently: a project that asks for it is refused. */
 const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] = [
-  ['mode: fullstack', m => m.frontend !== undefined],
   ['deployment.serverless: aws-lambda', m => m.serverless === 'aws-lambda'],
 ];
 

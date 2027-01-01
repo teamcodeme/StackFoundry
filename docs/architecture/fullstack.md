@@ -81,6 +81,8 @@ and refreshes once on a 401.
 npm install && npm run build
 npm run migration:run
 STACKFOUNDRY_USER_PASSWORD='a long passphrase' npm run user:create -w apps/api -- alice ROLE_ADMIN
+# with a Go service, instead of the line above:
+STACKFOUNDRY_USER_PASSWORD='a long passphrase' apps/api/bin/api users create alice ROLE_ADMIN
 npm start                 # API on :3000
 npm run start:web         # Angular or Vite dev server on :4200, /api proxied to :3000
 docker compose -f infrastructure/docker/compose.generated.yaml up -d   # or everything in containers, web on :8080

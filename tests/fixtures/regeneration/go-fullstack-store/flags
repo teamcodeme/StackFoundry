@@ -1,0 +1,1 @@
+--rename ProductCategory=Category --rename Customer.phone=mobile --rename Product.productCategory=category --approve drop-enum-value:OrderStatus.CANCELLED --approve breaking-api

@@ -15,6 +15,7 @@ export const NEST: Backend = {
   },
   commands: m => ({
     directory: 'apps/api', start: ['node', 'dist/main.js'], provision: m.tenancy.mode === 'database' ? ['node', 'dist/database/tenants.generated.js', 'provision'] : undefined,
+    users: m.identity ? ['node', 'dist/identity/manage-users.generated.js'] : undefined,
     files: m.storage ? ['node', '../../disaster-recovery/storage/check-objects.generated.mjs'] : undefined,
   }),
   files: nestFiles,

@@ -77,10 +77,11 @@ const keycloak = `      - name: Keycloak integration (real server)
  */
 function webSteps(m: ProjectModel, db: string): string {
   const shared = m.tenancy.mode !== 'single';
+  const stack = stackOf(m);
   const users = m.identity ? `
           export STACKFOUNDRY_USER_PASSWORD="$E2E_PASSWORD"
-          npm run user:create -w apps/api -- "$E2E_USERNAME" ${shared ? 'ROLE_USER' : 'ROLE_ADMIN'}${shared ? `
-          STACKFOUNDRY_USER_PASSWORD="$E2E_ADMIN_PASSWORD" npm run user:create -w apps/api -- "$E2E_ADMIN_USERNAME" ${m.tenancy.platformRole}` : ''}` : '';
+          ${stack.users('create', '"$E2E_USERNAME"', shared ? 'ROLE_USER' : 'ROLE_ADMIN')}${shared ? `
+          STACKFOUNDRY_USER_PASSWORD="$E2E_ADMIN_PASSWORD" ${stack.users('create', '"$E2E_ADMIN_USERNAME"', m.tenancy.platformRole)}` : ''}` : '';
   return `      - name: Web unit tests
         run: npm run test:web
       - name: Browser end-to-end tests (web container + API + PostgreSQL)
@@ -104,7 +105,7 @@ ${m.identity ? '' : "        if: ${{ env.E2E_USERNAME != '' }}\n"}        env:
           # Database tenancy: the tenant provisioner (owner role) creates tenant databases for the e2e_app role.
           TENANT_APP_ROLE=e2e_app nohup ${stackOf(m).tenants.program} watch 2 > tenants-e2e.log 2>&1 &` : ''}
           DATABASE_URL=postgres://e2e_app:e2e_app@localhost:5432/${db} DATABASE_MIGRATIONS_RUN=false TRUST_PROXY=true${m.identity ? ' RATE_LIMIT_LOGIN_PER_MINUTE=1000' : ''} \\
-            nohup node apps/api/dist/main.js > api-e2e.log 2>&1 &
+            nohup ${stack.program} > api-e2e.log 2>&1 &
           docker build -f apps/web/Dockerfile.generated -t web-e2e .
           docker run -d --name web-e2e --network host --read-only --tmpfs /tmp -e API_UPSTREAM=http://127.0.0.1:3000 web-e2e
           for i in $(seq 1 60); do curl -sf http://localhost:8080/api/health/ready >/dev/null && break; sleep 2; done
@@ -194,7 +195,7 @@ ${m.search ? `      - name: Elasticsearch (security on, single node)
           command -v mongodump >/dev/null || { sudo docker cp mongo:/usr/bin/mongodump /usr/local/bin/ && sudo docker cp mongo:/usr/bin/mongorestore /usr/local/bin/; }
 ` : ''}      - name: Unit, API contract${m.tenancy.mode !== 'single' ? ', tenant isolation' : ''} and security tests (real PostgreSQL)
         run: ${stackOf(m).language === 'golang' ? 'npm run migration:run && npm test' : 'npm test'}
-${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' ? keycloak + '\n' : ''}${pgTools}
+${m.frontend ? webSteps(m, db) + '\n' : ''}${m.auth.mode === 'keycloak' && stackOf(m).language === 'nodejs' ? keycloak + '\n' : ''}${pgTools}
       - name: Disaster recovery (encrypted backup, restore${m.dr.pointInTimeRecovery ? ', point-in-time recovery' : ''}${m.tenancy.mode !== 'single' ? ', tenant restore' : ''}, RPO/RTO)
         run: npm run test:dr
 `);

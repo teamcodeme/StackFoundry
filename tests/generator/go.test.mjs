@@ -11,7 +11,7 @@ import { ok } from '../helpers/compiler.mjs';
 const fixtures = new URL('../fixtures/generator/', import.meta.url);
 const runtime = new URL('../../packages/generators/go/runtime/', import.meta.url);
 const read = (path, root) => readFileSync(new URL(path, root), 'utf8');
-const FIXTURES = ['go-store', 'go-tenant-store', 'go-schema-store', 'go-db-store', 'go-hybrid-store', 'go-doc-store'];
+const FIXTURES = ['go-store', 'go-tenant-store', 'go-schema-store', 'go-db-store', 'go-hybrid-store', 'go-doc-store', 'go-fullstack-store'];
 const options = { generatorVersion: '0.0.0' };
 const BACKEND = 'backend: { language: golang, framework: gin, provider: native }\n';
 
@@ -59,7 +59,7 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
   assert.ok(shared.length > 20);
   const start = 'tests/conformance/model.generated.json';
   for (const path of shared.filter(p => p !== start)) assert.equal(own[path], nest[path], path);
-  const withoutStart = text => { const model = JSON.parse(text); for (const command of ['start', 'provision', 'files']) delete model.service[command]; return model; };
+  const withoutStart = text => { const model = JSON.parse(text); for (const command of ['start', 'provision', 'files', 'users']) delete model.service[command]; return model; };
   assert.deepEqual(withoutStart(own[start]), withoutStart(nest[start]), 'the suites expect the same of both services');
   // NestJS writes what runs for every tenant apart, so the same tables can stand in another order, or twice.
   const tables = text => [...new Set([...text.matchAll(/CREATE TABLE "(\w+)"/g)].map(x => x[1]))].sort();
@@ -75,6 +75,7 @@ for (const [name, selected] of [
   ['go-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['go-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true, kubernetes: true }],
   ['go-doc-store', { tenancy: 'shared', messaging: 'nats', documents: true, graphql: true, ask: true, grpc: true, search: true, kubernetes: true }],
+  ['go-fullstack-store', { mode: 'fullstack', frontend: 'angular', frontendGenerator: 'native', auth: 'jwt', tenancy: 'shared' }],
   ['go-run-store', { tenancy: 'shared', messaging: 'nats', storage: true, jobs: true, cloudRun: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
@@ -143,9 +144,9 @@ test('the tests of the runtime use the tables that the generated migrations make
   const schema = read('internal/platform/dbtest/schema.sql', runtime);
   const { note, ...own } = tables(schema);
   assert.ok(note, 'an entity for tests of records');
-  const migration = generated('@Searchable\n@Federated\nentity A { name String unique }', 'tenancy: { mode: shared, federation: true }\nintegrations: { messaging: nats, search: elasticsearch }\nsecurity: { accessRules: true }\njobs: true\noffline: { entities: all }\nobservability: { metering: true, tracing: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql'];
+  const migration = generated('@Searchable\n@Federated\nentity A { name String unique }', 'mode: fullstack\nfrontend: { framework: react }\ntenancy: { mode: shared, federation: true }\nintegrations: { messaging: nats, search: elasticsearch }\nsecurity: { accessRules: true }\njobs: true\noffline: { entities: all }\nobservability: { metering: true, tracing: true }\n')['apps/api/internal/database/migrations/0001-initial-schema.generated.sql'];
   const made = tables(migration);
-  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'audit_log', 'broadcast', 'broadcast_delivery', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'search_queue', 'sync_change', 'sync_state', 'tenant', 'tenant_member', 'usage_counter']);
+  assert.deepEqual(Object.keys(own).sort(), ['access_rule', 'app_session', 'app_user', 'audit_log', 'broadcast', 'broadcast_delivery', 'event_ticket', 'inbox_event', 'job_run', 'outbox_event', 'saga_instance', 'scheduled_job', 'search_queue', 'sync_change', 'sync_state', 'tenant', 'tenant_member', 'usage_counter']);
   for (const [name, columns] of Object.entries(own)) assert.equal(columns, made[name], name);
   const trigger = text => /FUNCTION "sync_record"\(\) RETURNS trigger LANGUAGE plpgsql(?: SET search_path = [\w, ]+)? (AS \$fn\$[^]*?\$fn\$)/.exec(text)[1];
   assert.equal(trigger(schema), trigger(migration));
@@ -213,6 +214,30 @@ test('the client of the cache is only in the program of a project that has a cac
   const app = extra => generated('entity A { name String }', extra)['apps/api/internal/app/app.generated.go'];
   assert.match(app('integrations: { cache: valkey }\n'), /config\.CacheDefaults\{Server: "valkey", Encrypted: true\}[^]*Cache: +redis\.New/);
   assert.doesNotMatch(app(''), /cache/i);
+});
+
+test('a full-stack service with its own sign-in has the account, the users and what operators need; others have less', () => {
+  const files = extra => generated('entity Item { name String }', extra);
+  const app = own => own['apps/api/internal/app/app.generated.go'];
+  const paths = own => Object.keys(JSON.parse(own['apps/api/internal/contract/openapi.generated.json']).paths);
+  const web = 'mode: fullstack\nfrontend: { framework: react }\n';
+  const own = files(web);
+  assert.match(app(own), /Identity:/);
+  assert.match(app(own), /Account:/);
+  assert.ok(['/api/account', '/api/auth/login', '/api/auth/refresh', '/api/auth/logout'].every(p => paths(own).includes(p)), paths(own).join(' '));
+  const workflow = own['.github/workflows/ci.generated.yml'];
+  assert.match(workflow, /apps\/api\/bin\/api users create "\$E2E_USERNAME" ROLE_ADMIN/);
+  assert.match(own['README.md'], /apps\/api\/bin\/api users create/);
+  for (const [path, text] of Object.entries(own).filter(([p]) => !p.startsWith('tests/conformance/'))) assert.doesNotMatch(text, /user:create|manage-users|test:keycloak/, path);
+
+  const keycloak = files(`${web}auth: { mode: keycloak }\n`);
+  assert.match(app(keycloak), /Account:/);
+  assert.doesNotMatch(app(keycloak), /Identity:/, 'Keycloak keeps the users');
+  assert.ok(!paths(keycloak).includes('/api/auth/login'));
+  assert.doesNotMatch(keycloak['.github/workflows/ci.generated.yml'], /test:keycloak/, 'no call of a script that a Go project does not have');
+
+  const api = files('');
+  assert.doesNotMatch(app(api), /Identity:|Account:/);
 });
 
 test('what the Go backend does not offer yet is refused by name, never left out silently', () => {

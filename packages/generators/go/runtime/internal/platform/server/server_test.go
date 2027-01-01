@@ -23,6 +23,7 @@ import (
 	"stackfoundry/api/internal/platform/logging"
 	"stackfoundry/api/internal/platform/metrics"
 	"stackfoundry/api/internal/platform/policy"
+	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/request"
 	"stackfoundry/api/internal/platform/status"
 	"stackfoundry/api/internal/platform/tenant"
@@ -59,6 +60,10 @@ func start(t *testing.T, change func(*config.Config)) *Server {
 			return web.OK(body), err
 		}},
 		{Method: http.MethodPost, Path: "/dear", Open: true, PerMinute: 2, Handle: func(*web.Call) (*web.Answer, error) { return web.NoContent(), nil }},
+		{Method: http.MethodPost, Path: "/leave", Open: true, Handle: func(call *web.Call) (*web.Answer, error) {
+			call.SetCookie(&http.Cookie{Name: "visit", MaxAge: -1, HttpOnly: true})
+			return nil, problem.Unauthorized("Gone.")
+		}},
 		{Method: http.MethodGet, Path: "/panic", Open: true, Handle: func(*web.Call) (*web.Answer, error) { panic("the secret plan") }},
 		{Method: http.MethodGet, Path: "/broken", Open: true, Handle: func(*web.Call) (*web.Answer, error) { return nil, errors.New("the secret plan") }},
 		{Method: http.MethodGet, Path: "/half", Open: true, Handle: func(*web.Call) (*web.Answer, error) {
@@ -367,5 +372,12 @@ func TestARouteMayHaveALimitOfItsOwn(t *testing.T) {
 	}
 	if dear, usual := count(http.MethodPost, "/api/dear"), count(http.MethodGet, "/api/open"); dear != 2 || usual != 3 {
 		t.Errorf("got %d and %d", dear, usual)
+	}
+}
+
+func TestAnErrorCanTakeACookieBack(t *testing.T) {
+	w := ask(start(t, nil), http.MethodPost, "/api/leave", "")
+	if got := w.Header().Get("Set-Cookie"); w.Code != http.StatusUnauthorized || got != "visit=; Max-Age=0; HttpOnly" {
+		t.Errorf("got %d with %q", w.Code, got)
 	}
 }

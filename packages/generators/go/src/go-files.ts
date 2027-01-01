@@ -27,6 +27,8 @@ export function goFiles(m: nest.ProjectModel): RenderedFile[] {
     put(`${folder}${e.kebab}.go`, go.entityRules(e, m));
   }
 
+  if (m.frontend) put('packages/contracts/src/platform/account.contract.generated.ts', nest.accountContract(m));
+
   if (m.documents) {
     put(`${api}internal/contract/documents.generated.go`, go.documentsContractFile());
     put(`${api}internal/contract/documents.generated.json`, go.documentsDocument(m));

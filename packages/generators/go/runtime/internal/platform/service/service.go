@@ -20,12 +20,14 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"stackfoundry/api/internal/platform/account"
 	"stackfoundry/api/internal/platform/admin"
 	"stackfoundry/api/internal/platform/audit"
 	"stackfoundry/api/internal/platform/broadcast"
 	"stackfoundry/api/internal/platform/cache"
 	"stackfoundry/api/internal/platform/config"
 	"stackfoundry/api/internal/platform/database"
+	"stackfoundry/api/internal/platform/identity"
 	"stackfoundry/api/internal/platform/jobs"
 	"stackfoundry/api/internal/platform/logging"
 	"stackfoundry/api/internal/platform/metrics"
@@ -62,6 +64,8 @@ type Definition struct {
 	Contract []byte
 	// Routes adds operations of your own.
 	Routes func(tools Tools) []web.Route
+	// Account tells a web application who its caller is and what they may do.
+	Account bool
 	// Messaging is nil in a service without events.
 	Messaging *Messaging
 	// Jobs is nil in a service without scheduled jobs.
@@ -115,6 +119,7 @@ const manual = `usage:
   api migrate --status      describe them, and change nothing
   api migrate --revert n    take back the last n migrations
   api tenants               describe the commands for databases of tenants
+  api users                 describe the commands for the users of the service
   api files                 compare the files of the records with the bucket
   api files --orphans       name the objects that no record points at, too
   api documents             describe the commands for documents in MongoDB
@@ -132,6 +137,8 @@ func Main(definition Definition) int {
 		err = migrate(ctx, definition, args[1:], os.Stdout)
 	case args[0] == "tenants" && definition.Tenancy.Databases():
 		err = tenants(ctx, definition, args[1:], os.Stdout)
+	case args[0] == "users" && definition.Defaults.Identity:
+		err = users(ctx, definition, args[1:], os.Stdout)
 	case args[0] == "files" && definition.Storage != nil:
 		err = checkFiles(ctx, definition, args[1:], os.Stdout)
 	case args[0] == "documents" && definition.Documents != nil:
@@ -326,6 +333,12 @@ func serve(ctx context.Context, definition Definition) error {
 	}
 	monitor := status.New(settings.Log, dependencies...)
 	routes = append(routes, admin.New(definition.Policies, trail, monitor, db.MultiTenant).Routes(settings.AuditLog)...)
+	if definition.Account {
+		routes = append(routes, account.New(definition.Policies, db, db.MultiTenant).Routes()...)
+	}
+	if settings.Auth.Identity.Offered {
+		routes = append(routes, identity.New(db, trail, settings.Auth).Routes()...)
+	}
 	var accessRules *rules.Store
 	if definition.Policies.ManageRules() != "" {
 		accessRules = rules.New(db, definition.Policies, trail, logger, settings.RulesRefresh)

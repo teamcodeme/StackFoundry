@@ -4,6 +4,7 @@
  */
 import type { ProjectModel } from '../../nest/model.js';
 import { GENERATED_HASH, file } from '../../nest/shared/code.js';
+import { stackOf } from '../../nest/shared/stack.js';
 
 /** apps/web/Dockerfile.generated */
 export function nextDockerfile(m: ProjectModel): string {
@@ -14,8 +15,7 @@ FROM node:22-alpine AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json* ./
-COPY apps/api/package.json apps/api/
-COPY apps/web/package.json apps/web/
+${stackOf(m).language === 'nodejs' ? 'COPY apps/api/package.json apps/api/\n' : ''}COPY apps/web/package.json apps/web/
 COPY packages/contracts/package.json packages/contracts/
 RUN --mount=type=cache,target=/root/.npm if [ -f package-lock.json ]; then npm ci --ignore-scripts; else npm install --ignore-scripts; fi
 COPY packages/contracts packages/contracts

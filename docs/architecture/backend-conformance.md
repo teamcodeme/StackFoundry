@@ -1,13 +1,13 @@
 # Backend conformance: the features every language must have
 
 The rule is [ADR 0063](../adr/0063-backend-conformance.md). "Required" means a language is not supported in v1.0 without
-it. Go has its first twenty parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
+it. Go has its first twenty-one parts ([ADR 0078](../adr/0078-native-go-backend.md), [ADR 0079](../adr/0079-go-shared-tenancy.md),
 [ADR 0080](../adr/0080-go-events-between-services.md), [ADR 0081](../adr/0081-go-grpc.md),
 [ADR 0082](../adr/0082-go-messagepack-and-access-rules.md), [ADR 0083](../adr/0083-go-scheduled-jobs.md),
-[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md), [ADR 0086](../adr/0086-go-file-storage.md), [ADR 0087](../adr/0087-go-search.md), [ADR 0088](../adr/0088-go-graphql.md), [ADR 0089](../adr/0089-go-kubernetes.md), [ADR 0090](../adr/0090-go-cloud-run.md), [ADR 0091](../adr/0091-go-questions-in-plain-language.md), [ADR 0092](../adr/0092-go-offline-clients.md), [ADR 0093](../adr/0093-go-schema-per-tenant.md), [ADR 0094](../adr/0094-go-tenant-databases.md), [ADR 0095](../adr/0095-go-reads-and-broadcasts-across-tenants.md), [ADR 0096](../adr/0096-go-mongodb-documents.md), [ADR 0097](../adr/0097-go-several-services.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
+[ADR 0084](../adr/0084-go-metering-and-tracing.md), [ADR 0085](../adr/0085-go-cache-and-shared-rate-limits.md), [ADR 0086](../adr/0086-go-file-storage.md), [ADR 0087](../adr/0087-go-search.md), [ADR 0088](../adr/0088-go-graphql.md), [ADR 0089](../adr/0089-go-kubernetes.md), [ADR 0090](../adr/0090-go-cloud-run.md), [ADR 0091](../adr/0091-go-questions-in-plain-language.md), [ADR 0092](../adr/0092-go-offline-clients.md), [ADR 0093](../adr/0093-go-schema-per-tenant.md), [ADR 0094](../adr/0094-go-tenant-databases.md), [ADR 0095](../adr/0095-go-reads-and-broadcasts-across-tenants.md), [ADR 0096](../adr/0096-go-mongodb-documents.md), [ADR 0097](../adr/0097-go-several-services.md), [ADR 0098](../adr/0098-go-full-stack.md)); what it lacks is refused by name when a project asks for it. Java and Python start at zero.
 
 "Tested" means generated tests cover it in CI today. The shared black-box suite (`tests/conformance`,
-`npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects and seven Go projects; ADR 0063 lists its
+`npm run test:conformance`) covers the HTTP parts for any language and runs in CI on nine NestJS projects and eight Go projects; ADR 0063 lists its
 suites and what is not in it yet. Those features are still tested with NestJS in process. The Postman run of ADR 0074 works
 for every language too.
 
@@ -23,6 +23,8 @@ for every language too.
 | Read APIs | GraphQL, read-only and with the REST access rules | yes | Tested | Tested ([ADR 0088](../adr/0088-go-graphql.md)) |
 | Read APIs | gRPC and gRPC-Web, read-only and with the REST access rules | yes | Tested | Tested ([ADR 0081](../adr/0081-go-grpc.md)) |
 | Identity | JWT and Keycloak/OIDC, cached signing keys, roles, owner rows, field rules | yes | Tested | Tested |
+| Identity | Users of the service itself: sign-in, sessions that go on, sign-out, a lock after failures, commands for operators | yes | Tested ([ADR 0018](../adr/0018-fullstack-angular.md)) | Tested ([ADR 0098](../adr/0098-go-full-stack.md)) |
+| Web | The generated Angular, React or Next.js app: `/api/account`, `/api/account/tenants` and browser tests through its real web server | yes | Tested | Tested with Angular ([ADR 0098](../adr/0098-go-full-stack.md)) |
 | Identity | Access rules changed while the service runs | yes | Tested ([ADR 0072](../adr/0072-access-rules-at-runtime.md)) | Tested ([ADR 0082](../adr/0082-go-messagepack-and-access-rules.md)) |
 | Tenancy | Save one record in many tenants, with a result for each | yes | Tested ([ADR 0073](../adr/0073-broadcasts.md)) | Tested ([ADR 0095](../adr/0095-go-reads-and-broadcasts-across-tenants.md)) |
 | Tenancy | Shared database with row-level security: tenant administration, members, quotas, restore and export of one tenant | yes | Tested | Tested ([ADR 0079](../adr/0079-go-shared-tenancy.md)) |

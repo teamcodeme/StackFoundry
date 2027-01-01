@@ -53,7 +53,7 @@ const ROOT: readonly LayoutEntry[] = [
 const CONFORMANCE: readonly LayoutEntry[] = [
   'run.generated.mjs', 'model.generated.json', 'contract.generated.json',
   ...['api', 'contract', 'grpc', 'messagepack', 'owner', 'provider', 'redis', 's3', 'search', 'service'].map(name => `lib/${name}.generated.mjs`),
-  ...['access', 'ask', 'cache', 'documents', 'events', 'files', 'graphql', 'grpc', 'http', 'lifecycle', 'limits', 'messagepack', 'offline', 'operations', 'records', 'references', 'reports', 'rules', 'search', 'tenancy', 'tools'].map(name => `suites/${name}.generated.test.mjs`),
+  ...['access', 'account', 'ask', 'cache', 'documents', 'events', 'files', 'graphql', 'grpc', 'http', 'identity', 'lifecycle', 'limits', 'messagepack', 'offline', 'operations', 'records', 'references', 'reports', 'rules', 'search', 'tenancy', 'tools'].map(name => `suites/${name}.generated.test.mjs`),
 ].map(name => g(`tests/conformance/${name}`));
 
 /** High security by default (ADR 0013): resolved baseline, IR policies, threat model and security runbooks. */
@@ -465,12 +465,13 @@ const NEST_API: readonly LayoutEntry[] = [
   g('tests/generated/support/'),
 ];
 
-/** Full-stack mode adds the account endpoint and contracts to the NestJS API (P4). */
+/** Full-stack mode adds the account endpoint to the NestJS API (P4). */
 const NEST_FULLSTACK: readonly LayoutEntry[] = [
   g('apps/api/src/account/account.controller.generated.ts'),
   g('apps/api/src/account/account.module.generated.ts'),
-  g('packages/contracts/src/platform/account.contract.generated.ts'),
 ];
+/** What a web app knows of its caller, for every backend. */
+const ACCOUNT_CONTRACT: readonly LayoutEntry[] = [g('packages/contracts/src/platform/account.contract.generated.ts')];
 
 /** Built-in identity (auth jwt in full-stack mode): users, sessions, login/refresh/logout and the user CLI. */
 const NEST_IDENTITY: readonly LayoutEntry[] = [
@@ -711,6 +712,7 @@ export function planProjectLayout(value: unknown): readonly LayoutEntry[] {
   }
   else if (backend.ownership === 'external-provider') paths.push(ext('apps/api/'));
   if (selection.mode === 'fullstack') {
+    if (backend.ownership === 'native-layout') paths.push(...ACCOUNT_CONTRACT);
     if (delegation !== null) paths.push(s(delegation.configPath), ext(delegation.outputRoot + '/'));
     else if (selection.frontend === 'angular') paths.push(...WEB_COMMON, ...WEB_NGINX, ...ANGULAR, ...(multiTenant(selection.tenancy) ? ANGULAR_SHARED_TENANCY : []));
     else if (selection.frontend === 'react') paths.push(...WEB_COMMON, ...WEB_NGINX, ...REACT, ...(multiTenant(selection.tenancy) ? REACT_SHARED_TENANCY : []));

@@ -14,6 +14,9 @@ export const GO: Backend = {
     index: { name: 'migrations.generated.go', file: go.migrationsPackage },
   },
   check: problemsOf,
-  commands: m => ({ directory: 'apps/api', start: ['./bin/api'], provision: m.tenancy.mode === 'database' ? ['./bin/api', 'tenants', 'provision'] : undefined, files: m.storage ? ['./bin/api', 'files'] : undefined }),
+  commands: m => ({
+    directory: 'apps/api', start: ['./bin/api'], provision: m.tenancy.mode === 'database' ? ['./bin/api', 'tenants', 'provision'] : undefined,
+    users: m.identity ? ['./bin/api', 'users'] : undefined, files: m.storage ? ['./bin/api', 'files'] : undefined,
+  }),
   files: goFiles,
 };
