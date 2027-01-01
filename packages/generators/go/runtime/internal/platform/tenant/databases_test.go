@@ -55,10 +55,10 @@ func TestATenantIsServedOnceItsDatabaseIsReady(t *testing.T) {
 	if _, err := register.update(call(http.MethodPatch, `{"name":"Two"}`, made.ID)); err != nil {
 		t.Error(err)
 	}
-	for version, want := range map[int]int{1: http.StatusServiceUnavailable, 2: http.StatusOK, 3: http.StatusServiceUnavailable} {
-		dbtest.Run(t, db, "UPDATE tenant SET status = 'active', schema_version = $1", version)
-		if _, status := selected(register, made.ID); status != want {
-			t.Errorf("got %d at version %d, want %d", status, version, want)
+	for _, c := range []struct{ version, status int }{{1, http.StatusServiceUnavailable}, {2, http.StatusOK}, {3, http.StatusServiceUnavailable}} {
+		dbtest.Run(t, db, "UPDATE tenant SET status = 'active', schema_version = $1", c.version)
+		if _, status := selected(register, made.ID); status != c.status {
+			t.Errorf("got %d at version %d, want %d", status, c.version, c.status)
 		}
 	}
 	if _, err := register.Active(context.Background(), made.ID, nil); err == nil {
