@@ -2,6 +2,11 @@
 
 ## Unreleased
 - Go backend, part 21 (ADR 0098): `mode: fullstack` works for Go services, with the Angular, React and Next.js apps of NestJS services. With `auth.mode: jwt` the service keeps its own users: `POST /api/auth/login`, `/refresh` and `/logout`, and `apps/api/bin/api users` for operators. Password hashes and tables are those of NestJS services.
+- Conformance suites for the account of the caller and for users of the service, for every language.
+- Fix: in NestJS services with their own users, a sign-in with a NUL character in the username gave 500; it is now 401, as for every other wrong name.
+- The API contract names the answer 403 of `GET /api/account` in projects with tenants. Services gave it before, but the contract did not say so.
+- Fix: the CI workflow of a Go project with `auth.mode: keycloak` called a script that such a project does not have.
+- `stackfoundry generate` names the language of the service in its summary, also for full-stack projects.
 - Go backend, part 20 (ADR 0097): gateway topologies work with Go services, with the gateway, composer, managed gateway, Compose files and Helm chart of NestJS services. A record may point at a record of another service, and each write asks that service with the token of the caller, over gRPC or REST.
 - Conformance suite for references between services, for every language. The runner uses two more ports, `CONFORMANCE_PORT` + 5 and + 6.
 - The API contract names the answer 503 for writes that check a record in another service. Services gave it before, but the contract did not say so.
