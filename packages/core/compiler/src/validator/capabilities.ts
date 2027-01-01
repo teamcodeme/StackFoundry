@@ -112,7 +112,7 @@ const nestRules: Record<string, CapabilityRule> = {
 const goRules: Record<string, CapabilityRule> = {
   '*': planned('P5'),
   'entity.crud': SUPPORTED, 'access.public': SUPPORTED, 'field.default': SUPPORTED, 'field.version': SUPPORTED,
-  'type.*': SUPPORTED, 'type.object': planned('P5', 'nested documents need MongoDB'), 'relationship.*': SUPPORTED,
+  'type.*': SUPPORTED, 'relationship.*': SUPPORTED, 'storage.document': SUPPORTED, 'persistence.mongodb': SUPPORTED, 'entity.embedded': SUPPORTED,
   'feature.readOnly': SUPPORTED, 'feature.filterable': SUPPORTED, 'feature.pagination': SUPPORTED,
   'feature.audited': SUPPORTED, 'feature.softDelete': SUPPORTED, 'feature.draftable': SUPPORTED,
   'feature.trackViews': SUPPORTED, 'feature.archiveStatus': SUPPORTED, 'feature.activeStatus': SUPPORTED, 'feature.markedForDeletion': SUPPORTED,
@@ -129,7 +129,7 @@ const goRules: Record<string, CapabilityRule> = {
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,
   'security.secrets.kubernetes': SUPPORTED, 'security.secrets.vault': SUPPORTED, 'security.secrets.aws-secrets-manager': SUPPORTED,
   'security.secrets.gcp-secret-manager': SUPPORTED, 'security.secrets.azure-key-vault': SUPPORTED,
-  'dr.*': SUPPORTED, 'dr.backup.mongodb': planned('P5'),
+  'dr.*': SUPPORTED,
 };
 
 /** What the native Angular and React generators (P4) produce and test: the UI-facing capabilities. */

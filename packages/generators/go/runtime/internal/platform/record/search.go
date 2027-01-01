@@ -5,10 +5,7 @@ package record
 import (
 	"context"
 	"net/url"
-	"regexp"
-	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"stackfoundry/api/internal/platform/problem"
 	"stackfoundry/api/internal/platform/query"
@@ -16,13 +13,7 @@ import (
 	"stackfoundry/api/internal/platform/search"
 )
 
-const (
-	longestSearch  = 200 // characters
-	mostHits       = 50  // on a page
-	farthestHit    = 1000
-	defaultHits    = 20
-	noSearchReason = "Search is not available."
-)
+const noSearchReason = "Search is not available."
 
 // Indexes describes what the search engine keeps of the entities that can be searched.
 func (r *Records) Indexes() []search.Index {
@@ -54,41 +45,9 @@ func (s *Service) index() search.Index {
 	return search.Index{Entity: e.Name, Name: e.Key, Table: e.Table, Fields: fields, Tenant: s.records.db.MultiTenant && !e.Global, Owner: e.Owned, Shown: strings.Join(shown, " AND ")}
 }
 
-var wholeNumber = regexp.MustCompile(`^\d{1,6}$`)
-
-func parseSearch(raw url.Values, mostPerPage int) (text string, page, size int, err error) {
-	given, err := query.Only(raw, "q", "page", "size")
-	if err != nil {
-		return "", 0, 0, err
-	}
-	text = strings.TrimSpace(given["q"])
-	if text == "" {
-		return "", 0, 0, problem.BadRequest("Parameter 'q' is required.")
-	}
-	if utf8.RuneCountInString(text) > longestSearch {
-		return "", 0, 0, problem.BadRequest("Parameter 'q' is longer than %d characters.", longestSearch)
-	}
-	number := func(name string, fallback, least, most int) (int, error) {
-		sent, ok := given[name]
-		if !ok {
-			return fallback, nil
-		}
-		value, _ := strconv.Atoi(sent)
-		if !wholeNumber.MatchString(sent) || value < least || value > most {
-			return 0, problem.BadRequest("Parameter '%s' must be an integer from %d to %d.", name, least, most)
-		}
-		return value, nil
-	}
-	if size, err = number("size", min(defaultHits, mostPerPage), 1, min(mostHits, mostPerPage)); err != nil {
-		return "", 0, 0, err
-	}
-	page, err = number("page", 0, 0, farthestHit/size-1)
-	return text, page, size, err
-}
-
 // search lets the engine choose the records, and shows those that a list would show to this caller.
 func (s *Service) search(ctx context.Context, raw url.Values) (*Page, error) {
-	text, number, size, err := parseSearch(raw, s.entity.List.MaxPageSize)
+	text, number, size, err := query.ParseSearch(raw, s.entity.List.MaxPageSize)
 	if err != nil {
 		return nil, err
 	}

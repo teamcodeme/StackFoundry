@@ -51,6 +51,11 @@ export interface Stack {
   readonly checkFiles: string;
   /** Where your scheduled jobs are, what a job calls the id of its run, and how it hears that it must stop. */
   readonly jobs: { readonly file: string; readonly runId: string; readonly end: string };
+  /**
+   * The programs that copy the documents of whole tenants, and that queue documents for the search (ADR 0044), as a shell
+   * script calls them. `$DR_DIR` is the folder disaster-recovery.
+   */
+  readonly documents: { readonly tenants: string; readonly reindex: string; readonly needs: string; readonly prepared: string };
   /** Lines for AGENTS.md and the architecture page. */
   readonly customFiles: (domain: string) => readonly string[];
   readonly entityFolder: (domain: string, kebab: string) => string;
@@ -95,6 +100,10 @@ const NODE: Stack = {
   idempotencyKey: 'ctx.idempotencyKey',
   checkFiles: 'DATABASE_URL=... STORAGE_BUCKET=... node disaster-recovery/storage/check-objects.generated.mjs',
   jobs: { file: 'apps/api/src/jobs/jobs.ts', runId: 'ctx.runId', end: 'its `signal`' },
+  documents: {
+    tenants: 'node "$DR_DIR/mongodb/tenant-documents.generated.mjs"', reindex: 'node "$DR_DIR/search/reindex-documents.generated.mjs"', needs: 'node',
+    prepared: '`npm install` done (it uses the API\'s MongoDB driver)',
+  },
   customFiles: domain => [
     `- Change behaviour in the custom files next to them: \`apps/api/src/modules/${domain}/entities/<entity>/services/<entity>.service.ts\` (extends the`,
     '  generated service), `<entity>.module.ts`, `security/policies/custom/`, `tests/custom/`.',
@@ -152,6 +161,10 @@ const GO: Stack = {
   idempotencyKey: 'work.IdempotencyKey',
   checkFiles: 'DATABASE_URL=... STORAGE_BUCKET=... apps/api/bin/api files',
   jobs: { file: 'apps/api/internal/app/jobs.go', runId: 'run.ID', end: 'the end of its `ctx`' },
+  documents: {
+    tenants: '"$DR_DIR/../apps/api/bin/api" documents', reindex: '"$DR_DIR/../apps/api/bin/api" documents reindex', needs: '"$DR_DIR/../apps/api/bin/api"',
+    prepared: 'the API built (`apps/api/bin/api documents` does the work)',
+  },
   customFiles: domain => [
     `- Change behaviour in the custom files next to them: \`apps/api/internal/modules/${domain}/<entity>/<entity>.go\` (rules that run`,
     '  before a record is saved or deleted, and after the change is stored), `apps/api/internal/app/extensions.go` (your own',
@@ -182,6 +195,7 @@ const GO_WORDS = new Set([
   'break', 'case', 'chan', 'const', 'continue', 'default', 'defer', 'else', 'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import', 'interface', 'map',
   'package', 'range', 'return', 'select', 'struct', 'switch', 'type', 'var',
   // Names that the generated code uses for its own packages, and folders that Go treats in its own way.
+  'ask', 'broadcast', 'chat', 'claude', 'database', 'document', 'graphql', 'jobs', 'messaging', 'mqttbroker', 'natsbroker', 'otlp', 'policy', 'redis', 'rpc', 's3', 'saga', 'server', 'web',
   'record', 'query', 'app', 'config', 'contract', 'enums', 'migrations', 'security', 'service', 'internal', 'testdata', 'vendor', 'main', 'time', 'json', 'string', 'nil', 'any', 'error', 'bool', 'true', 'false',
 ]);
 

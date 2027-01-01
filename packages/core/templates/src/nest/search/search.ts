@@ -8,6 +8,7 @@
 import type { DocumentEntityModel, DocumentFieldModel, EntityModel, FieldModel, ProjectModel } from '../model.js';
 import { DELETED_COLUMN, DRAFT_COLUMNS, OWNER_COLUMN } from '../model.js';
 import { GENERATED_TS, file, lines, q } from '../shared/code.js';
+import { stackOf } from '../shared/stack.js';
 import { hasSystemStatus } from '../observability/status.js';
 
 const tenantScoped = (m: ProjectModel, e: Pick<EntityModel, 'scope'>): boolean => m.tenancy.mode !== 'single' && e.scope === 'tenant';
@@ -378,13 +379,14 @@ log() { printf '%s %s\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
 command -v "$PSQL" >/dev/null 2>&1 || die "psql is required"
 [ -n "\${DATABASE_URL:-}" ] || die "DATABASE_URL is required"
-[ "\${CONFIRM_REINDEX:-}" = yes ] || die "set CONFIRM_REINDEX=yes to queue every searchable record for indexing"
+[ "\${CONFIRM_REINDEX:-}" = yes ] || die "set CONFIRM_REINDEX=yes to queue every searchable record for indexing"${documents.length ? `
+DR_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"` : ''}
 all=(${[...entities, ...documents].map(e => e.name).join(' ')})
 if [ "$#" -gt 0 ]; then wanted=("$@"); else wanted=("\${all[@]}"); fi
 for entity in "\${wanted[@]}"; do
   table=""${multi ? '; tenant=NULL' : ''}
   case "$entity" in
-${[...documents.map(d => `    ${d.name}) node "$(dirname "$0")/reindex-documents.generated.mjs" "$entity"; continue ;;`), ...entities.map(e => `    ${e.name}) table=${e.table}${multi ? `; tenant=${tenantScoped(m, e) ? 'tenant_id' : 'NULL'}` : ''} ;;`)].join('\n')}
+${[...documents.map(d => `    ${d.name}) ${stackOf(m).documents.reindex} "$entity"; continue ;;`), ...entities.map(e => `    ${e.name}) table=${e.table}${multi ? `; tenant=${tenantScoped(m, e) ? 'tenant_id' : 'NULL'}` : ''} ;;`)].join('\n')}
     *) die "not a searchable entity: $entity (searchable: \${all[*]})" ;;
   esac
   # The owner role bypasses row-level security, so every tenant's records are queued.

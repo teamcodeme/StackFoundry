@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Go backend, part 19 (ADR 0096): `persistence.document: mongodb` works for Go services. `@Document` entities, with objects and lists inside them, are kept in MongoDB next to PostgreSQL, with the collections, routes, settings, backups and restores of NestJS services. `api documents` exports and restores the documents of one tenant.
+- Conformance suite for documents, for every language. It needs `TEST_MONGO_URL`, a disposable MongoDB server.
+- Fix: in NestJS services, `restore-tenant-documents.generated.sh` and its tool deleted the live documents of the tenant when the database to restore from was misspelt or empty. They now refuse a database without collections. Generate again to get the fix.
+- Fix: a Go project with an entity called `Broadcast`, `Chat`, `Database`, `Jobs`, `Messaging`, `Policy` or `Server`, among others, could fail to compile, because its package had the name of another one.
 - Go backend, part 18 (ADR 0095): `tenancy.federation` works for Go services. Platform administrators read the records of many tenants in one list (`GET /api/<resource>/federated`, shared tables), and save one record in many tenants (`POST /api/<resource>/broadcast`, every mode with tenants), with a result for each, as in NestJS services.
 - Fixed: the gateway with a management API, and NestJS services, could stop when PostgreSQL closed a connection at the moment it was handed out, for example while the database restarts. Generate again to get the fix.
 - Go backend, part 17 (ADR 0094): `tenancy.mode: database` and `hybrid` work for Go services. Every tenant, or each tenant that you choose, has a PostgreSQL database of its own, with the migrations, restore and export of NestJS services. `apps/api/bin/api tenants` makes, lists, upgrades and moves them.

@@ -244,9 +244,9 @@ func (s *Service) write(ctx context.Context, w io.Writer, format table.Format, c
 // clone creates a record with the values of this one, except those of the body. Everything is checked like a create.
 func (s *Service) clone(ctx context.Context, id string, body json.RawMessage) (Object, error) {
 	given := map[string]json.RawMessage{}
-	if body != nil && !isNull(body) {
+	if body != nil && !IsNull(body) {
 		var ok bool
-		if given, ok = members(body); !ok {
+		if given, ok = Members(body); !ok {
 			return nil, problem.BadRequest("The body must be an object with the values to change.")
 		}
 	}
@@ -254,7 +254,7 @@ func (s *Service) clone(ctx context.Context, id string, body json.RawMessage) (O
 	if err != nil {
 		return nil, err
 	}
-	missing := slices.DeleteFunc(slices.Clone(s.entity.MustChange), func(name string) bool { return given[name] != nil && !isNull(given[name]) })
+	missing := slices.DeleteFunc(slices.Clone(s.entity.MustChange), func(name string) bool { return given[name] != nil && !IsNull(given[name]) })
 	if len(missing) > 0 {
 		return nil, problem.BadRequest("These values must be unique, so give new ones: %s.", strings.Join(missing, ", "))
 	}

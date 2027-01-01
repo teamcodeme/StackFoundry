@@ -252,6 +252,7 @@ Part 16 ([ADR 0093](adr/0093-go-schema-per-tenant.md)): a schema for each tenant
 Part 17 ([ADR 0094](adr/0094-go-tenant-databases.md)): a database for each tenant, and shared tables with databases for some, with moves
 (fixtures `go-db-store` and `go-hybrid-store`).
 Part 18 ([ADR 0095](adr/0095-go-reads-and-broadcasts-across-tenants.md)): lists over many tenants, and one record saved in many tenants.
+Part 19 ([ADR 0096](adr/0096-go-mongodb-documents.md)): documents in MongoDB (fixture `go-doc-store`).
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

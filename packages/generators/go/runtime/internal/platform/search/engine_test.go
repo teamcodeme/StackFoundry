@@ -57,7 +57,7 @@ func drop(t *testing.T, engine *Engine) {
 }
 
 func note(id, tenant, owner, text string) Operation {
-	document, _ := json.Marshal(map[string]string{tenantField: tenant, ownerField: owner, "text": text})
+	document, _ := json.Marshal(map[string]string{TenantField: tenant, OwnerField: owner, "text": text})
 	return Operation{Index: notes, ID: id, Document: document}
 }
 

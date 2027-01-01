@@ -1,0 +1,59 @@
+// Document entities (ADR 0044); the relational Clinic is in ../jdl/store.jdl.
+
+enum Severity { LOW, MEDIUM, HIGH }
+
+/** A patient record: a MongoDB document with nested data. */
+@Document @Audited @SoftDelete @Draftable @Searchable
+entity Patient {
+    string(120) name required
+    string(40)  mrn required unique
+    date        birthDate
+    boolean     active default=TRUE
+    @Version long revision
+    clinicalData {
+        vitals {
+            int bpm min(20) max(250)
+            float temp
+            instant measuredAt
+        }
+        allergies [String]
+        severity Severity
+    }
+}
+
+/** A visit note, private to whoever wrote it (rows: owner). */
+@Document
+entity Visit {
+    instant visitedAt required
+    text    note
+    tags    List(String)
+}
+
+/** One prescribed drug (@Embed: stored inside the visit, no collection or API of its own). */
+@Embed
+entity Prescription {
+    string(120) drug required
+    int         doses min(1) max(100)
+    instant     until
+}
+
+/** Who to call (@Embed, one per patient). */
+@Embed
+entity Contact {
+    string(120) name required
+    string(40)  phone
+}
+
+// Embedded entities (ADR 0052): a nested object (OneToOne) or a list of them (OneToMany).
+relationship OneToOne {
+    Patient{emergencyContact} to Contact
+}
+relationship OneToMany {
+    Visit{prescriptions} to Prescription
+}
+
+// References from documents (ADR 0044 part 5): stored as clinicId / patientId, checked on every write.
+relationship ManyToOne {
+    Patient{clinic} to Clinic
+    Visit{patient required} to Patient
+}

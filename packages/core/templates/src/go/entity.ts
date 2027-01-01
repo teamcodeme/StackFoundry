@@ -17,26 +17,26 @@ import { modulePath } from './project.js';
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const DEFAULT_BLOB_BYTES = 1_048_576;
 const DEFAULT_JSON_BYTES = 65_536;
-const INTEGERS = { integer: ['-2147483648', '2147483647'], long: ['-9007199254740991', '9007199254740991'] } as const;
+export const INTEGERS = { integer: ['-2147483648', '2147483647'], long: ['-9007199254740991', '9007199254740991'] } as const;
 
 /** Names of the package besides the type of the entity. */
 export const ENTITY_PACKAGE_NAMES = ['Descriptor'] as const;
 
-const KINDS: Readonly<Record<FieldModel['kind'], string>> = {
+export const KINDS: Readonly<Record<FieldModel['kind'], string>> = {
   string: 'Text', text: 'Text', enum: 'Enum', uuid: 'UUID', integer: 'Integer', long: 'Integer', float: 'Real', double: 'Double', decimal: 'Decimal', boolean: 'Boolean',
   date: 'Date', time: 'Time', instant: 'Instant', zonedDateTime: 'Instant', duration: 'Duration', blob: 'Binary', imageBlob: 'Binary', json: 'JSON', list: 'List',
 };
-const FILTER_KINDS: Readonly<Record<string, string>> = {
+export const FILTER_KINDS: Readonly<Record<string, string>> = {
   string: 'String', integer: 'Integer', number: 'Number', decimal: 'Decimal', boolean: 'Boolean', date: 'Date', time: 'Time', instant: 'Instant', uuid: 'UUID', enum: 'Enum', duration: 'Duration',
 };
-const OPERATORS: Readonly<Record<string, string>> = {
+export const OPERATORS: Readonly<Record<string, string>> = {
   equals: 'Equals', notEquals: 'NotEquals', in: 'In', contains: 'Contains', gt: 'Greater', gte: 'AtLeast', lt: 'Less', lte: 'AtMost', specified: 'Specified',
 };
 
 /** A literal on one line, without what is undefined. */
-const inline = (entries: readonly Pair[]): string => `{${entries.filter(([, value]) => value !== undefined).map(([key, value]) => `${key}: ${value!}`).join(', ')}}`;
-const text = (value: string | undefined): string | undefined => (value ? str(value) : undefined);
-const number = (value: number | undefined): string | undefined => (value ? String(value) : undefined);
+export const inline = (entries: readonly Pair[]): string => `{${entries.filter(([, value]) => value !== undefined).map(([key, value]) => `${key}: ${value!}`).join(', ')}}`;
+export const text = (value: string | undefined): string | undefined => (value ? str(value) : undefined);
+export const number = (value: number | undefined): string | undefined => (value ? String(value) : undefined);
 
 /** internal/modules/<domain>/<entity>/<entity>.generated.go: the type, its description, and how one becomes the other. */
 export function entityFile(e: EntityModel, m: ProjectModel): string {

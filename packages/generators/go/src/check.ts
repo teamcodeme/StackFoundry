@@ -6,7 +6,6 @@ type Model = nest.ProjectModel;
 const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] = [
   ['mode: fullstack', m => m.frontend !== undefined],
   ['a gateway topology', m => m.topology !== undefined],
-  ['persistence.document', m => m.documents !== undefined],
   ['deployment.serverless: aws-lambda', m => m.serverless === 'aws-lambda'],
 ];
 
@@ -14,6 +13,7 @@ export function problemsOf(m: Model): string[] {
   return [
     ...LATER.filter(([, asked]) => asked(m)).map(([name]) => `${name} is not available for the Go backend yet; use backend nodejs/nestjs/native, or remove it`),
     ...go.patternProblems(m),
+    ...go.documentPatternProblems(m),
     ...sharedPackages(m),
     ...m.entities.filter(e => go.ENTITY_PACKAGE_NAMES.some(name => name === e.name)).map(e => `${e.name}: this entity name is taken in the generated Go code; choose another one`),
   ];
@@ -22,7 +22,7 @@ export function problemsOf(m: Model): string[] {
 /** `ProductOrder` and `Productorder` would be the same Go package. */
 function sharedPackages(m: Model): string[] {
   const packages = new Map<string, string>();
-  return m.entities.flatMap(e => {
+  return [...m.entities, ...(m.documents?.entities ?? [])].flatMap(e => {
     const name = nest.goPackage(e.kebab);
     const other = packages.get(name);
     packages.set(name, e.name);

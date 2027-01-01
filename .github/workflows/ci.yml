@@ -286,14 +286,15 @@ jobs:
     # security (ADR 0079). Its npm test makes the database role that the service needs, and runs the suites with it. The one
     # sends its events over NATS, the other over MQTT (ADR 0080). go-schema-store has a PostgreSQL schema for each tenant
     # (ADR 0093), go-db-store a database for each, and go-hybrid-store shared tables with databases for some (ADR 0094); the
-    # schema change must reach the tables of a tenant that is there already.
+    # schema change must reach the tables of a tenant that is there already. go-doc-store has the schema of doc-store, with
+    # documents in MongoDB (ADR 0096).
     name: Generated Go app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        fixture: [go-store, go-tenant-store, go-schema-store, go-db-store, go-hybrid-store]
+        fixture: [go-store, go-tenant-store, go-schema-store, go-db-store, go-hybrid-store, go-doc-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -329,6 +330,8 @@ jobs:
       TEST_STORAGE_URL: http://ci:ci-only-password@localhost:8333
       # Search (ADR 0087): the unit tests of the client, and the conformance suite. Elasticsearch starts below.
       TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200
+      # Documents (ADR 0096): the unit tests of the store, and the conformance suite of go-doc-store. MongoDB starts below.
+      TEST_MONGO_URL: mongodb://ci:ci-only-password@localhost:27017/?authSource=admin
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test?sslmode=disable
       TEST_MESSAGING_URL: ${{ matrix.fixture == 'go-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
       MESSAGING_URL: ${{ matrix.fixture == 'go-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
@@ -381,6 +384,11 @@ jobs:
         run: |
           docker run -d --name search -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e ELASTIC_PASSWORD=ci-only-password -e xpack.security.http.ssl.enabled=false -e ES_JAVA_OPTS="-Xms512m -Xmx512m" elasticsearch:9.6.0
           for i in $(seq 1 90); do curl -fsS -u elastic:ci-only-password 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' >/dev/null 2>&1 && break; sleep 2; done
+      - name: MongoDB and its database tools
+        run: |
+          docker run -d --name mongo -p 127.0.0.1:27017:27017 -e MONGO_INITDB_ROOT_USERNAME=ci -e MONGO_INITDB_ROOT_PASSWORD=ci-only-password mongo:8.2
+          for i in $(seq 1 60); do docker exec mongo mongosh --quiet --norc --eval 'db.adminCommand({ ping: 1 }).ok' >/dev/null 2>&1 && break; sleep 2; done
+          command -v mongodump >/dev/null || { sudo docker cp mongo:/usr/bin/mongodump /usr/local/bin/ && sudo docker cp mongo:/usr/bin/mongorestore /usr/local/bin/; }
       - name: Unit tests with the race detector, and known vulnerabilities
         working-directory: ${{ env.APP_DIR }}/apps/api
         run: |
@@ -786,7 +794,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [micro-store, kube-store, go-kube-store, doc-store, hybrid-store, go-hybrid-store]
+        fixture: [micro-store, kube-store, go-kube-store, doc-store, go-doc-store, hybrid-store, go-hybrid-store]
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
     steps:

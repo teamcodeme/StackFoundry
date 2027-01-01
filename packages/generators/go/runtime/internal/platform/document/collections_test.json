@@ -1,0 +1,338 @@
+{
+ "collections": [
+  {
+   "name": "patient",
+   "tenant": true,
+   "validator": {
+    "$jsonSchema": {
+     "bsonType": "object",
+     "required": [
+      "_id",
+      "tenantId",
+      "createdDate",
+      "lastModifiedDate",
+      "name",
+      "mrn",
+      "revision"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "_id": {
+       "bsonType": "string",
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "tenantId": {
+       "bsonType": "string",
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "createdBy": {
+       "bsonType": [
+        "string",
+        "null"
+       ],
+       "maxLength": 255
+      },
+      "createdDate": {
+       "bsonType": "date"
+      },
+      "lastModifiedBy": {
+       "bsonType": [
+        "string",
+        "null"
+       ],
+       "maxLength": 255
+      },
+      "lastModifiedDate": {
+       "bsonType": "date"
+      },
+      "deletedAt": {
+       "bsonType": [
+        "date",
+        "null"
+       ]
+      },
+      "_events": {
+       "bsonType": "array",
+       "items": {
+        "bsonType": "object",
+        "required": [
+         "eventId",
+         "action",
+         "occurredAt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "eventId": {
+          "bsonType": "string",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+         },
+         "action": {
+          "enum": [
+           "created",
+           "updated",
+           "deleted"
+          ]
+         },
+         "occurredAt": {
+          "bsonType": "date"
+         }
+        }
+       }
+      },
+      "_deleting": {
+       "bsonType": "bool"
+      },
+      "isDraft": {
+       "bsonType": "bool"
+      },
+      "draftOfId": {
+       "bsonType": [
+        "string",
+        "null"
+       ],
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "name": {
+       "bsonType": "string",
+       "maxLength": 120
+      },
+      "mrn": {
+       "bsonType": "string",
+       "maxLength": 40
+      },
+      "birthDate": {
+       "bsonType": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+      },
+      "active": {
+       "bsonType": "bool"
+      },
+      "revision": {
+       "bsonType": [
+        "int",
+        "long",
+        "double"
+       ],
+       "multipleOf": 1
+      },
+      "clinicalData": {
+       "bsonType": "object",
+       "additionalProperties": false,
+       "properties": {
+        "vitals": {
+         "bsonType": "object",
+         "additionalProperties": false,
+         "properties": {
+          "bpm": {
+           "bsonType": [
+            "int",
+            "long",
+            "double"
+           ],
+           "multipleOf": 1,
+           "minimum": 20,
+           "maximum": 250
+          },
+          "temp": {
+           "bsonType": [
+            "double",
+            "int",
+            "long"
+           ]
+          },
+          "measuredAt": {
+           "bsonType": "date"
+          }
+         }
+        },
+        "allergies": {
+         "bsonType": "array",
+         "maxItems": 1000,
+         "items": {
+          "bsonType": "string",
+          "maxLength": 255
+         }
+        },
+        "severity": {
+         "enum": [
+          "LOW",
+          "HIGH"
+         ]
+        }
+       }
+      },
+      "clinicId": {
+       "bsonType": "string",
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "salary": {
+       "bsonType": [
+        "int",
+        "long",
+        "double"
+       ]
+      }
+     }
+    }
+   },
+   "indexes": [
+    {
+     "name": "tenant",
+     "key": {
+      "tenantId": 1
+     }
+    },
+    {
+     "name": "unique_mrn",
+     "key": {
+      "tenantId": 1,
+      "mrn": 1
+     },
+     "unique": true,
+     "partialFilterExpression": {
+      "deletedAt": null,
+      "isDraft": false
+     }
+    },
+    {
+     "name": "drafts",
+     "key": {
+      "tenantId": 1,
+      "draftOfId": 1
+     }
+    }
+   ],
+   "backfill": {
+    "isDraft": false,
+    "draftOfId": null
+   }
+  },
+  {
+   "name": "visit",
+   "tenant": true,
+   "validator": {
+    "$jsonSchema": {
+     "bsonType": "object",
+     "required": [
+      "_id",
+      "tenantId",
+      "ownerSubject",
+      "visitedAt",
+      "patientId"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "_id": {
+       "bsonType": "string",
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "tenantId": {
+       "bsonType": "string",
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "ownerSubject": {
+       "bsonType": "string",
+       "maxLength": 255
+      },
+      "_events": {
+       "bsonType": "array",
+       "items": {
+        "bsonType": "object",
+        "required": [
+         "eventId",
+         "action",
+         "occurredAt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "eventId": {
+          "bsonType": "string",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+         },
+         "action": {
+          "enum": [
+           "created",
+           "updated",
+           "deleted"
+          ]
+         },
+         "occurredAt": {
+          "bsonType": "date"
+         }
+        }
+       }
+      },
+      "_deleting": {
+       "bsonType": "bool"
+      },
+      "visitedAt": {
+       "bsonType": "date"
+      },
+      "note": {
+       "bsonType": "string",
+       "maxLength": 65535
+      },
+      "tags": {
+       "bsonType": "array",
+       "maxItems": 1000,
+       "items": {
+        "bsonType": "string",
+        "maxLength": 255
+       }
+      },
+      "prescriptions": {
+       "bsonType": "array",
+       "maxItems": 1000,
+       "items": {
+        "bsonType": "object",
+        "required": [
+         "drug"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "drug": {
+          "bsonType": "string",
+          "maxLength": 120
+         },
+         "doses": {
+          "bsonType": [
+           "int",
+           "long",
+           "double"
+          ],
+          "multipleOf": 1,
+          "minimum": 1,
+          "maximum": 100
+         },
+         "until": {
+          "bsonType": "date"
+         }
+        }
+       }
+      },
+      "patientId": {
+       "bsonType": "string",
+       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      }
+     }
+    }
+   },
+   "indexes": [
+    {
+     "name": "tenant",
+     "key": {
+      "tenantId": 1
+     }
+    },
+    {
+     "name": "owner",
+     "key": {
+      "tenantId": 1,
+      "ownerSubject": 1
+     }
+    }
+   ],
+   "backfill": {}
+  }
+ ]
+}

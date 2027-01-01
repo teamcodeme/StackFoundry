@@ -67,6 +67,8 @@ type Defaults struct {
 	Storage bool
 	// Search finds records by their text (ADR 0034).
 	Search bool
+	// Documents keeps some of the entities in MongoDB (ADR 0044).
+	Documents bool
 	// Offline lets devices keep records, and tells them what changed (ADR 0077).
 	Offline bool
 	// CloudLogging gives the level of a log line the name that Google Cloud Logging reads (ADR 0067).
@@ -114,6 +116,7 @@ type Config struct {
 	Cache        Cache
 	Storage      Storage
 	Search       Search
+	Documents    Documents
 }
 
 // Log says what is logged and how (ADR 0064). Environment names the deployment, such as staging.
@@ -226,6 +229,7 @@ func Load(lookup func(string) (string, bool), defaults Defaults) (config *Config
 		Cache:       r.cache(defaults.Cache, defaults.Project, production),
 		Storage:     r.storage(defaults.Storage, production),
 		Search:      r.search(defaults.Search, defaults.Project, production),
+		Documents:   r.documents(defaults.Documents, defaults.Project, production),
 	}
 	if defaults.AccessRules {
 		c.RulesRefresh = time.Duration(r.integer("ACCESS_RULES_REFRESH_MS", 5000, 100, 60000)) * time.Millisecond
@@ -255,6 +259,13 @@ func LoadFiles(lookup func(string) (string, bool)) (database Database, storage S
 	r := reader{lookup}
 	production := r.text("NODE_ENV", "development") == "production"
 	return r.database(production), r.storage(true, production), nil
+}
+
+// LoadDocuments reads what the commands that copy documents need.
+func LoadDocuments(lookup func(string) (string, bool), project string) (documents Documents, err error) {
+	defer recoverError(&err)
+	r := reader{lookup}
+	return r.documents(true, project, r.text("NODE_ENV", "development") == "production"), nil
 }
 
 // reader stops at the first bad setting by panicking with an Error, which Load turns back into an error.

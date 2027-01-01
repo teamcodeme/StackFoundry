@@ -127,12 +127,9 @@ func (s *Service) deleteBulk(c *web.Call) (*web.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	check := checker{service: s}
-	var ids []string
-	if list := check.only(body, "ids"); list != nil {
-		ids = check.recordIDs(list)
-	}
-	if err := check.result(); err != nil {
+	var check Checks
+	ids := check.RecordIDs(body)
+	if err := check.Result(); err != nil {
 		return nil, err
 	}
 	return web.NoContent(), s.Delete(c.Context(), ids...)

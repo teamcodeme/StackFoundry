@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { compile, parseConfig } from '../../packages/core/compiler/dist/index.js';
 import { planEntityLayout, planProjectLayout, sha256 } from '../../packages/core/generator-core/dist/index.js';
-import { go } from '../../packages/core/templates/dist/index.js';
+import { go, nest } from '../../packages/core/templates/dist/index.js';
 import { generateGo } from '../../packages/generators/go/dist/index.js';
 import { generateNest } from '../../packages/generators/nest/dist/index.js';
 import { ok } from '../helpers/compiler.mjs';
@@ -11,7 +11,7 @@ import { ok } from '../helpers/compiler.mjs';
 const fixtures = new URL('../fixtures/generator/', import.meta.url);
 const runtime = new URL('../../packages/generators/go/runtime/', import.meta.url);
 const read = (path, root) => readFileSync(new URL(path, root), 'utf8');
-const FIXTURES = ['go-store', 'go-tenant-store', 'go-schema-store', 'go-db-store', 'go-hybrid-store'];
+const FIXTURES = ['go-store', 'go-tenant-store', 'go-schema-store', 'go-db-store', 'go-hybrid-store', 'go-doc-store'];
 const options = { generatorVersion: '0.0.0' };
 const BACKEND = 'backend: { language: golang, framework: gin, provider: native }\n';
 
@@ -54,7 +54,8 @@ for (const name of FIXTURES) test(`${name} has the contract, the suites and the 
   const own = files(generateGo(ir, cfg, options));
   const nest = files(generateNest(ir, { ...cfg, backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' } }, options));
   const shared = Object.keys(own).filter(p => p.startsWith('packages/contracts/openapi/') || p.startsWith('packages/contracts/src/') || p.startsWith('packages/contracts/proto/') || p.startsWith('tests/conformance/') || p === 'disaster-recovery/runbooks/access-rules.md');
-  assert.ok(shared.includes('packages/contracts/src/sdk/messagepack.generated.ts') && shared.includes('disaster-recovery/runbooks/access-rules.md'));
+  assert.equal(shared.includes('packages/contracts/src/sdk/messagepack.generated.ts'), cfg.api?.messagepack === true);
+  assert.equal(shared.includes('disaster-recovery/runbooks/access-rules.md'), cfg.security?.accessRules === true);
   assert.ok(shared.length > 20);
   const start = 'tests/conformance/model.generated.json';
   for (const path of shared.filter(p => p !== start)) assert.equal(own[path], nest[path], path);
@@ -73,6 +74,7 @@ for (const [name, selected] of [
   ['go-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['go-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['go-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true, kubernetes: true }],
+  ['go-doc-store', { tenancy: 'shared', messaging: 'nats', documents: true, graphql: true, ask: true, grpc: true, search: true, kubernetes: true }],
   ['go-run-store', { tenancy: 'shared', messaging: 'nats', storage: true, jobs: true, cloudRun: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
@@ -82,7 +84,8 @@ for (const [name, selected] of [
   const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery|infrastructure\/serverless)\//.test(p) && !p.startsWith('apps/api/internal/modules/') && !p.startsWith('apps/api/internal/enums/')
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
   assert.deepEqual(unplanned, []);
-  const entity = planEntityLayout('core', 'product-order', selection, { goPackage: 'productorder' }).map(x => x.path).filter(p => p.startsWith('apps/api/'));
+  const [kebab, goPackage] = ir.entities.some(e => e.name === 'ProductOrder') ? ['product-order', 'productorder'] : ['clinic', 'clinic'];
+  const entity = planEntityLayout('core', kebab, selection, { goPackage }).map(x => x.path).filter(p => p.startsWith('apps/api/'));
   assert.ok(entity.length > 0 && entity.every(p => files.some(f => f.path === p)), entity.join(', '));
   for (const f of files) assert.ok(!f.path.split('/').includes('..') && !f.path.startsWith('/'), f.path);
 });
@@ -313,4 +316,53 @@ test('tenants: @Federated opens reads where tables are shared, and broadcasts wh
   const without = generated('entity Item { code String unique }', 'tenancy: { mode: shared }\n');
   assert.doesNotMatch(without['apps/api/internal/app/app.generated.go'], /roadcast/);
   assert.equal(without['disaster-recovery/runbooks/broadcasts.md'], undefined);
+});
+
+const CLINIC = '/** Of one visit. */ @Embed\nentity Vital { pulse Integer min(20) max(250) }\n@Document @SoftDelete\nentity Visit { note String required maxlength(40), clinicName String }\nentity Clinic { name String }\nrelationship OneToOne { Visit{vital} to Vital }\nrelationship ManyToOne { Visit{clinic} to Clinic }';
+const MONGO = 'persistence: { document: mongodb }\n';
+
+test('Go: a document is described with what is inside it, and only projects with documents get the MongoDB client', () => {
+  const files = generated(CLINIC, `${MONGO}tenancy: { mode: shared }\n`);
+  const visit = files['apps/api/internal/modules/core/documents/visit/visit.generated.go'];
+  assert.match(visit, /func Descriptor\(\) \*document\.Entity/);
+  assert.match(visit, /Name: "vital", Kind: document\.Object\},\s*Fields: \[\]document\.Field\{\s*\{Field: record\.Field\{Name: "pulse", Kind: record\.Integer, Min: "20", Max: "250"\}\}/);
+  assert.match(visit, /\{Name: "clinic", Property: "clinicId", Target: "Clinic"\}/);
+  assert.match(visit, /SoftDelete: +true/);
+  assert.deepEqual(Object.keys(files).filter(p => /modules\/.*vital/.test(p)), [], 'an embedded entity has no records of its own');
+  assert.doesNotMatch(files['apps/api/internal/database/migrations/0001-initial-schema.generated.sql'], /"visit"/, 'a document has no table');
+  const app = own => own['apps/api/internal/app/app.generated.go'];
+  assert.match(app(files), /Documents: document\.Definition\{\s*Contract: contract\.Documents,/);
+  const without = generated('entity Item { name String }');
+  assert.doesNotMatch(app(without), /document/i);
+  assert.deepEqual(Object.keys(without).filter(p => /mongo|documents/.test(p) && !/internal\/platform|conformance/.test(p)), []);
+});
+
+test('Go: the collections are those of a NestJS service, so a project can change its language and keep its documents', () => {
+  const { ir, config: cfg } = project('go-doc-store');
+  const go = Object.fromEntries(generateGo(ir, cfg, options).files.map(f => [f.path, f.content]));
+  const nest = Object.fromEntries(generateNest(ir, { ...cfg, backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' } }, options).files.map(f => [f.path, f.content]));
+  const own = JSON.parse(go['apps/api/internal/contract/documents.generated.json']);
+  const other = nest['apps/api/src/documents/collections.generated.ts'];
+  for (const { name, validator } of own.collections) assert.ok(other.includes(`name: '${name}', validator: ${JSON.stringify(validator)}`), name);
+  for (const path of ['infrastructure/docker/mongo-init.generated.js', 'disaster-recovery/mongodb/backup-mongodb.generated.sh', 'disaster-recovery/mongodb/restore-mongodb.generated.sh']) assert.equal(go[path], nest[path], path);
+});
+
+test('Go: the recovery of documents uses the program of the service', () => {
+  const files = generated(CLINIC, `${MONGO}tenancy: { mode: shared }\n`);
+  assert.match(files['disaster-recovery/mongodb/restore-tenant-documents.generated.sh'], /apps\/api\/bin\/api" documents restore "\$tenant" "\$side"/);
+  assert.match(files['disaster-recovery/export/export-tenant.generated.sh'], /apps\/api\/bin\/api" documents export "\$tenant"/);
+  assert.equal(files['disaster-recovery/mongodb/tenant-documents.generated.mjs'], undefined);
+  assert.match(files['package.json'], /"test:documents": "npm run test:conformance documents"/);
+});
+
+test('Go: an entity never takes the name of a package that the generated code imports', () => {
+  const imported = new Set();
+  for (const name of FIXTURES) {
+    const { ir, config: cfg } = project(name);
+    for (const { path, content } of generateGo(ir, cfg, options).files) if (path.startsWith('apps/api/internal/app/')) for (const [, used] of content.matchAll(/internal\/platform\/(?:\w+\/)*(\w+)"/g)) imported.add(used);
+  }
+  assert.ok(imported.has('document') && imported.has('broadcast'));
+  assert.deepEqual([...imported].filter(name => nest.goPackage(name) === name), []);
+  const files = generated('@Document\nentity Document { name String }', MONGO);
+  assert.ok(files['apps/api/internal/modules/core/documents/documententity/document.generated.go']);
 });

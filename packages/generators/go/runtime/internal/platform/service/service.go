@@ -73,8 +73,10 @@ type Definition struct {
 	Cache func(settings config.Cache) (cache.Server, error)
 	// Storage connects to the bucket of file fields; nil in a service without object storage.
 	Storage func(ctx context.Context, settings config.Storage) (storage.Store, error)
+	// Documents are the entities in MongoDB; nil in a service without them.
+	Documents Documents
 	// GraphQL is nil in a service without it.
-	GraphQL func(settings config.GraphQL, records *record.Records, logger *slog.Logger) (web.Route, error)
+	GraphQL func(settings config.GraphQL, records Reader, logger *slog.Logger) (web.Route, error)
 	// Ask answers questions in plain language; nil in a service without them.
 	Ask func(settings config.Ask, records *record.Records, logger *slog.Logger) web.Route
 	// GRPC is nil in a service that only speaks HTTP.
@@ -95,9 +97,11 @@ const webPath = "/grpc-web/:service/:method"
 type Tools struct {
 	Database *database.DB
 	Records  *record.Records
-	Policies *policy.Policies
-	Audit    *audit.Log
-	Logger   *slog.Logger
+	// Documents reads the entities in MongoDB for the caller of a request; nil in a service without them.
+	Documents Reader
+	Policies  *policy.Policies
+	Audit     *audit.Log
+	Logger    *slog.Logger
 	// Sagas starts workflows of several steps; nil in a service without events.
 	Sagas *saga.Runner
 }
@@ -110,6 +114,7 @@ const manual = `usage:
   api tenants               describe the commands for databases of tenants
   api files                 compare the files of the records with the bucket
   api files --orphans       name the objects that no record points at, too
+  api documents             describe the commands for documents in MongoDB
   api health                ask the running service whether it is alive`
 
 // Main runs the command of the arguments and returns the exit code.
@@ -126,6 +131,8 @@ func Main(definition Definition) int {
 		err = tenants(ctx, definition, args[1:], os.Stdout)
 	case args[0] == "files" && definition.Storage != nil:
 		err = checkFiles(ctx, definition, args[1:], os.Stdout)
+	case args[0] == "documents" && definition.Documents != nil:
+		err = documentsCommand(ctx, definition, args[1:], os.Stdout)
 	case len(args) == 1 && args[0] == "health":
 		err = alive(ctx, os.LookupEnv)
 	default:
@@ -278,11 +285,28 @@ func serve(ctx context.Context, definition Definition) error {
 		return err
 	}
 	tools := Tools{Database: db, Records: records, Policies: definition.Policies, Audit: trail, Logger: logger}
-	routes := append(health(db), records.Routes()...)
+	probes, routes, indexes, reader := []probe{db.Answers}, records.Routes(), records.Indexes(), Reader(records)
+	var documents OpenDocuments
+	if definition.Documents != nil {
+		documents, err = definition.Documents.Open(ctx, DocumentParts{
+			Settings: settings.Documents, Project: settings.Project, Database: db, Policies: definition.Policies, Audit: trail, Records: records, Engine: engine, Events: definition.Messaging != nil, Logger: logger,
+		})
+		if err != nil {
+			return err
+		}
+		defer closeDocuments(ctx, documents)
+		tools.Documents = documents
+		reader = bothReader{records, documents}
+		probes = append(probes, documents.Answers)
+		routes = append(routes, documents.Routes()...)
+		indexes = append(indexes, documents.Indexes()...)
+		dependencies = append(dependencies, status.Dependency{Name: "documents", Kind: "mongodb", Probe: documents.Answers})
+	}
+	routes = append(routes, health(probes...)...)
 	var eventing *events
 	if definition.Messaging != nil {
 		tools.Sagas = saga.NewRunner(db, settings.Messaging.Sagas, logger)
-		if eventing, err = newEvents(definition.Messaging, settings, tools, definition.Entities, measured, tracer); err != nil {
+		if eventing, err = newEvents(definition.Messaging, settings, tools, definition.resources(), measured, tracer); err != nil {
 			return err
 		}
 		routes = append(routes, eventing.feed.Routes()...)
@@ -333,7 +357,7 @@ func serve(ctx context.Context, definition Definition) error {
 		routes = append(routes, meter.Routes(trail)...)
 	}
 	if definition.GraphQL != nil {
-		questions, err := definition.GraphQL(settings.GraphQL, records, logger)
+		questions, err := definition.GraphQL(settings.GraphQL, reader, logger)
 		if err != nil {
 			return err
 		}
@@ -383,8 +407,11 @@ func serve(ctx context.Context, definition Definition) error {
 		group.Go(func() error { sender.Run(ctx); return nil })
 	}
 	if engine != nil && settings.Search.Indexer {
-		indexer := search.NewIndexer(db, engine, records.Indexes(), settings.Search, settings.Project, logger)
+		indexer := search.NewIndexer(db, engine, indexes, settings.Search, settings.Project, logger)
 		group.Go(func() error { indexer.Run(ctx); return nil })
+	}
+	if documents != nil {
+		group.Go(func() error { documents.Run(ctx); return nil })
 	}
 	if meter != nil {
 		group.Go(func() error { meter.Run(ctx); return nil })
@@ -442,16 +469,21 @@ func run(ctx context.Context, listening *http.Server, logger *slog.Logger) error
 	return listening.Shutdown(limited)
 }
 
+// probe asks something that the service cannot work without.
+type probe func(ctx context.Context) error
+
 // health answers load balancers: alive, and ready for requests. It tells nothing beyond that.
-func health(db *database.DB) []web.Route {
+func health(probes ...probe) []web.Route {
 	up := web.OK(map[string]string{"status": "up"})
 	return []web.Route{
 		{Method: http.MethodGet, Path: "/health/live", Open: true, Tenant: web.NoTenant, Handle: func(*web.Call) (*web.Answer, error) { return up, nil }},
 		{Method: http.MethodGet, Path: "/health/ready", Open: true, Tenant: web.NoTenant, Handle: func(c *web.Call) (*web.Answer, error) {
 			ctx, cancel := context.WithTimeout(c.Context(), 2*time.Second)
 			defer cancel()
-			if err := db.Answers(ctx); err != nil {
-				return nil, problem.Unavailable("Not ready.")
+			for _, answers := range probes {
+				if err := answers(ctx); err != nil {
+					return nil, problem.Unavailable("Not ready.")
+				}
 			}
 			return up, nil
 		}},

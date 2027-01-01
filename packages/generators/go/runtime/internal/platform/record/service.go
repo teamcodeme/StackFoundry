@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -55,9 +54,11 @@ type Parts struct {
 func New(parts Parts, entities []*Entity) (*Records, error) {
 	r := &Records{db: parts.Database, policies: parts.Policies, audit: parts.Audit, cache: parts.Cache, files: parts.Files, engine: parts.Engine, services: map[string]*Service{}, exports: make(chan struct{}, mostExports)}
 	for _, entity := range entities {
-		compiled, err := patterns(entity)
-		if err != nil {
-			return nil, err
+		compiled := Patterns{}
+		for i := range entity.Fields {
+			if err := compiled.Add(entity.Name, &entity.Fields[i]); err != nil {
+				return nil, err
+			}
 		}
 		s := &Service{records: r, entity: entity, columns: entity.columns(), patterns: compiled}
 		r.services[entity.Name] = s
@@ -79,7 +80,7 @@ type Service struct {
 	records  *Records
 	entity   *Entity
 	columns  []column
-	patterns map[string]*regexp.Regexp
+	patterns Patterns
 }
 
 func (s *Service) checkTargets() error {
