@@ -217,6 +217,17 @@ class ConfigTest {
     }
 
     @Test
+    void questionsInGraphqlHaveLimits() {
+        Defaults offered = shop().graphql(true);
+        assertThat(load(offered).graphql()).isEqualTo(new Config.Graphql(true, 8000, 6, 200, 10));
+        assertThat(load(offered, "NODE_ENV=production", "DATABASE_SSL=true", "METRICS_TOKEN=" + "m".repeat(32)).graphql().introspection()).isFalse();
+        assertThat(load(shop(), "GRAPHQL_MAX_DEPTH=99").graphql()).as("a project without GraphQL").isNull();
+        for (String wrong : List.of("GRAPHQL_MAX_QUERY_LENGTH=99", "GRAPHQL_MAX_DEPTH=21", "GRAPHQL_MAX_FIELDS=9", "GRAPHQL_MAX_ROOT_FIELDS=51", "GRAPHQL_INTROSPECTION=maybe")) {
+            assertThatExceptionOfType(ConfigException.class).isThrownBy(() -> load(offered, wrong)).withMessageContaining(wrong.substring(0, wrong.indexOf('=')));
+        }
+    }
+
+    @Test
     void aServiceRunsWithoutABrokerInDevelopment() {
         Messaging messaging = load(shop().messaging(BrokerKind.NATS)).messaging();
         assertThat(messaging.address()).isNull();

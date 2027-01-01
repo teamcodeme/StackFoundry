@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Java backend, part 13 (ADR 0112): `api.graphql: true` works for Java services: `POST /api/graphql` answers questions with the schema, settings, limits and error codes of NestJS and Go services, and every field reads what a GET shows the same caller. A project without GraphQL has none of its library.
 - Java backend, part 12 (ADR 0111): `integrations.search: elasticsearch` works for Java services: `GET /api/<resource>/search` finds records of `@Searchable` entities by their text, with the queue, indexes, settings and guarantees of NestJS and Go services. The engine chooses and the database shows, so an old index never shows a record to the wrong caller. No library was added.
 - Java backend, part 11 (ADR 0110): `integrations.storage: s3` works for Java services: `Blob` and `ImageBlob` fields are files in a private bucket, with the routes, keys, settings and links of NestJS and Go services, and `java -jar target/api.jar files [--orphans]` compares rows and bucket after a restore. A project without storage has none of the AWS libraries.
 - Java backend, part 10 (ADR 0109): `integrations.cache: redis` and `valkey` work for Java services: kept answers for reads, encrypted and apart per tenant, and one rate limit for all replicas, with the settings and guarantees of NestJS and Go services. Without the server, answers come from the database. A project without a cache has none of its library.

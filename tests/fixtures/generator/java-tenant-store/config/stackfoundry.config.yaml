@@ -46,6 +46,8 @@ tenancy:
   # Reads and broadcasts across tenants (ADR 0053, 0073, 0103).
   federation: true
 api:
+  # Questions in GraphQL (ADR 0036, 0112): the same records and rules as over REST.
+  graphql: true
   # Reads over gRPC (ADR 0037, 0105): the same tenants and policies as over REST.
   grpc: true
   # Bodies and answers as MessagePack next to JSON (ADR 0075, 0106).

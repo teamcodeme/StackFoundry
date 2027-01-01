@@ -27,11 +27,12 @@ import javax.crypto.SecretKey;
  * @param cache null without a cache
  * @param storage null in a service without file fields
  * @param search null without an engine: changes wait in the queue
+ * @param graphql null in a service without GraphQL
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
     List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
     Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh, Jobs jobs,
-    Metering metering, Tracing tracing, Cache cache, Storage storage, Search search) {
+    Metering metering, Tracing tracing, Cache cache, Storage storage, Search search, Graphql graphql) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -188,6 +189,15 @@ public record Config(boolean production, String project, String generator, Log l
         }
     }
 
+    /**
+     * The read-only GraphQL API (ADR 0036). Its limits bound what one question may cost.
+     *
+     * @param introspection tells callers the whole schema
+     * @param maxLength in characters
+     */
+    public record Graphql(boolean introspection, int maxLength, int maxDepth, int maxFields, int maxRootFields) {
+    }
+
     /** Reads every setting. lookup is System::getenv, or a stand-in for tests. */
     public static Config load(UnaryOperator<String> lookup, Defaults defaults) {
         Settings settings = new Settings(lookup);
@@ -211,7 +221,8 @@ public record Config(boolean production, String project, String generator, Log l
             defaults.tracing() ? TracingSettings.load(settings, defaults.project(), production) : null,
             defaults.cache() == null ? null : CacheSettings.load(settings, defaults, production),
             defaults.storage() ? StorageSettings.load(settings, production) : null,
-            defaults.search() ? SearchSettings.load(settings, defaults.project(), production) : null);
+            defaults.search() ? SearchSettings.load(settings, defaults.project(), production) : null,
+            defaults.graphql() ? graphql(settings, production) : null);
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */
@@ -239,6 +250,11 @@ public record Config(boolean production, String project, String generator, Log l
         return new Log(settings.oneOf("LOG_FORMAT", env.equals("production") ? "json" : "text", "json", "text").equals("json"),
             settings.oneOf("LOG_LEVEL", env.equals("test") ? "error" : "info", "error", "warn", "info", "debug"), settings.flag("LOG_REQUESTS", true),
             settings.text("OTEL_SERVICE_NAME", defaults.project() + "-api"), environment, defaults.cloudLogging());
+    }
+
+    private static Graphql graphql(Settings settings, boolean production) {
+        return new Graphql(settings.flag("GRAPHQL_INTROSPECTION", !production), settings.integer("GRAPHQL_MAX_QUERY_LENGTH", 8000, 100, 100_000),
+            settings.integer("GRAPHQL_MAX_DEPTH", 6, 2, 20), settings.integer("GRAPHQL_MAX_FIELDS", 200, 10, 5000), settings.integer("GRAPHQL_MAX_ROOT_FIELDS", 10, 1, 50));
     }
 
     /** Never all proxies: a client could then choose the address that its rate limit and the audit log use. */

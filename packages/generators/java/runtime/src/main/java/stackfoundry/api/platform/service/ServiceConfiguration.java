@@ -131,6 +131,9 @@ class ServiceConfiguration {
         if (engine.present()) {
             features.search(config, database, records, engine);
         }
+        if (config.graphql() != null) {
+            features.routes.add(definition.questions(config.graphql(), records));
+        }
         if (config.messaging() != null) {
             features.events(new Events(definition, config, database, policies, metrics, tracing, sagas.getObject(), new Events.Own(handlers, ownSagas)));
         }

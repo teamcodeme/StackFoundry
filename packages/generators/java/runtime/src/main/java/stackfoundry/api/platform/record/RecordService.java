@@ -18,6 +18,7 @@ public final class RecordService {
     private final Writer writer;
     private final Lifecycle lifecycle;
     private final RecordFiles files;
+    private final Kept kept;
     private final RecordRoutes routes;
 
     RecordService(Scope scope, Semaphore exports) {
@@ -28,6 +29,7 @@ public final class RecordService {
         writer = new Writer(scope, rows, reader);
         lifecycle = new Lifecycle(scope, rows, reader, writer);
         files = new RecordFiles(scope, rows, reader, writer);
+        kept = new Kept(scope, reader);
         Tools tools = new Tools(scope, rows, reader, writer, lifecycle);
         routes = new RecordRoutes(scope, this, reader, lifecycle, tools, new Transitions(scope, rows, reader, writer), new Exporter(scope, rows, reader, exports), new RecordReports(scope),
             new Federation(scope, rows, reader), files, new RecordSearch(scope, rows, reader));
@@ -45,6 +47,16 @@ public final class RecordService {
 
     List<Route> routes() {
         return routes.all();
+    }
+
+    /** The record as a GET shows it, from the cache when it is there. */
+    Shown kept(String id) {
+        return kept.find(id);
+    }
+
+    /** The page that a GET with these parameters shows, from the cache when it is there. */
+    Page kept(SortedMap<String, List<String>> parameters) {
+        return kept.page(parameters, ListQuery.parse(parameters, scope.entity.list, scope.hidden()));
     }
 
     /**

@@ -66,8 +66,8 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 });
 
 for (const [name, selected] of [
-  ['java-store', { tenancy: 'single', cache: 'redis', search: true, messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
-  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', search: true, broadcast: true, messaging: 'mqtt', storage: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-store', { tenancy: 'single', cache: 'redis', search: true, graphql: true, messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', search: true, graphql: true, broadcast: true, messaging: 'mqtt', storage: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
   ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true }],
@@ -103,7 +103,7 @@ test('the runtime arrives complete, with its tests, in the packages of the proje
   const files = generated('entity A { name String }');
   const sources = readdirSync(new URL('src/', runtime), { recursive: true }).filter(p => p.endsWith('.java'));
   assert.ok(sources.some(p => p.endsWith('Test.java')));
-  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\/|cache\/redis\/|storage\/s3\//.test(path); // only a project with events, gRPC, tracing, a cache or a bucket has them
+  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\/|cache\/redis\/|storage\/s3\/|platform\/graphql\//.test(path); // only a project with events, gRPC, tracing, a cache, a bucket or GraphQL has them
   for (const path of sources) assert.equal(`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}` in files, !optional(path), path);
   assert.match(files['apps/api/pom.xml'], /<groupId>shop<\/groupId>/);
   assert.match(files['apps/api/pom.xml'], /<start-class>shop\.api\.Application<\/start-class>/);
@@ -156,7 +156,6 @@ test('names of the schema that Java uses too do not clash', () => {
 
 test('what the Java backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
-    ['api: { graphql: true }\n', 'api.graphql'],
     ['offline: { entities: all }\n', 'offline'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
     ['mode: fullstack\nfrontend: { framework: react }\n', 'mode: fullstack'],
@@ -385,4 +384,17 @@ test('a search looks through the texts that every reader may see, in the entitie
   assert.match(files['disaster-recovery/search/reindex.generated.sh'], /^all=\(Person\)$/m);
   assert.ok(files['disaster-recovery/runbooks/search-recovery.md']);
   assert.doesNotMatch(generated(schema.replace('@Searchable ', ''))[`${SHOP}app/ServiceDefinition.java`], /\.search\(/);
+});
+
+test('GraphQL is a schema and a library, in a project that asks for it', () => {
+  const schema = '/** Who buys. */\nentity Person { name String required }';
+  const [files, without] = ['api: { graphql: true }\n', ''].map(config => generated(schema, config));
+  const definition = files[`${SHOP}app/ServiceDefinition.java`];
+  assert.match(definition, /\.graphql\(true\)[^]*\.graphql\(Graphql::route\)/);
+  assert.match(files['apps/api/src/main/resources/contract/graphql.generated.graphql'], /^# [^]*type Person \{[^]*\(page: Int, size: Int, sort: String\): PersonPage!/);
+  assert.ok(Object.values(files).some(text => text.includes('"graphql:query"')), 'a policy says who may ask');
+  assert.match(files['apps/api/pom.xml'], /<graphql-java\.version>[^]*<artifactId>graphql-java</);
+  assert.ok(files['docs/api/graphql.generated.md']);
+  assert.doesNotMatch(without['apps/api/pom.xml'], /graphql/);
+  assert.deepEqual(Object.keys(without).filter(p => /graphql/i.test(p) && !p.startsWith('tests/conformance/')), []);
 });

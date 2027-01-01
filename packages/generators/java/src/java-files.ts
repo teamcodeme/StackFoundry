@@ -42,6 +42,10 @@ export function javaFiles(m: nest.ProjectModel): RenderedFile[] {
     put(`${api}src/main/resources/contract/grpc.generated.json`, java.grpcDocument(m));
     put('packages/contracts/proto/api.generated.proto', nest.grpcProto(m));
   }
+  if (m.graphql) {
+    put(`${api}src/main/resources/contract/graphql.generated.graphql`, java.graphqlDocument(m));
+    put('docs/api/graphql.generated.md', nest.graphqlDoc(m));
+  }
   if (m.jobs) {
     source(`${own}.app`, 'OwnJobs', java.jobsFile(m));
     put('disaster-recovery/runbooks/scheduled-jobs.md', nest.jobsRunbook(m));

@@ -28,6 +28,7 @@ public final class Defaults {
     private boolean cacheEncrypted;
     private boolean storage;
     private boolean search;
+    private boolean graphql;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -150,6 +151,12 @@ public final class Defaults {
         return this;
     }
 
+    /** Answers questions in GraphQL (ADR 0036). */
+    public Defaults graphql(boolean offered) {
+        graphql = offered;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -243,5 +250,9 @@ public final class Defaults {
 
     boolean search() {
         return search;
+    }
+
+    boolean graphql() {
+        return graphql;
     }
 }

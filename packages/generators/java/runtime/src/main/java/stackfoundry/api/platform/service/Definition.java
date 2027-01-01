@@ -20,12 +20,14 @@ import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.messaging.Broker;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.record.Entity;
+import stackfoundry.api.platform.record.Reading;
 import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.storage.Store;
 import stackfoundry.api.platform.tracing.Passing;
 import stackfoundry.api.platform.tracing.Tracing;
 import stackfoundry.api.platform.web.Reads;
 import stackfoundry.api.platform.web.Remote;
+import stackfoundry.api.platform.web.Route;
 
 /** What makes this service different from every other one. */
 public final class Definition {
@@ -42,6 +44,7 @@ public final class Definition {
     private BiFunction<Config.Tracing, String, Tracing> collector;
     private Function<Config.Cache, CacheServer> cache;
     private Function<Config.Storage, Store> storage;
+    private BiFunction<Config.Graphql, Reading, Route> questions;
     private Supplier<List<Migration>> migrations = Migration::all;
 
     /** A service with these defaults, and without entities. */
@@ -109,6 +112,12 @@ public final class Definition {
         return this;
     }
 
+    /** What answers questions in GraphQL, from its settings and the records (ADR 0036). */
+    public Definition graphql(BiFunction<Config.Graphql, Reading, Route> made) {
+        questions = made;
+        return this;
+    }
+
     /** Uses these migrations instead of the files of the program. */
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
@@ -168,6 +177,10 @@ public final class Definition {
 
     Remote remote(Reads api) {
         return remote.apply(api);
+    }
+
+    Route questions(Config.Graphql settings, Reading records) {
+        return questions.apply(settings, records);
     }
 
     List<Migration> migrations() {

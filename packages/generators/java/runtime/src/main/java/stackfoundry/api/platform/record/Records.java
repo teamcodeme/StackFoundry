@@ -5,22 +5,25 @@ package stackfoundry.api.platform.record;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SortedMap;
 import java.util.concurrent.Semaphore;
 import java.util.stream.Stream;
 import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.cache.Cache;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.policy.Policies;
+import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.search.Engine;
 import stackfoundry.api.platform.search.Index;
 import stackfoundry.api.platform.storage.Files;
+import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Route;
 
 /**
  * Keeps the records of every entity: it checks bodies, reads and changes rows under the access rules of the caller, and
  * serves the tools and reports. An {@link Entity} says what is particular about one of them.
  */
-public final class Records {
+public final class Records implements Reading {
     private static final int MOST_EXPORTS = 4;
 
     final Database database;
@@ -62,6 +65,23 @@ public final class Records {
             throw new IllegalArgumentException(entity.getSimpleName() + " is not an entity");
         }
         return known;
+    }
+
+    @Override
+    public Shown one(String entity, String id) {
+        return readable(entity).kept(Call.recordId(id));
+    }
+
+    @Override
+    public Page many(String entity, SortedMap<String, List<String>> parameters) {
+        return readable(entity).kept(parameters);
+    }
+
+    private RecordService readable(String entity) {
+        if (!policies.mayRead(scopes.get(entity).entity.key)) {
+            throw Problem.forbidden("You do not have permission to read this resource.");
+        }
+        return of(scopes.get(entity).entity.type);
     }
 
     /** The resources whose records belong to tenants: a quota can limit them. */

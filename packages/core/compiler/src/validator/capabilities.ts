@@ -146,7 +146,7 @@ const javaRules: Record<string, CapabilityRule> = {
   'auth.jwt': SUPPORTED, 'auth.keycloak': SUPPORTED, 'auth.oidc': SUPPORTED, 'auth.local': planned('P5', 'server sessions'),
   'entity.tenancy': SUPPORTED, 'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'tenancy.schema': SUPPORTED, 'tenancy.database': SUPPORTED, 'tenancy.hybrid': SUPPORTED,
   'tenancy.federation': SUPPORTED, 'feature.federated': SUPPORTED,
-  'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED, 'api.grpc': SUPPORTED, 'api.messagepack': SUPPORTED,
+  'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED, 'api.graphql': SUPPORTED, 'api.grpc': SUPPORTED, 'api.messagepack': SUPPORTED,
   'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED, 'integration.storage.s3': SUPPORTED,
   'feature.searchable': SUPPORTED, 'integration.search.elasticsearch': SUPPORTED,
   'deployment.docker': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,

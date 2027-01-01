@@ -36,6 +36,8 @@ security:
       create: [ROLE_USER, ROLE_ADMIN]
       rows: owner
 api:
+  # Questions in GraphQL (ADR 0036, 0112): the same records and rules as over REST.
+  graphql: true
   # Reads over gRPC (ADR 0037, 0105), and for browsers as gRPC-Web.
   grpc: true
   # Bodies and answers as MessagePack next to JSON (ADR 0075, 0106).

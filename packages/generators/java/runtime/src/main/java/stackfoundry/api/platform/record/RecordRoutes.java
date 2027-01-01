@@ -7,7 +7,6 @@ import java.util.List;
 import java.util.SortedMap;
 import java.util.function.Function;
 import stackfoundry.api.platform.policy.Action;
-import stackfoundry.api.platform.query.ListQuery;
 import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Handler;
@@ -26,7 +25,6 @@ final class RecordRoutes {
     private final Federation federation;
     private final RecordFiles files;
     private final RecordSearch search;
-    private final Kept kept;
 
     RecordRoutes(Scope scope, RecordService service, Reader reader, Lifecycle lifecycle, Tools tools, Transitions transitions, Exporter exporter, RecordReports reports, Federation federation,
         RecordFiles files, RecordSearch search) {
@@ -41,7 +39,6 @@ final class RecordRoutes {
         this.federation = federation;
         this.files = files;
         this.search = search;
-        kept = new Kept(scope, reader);
     }
 
     List<Route> all() {
@@ -150,7 +147,7 @@ final class RecordRoutes {
     private Answer page(Call call) {
         SortedMap<String, List<String>> raw = call.query();
         List<String> include = reader.includes(raw.remove("include"));
-        Page page = kept.page(raw, ListQuery.parse(raw, scope.entity.list, scope.hidden()));
+        Page page = service.kept(raw);
         reader.expand(page.items(), include);
         return Answer.ok(page);
     }
@@ -158,7 +155,7 @@ final class RecordRoutes {
     private Answer one(Call call) {
         String id = call.id();
         List<String> include = reader.includes(call.query().get("include"));
-        Shown record = kept.find(id);
+        Shown record = service.kept(id);
         reader.expand(List.of(record), include);
         return Answer.ok(record);
     }

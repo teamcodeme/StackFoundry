@@ -268,6 +268,7 @@ Part 9 ([ADR 0108](adr/0108-java-metering-and-tracing.md)): usage metering and t
 Part 10 ([ADR 0109](adr/0109-java-cache-and-shared-rate-limits.md)): cache and shared rate limits.
 Part 11 ([ADR 0110](adr/0110-java-file-storage.md)): file storage.
 Part 12 ([ADR 0111](adr/0111-java-search.md)): search.
+Part 13 ([ADR 0112](adr/0112-java-graphql.md)): GraphQL.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in
