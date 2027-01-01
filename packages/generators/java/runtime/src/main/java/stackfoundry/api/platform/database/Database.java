@@ -202,7 +202,10 @@ public final class Database implements AutoCloseable {
 
     /** Runs work with a connection to where the records are: those of a tenant can have a database of their own. */
     private <T> T connected(Reach reach, Work<T> work) {
-        Tenant tenant = reach == Reach.TENANT ? Request.current().tenant() : null;
+        return connected(reach == Reach.TENANT ? Request.current().tenant() : null, work);
+    }
+
+    private <T> T connected(Tenant tenant, Work<T> work) {
         if (tenant != null && (tenancy == Tenancy.OWN_DATABASES || tenancy == Tenancy.SOME_OWN_DATABASES && tenant.dedicated())) {
             return homes.use(tenant.id(), home -> connected(() -> alive(home), work));
         }
@@ -292,6 +295,32 @@ public final class Database implements AutoCloseable {
         return connected(pool::getConnection, connection -> viewing(connection, tx -> {
             tx.one(new Sql("SELECT set_config('app.federated', 'on', true), set_config('app.federated_tenants', ?, true)", String.join(",", tenants)), row -> true);
             return work.apply(tx);
+        }));
+    }
+
+    /**
+     * Lets a command read the records of one tenant, or those that nobody owns when it is null. Unlike read it accepts any role:
+     * whoever restores a database often owns it. Where tenants share tables, the statement has to name the tenant.
+     */
+    public <T> T inspect(Tenant tenant, Function<Tx, T> work) {
+        return connected(tenant, connection -> viewing(connection, tx -> {
+            if (tenant != null) {
+                tenancy.select(tx, tenant.id());
+            }
+            return work.apply(tx);
+        }));
+    }
+
+    /** Every tenant that has tables, and where they are. */
+    public List<Tenant> tenants() {
+        String placement = tenancy == Tenancy.SOME_OWN_DATABASES ? "placement" : "'shared'";
+        String made = tenancy == Tenancy.OWN_DATABASES ? " WHERE status NOT IN ('provisioning', 'failed')" : "";
+        return read(Reach.PLATFORM, tx -> tx.list(new Sql("SELECT id::text, " + placement + " FROM tenant" + made + " ORDER BY id"), row -> {
+            Placement at = Placement.of(row.text(2));
+            if (at == Placement.MOVING) {
+                throw new IllegalStateException("tenant " + row.text(1) + " is being moved; try again when that is done");
+            }
+            return new Tenant(row.text(1), List.of(), Map.of(), at == Placement.DEDICATED);
         }));
     }
 

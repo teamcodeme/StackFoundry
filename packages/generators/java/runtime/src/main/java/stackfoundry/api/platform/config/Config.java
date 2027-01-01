@@ -25,11 +25,12 @@ import javax.crypto.SecretKey;
  * @param metering null in a service that does not count its use
  * @param tracing null in a service without tracing
  * @param cache null without a cache
+ * @param storage null in a service without file fields
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
     List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
     Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh, Jobs jobs,
-    Metering metering, Tracing tracing, Cache cache) {
+    Metering metering, Tracing tracing, Cache cache, Storage storage) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -146,6 +147,26 @@ public record Config(boolean production, String project, String generator, Log l
         }
     }
 
+    /**
+     * The bucket that holds the content of file fields (ADR 0050): of AWS, or of a server that speaks its language.
+     *
+     * @param endpoint null for AWS
+     * @param publicEndpoint the address that clients reach; null where it is the one that the service uses
+     * @param accessKeyId null where the platform gives the service a role, and so is the secret
+     * @param pathStyle puts the bucket into the path of an address instead of its host
+     * @param encryption at rest that each upload asks for: AES256 or aws:kms; null for none
+     * @param checksum how the store checks an upload: sha256 or md5
+     * @param linkLifetime how long a download link works
+     */
+    public record Storage(String bucket, String endpoint, String publicEndpoint, String region, String accessKeyId, String secretAccessKey, boolean pathStyle,
+        String encryption, String checksum, Duration linkLifetime) {
+        /** Without the keys, because settings can end up in a log. */
+        @Override
+        public String toString() {
+            return bucket + " in " + region;
+        }
+    }
+
     /** Reads every setting. lookup is System::getenv, or a stand-in for tests. */
     public static Config load(UnaryOperator<String> lookup, Defaults defaults) {
         Settings settings = new Settings(lookup);
@@ -167,13 +188,20 @@ public record Config(boolean production, String project, String generator, Log l
             defaults.messagePack(), defaults.accessRules() ? settings.milliseconds("ACCESS_RULES_REFRESH_MS", 5000, 100, 60_000) : null,
             defaults.jobs() ? jobs(settings) : null, defaults.metering() ? metering(settings) : null,
             defaults.tracing() ? TracingSettings.load(settings, defaults.project(), production) : null,
-            defaults.cache() == null ? null : CacheSettings.load(settings, defaults, production));
+            defaults.cache() == null ? null : CacheSettings.load(settings, defaults, production),
+            defaults.storage() ? StorageSettings.load(settings, production) : null);
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */
     public static Database database(UnaryOperator<String> lookup) {
         Settings settings = new Settings(lookup);
         return database(settings, settings.text("NODE_ENV", "development").equals("production"));
+    }
+
+    /** Reads the settings of the bucket only: the check of the files must not need the secrets of the application. */
+    public static Storage storage(UnaryOperator<String> lookup) {
+        Settings settings = new Settings(lookup);
+        return StorageSettings.load(settings, settings.text("NODE_ENV", "development").equals("production"));
     }
 
     /** The port of the API: the check of its health must find it without the other settings. */

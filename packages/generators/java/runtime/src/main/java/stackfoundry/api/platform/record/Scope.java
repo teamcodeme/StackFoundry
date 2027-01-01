@@ -19,6 +19,7 @@ import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.Condition;
 import stackfoundry.api.platform.query.ListQuery;
 import stackfoundry.api.platform.query.Sql;
+import stackfoundry.api.platform.storage.Files;
 
 /** An entity, and which of its records and fields the current caller may use. */
 final class Scope {
@@ -48,6 +49,10 @@ final class Scope {
 
     Cache cache() {
         return records.cache;
+    }
+
+    Files files() {
+        return records.files;
     }
 
     /** The name that the cache has for these records. */

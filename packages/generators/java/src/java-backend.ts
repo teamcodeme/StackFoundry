@@ -9,6 +9,9 @@ export const JAVA: Backend = {
   language: 'java',
   migrations: { directory: 'apps/api/src/main/resources/db/migrations/', fileName: java.migrationFileName, file: java.migrationFile },
   check: problemsOf,
-  commands: m => ({ directory: 'apps/api', start: [...PROGRAM], provision: m.tenancy.mode === 'database' ? [...PROGRAM, 'tenants', 'provision'] : undefined }),
+  commands: m => ({
+    directory: 'apps/api', start: [...PROGRAM], provision: m.tenancy.mode === 'database' ? [...PROGRAM, 'tenants', 'provision'] : undefined,
+    files: m.storage ? [...PROGRAM, 'files'] : undefined,
+  }),
   files: javaFiles,
 };

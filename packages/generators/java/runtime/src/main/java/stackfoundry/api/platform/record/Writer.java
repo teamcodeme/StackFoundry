@@ -221,13 +221,21 @@ final class Writer {
         return column + " = " + column + " + 1";
     }
 
-    /** Deletes records. */
+    /** Deletes records. Their files go afterwards, unless the records can be restored. */
     void delete(List<String> ids) {
+        List<Stored> gone = new ArrayList<>();
         scope.inTx(tx -> {
             rows.lockAll(tx, ids);
-            ids.forEach(id -> remove(tx, rows.lock(tx, id)));
+            for (String id : ids) {
+                Stored record = rows.lock(tx, id);
+                remove(tx, record);
+                gone.add(record);
+            }
             return null;
         });
+        if (!scope.entity.softDelete) {
+            gone.forEach(record -> scope.files().drop(record.objects(scope.entity.files)));
+        }
         ids.forEach(id -> scope.committed("delete", id, null));
     }
 

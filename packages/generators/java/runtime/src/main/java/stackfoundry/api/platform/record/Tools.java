@@ -246,6 +246,8 @@ final class Tools {
      * audit log holds no values, so nothing is left there. Backups still have the data until they expire.
      */
     Anonymized anonymize(String id) {
+        List<FileField> cleared = scope.entity.files.stream().filter(file -> scope.entity.personal.stream().anyMatch(field -> field.property().equals(file.name()))).toList();
+        List<String> files = new ArrayList<>();
         int records = scope.inTx(tx -> {
             List<Stored> found = new ArrayList<>(rows.locked(tx, scope.own(Scope.is(id))));
             if (found.isEmpty()) {
@@ -258,9 +260,11 @@ final class Tools {
                 Values values = new Values();
                 scope.entity.personal.forEach(field -> values.put(field.property(), field.replacement()));
                 writer.save(tx, record, values, Map.of());
+                files.addAll(record.objects(cleared));
             }
             return found.size();
         });
+        scope.files().drop(files);
         scope.committed("anonymize", id, null);
         return new Anonymized(id, scope.entity.personal.stream().map(Personal::property).toList(), records);
     }

@@ -24,6 +24,8 @@ import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.DatabaseException;
 import stackfoundry.api.platform.logging.Logging;
+import stackfoundry.api.platform.record.FileCheck;
+import stackfoundry.api.platform.storage.Store;
 
 /** Runs the program: the API with its metrics, or one of the commands. */
 public final class Service {
@@ -33,6 +35,8 @@ public final class Service {
           api migrate               apply the pending migrations
           api migrate --status      describe them, and change nothing
           api migrate --revert n    take back the last n migrations
+          api files                 compare the files of the records with the bucket
+          api files --orphans       name the objects that no record points at, too
           api health                ask the running service whether it is alive""";
     private static final Duration PATIENCE = Duration.ofSeconds(3);
 
@@ -56,6 +60,8 @@ public final class Service {
                 migrate(definition, lookup, out, err, command.subList(1, command.size()));
             } else if (command.getFirst().equals("tenants") && definition.tenancy().databases()) {
                 Command.run(definition, lookup, err, schema -> new TenantCommands(schema, definition.tenancy(), out).run(command.subList(1, command.size())));
+            } else if (command.getFirst().equals("files") && definition.hasFiles()) {
+                checkFiles(definition, lookup, out, err, command.subList(1, command.size()));
             } else if (command.equals(List.of("health"))) {
                 checkHealth(Config.port(lookup));
             } else {
@@ -141,6 +147,24 @@ public final class Service {
                 schema.revert(Integer.parseInt(args.getLast()), out);
             } else {
                 schema.migrate(out);
+            }
+        });
+    }
+
+    /** Fails when a file is missing, so that a script stops before callers return. */
+    private static void checkFiles(Definition definition, UnaryOperator<String> lookup, PrintStream out, PrintStream err, List<String> args) {
+        boolean orphans = args.equals(List.of("--orphans"));
+        if (!args.isEmpty() && !orphans) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        Config.Storage bucket = Config.storage(lookup);
+        Command.with(definition, lookup, err, (settings, database) -> {
+            try (Store store = definition.store(bucket)) {
+                FileCheck.Result result = new FileCheck(database, store, out).run(definition.entities(), orphans);
+                if (result.bad() > 0) {
+                    throw new IllegalStateException(result.bad() + " of " + result.checked() + " files are missing or different");
+                }
+                out.print("All " + result.checked() + " files are in the bucket.\n");
             }
         });
     }

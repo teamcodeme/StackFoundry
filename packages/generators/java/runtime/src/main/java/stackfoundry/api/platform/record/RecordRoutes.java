@@ -24,9 +24,11 @@ final class RecordRoutes {
     private final Exporter exporter;
     private final RecordReports reports;
     private final Federation federation;
+    private final RecordFiles files;
     private final Kept kept;
 
-    RecordRoutes(Scope scope, RecordService service, Reader reader, Lifecycle lifecycle, Tools tools, Transitions transitions, Exporter exporter, RecordReports reports, Federation federation) {
+    RecordRoutes(Scope scope, RecordService service, Reader reader, Lifecycle lifecycle, Tools tools, Transitions transitions, Exporter exporter, RecordReports reports, Federation federation,
+        RecordFiles files) {
         this.scope = scope;
         this.service = service;
         this.reader = reader;
@@ -36,6 +38,7 @@ final class RecordRoutes {
         this.exporter = exporter;
         this.reports = reports;
         this.federation = federation;
+        this.files = files;
         kept = new Kept(scope, reader);
     }
 
@@ -72,6 +75,7 @@ final class RecordRoutes {
                 about(Route.post(path("/bulk")), Action.CREATE, call -> Answer.created(service.createAll(call.json()))),
                 about(Route.post(path("/bulk-delete")), Action.DELETE, call -> deleted(Bodies.ids(call.json())))));
         }
+        out.addAll(files.routes());
         return out.stream().map(route -> scope.policies().isPublic(route.permission()) ? route.open() : route).toList();
     }
 

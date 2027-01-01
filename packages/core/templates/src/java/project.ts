@@ -30,6 +30,9 @@ const TRACING_LIBRARIES = ['opentelemetry-sdk-trace', 'opentelemetry-exporter-ot
 /** What only a service with a cache needs (ADR 0109): Redis and Valkey understand the same commands. */
 const CACHE_LIBRARIES = ['jedis'];
 
+/** What only a service with a bucket needs (ADR 0110). `awssdk` is the version that both share. */
+const STORAGE_LIBRARIES = ['s3', 'sts', 'awssdk'];
+
 /** Whether a file of the runtime is of no use to the project. */
 function superfluous(m: ProjectModel): (path: string) => boolean {
   const packages = [
@@ -37,6 +40,7 @@ function superfluous(m: ProjectModel): (path: string) => boolean {
     ...(m.grpc ? [] : ['/platform/rpc/', '/test/resources/grpc/']),
     ...(m.observability.tracing ? [] : ['/platform/tracing/otlp/']),
     ...(m.cache ? [] : ['/platform/cache/redis/']),
+    ...(m.storage ? [] : ['/platform/storage/s3/']),
   ];
   return path => packages.some(folder => path.includes(folder)) || (!m.messaging && path.endsWith('/platform/messaging/BrokerContract.java'));
 }
@@ -49,6 +53,7 @@ function pom(m: ProjectModel, text: string, group: string): string {
     ...(m.grpc ? [] : GRPC_LIBRARIES),
     ...(m.observability.tracing ? [] : TRACING_LIBRARIES),
     ...(m.cache ? [] : CACHE_LIBRARIES),
+    ...(m.storage ? [] : STORAGE_LIBRARIES),
   ];
   return unused.reduce((left, library) => left
     .replace(new RegExp(` *<${library}\\.version>.*\\n`), '')
@@ -108,6 +113,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.observability.metering ? ['metering(true)'] : []),
     ...(m.observability.tracing ? ['tracing(true)'] : []),
     ...(m.cache ? [`cache(${java.use(`${own}.platform.config.CacheKind`)}.${m.cache.provider.toUpperCase()}, ${security.encryptionAtRest})`] : []),
+    ...(m.storage ? ['storage(true)'] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
@@ -124,6 +130,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.grpc ? [`.grpc(api -> new ${java.use(`${own}.platform.rpc.Rpc`)}(${java.use(`${own}.platform.rpc.Contract`)}.ofProgram(RemoteMethods.routes()), api))`] : []),
     ...(m.observability.tracing ? [`.tracing(${java.use(`${own}.platform.tracing.otlp.Collector`)}::new)`] : []),
     ...(m.cache ? [`.cache(${java.use(`${own}.platform.cache.redis.Redis`)}::new)`] : []),
+    ...(m.storage ? [`.storage(${java.use(`${own}.platform.storage.s3.S3`)}::new)`] : []),
   ];
   return java.text(GENERATED_JAVA, `/** Puts this service together. */
 public final class ServiceDefinition {
@@ -301,9 +308,9 @@ export function policiesFile(m: ProjectModel): string {
     ...(platform.length ? [`.platform(${strings([m.tenancy.platformRole, ...platform])})`] : []),
     ...(rules ? [`.manageRules(${str(rules.permission)})`] : []),
     ...m.entities.filter(e => e.policy.rows === 'owner').map(e => `.ownRows(${strings([e.kebab, ...e.policy.rowsBypass])})`),
-    ...m.entities.flatMap(e => e.fields.filter(f => f.access).flatMap(f =>
-      // The content type of an image travels with it.
-      [f.name, ...(f.kind === 'imageBlob' ? [`${f.name}ContentType`] : [])].flatMap(name => [
+    ...m.entities.flatMap(e => [...e.fields, ...(e.files ?? [])].filter(f => f.access).flatMap(f =>
+      // The content type of an image in a column travels with it.
+      [f.name, ...('kind' in f && f.kind === 'imageBlob' ? [`${f.name}ContentType`] : [])].flatMap(name => [
         ...(f.access!.read ? [`.readField(${strings([e.kebab, name, ...f.access!.read])})`] : []),
         ...(f.access!.write ? [`.writeField(${strings([e.kebab, name, ...f.access!.write])})`] : []),
       ]))),

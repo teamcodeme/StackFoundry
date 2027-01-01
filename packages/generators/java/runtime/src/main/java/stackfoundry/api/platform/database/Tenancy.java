@@ -28,7 +28,7 @@ public enum Tenancy {
     }
 
     /** Whether rows name their tenant, and row-level security keeps them apart. */
-    boolean sharesTables() {
+    public boolean sharesTables() {
         return this == SHARED_TABLES || this == SOME_OWN_DATABASES;
     }
 

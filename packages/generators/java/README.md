@@ -10,8 +10,8 @@ The design is [ADR 0100](../../../docs/adr/0100-native-java-backend.md).
 - The templates for entities, enums, policies and the start of the program are in `packages/core/templates/src/java/`.
 
 Work on the runtime with Java 21 and Maven: `cd runtime && mvn -q test && mvn -q compile spotbugs:check`. Tests that need a
-server are skipped without `TEST_DATABASE_URL` (PostgreSQL), `TEST_MESSAGING_URL` (`nats://` with JetStream, or `mqtt://`)
-and `TEST_CACHE_URL` (Redis or Valkey). Building the templates package puts its files into the CLI
+server are skipped without `TEST_DATABASE_URL` (PostgreSQL), `TEST_MESSAGING_URL` (`nats://` with JetStream, or `mqtt://`),
+`TEST_CACHE_URL` (Redis or Valkey) and `TEST_STORAGE_URL` (`http://key:secret@host:port` of an S3-compatible server). Building the templates package puts its files into the CLI
 (`packages/core/templates/embed-runtime.mjs`).
 
 Then generate a fixture and test it as a whole:

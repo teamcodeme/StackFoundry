@@ -20,6 +20,8 @@ import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.messaging.Broker;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.record.Entity;
+import stackfoundry.api.platform.storage.Files;
+import stackfoundry.api.platform.storage.Store;
 import stackfoundry.api.platform.tracing.Passing;
 import stackfoundry.api.platform.tracing.Tracing;
 import stackfoundry.api.platform.web.Reads;
@@ -39,6 +41,7 @@ public final class Definition {
     private Function<Reads, Remote> remote;
     private BiFunction<Config.Tracing, String, Tracing> collector;
     private Function<Config.Cache, CacheServer> cache;
+    private Function<Config.Storage, Store> storage;
     private Supplier<List<Migration>> migrations = Migration::all;
 
     /** A service with these defaults, and without entities. */
@@ -100,6 +103,12 @@ public final class Definition {
         return this;
     }
 
+    /** What connects to the bucket of file fields, from its settings (ADR 0050). */
+    public Definition storage(Function<Config.Storage, Store> connection) {
+        storage = connection;
+        return this;
+    }
+
     /** Uses these migrations instead of the files of the program. */
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
@@ -142,6 +151,19 @@ public final class Definition {
     /** A cache that keeps nothing when the environment names no server. */
     Cache cache(Config.Cache settings) {
         return new Cache(settings == null ? null : cache.apply(settings), settings, tenancy != Tenancy.NONE);
+    }
+
+    boolean hasFiles() {
+        return storage != null;
+    }
+
+    Store store(Config.Storage settings) {
+        return storage.apply(settings);
+    }
+
+    /** What works with the files of records. Without file fields it has no bucket. */
+    Files files(Config.Storage settings) {
+        return new Files(settings == null ? null : store(settings), tenancy != Tenancy.NONE);
     }
 
     Remote remote(Reads api) {

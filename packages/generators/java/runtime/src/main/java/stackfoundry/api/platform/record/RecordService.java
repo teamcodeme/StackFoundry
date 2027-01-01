@@ -17,6 +17,7 @@ public final class RecordService {
     private final Reader reader;
     private final Writer writer;
     private final Lifecycle lifecycle;
+    private final RecordFiles files;
     private final RecordRoutes routes;
 
     RecordService(Scope scope, Semaphore exports) {
@@ -26,9 +27,10 @@ public final class RecordService {
         reader = new Reader(scope, rows);
         writer = new Writer(scope, rows, reader);
         lifecycle = new Lifecycle(scope, rows, reader, writer);
+        files = new RecordFiles(scope, rows, reader, writer);
         Tools tools = new Tools(scope, rows, reader, writer, lifecycle);
         routes = new RecordRoutes(scope, this, reader, lifecycle, tools, new Transitions(scope, rows, reader, writer), new Exporter(scope, rows, reader, exports), new RecordReports(scope),
-            new Federation(scope, rows, reader));
+            new Federation(scope, rows, reader), files);
     }
 
     /** The name of the records in addresses. */
@@ -122,5 +124,20 @@ public final class RecordService {
     /** Replaces the original with the content of a draft (@Draftable). */
     public Shown publish(String id) {
         return lifecycle.publish(id);
+    }
+
+    /** Stores a file in a field of a record, in place of the one that it has. */
+    public Shown putFile(String id, String field, byte[] content, String contentType) {
+        return files.put(id, field, content, contentType);
+    }
+
+    /** Empties a file field, or a 404 when it has no file. */
+    public void removeFile(String id, String field) {
+        files.remove(id, field);
+    }
+
+    /** The address where whoever has it can read a file for a short time. */
+    public String fileLink(String id, String field) {
+        return files.link(id, field);
     }
 }

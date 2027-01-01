@@ -6,13 +6,14 @@ import java.io.PrintStream;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.logging.Logging;
 
-/** Runs a command that changes the schema, as its owner. It needs no setting but those of the database. */
+/** Runs a command that works with the database. It needs no setting of the API. */
 final class Command {
     /** Enough to put a tenant back that was being moved. */
     private static final Duration PATIENCE = Duration.ofSeconds(20);
@@ -20,12 +21,17 @@ final class Command {
     private Command() {
     }
 
+    /** Changes the schema, as its owner. */
     static void run(Definition definition, UnaryOperator<String> lookup, PrintStream err, Consumer<Schema> work) {
+        with(definition, lookup, err, (settings, database) -> work.accept(new Schema(definition, settings, database)));
+    }
+
+    /** Works with the database, as any role. */
+    static void with(Definition definition, UnaryOperator<String> lookup, PrintStream err, BiConsumer<Config.Database, Database> work) {
         Config.Database settings = Config.database(lookup);
         Logging logging = Logging.start(new Config.Log(false, "warn", false, "api", "command", false), err); // the answer of the command stays alone in its output
         try (logging; Database database = Database.open(settings, definition.tenancy())) {
-            Schema schema = new Schema(definition, settings, database);
-            untilStopped(() -> work.accept(schema));
+            untilStopped(() -> work.accept(settings, database));
         }
     }
 

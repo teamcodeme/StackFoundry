@@ -274,6 +274,10 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
         Answer.Raw body = switch (answer.body()) {
             case null -> null;
             case Answer.Raw raw -> raw;
+            case Answer.Elsewhere elsewhere -> {
+                response.header("Location", elsewhere.address());
+                yield null;
+            }
             default -> inFormat(response, answer.body(), accept);
         };
         response.status(answer.status());

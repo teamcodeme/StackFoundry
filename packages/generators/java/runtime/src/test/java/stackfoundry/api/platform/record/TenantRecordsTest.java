@@ -25,6 +25,7 @@ import stackfoundry.api.platform.query.ListSpec;
 import stackfoundry.api.platform.request.Principal;
 import stackfoundry.api.platform.request.Request;
 import stackfoundry.api.platform.request.Tenant;
+import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Json;
 import stackfoundry.api.platform.web.Route;
@@ -70,7 +71,7 @@ class TenantRecordsTest {
             List.of("read", "create", "update", "delete").forEach(action -> policies.permission(entity + ":" + action, "admin"));
         }
         Audit audit = new Audit(test.get(), new Metrics("shop", "test", "dev"), true);
-        records = new Records(test.get(), new Policies(policies, Map.of()), audit, new Cache(null, null, true), List.of(COUNTRY, CUSTOMER), List.of());
+        records = new Records(test.get(), new Policies(policies, Map.of()), audit, new Cache(null, null, true), new Files(null, true), List.of(COUNTRY, CUSTOMER), List.of());
     }
 
     @AfterEach

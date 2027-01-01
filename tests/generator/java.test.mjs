@@ -57,7 +57,7 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
   assert.ok(shared.length > 20);
   const start = 'tests/conformance/model.generated.json';
   for (const path of shared.filter(p => p !== start)) assert.equal(own[path], nest[path], path);
-  const withoutStart = text => { const model = JSON.parse(text); for (const command of ['start', 'provision']) delete model.service[command]; return model; };
+  const withoutStart = text => { const model = JSON.parse(text); for (const command of ['start', 'provision', 'files']) delete model.service[command]; return model; };
   assert.deepEqual(withoutStart(own[start]), withoutStart(nest[start]), 'the suites expect the same of both services');
   // NestJS writes what runs for every tenant apart, so the same tables can stand in another order, or twice.
   const tables = text => [...new Set([...text.matchAll(/CREATE TABLE "(\w+)"/g)].map(x => x[1]))].sort();
@@ -67,7 +67,7 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 
 for (const [name, selected] of [
   ['java-store', { tenancy: 'single', cache: 'redis', messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
-  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', broadcast: true, messaging: 'mqtt', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', broadcast: true, messaging: 'mqtt', storage: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
   ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true }],
@@ -103,7 +103,7 @@ test('the runtime arrives complete, with its tests, in the packages of the proje
   const files = generated('entity A { name String }');
   const sources = readdirSync(new URL('src/', runtime), { recursive: true }).filter(p => p.endsWith('.java'));
   assert.ok(sources.some(p => p.endsWith('Test.java')));
-  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\/|cache\/redis\//.test(path); // only a project with events, gRPC, tracing or a cache has them
+  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\/|cache\/redis\/|storage\/s3\//.test(path); // only a project with events, gRPC, tracing, a cache or a bucket has them
   for (const path of sources) assert.equal(`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}` in files, !optional(path), path);
   assert.match(files['apps/api/pom.xml'], /<groupId>shop<\/groupId>/);
   assert.match(files['apps/api/pom.xml'], /<start-class>shop\.api\.Application<\/start-class>/);
@@ -228,6 +228,28 @@ test('the cache: its server, encrypted where the data at rest is, and the librar
   assert.equal(none[connection], undefined);
   assert.ok(none[`${SHOP}platform/cache/Cache.java`], 'the platform itself does not change');
   assert.doesNotMatch(none[definition], /cache|Redis/i);
+});
+
+test('files are described apart from fields, and only a project with a bucket gets its client', () => {
+  const schema = 'entity Shop { name String required, logo ImageBlob maxbytes(1000), priceList Blob }';
+  const policies = 'security: { policies: { Shop: { fields: { logo: { read: [ROLE_X, ROLE_Y], write: [ROLE_Y] } } } } }\n';
+  const [kept, inline] = ['integrations: { storage: s3 }\n', ''].map(config => generated(schema, config + policies));
+  const definition = `${SHOP}app/ServiceDefinition.java`;
+  const description = `${SHOP}modules/core/shop/ShopDescription.java`;
+  const client = `${SHOP}platform/storage/s3/S3.java`;
+  assert.match(kept[definition], /\.storage\(true\)[^]*\.storage\(S3::new\)/);
+  assert.match(kept[description], /\.files\(\s*new FileField\("logo", "logo", "logo", true, 1000\),\s*new FileField\("priceList", "price-list", "price_list", false, 10485760\)\)/);
+  assert.ok(kept[client]);
+  assert.match(kept['apps/api/pom.xml'], /<awssdk\.version>[^]*<artifactId>s3<[^]*<artifactId>sts</);
+  assert.match(kept['disaster-recovery/runbooks/object-storage-recovery.md'], /api\.jar files/);
+  // An object has one address, so its type needs no policy of its own.
+  assert.match(kept[`${SHOP}security/AccessPolicies.java`], /\.readField\("shop", "logo", "ROLE_X", "ROLE_Y"\)\n *\.writeField\("shop", "logo", "ROLE_Y"\)/);
+  assert.doesNotMatch(kept[`${SHOP}security/AccessPolicies.java`], /logoContentType/);
+  assert.match(inline[`${SHOP}security/AccessPolicies.java`], /logoContentType/);
+  assert.doesNotMatch(inline[definition] + inline[description], /S3|FileField|\.files\(/);
+  assert.doesNotMatch(inline['apps/api/pom.xml'], /awssdk/);
+  assert.equal(inline[client], undefined);
+  assert.ok(inline[`${SHOP}platform/storage/Files.java`], 'the platform itself does not change');
 });
 
 test('tenants: the platform is out of reach of their administrators, and a service without tenants has none of it', () => {

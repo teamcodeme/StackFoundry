@@ -46,6 +46,7 @@ public final class Entity<T> {
     boolean global;
     boolean federated;
     List<Field> fields = List.of();
+    List<FileField> files = List.of();
     List<Reference> references = List.of();
     List<Links> links = List.of();
     String version;
@@ -109,6 +110,12 @@ public final class Entity<T> {
 
     public Entity<T> fields(Field... all) {
         fields = List.of(all);
+        return this;
+    }
+
+    /** The fields whose content is in a bucket (ADR 0050). */
+    public Entity<T> files(FileField... all) {
+        files = List.of(all);
         return this;
     }
 
@@ -232,6 +239,7 @@ public final class Entity<T> {
     List<StoredColumn> columns() {
         List<StoredColumn> out = new ArrayList<>();
         fields.forEach(field -> out.add(new StoredColumn(field.name, field.column, field.kind)));
+        files.forEach(file -> out.add(new StoredColumn(file.name(), file.column(), FieldKind.JSON)));
         references.forEach(reference -> out.add(new StoredColumn(reference.property(), reference.column(), FieldKind.UUID)));
         if (audited) {
             out.addAll(AUDITED);
@@ -248,5 +256,10 @@ public final class Entity<T> {
     /** The field with this name; null without one. */
     Field field(String wanted) {
         return fields.stream().filter(field -> field.name.equals(wanted)).findFirst().orElse(null);
+    }
+
+    /** The file field with this name; null without one. */
+    FileField file(String wanted) {
+        return files.stream().filter(file -> file.name().equals(wanted)).findFirst().orElse(null);
     }
 }

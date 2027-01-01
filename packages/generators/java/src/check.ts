@@ -7,7 +7,6 @@ const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] 
   ['mode: fullstack', m => m.frontend !== undefined],
   ['a gateway topology', m => m.topology !== undefined],
   ['integrations.search', m => m.search !== undefined],
-  ['integrations.storage', m => m.storage !== undefined],
   ['persistence.document', m => m.documents !== undefined],
   ['api.graphql', m => m.graphql === true],
   ['ai', m => m.ask !== undefined],

@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * What a handler answers: a value, a file, events or another protocol.
  *
- * @param body is written as JSON, or as it is when it is {@link Raw}; null without one
+ * @param body is written as JSON, or as it is when it is {@link Raw}, and {@link Elsewhere} is no body at all; null without one
  */
 public record Answer(int status, Object body, File file, Events events, Upgrade upgrade) {
     /** A file that is written while it is made. */
@@ -20,6 +20,10 @@ public record Answer(int status, Object body, File file, Events events, Upgrade 
 
     /** A body that is no JSON, such as a page. */
     public record Raw(String type, byte[] content) {
+    }
+
+    /** Another address that has what the caller asked for. */
+    public record Elsewhere(String address) {
     }
 
     /** Writes a file. */
@@ -62,6 +66,11 @@ public record Answer(int status, Object body, File file, Events events, Upgrade 
     /** 204. */
     public static Answer noContent() {
         return of(204, null);
+    }
+
+    /** 302 to another address. */
+    public static Answer found(String address) {
+        return of(302, new Elsewhere(address));
     }
 
     /** Any other status, with a value. */

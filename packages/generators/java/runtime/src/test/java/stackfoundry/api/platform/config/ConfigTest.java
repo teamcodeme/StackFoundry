@@ -153,6 +153,46 @@ class ConfigTest {
         }
     }
 
+    private static final String[] BUCKET = {"STORAGE_BUCKET=shop-files", "STORAGE_ACCESS_KEY_ID=me", "STORAGE_SECRET_ACCESS_KEY=hidden"};
+
+    private static Config.Storage bucket(String... settings) {
+        String[] all = Arrays.copyOf(BUCKET, BUCKET.length + settings.length);
+        System.arraycopy(settings, 0, all, BUCKET.length, settings.length);
+        return load(shop().storage(true), all).storage();
+    }
+
+    @Test
+    void filesAreKeptInABucket() {
+        Config.Storage aws = bucket();
+        assertThat(aws).isEqualTo(new Config.Storage("shop-files", null, null, "us-east-1", "me", "hidden", false, "AES256", "sha256", Duration.ofMinutes(1)));
+        assertThat(aws.toString()).as("settings can end up in a log").doesNotContain("hidden");
+        assertThat(bucket("STORAGE_ENDPOINT=http://storage:8333/", "STORAGE_PUBLIC_ENDPOINT=https://files.example", "STORAGE_REGION=eu-west-1", "STORAGE_URL_TTL_SECONDS=5"))
+            .isEqualTo(new Config.Storage("shop-files", "http://storage:8333", "https://files.example", "eu-west-1", "me", "hidden", true, null, "sha256", Duration.ofSeconds(5)));
+        assertThat(bucket("STORAGE_ENDPOINT=https://storage.googleapis.com").checksum()).isEqualTo("md5");
+        assertThat(bucket("STORAGE_SERVER_SIDE_ENCRYPTION=aws:kms").encryption()).isEqualTo("aws:kms");
+        assertThat(load(shop().storage(true), "STORAGE_BUCKET=shop-files").storage().accessKeyId()).as("the role of the platform").isNull();
+        assertThat(load(shop(), BUCKET).storage()).as("a project without files").isNull();
+        assertThat(Config.storage(Map.of("STORAGE_BUCKET", "shop-files")::get).bucket()).as("the check of the files needs nothing else").isEqualTo("shop-files");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"STORAGE_BUCKET=", "STORAGE_BUCKET=Shop_Files", "STORAGE_ENDPOINT=storage:8333", "STORAGE_ENDPOINT=ftp://storage", "STORAGE_ENDPOINT=https://me:short-secret@storage",
+        "STORAGE_PUBLIC_ENDPOINT=files", "STORAGE_ACCESS_KEY_ID=", "STORAGE_SECRET_ACCESS_KEY=", "STORAGE_SERVER_SIDE_ENCRYPTION=rot13", "STORAGE_CHECKSUM=crc32",
+        "STORAGE_URL_TTL_SECONDS=0", "STORAGE_URL_TTL_SECONDS=901", "STORAGE_FORCE_PATH_STYLE=maybe"})
+    void aBucketDoesNotOpenWithAWrongSetting(String setting) {
+        assertThatExceptionOfType(ConfigException.class).isThrownBy(() -> bucket(setting))
+            .withMessageContaining(setting.substring(0, setting.indexOf('='))).withMessageNotContaining("short-secret");
+    }
+
+    @Test
+    void inProductionABucketIsReachedOverTls() {
+        String[] production = {"NODE_ENV=production", "DATABASE_SSL=true", "METRICS_TOKEN=" + "m".repeat(32), "STORAGE_ENDPOINT=http://storage:8333"};
+        assertThatExceptionOfType(ConfigException.class).isThrownBy(() -> bucket(production)).withMessageContaining("STORAGE_ENDPOINT must use https");
+        String[] exempt = Arrays.copyOf(production, production.length + 1);
+        exempt[production.length] = "STORAGE_TLS_EXEMPT_PRIVATE_NETWORK=true";
+        assertThat(bucket(exempt).endpoint()).isEqualTo("http://storage:8333");
+    }
+
     @Test
     void aServiceRunsWithoutABrokerInDevelopment() {
         Messaging messaging = load(shop().messaging(BrokerKind.NATS)).messaging();

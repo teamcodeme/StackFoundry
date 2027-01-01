@@ -11,6 +11,7 @@ import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.cache.Cache;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.policy.Policies;
+import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.web.Route;
 
 /**
@@ -24,15 +25,17 @@ public final class Records {
     final Policies policies;
     final Audit audit;
     final Cache cache;
+    final Files files;
     private final Map<String, Scope> scopes = new LinkedHashMap<>();
     private final Map<Class<?>, RecordService> services = new LinkedHashMap<>();
 
     /** Prepares the services of the entities. */
-    public Records(Database database, Policies policies, Audit audit, Cache cache, List<Entity<?>> entities, List<Rules<?>> rules) {
+    public Records(Database database, Policies policies, Audit audit, Cache cache, Files files, List<Entity<?>> entities, List<Rules<?>> rules) {
         this.database = database;
         this.policies = policies;
         this.audit = audit;
         this.cache = cache;
+        this.files = files;
         entities.forEach(entity -> scopes.put(entity.name, new Scope(this, entity, Hooks.of(entity, rules))));
         Semaphore exports = new Semaphore(MOST_EXPORTS);
         for (Entity<?> entity : entities) {

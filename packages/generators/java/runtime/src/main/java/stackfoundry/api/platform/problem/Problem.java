@@ -56,6 +56,11 @@ public final class Problem extends RuntimeException {
         return new Problem(413, null, null);
     }
 
+    /** A 413 that says what the limit is. */
+    public static Problem tooLarge(String text, Object... values) {
+        return detailed(413, text, values);
+    }
+
     /** A 415. */
     public static Problem unsupported(String text, Object... values) {
         return detailed(415, text, values);

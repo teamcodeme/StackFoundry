@@ -55,6 +55,8 @@ integrations:
   messaging: mqtt
   # Kept answers, encrypted and apart per tenant, and one rate limit for all replicas (ADR 0026, 0065, 0109).
   cache: valkey
+  # File fields in a private bucket, read through links that soon end (ADR 0050, 0110).
+  storage: s3
 # Work on a schedule (ADR 0071, 0107).
 jobs: true
 observability:

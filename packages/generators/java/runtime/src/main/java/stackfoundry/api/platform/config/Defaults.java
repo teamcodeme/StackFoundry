@@ -26,6 +26,7 @@ public final class Defaults {
     private boolean tracing;
     private CacheKind cache;
     private boolean cacheEncrypted;
+    private boolean storage;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -136,6 +137,12 @@ public final class Defaults {
         return this;
     }
 
+    /** Keeps the content of file fields in a bucket (ADR 0050). */
+    public Defaults storage(boolean offered) {
+        storage = offered;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -221,5 +228,9 @@ public final class Defaults {
 
     boolean cacheEncrypted() {
         return cacheEncrypted;
+    }
+
+    boolean storage() {
+        return storage;
     }
 }

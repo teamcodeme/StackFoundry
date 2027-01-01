@@ -161,6 +161,7 @@ function descriptionSteps(e: EntityModel, m: ProjectModel, file: JavaFile): stri
     ...when(m.tenancy.mode !== 'single' && e.scope === 'global', 'global()'),
     ...when(m.tenancy.mode === 'shared' && f.federated, 'federated()'),
     ...all('fields', e.fields.flatMap(x => fieldsOf(x, m, platform)), x => x),
+    ...all('files', e.files ?? [], x => `new ${platform('record.FileField')}(${strings([x.name, x.kebab, x.column])}, ${x.image}, ${x.maxBytes})`),
     ...all('references', e.relations.filter(ownerSingle), r => `new ${platform('record.Reference')}(${strings([r.name, r.dtoProperty!, r.joinColumn!, r.target])}, ${display(r)}, ${r.required})`),
     ...all('links', e.relations.filter(ownerMany), r => `new ${platform('record.Links')}(${strings([r.name, r.dtoProperty!, pgName(r.joinTable!.name), r.joinTable!.ownerColumn, r.joinTable!.targetColumn, r.target])}, ${display(r)})`),
     ...when(e.versionField !== undefined, `version(${str(e.versionField ?? '')})`),

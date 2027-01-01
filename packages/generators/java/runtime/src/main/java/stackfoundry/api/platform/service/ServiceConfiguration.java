@@ -36,6 +36,7 @@ import stackfoundry.api.platform.saga.Sagas;
 import stackfoundry.api.platform.server.Server;
 import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.status.Monitor;
+import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.tenant.TenantRoutes;
 import stackfoundry.api.platform.tenant.Tenants;
 import stackfoundry.api.platform.token.Verifier;
@@ -78,8 +79,13 @@ class ServiceConfiguration {
     }
 
     @Bean
-    Records records(Definition definition, Database database, Policies policies, Audit audit, Cache cache, ObjectProvider<Rules<?>> rules) {
-        return new Records(database, policies, audit, cache, definition.entities(), rules.orderedStream().toList());
+    Files files(Definition definition, Config config) {
+        return definition.files(config.storage());
+    }
+
+    @Bean
+    Records records(Definition definition, Database database, Policies policies, Audit audit, Cache cache, Files files, ObjectProvider<Rules<?>> rules) {
+        return new Records(database, policies, audit, cache, files, definition.entities(), rules.orderedStream().toList());
     }
 
     @Bean
@@ -125,10 +131,13 @@ class ServiceConfiguration {
     }
 
     @Bean
-    Monitor monitor(Config config, Database database, Cache cache, Features features) {
+    Monitor monitor(Config config, Database database, Cache cache, Files files, Features features) {
         List<Dependency> needed = new ArrayList<>(List.of(new Dependency("database", "postgresql", database::answers)));
         if (cache.present()) {
             needed.add(new Dependency("cache", config.cache().kind().text(), cache::answers));
+        }
+        if (files.present()) {
+            needed.add(new Dependency("storage", "s3", files::answers));
         }
         needed.addAll(features.dependencies);
         return new Monitor(config.log(), needed.toArray(Dependency[]::new));

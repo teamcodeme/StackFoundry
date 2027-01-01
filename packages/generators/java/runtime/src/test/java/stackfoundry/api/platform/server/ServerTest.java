@@ -61,7 +61,7 @@ class ServerTest {
     private static Server start(Config.RateLimit limit, boolean withTenants, boolean messagePack, AccessRules rules, Cache cache, Route... more) {
         Config.Log log = new Config.Log(true, "error", false, "shop-api", "test", false);
         Config config = new Config(false, "shop", "dev", log, "127.0.0.1", 0, 0, true, List.of("https://shop.example"), limit, 64, null,
-            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null, null, null, null, null);
+            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null, null, null, null, null, null);
         Metrics metrics = new Metrics("shop", "test", "dev");
         List<Route> routes = new java.util.ArrayList<>(List.of(
             Route.get("/open").open().handle(call -> Answer.ok(Map.of("ip", Request.current().address()))),
@@ -82,6 +82,7 @@ class ServerTest {
             Route.get("/none").open().handle(call -> Answer.file("a.csv", "text/csv", out -> {
                 throw new IllegalStateException("the database went away");
             })),
+            Route.get("/elsewhere").open().handle(call -> Answer.found("https://files.example/a?b=c")),
             Route.get("/stream").open().handle(call -> Answer.events(stream -> {
                 stream.send(new Event("1", "made\ndata: forged", Map.of("n", 1)));
                 stream.send(new Event(null, "heartbeat", null));
@@ -128,6 +129,12 @@ class ServerTest {
         assertThat(none.getStatus()).isEqualTo(401);
         assertThat(none.getHeader("WWW-Authenticate")).isEqualTo("Bearer");
         assertThat(none.getContentType()).startsWith("application/problem+json");
+    }
+
+    @Test
+    void aCallerCanBeSentElsewhere() throws Exception {
+        MockHttpServletResponse response = get("/api/elsewhere");
+        assertThat(List.of(response.getStatus(), response.getHeader("Location"), response.getContentAsString())).containsExactly(302, "https://files.example/a?b=c", "");
     }
 
     @Test

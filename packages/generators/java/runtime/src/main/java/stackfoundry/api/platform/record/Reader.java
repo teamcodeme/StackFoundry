@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -15,6 +16,7 @@ import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.Include;
 import stackfoundry.api.platform.query.ListQuery;
 import stackfoundry.api.platform.query.Sql;
+import stackfoundry.api.platform.storage.StoredFile;
 
 /** Shows records to the current caller. */
 final class Reader {
@@ -33,11 +35,24 @@ final class Reader {
         return value instanceof Instant moment ? MOMENT.format(moment) : value;
     }
 
+    /** What callers learn about a file: not where it is. */
+    private static Map<String, Object> present(StoredFile file) {
+        if (file == null) {
+            return null;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("contentType", file.contentType());
+        out.put("size", file.size());
+        out.put("sha256", file.sha256());
+        return out;
+    }
+
     /** Shows a record without the fields that the roles of the caller may not see. */
     Shown show(Stored record, Set<String> hidden, boolean withLinks) {
         Entity<?> entity = scope.entity;
         Shown out = new Shown().with(Entity.ID, record.id());
         entity.fields.forEach(field -> out.put(field.name, present(record.values().get(field.name))));
+        entity.files.forEach(file -> out.put(file.name(), present(StoredFile.of(record.values().get(file.name())))));
         entity.references.forEach(reference -> out.put(reference.name(), record.references().get(reference.name())));
         if (withLinks) {
             entity.links.forEach(relation -> out.put(relation.name(), new ArrayList<>(record.links().getOrDefault(relation.name(), List.of()))));

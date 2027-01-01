@@ -4,6 +4,8 @@ package stackfoundry.api.platform.record;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import stackfoundry.api.platform.storage.StoredFile;
 
 /**
  * A row, with what answers show of the records that it points at.
@@ -20,6 +22,11 @@ record Stored(String id, Values values, Map<String, Shown> references, Map<Strin
     /** The ids of the records behind a relation. */
     List<String> linked(String name) {
         return links.getOrDefault(name, List.of()).stream().map(Shown::id).toList();
+    }
+
+    /** The objects in the bucket that these fields point at. */
+    List<String> objects(List<FileField> files) {
+        return files.stream().map(file -> StoredFile.of(values.get(file.name()))).filter(Objects::nonNull).map(StoredFile::key).toList();
     }
 
     boolean isDraft() {

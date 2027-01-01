@@ -522,8 +522,9 @@ jobs:
     # that is there already (ADR 0101). java-db-store has a database for each tenant, and java-hybrid-store shared tables with databases
     # for some (ADR 0102). java-store sends its events through NATS JetStream and java-tenant-store through an MQTT 5 broker
     # (ADR 0104); both offer gRPC (ADR 0105). All of them offer MessagePack and access rules (ADR 0106), scheduled jobs (ADR 0107)
-    # and metering (ADR 0108); java-store and java-tenant-store also send traces and have a cache (ADR 0109). The npm
-    # test of the projects with tenants makes the role that the service needs, and runs the suites with it.
+    # and metering (ADR 0108); java-store and java-tenant-store also send traces and have a cache (ADR 0109).
+    # java-tenant-store keeps its files in a bucket (ADR 0110). The npm test of the projects with tenants makes the role
+    # that the service needs, and runs the suites with it.
     name: Generated Java app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -561,6 +562,8 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
       DATABASE_SSL: 'false'
       TEST_CACHE_URL: redis://localhost:6379
+      # The bucket of java-tenant-store (ADR 0110). It starts below.
+      TEST_STORAGE_URL: http://ci:ci-only-password@localhost:8333
       # Events (ADR 0104): the tests of the broker and the conformance suites. Both brokers start below.
       TEST_MESSAGING_URL: ${{ matrix.fixture == 'java-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
       MESSAGING_URL: ${{ matrix.fixture == 'java-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
@@ -604,6 +607,11 @@ jobs:
           docker run -d --name nats -p 127.0.0.1:4222:4222 nats:2.15-alpine -js --user ci --pass ci-only-password
           docker run -d --name mqtt --user 1883:1883 -p 127.0.0.1:1883:1883 eclipse-mosquitto:2.0 sh -c 'mosquitto_passwd -b -c /tmp/passwd ci ci-only-password && printf "listener 1883\nallow_anonymous false\npassword_file /tmp/passwd\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
           for port in 4222 1883; do for i in $(seq 1 30); do (echo > "/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 1; done; done
+      - name: S3-compatible object storage, SeaweedFS
+        if: matrix.fixture == 'java-tenant-store'
+        run: |
+          docker run -d --name storage -p 127.0.0.1:8333:8333 --entrypoint sh chrislusf/seaweedfs:3.97 -c 'printf "{\"identities\":[{\"name\":\"ci\",\"credentials\":[{\"accessKey\":\"ci\",\"secretKey\":\"ci-only-password\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" > /tmp/s3.json && mkdir -p /tmp/data && exec weed server -dir=/tmp/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=64 -volume.max=100'
+          for i in $(seq 1 90); do curl -fsS http://127.0.0.1:8333/healthz >/dev/null 2>&1 && break; sleep 2; done
       - name: Known vulnerabilities in the libraries, with the scanner of the generated security workflow
         working-directory: ${{ env.APP_DIR }}
         run: |
@@ -614,7 +622,7 @@ jobs:
         run: |
           npm run migration:run
           TEST_DATABASE_URL="$DATABASE_URL" npm test
-          # No test of the runtime may be left out for want of a database, a broker or a cache.
+          # No test of the runtime may be left out for want of a database, a broker, a cache or a bucket.
           ! grep -lE '<testsuite [^>]*skipped="[1-9]' apps/api/target/surefire-reports/TEST-*.xml
       - name: The conformance suites as a role that owns nothing (ADR 0063)
         if: matrix.fixture == 'java-store'

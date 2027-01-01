@@ -2,6 +2,7 @@
 
 package stackfoundry.api.platform.record;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -90,11 +91,18 @@ final class Lifecycle {
 
     /**
      * Replaces the original with the content of a draft and removes the draft. Fields that the caller may not set keep the
-     * value of the original, so publishing cannot get around a field policy.
+     * value of the original, so publishing cannot get around a field policy. Files are no part of a draft: the original keeps
+     * its own, and those of the draft go.
      */
     Shown publish(String id) {
-        String published = scope.inTx(tx -> publish(tx, rows.lock(tx, id)));
+        List<String> files = new ArrayList<>();
+        String published = scope.inTx(tx -> {
+            Stored draft = rows.lock(tx, id);
+            files.addAll(draft.objects(scope.entity.files));
+            return publish(tx, draft);
+        });
         if (!published.equals(id)) {
+            scope.files().drop(files);
             scope.committed("delete", id, null);
         }
         scope.committed("publish", published, null);

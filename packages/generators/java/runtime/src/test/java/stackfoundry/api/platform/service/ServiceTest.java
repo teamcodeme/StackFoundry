@@ -46,6 +46,12 @@ import stackfoundry.api.platform.jobs.Job;
 import stackfoundry.api.platform.jobs.JobRun;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.query.Sql;
+import stackfoundry.api.platform.record.Entity;
+import stackfoundry.api.platform.record.FileField;
+import stackfoundry.api.platform.storage.Files;
+import stackfoundry.api.platform.storage.MemoryStore;
+import stackfoundry.api.platform.storage.Presentation;
+import stackfoundry.api.platform.storage.Upload;
 import stackfoundry.api.platform.tracing.Passing;
 import stackfoundry.api.platform.tracing.Span;
 import stackfoundry.api.platform.tracing.Trace;
@@ -352,6 +358,40 @@ class ServiceTest {
             """);
         assertThat(run("migrate", "--revert", "2")).isEqualTo(1);
         assertThat(err.toString(StandardCharsets.UTF_8)).isEqualTo("only 1 migration(s) are applied\n");
+    }
+
+    private static final class Shelf {
+    }
+
+    @Test
+    void theFilesOfTheRecordsAreComparedWithTheBucket() {
+        settings.keySet().removeIf(name -> !name.equals("DATABASE_URL")); // a restore must not need the secrets of the application
+        settings.put("STORAGE_BUCKET", "shop-files");
+        MemoryStore store = new MemoryStore();
+        Definition definition = shop(new Defaults("shop").storage(true)).storage(bucket -> store)
+            .entities(new Entity<>(Shelf.class, "shelf", "shelves", "shelf").files(new FileField("photo", "photo", "photo", true, 20)));
+        test.script("CREATE TABLE shelf (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), photo jsonb)");
+        store.objects.put("stray", Upload.of(new byte[0], new Presentation("", "")));
+        assertThat(run(definition, "files")).isZero();
+        assertThat(run(definition, "files", "--orphans")).isZero();
+        test.script("INSERT INTO shelf (photo) VALUES ('{\"key\": \"k\", \"contentType\": \"\", \"size\": 1, \"sha256\": \"\"}')");
+        assertThat(run(definition, "files")).isEqualTo(1);
+        assertThat(out.toString(StandardCharsets.UTF_8)).startsWith("All 0 files are in the bucket.\norphan: stray\nAll 0 files are in the bucket.\nmissing: shelf.photo ");
+        assertThat(err.toString(StandardCharsets.UTF_8)).isEqualTo("1 of 1 files are missing or different\n");
+        assertThat(run(definition, "files", "now")).isEqualTo(1);
+        assertThat(run("files")).as("a service without files").isEqualTo(1);
+    }
+
+    @Test
+    void aBucketIsADependency() throws Exception {
+        settings.put("STORAGE_BUCKET", "shop-files");
+        MemoryStore store = new MemoryStore();
+        try (ConfigurableApplicationContext service = start(shop(new Defaults("shop").storage(true)).storage(bucket -> store))) {
+            service.getBean(Files.class).answers();
+            assertThat(get("/api/health/ready").statusCode()).isEqualTo(200);
+            store.broken = true;
+            assertThat(get("/api/health/ready").statusCode()).as("records are served without their files").isEqualTo(200);
+        }
     }
 
     /** A service whose tenants have databases, on a server where the test may make some. */
