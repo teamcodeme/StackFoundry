@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed: the gateway with a management API, and NestJS services, could stop when PostgreSQL closed a connection at the moment it was handed out, for example while the database restarts. Generate again to get the fix.
 - Go backend, part 17 (ADR 0094): `tenancy.mode: database` and `hybrid` work for Go services. Every tenant, or each tenant that you choose, has a PostgreSQL database of its own, with the migrations, restore and export of NestJS services. `apps/api/bin/api tenants` makes, lists, upgrades and moves them.
 - The API contract of projects with `tenancy.mode: database` or `hybrid` names the answer 503, which a tenant gets while its database is moved or upgraded.
 - The Helm chart takes the command for databases of tenants from `values.yaml` (`tenantsCommand`). If you keep a values file of your own that replaces a whole component, add it there.

@@ -1,6 +1,7 @@
 import { hasBroadcast } from '../broadcast/model.js';
 import { entityClasses, type EnumModel, type ProjectModel } from '../model.js';
 import { GENERATED_TS, SCAFFOLD_TS, file, jsdoc, lines, q } from '../shared/code.js';
+import { poolOptions } from '../shared/pool.js';
 import { hasSystemStatus } from '../observability/status.js';
 import { repeatableRoutes } from '../offline/model.js';
 import { fileRoutePattern } from '../storage/storage.js';
@@ -276,7 +277,7 @@ export function dataSource(m: ProjectModel): string {
     "    migrationsTransactionMode: 'each',",
     '    synchronize: false,',
     '    logging: false,',
-    "    extra: { max: database.poolSize, statement_timeout: database.statementTimeoutMs, application_name: " + q(m.name + '-api') + ' },',
+    ...poolOptions(m, 'database.poolSize'),
     '  };',
     '}',
     '',
