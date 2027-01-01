@@ -206,6 +206,7 @@ function descriptor(e: EntityModel, m: ProjectModel): string {
     ['List', listSpec(e, m)],
     ['Includes', whenAny(includableRelations(e, m).map(r => r.name), strings)],
     ['Search', m.search && f.searchable ? whenAny(searchFields(e).map(x => x.name), strings) : undefined],
+    ['Federated', when(m.tenancy.mode === 'shared' && f.federated)],
     ['Offline', isSynced(m, e) ? str(recordShape(e)) : undefined],
     ['Suggest', whenAny(tools.suggest, strings)],
     ['Unique', whenAny(tools.unique, strings)],

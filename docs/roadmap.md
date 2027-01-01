@@ -251,6 +251,7 @@ Part 15 ([ADR 0092](adr/0092-go-offline-clients.md)): offline clients, with the 
 Part 16 ([ADR 0093](adr/0093-go-schema-per-tenant.md)): a schema for each tenant (fixture `go-schema-store`).
 Part 17 ([ADR 0094](adr/0094-go-tenant-databases.md)): a database for each tenant, and shared tables with databases for some, with moves
 (fixtures `go-db-store` and `go-hybrid-store`).
+Part 18 ([ADR 0095](adr/0095-go-reads-and-broadcasts-across-tenants.md)): lists over many tenants, and one record saved in many tenants.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

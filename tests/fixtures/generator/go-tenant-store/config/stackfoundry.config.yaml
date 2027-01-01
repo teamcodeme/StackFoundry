@@ -43,6 +43,8 @@ security:
         image: { personal: true }
 tenancy:
   mode: shared
+  # Reads and broadcasts across tenants (ADR 0053, 0073, 0095).
+  federation: true
 integrations:
   # Events between services (ADR 0031, 0080): outbox, event handlers, sagas and live events over MQTT 5.
   messaging: mqtt

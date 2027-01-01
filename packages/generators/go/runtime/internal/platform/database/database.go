@@ -165,6 +165,20 @@ func (db *DB) Read(ctx context.Context, scope Scope, work func(q Querier) error)
 	return db.inTx(ctx, scope, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error { return work(tx) })
 }
 
+// Across runs statements over the records of several tenants (ADR 0053). Row-level security opens only the tables that have
+// a policy for it, only for these tenants, and only for reading. It is for a service whose tenants share tables.
+func (db *DB) Across(ctx context.Context, tenants []string, work func(q Querier) error) error {
+	return pgx.BeginTxFunc(ctx, db.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := db.Confined(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.federated', 'on', true), set_config('app.federated_tenants', $1, true)", strings.Join(tenants, ",")); err != nil {
+			return err
+		}
+		return work(tx)
+	})
+}
+
 // selectTenant makes a transaction see the records of one tenant, until it ends.
 func (db *DB) selectTenant(ctx context.Context, tx pgx.Tx, tenant string) error {
 	var err error

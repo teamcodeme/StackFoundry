@@ -39,6 +39,8 @@ disasterRecovery:
   restoreDrill: weekly
 tenancy:
   mode: hybrid
+  # One record sent to many tenants, wherever they are (ADR 0073, 0095).
+  federation: true
 # Scheduled jobs (ADR 0071, 0083): apps/api/internal/app/jobs.go, each time runs once over all replicas.
 jobs: true
 api:

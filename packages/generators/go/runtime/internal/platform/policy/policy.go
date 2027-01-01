@@ -79,6 +79,14 @@ func New(generated Set, extensions map[string]Permission) *Policies {
 // Name is the permission of an action on an entity.
 func Name(entity string, action Action) string { return entity + ":" + string(action) }
 
+// PlatformRole is the role of those who run a service with tenants; empty in one without them.
+func (p *Policies) PlatformRole() string {
+	if p.generated.Platform == nil {
+		return ""
+	}
+	return p.generated.Platform.Role
+}
+
 func holds(roles, granting []string) bool {
 	return slices.ContainsFunc(granting, func(role string) bool { return role != "" && slices.Contains(roles, role) })
 }

@@ -354,8 +354,7 @@ func (s *Service) Page(ctx context.Context, list query.List) (*Page, error) {
 // list returns the records of a page without their number.
 func (s *Service) list(ctx context.Context, list query.List) ([]Object, error) {
 	statement := new(query.Statement).Add(s.selection())
-	statement.Where(s.visible(ctx, statement, list.Where)).OrderBy(list.Sort)
-	statement.Add(" LIMIT ", statement.Bind(list.Size), " OFFSET ", statement.Bind(list.Page*list.Size))
+	onPage(statement.Where(s.visible(ctx, statement, list.Where)), list)
 	found, err := s.all(ctx, statement, true)
 	if err != nil {
 		return nil, err
@@ -366,6 +365,12 @@ func (s *Service) list(ctx context.Context, list query.List) ([]Object, error) {
 		out[i] = s.answer(record, hidden, true)
 	}
 	return out, nil
+}
+
+// onPage sorts the rows and leaves those of one page.
+func onPage(statement *query.Statement, list query.List) {
+	statement.OrderBy(list.Sort)
+	statement.Add(" LIMIT ", statement.Bind(list.Size), " OFFSET ", statement.Bind(list.Page*list.Size))
 }
 
 // includes checks `include` (ADR 0049), and that the caller may read every target that it names.

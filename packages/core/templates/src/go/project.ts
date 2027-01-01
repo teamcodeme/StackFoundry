@@ -5,6 +5,7 @@ import { openapiDocument } from '../nest/contracts/contracts.js';
 import { tenantRestoreOrder } from '../nest/disaster-recovery/scripts.js';
 import { graphqlSdl } from '../nest/graphql/graphql.js';
 import { grpcContract, grpcFileDescriptor } from '../nest/grpc/grpc.js';
+import { BROADCAST_PERMISSION, broadcastTargets, hasBroadcast } from '../nest/broadcast/model.js';
 import { jobsRoute } from '../nest/jobs/model.js';
 import { hasSystemStatus, systemStatusRoute } from '../nest/observability/status.js';
 import { accessRulesRoute } from '../nest/security/access-rules.js';
@@ -70,6 +71,7 @@ export function appFile(m: ProjectModel): string {
       ['MessagePack', when(m.messagePack)],
       ['AccessRules', when(m.security.accessRules)],
       ['Jobs', when(m.jobs)],
+      ['Broadcast', when(hasBroadcast(m))],
       ['Metering', when(m.observability.metering)],
       ['Tracing', when(m.observability.tracing)],
       ['Cache', m.cache && `config.CacheDefaults{Server: ${str(m.cache.provider)}${m.security.encryptionAtRest ? ', Encrypted: true' : ''}}`],
@@ -87,6 +89,8 @@ export function appFile(m: ProjectModel): string {
     ['Routes', 'Routes'],
     ['Messaging', broker && block('&service.Messaging{', pairs([['Connect', `${broker.name}.New`], ['Handlers', 'EventHandlers'], ['Sagas', 'Sagas']]))],
     ['Jobs', when(m.jobs, 'Jobs')],
+    ['Broadcasts', whenAny(broadcastTargets(m), targets => block('[]broadcast.Target{', targets.map(t =>
+      `{Entity: ${str(t.entity.name)}, Matches: ${strings(t.matches.map(f => f.name))}${t.refused.length ? `, Refused: ${strings(t.refused)}` : ''}},`)))],
     ['Tracing', when(m.observability.tracing, 'otlp.New')],
     ['Cache', when(m.cache !== undefined, 'redis.New')],
     ['Storage', when(m.storage !== undefined, 's3.New')],
@@ -102,6 +106,7 @@ package app
 ${imports(own, [
     ...['contract', 'database/migrations', 'platform/config', 'platform/record', 'platform/service', 'security'].map(name => `${own}/internal/${name}`),
     ...(m.tenancy.mode === 'single' ? [] : [`${own}/internal/platform/database`]),
+    ...(hasBroadcast(m) ? [`${own}/internal/platform/broadcast`] : []),
     ...(m.cache ? [`${own}/internal/platform/cache/redis`] : []),
     ...(m.storage ? [`${own}/internal/platform/storage/s3`] : []),
     ...(broker ? [`${own}/internal/platform/messaging/${broker.name}`] : []),
@@ -320,6 +325,7 @@ export function policiesFile(m: ProjectModel): string {
     ...(m.offline ? [[str(SYNC_PERMISSION), permission(false, syncRoles(m))] as const] : []),
     ...(hasSystemStatus(m) ? [[str(status.permission), permission(false, [status.role])] as const] : []),
     ...(m.jobs ? [[str(jobs.permission), permission(false, [jobs.role])] as const] : []),
+    ...['platform:federated', BROADCAST_PERMISSION].filter(name => platform.includes(name)).map((name): Pair => [str(name), permission(false, [m.tenancy.platformRole])]),
     ...(m.observability.metering ? [[str('admin:usage'), permission(false, ['ROLE_ADMIN'])] as const] : []),
     ...(platform.includes('platform:usage') ? [[str('platform:usage'), permission(false, [m.tenancy.platformRole])] as const] : []),
     ...(rules ? [[str(rules.permission), permission(false, [rules.role])] as const] : []),

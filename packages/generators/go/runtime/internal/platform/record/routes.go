@@ -5,6 +5,7 @@ package record
 import (
 	"net/http"
 
+	"stackfoundry/api/internal/platform/database"
 	"stackfoundry/api/internal/platform/policy"
 	"stackfoundry/api/internal/platform/web"
 )
@@ -17,6 +18,9 @@ func (r *Records) Routes() []web.Route {
 		out = append(out, s.tools()...)
 		out = append(out, s.features()...)
 		out = append(out, s.fileRoutes()...)
+		if s.entity.Federated && r.db.Tenancy == database.SharedTables {
+			out = append(out, web.Route{Method: http.MethodGet, Path: "/" + s.entity.Resource + "/federated", Permission: Federated, Tenant: web.NoTenant, Handle: s.getAcross})
+		}
 	}
 	return out
 }
