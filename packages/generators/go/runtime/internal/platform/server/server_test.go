@@ -190,7 +190,8 @@ func TestEachRequestHasASpanAndItsTraceInTheLog(t *testing.T) {
 	names := []string{}
 	for _, span := range spans.GetSpans() {
 		names = append(names, span.Name+" "+span.Status.Code.String())
-		if text := fmt.Sprintf("%+v", span); strings.Contains(text, "4711") || strings.Contains(text, "private") || strings.Contains(text, "ann") {
+		// Not the whole span: the digits of its ids and times can be those of the record.
+		if text := fmt.Sprint(span.Name, span.Attributes, span.Events, span.Status); strings.Contains(text, "4711") || strings.Contains(text, "private") || strings.Contains(text, "ann") {
 			t.Errorf("a span tells too much: %s", text)
 		}
 	}

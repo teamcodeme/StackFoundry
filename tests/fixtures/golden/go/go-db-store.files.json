@@ -224,7 +224,7 @@
   "apps/api/internal/platform/server/client.go": "generated 7f7aa94c2ab6263bc2ab0bcc670d5ff78b4e41cd5bfce570f1407f10b8210f07",
   "apps/api/internal/platform/server/docs.go": "generated 7502b616c44de63645b5befe4c68c39aab92cd3bf1d1542484946887ae0cba81",
   "apps/api/internal/platform/server/format_test.go": "generated 1ce8835d844cb2d8e91075899d8aba27885945bd780bc2656c518291d153a232",
-  "apps/api/internal/platform/server/server_test.go": "generated abde684710d510c52454d5b571d4ecc942ac647abeb759878b121f0ae8cdad50",
+  "apps/api/internal/platform/server/server_test.go": "generated 32e7ca444652d475919d553da8ee0331ea8ac0be5a850d7cd8f623772a73e749",
   "apps/api/internal/platform/server/server.go": "generated c10376b71974fa6d8e0f5c51647fc9e0ecc092be0659827c46c908aa610f6c5c",
   "apps/api/internal/platform/server/stream.go": "generated 7dd4945745c87085299d2f2b2a981c8c17e518493f56bec737bfef50b03ad338",
   "apps/api/internal/platform/service/documents_test.go": "generated 49dcf136f9a2fde6e3d73831da39858a3506f95e87332cb8cea116fe0bc43803",
