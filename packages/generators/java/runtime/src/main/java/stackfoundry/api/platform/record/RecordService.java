@@ -7,13 +7,15 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.concurrent.Semaphore;
 import stackfoundry.api.platform.problem.Problem;
+import stackfoundry.api.platform.query.Condition;
 import stackfoundry.api.platform.query.ListQuery;
+import stackfoundry.api.platform.query.Op;
 import stackfoundry.api.platform.query.TextForm;
 import stackfoundry.api.platform.web.Route;
 import tools.jackson.databind.JsonNode;
 
 /** Keeps the records of one entity, under the access rules of the current caller. */
-public final class RecordService {
+public final class RecordService implements Referable {
     private final Scope scope;
     private final Bodies bodies;
     private final Reader reader;
@@ -42,6 +44,11 @@ public final class RecordService {
     /** The name of the records in addresses. */
     public String resource() {
         return scope.entity.resource;
+    }
+
+    @Override
+    public String key() {
+        return scope.entity.key;
     }
 
     /** The properties that the current caller may not set. */
@@ -81,7 +88,7 @@ public final class RecordService {
         scope.changed();
     }
 
-    /** One record, or a 404. */
+    @Override
     public Shown find(String id) {
         return reader.find(id);
     }
@@ -89,6 +96,11 @@ public final class RecordService {
     /** The records that match, with the parameters of a list as in an address. */
     public Page page(SortedMap<String, List<String>> parameters) {
         return reader.page(ListQuery.parse(parameters, scope.entity.list, scope.hidden()));
+    }
+
+    @Override
+    public List<Shown> among(List<String> ids) {
+        return reader.list(new ListQuery(0, ids.size(), List.of(), List.of(new Condition(Entity.ID, Entity.ID, Op.IN, ids))));
     }
 
     /** Checks a body, stores the record and returns it. */

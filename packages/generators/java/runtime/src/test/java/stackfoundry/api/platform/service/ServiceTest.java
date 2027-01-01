@@ -3,6 +3,7 @@
 package stackfoundry.api.platform.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -26,6 +27,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
@@ -36,6 +38,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import stackfoundry.api.platform.cache.Cache;
 import stackfoundry.api.platform.config.Defaults;
 import stackfoundry.api.platform.config.Grpc;
 import stackfoundry.api.platform.database.Database;
@@ -44,10 +47,14 @@ import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.database.TestDatabase;
 import stackfoundry.api.platform.jobs.Job;
 import stackfoundry.api.platform.jobs.JobRun;
+import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.policy.PolicySet;
+import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.Sql;
 import stackfoundry.api.platform.record.Entity;
 import stackfoundry.api.platform.record.FileField;
+import stackfoundry.api.platform.record.Records;
+import stackfoundry.api.platform.search.Engine;
 import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.storage.MemoryStore;
 import stackfoundry.api.platform.storage.Presentation;
@@ -336,6 +343,46 @@ class ServiceTest {
             assertThat(get("/api/health/live").statusCode()).isEqualTo(200);
             assertThat(get("/api/health/ready").statusCode()).isEqualTo(503);
         }
+    }
+
+    private static Definition withDocuments(MemoryDocuments documents) {
+        return shop(new Defaults("shop").documents(true)).documents(documents);
+    }
+
+    @Test
+    void documentsAreServedNextToTheRecords() throws Exception {
+        settings.put("MONGO_URL", "mongodb://127.0.0.1:1");
+        MemoryDocuments documents = new MemoryDocuments();
+        try (ConfigurableApplicationContext running = start(withDocuments(documents))) {
+            assertThat(running.getBean(Documents.Open.class)).isSameAs(documents);
+            assertThat(get("/api/patients").body()).isEqualTo("[\"Kim\"]");
+            assertThat(get("/api/health/ready").statusCode()).isEqualTo(200);
+            documents.down = true;
+            assertThat(get("/api/health/ready").statusCode()).as("both databases must answer").isEqualTo(503);
+            assertThat(get("/api/health/live").statusCode()).isEqualTo(200);
+        }
+        assertThat(documents.asked).startsWith("open shop").endsWith("close");
+    }
+
+    @Test
+    void theCommandsOfDocuments() {
+        settings.keySet().removeIf(name -> !name.equals("DATABASE_URL"));
+        settings.put("MONGO_URL", "mongodb://127.0.0.1:1");
+        Definition definition = withDocuments(new MemoryDocuments());
+        assertThat(run(definition, "documents", "drop", "side")).isZero();
+        assertThat(run(definition, "documents", "reindex", "Patient")).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo("shop drop side\nqueued Patient: 7 document(s)\n");
+        assertThat(run("documents", "drop", "side")).as("a service without documents").isEqualTo(1);
+    }
+
+    @Test
+    void aReaderKnowsWhichDatabaseHasAnEntity() {
+        Records records = new Records(test.get(), new Policies(new PolicySet(), Map.of()), null, new Cache(null, null, false), new Files(null, false), new Engine(null),
+            List.of(new Entity<>(Shelf.class, "shelf", "shelves", "shelf")), List.of());
+        BothReading both = new BothReading(records, new MemoryDocuments());
+        assertThat(both.one("Patient", "1").id()).isEqualTo("Patient 1");
+        assertThat(both.many("Patient", new TreeMap<>()).total()).isEqualTo(3);
+        assertThatThrownBy(() -> both.one("Shelf", "1")).isInstanceOf(Problem.class).hasMessageContaining("You do not have permission");
     }
 
     @Test

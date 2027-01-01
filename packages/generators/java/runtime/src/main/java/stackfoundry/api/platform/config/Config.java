@@ -30,11 +30,12 @@ import javax.crypto.SecretKey;
  * @param graphql null in a service without GraphQL
  * @param ask null in a service without questions in plain language
  * @param syncRetention how long devices that keep records may be away (ADR 0077); null in a service without them
+ * @param documents null in a service that keeps all of its records in PostgreSQL
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
     List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
     Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh, Jobs jobs,
-    Metering metering, Tracing tracing, Cache cache, Storage storage, Search search, Graphql graphql, Ask ask, Duration syncRetention) {
+    Metering metering, Tracing tracing, Cache cache, Storage storage, Search search, Graphql graphql, Ask ask, Duration syncRetention, Documents documents) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -218,6 +219,20 @@ public record Config(boolean production, String project, String generator, Log l
         }
     }
 
+    /**
+     * The MongoDB that keeps the document entities (ADR 0044).
+     *
+     * @param url the connection string, with its user and password. It is for the driver only.
+     * @param caFile the certificates of a private authority; null for the public ones
+     */
+    public record Documents(String url, String database, String caFile, Duration timeout, int poolSize) {
+        /** Without the address, because settings can end up in a log. */
+        @Override
+        public String toString() {
+            return "documents in " + database;
+        }
+    }
+
     /** Reads every setting. lookup is System::getenv, or a stand-in for tests. */
     public static Config load(UnaryOperator<String> lookup, Defaults defaults) {
         Settings settings = new Settings(lookup);
@@ -244,7 +259,8 @@ public record Config(boolean production, String project, String generator, Log l
             defaults.search() ? SearchSettings.load(settings, defaults.project(), production) : null,
             defaults.graphql() ? graphql(settings, production) : null,
             defaults.ask() == null ? null : AskSettings.load(settings, defaults.ask(), production),
-            defaults.offline() ? Duration.ofDays(settings.integer("SYNC_RETENTION_DAYS", 90, 1, 3650)) : null);
+            defaults.offline() ? Duration.ofDays(settings.integer("SYNC_RETENTION_DAYS", 90, 1, 3650)) : null,
+            defaults.documents() ? DocumentSettings.load(settings, defaults.project(), production) : null);
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */
@@ -257,6 +273,12 @@ public record Config(boolean production, String project, String generator, Log l
     public static Storage storage(UnaryOperator<String> lookup) {
         Settings settings = new Settings(lookup);
         return StorageSettings.load(settings, settings.text("NODE_ENV", "development").equals("production"));
+    }
+
+    /** Reads the settings of MongoDB only: work with whole tenants must not need the secrets of the application. */
+    public static Documents documents(UnaryOperator<String> lookup, Defaults defaults) {
+        Settings settings = new Settings(lookup);
+        return DocumentSettings.load(settings, defaults.project(), settings.text("NODE_ENV", "development").equals("production"));
     }
 
     /** The port of the API: the check of its health must find it without the other settings. */

@@ -35,7 +35,7 @@ function generated(schema, extra = '', name = 'shop') {
 }
 const errorsOf = (schema, extra = '') => generateJava(ok('m.jdl', schema), config(extra), options).errors ?? [];
 
-for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'java-db-store', 'java-hybrid-store', 'java-kube-store', 'java-run-store']) test(`${name} output matches the golden file list and hashes`, () => {
+for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'java-db-store', 'java-hybrid-store', 'java-doc-store', 'java-kube-store', 'java-run-store']) test(`${name} output matches the golden file list and hashes`, () => {
   const goldenFile = new URL(`../fixtures/golden/java/${name}.files.json`, import.meta.url);
   const { ir, config: cfg } = project(name);
   const r = generateJava(ir, cfg, options);
@@ -48,7 +48,7 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
   assert.deepEqual(generateJava(ir, cfg, options).files, r.files, 'a second run is byte-identical');
 });
 
-for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'java-db-store', 'java-hybrid-store']) test(`${name} has the contract, the suites and the tables of the NestJS service`, () => {
+for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'java-db-store', 'java-hybrid-store', 'java-doc-store']) test(`${name} has the contract, the suites and the tables of the NestJS service`, () => {
   const { ir, config: cfg } = project(name);
   const files = r => Object.fromEntries(r.files.map(f => [f.path, f.content]));
   const own = files(generateJava(ir, cfg, options));
@@ -71,6 +71,7 @@ for (const [name, selected] of [
   ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true }],
+  ['java-doc-store', { tenancy: 'shared', messaging: 'nats', documents: true, graphql: true, ask: true, grpc: true, search: true, kubernetes: true }],
   ['java-kube-store', { tenancy: 'single', cache: 'valkey', messaging: 'nats', grpc: true, tracing: true, kubernetes: true }],
   ['java-run-store', { tenancy: 'shared', cache: 'valkey', messaging: 'nats', storage: true, jobs: true, cloudRun: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
@@ -83,11 +84,13 @@ for (const [name, selected] of [
   const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery|infrastructure\/serverless)\//.test(p) && !p.startsWith(`${base}modules/`) && !p.startsWith(`${base}enums/`)
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
   assert.deepEqual(unplanned, []);
-  const entity = planEntityLayout('core', 'product-order', selection, { className: 'ProductOrder' }).filter(x => x.path.startsWith('apps/api/'));
+  const className = ir.entities.some(e => e.name === 'ProductOrder') ? 'ProductOrder' : 'Clinic';
+  const entity = planEntityLayout('core', className === 'Clinic' ? 'clinic' : 'product-order', selection, { className }).filter(x => x.path.startsWith('apps/api/'));
+  const folder = `${base}modules/core/${className.toLowerCase()}/`;
   assert.deepEqual(entity, [
-    { path: `${base}modules/core/productorder/ProductOrder.java`, ownership: 'generated' },
-    { path: `${base}modules/core/productorder/ProductOrderDescription.java`, ownership: 'generated' },
-    { path: `${base}modules/core/productorder/ProductOrderRules.java`, ownership: 'custom' },
+    { path: `${folder}${className}.java`, ownership: 'generated' },
+    { path: `${folder}${className}Description.java`, ownership: 'generated' },
+    { path: `${folder}${className}Rules.java`, ownership: 'custom' },
   ]);
   for (const { path, ownership } of entity) assert.equal(files.find(f => f.path === path)?.ownership, ownership, path);
   assert.ok(planEnumLayout('core', 'order-status', selection, { className: 'OrderStatus' }).some(x => x.path === `${base}enums/OrderStatus.java`));
@@ -105,7 +108,7 @@ test('the runtime arrives complete, with its tests, in the packages of the proje
   const files = generated('entity A { name String }');
   const sources = readdirSync(new URL('src/', runtime), { recursive: true }).filter(p => p.endsWith('.java'));
   assert.ok(sources.some(p => p.endsWith('Test.java')));
-  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\/|cache\/redis\/|storage\/s3\/|platform\/(graphql|ask)\//.test(path); // only a project with events, gRPC, tracing, a cache, a bucket, GraphQL or questions in plain language has them
+  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\/|cache\/redis\/|storage\/s3\/|platform\/(graphql|ask|document)\//.test(path); // only a project with events, gRPC, tracing, a cache, a bucket, GraphQL, questions in plain language or documents has them
   for (const path of sources) assert.equal(`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}` in files, !optional(path), path);
   assert.match(files['apps/api/pom.xml'], /<groupId>shop<\/groupId>/);
   assert.match(files['apps/api/pom.xml'], /<start-class>shop\.api\.Application<\/start-class>/);
@@ -448,4 +451,44 @@ test('the sync tests of the runtime use the tables and the trigger that the gene
   }
   const trigger = text => /FUNCTION sync_record\(\) .*?(AS \$fn\$.*?\$fn\$);/.exec(text)[1];
   assert.equal(trigger(schema), trigger(migration));
+});
+
+const CLINIC = '/** Of one visit. */ @Embed\nentity Vital { pulse Integer min(20) max(250) }\n@Document @SoftDelete\nentity Visit { note String required maxlength(40), clinicName String }\nentity Clinic { name String }\nrelationship OneToOne { Visit{vital} to Vital }\nrelationship ManyToOne { Visit{clinic} to Clinic }';
+const MONGO = 'persistence: { document: mongodb }\n';
+
+test('a document is described with what is inside it, and only projects with documents get the MongoDB client', () => {
+  const files = generated(CLINIC, `${MONGO}tenancy: { mode: shared }\n`);
+  const visit = files[`${SHOP}modules/core/documents/visit/VisitDescription.java`];
+  assert.match(visit, /new DocumentEntity\("Visit", "visit", "visits", "visit"\)/);
+  assert.match(visit, /DocumentField\.object\(\s*"vital",\s*DocumentField\.of\(Field\.of\(FieldKind\.INTEGER, "pulse"\)\.least\("20"\)\.most\("250"\)\)\)/);
+  assert.match(visit, /new DocumentReference\("clinic", "clinicId", "Clinic", false\)/);
+  assert.match(visit, /\.softDelete\(\)/);
+  assert.deepEqual(Object.keys(files).filter(p => /modules\/.*vital/i.test(p)), [], 'an embedded entity has no records of its own');
+  assert.doesNotMatch(files['apps/api/src/main/resources/db/migrations/0001-initial-schema.generated.sql'], /"visit"/, 'a document has no table');
+  assert.match(files[`${SHOP}app/ServiceDefinition.java`], /\.documents\(new DocumentDefinition\(\s*VisitDescription\.entity\(\)\)\)/);
+  assert.match(files[`${SHOP}security/AccessPolicies.java`], /"visit:/, 'the policies of documents count too');
+  assert.match(files['apps/api/pom.xml'], /mongodb-driver-sync/);
+  const without = generated('entity Item { name String }');
+  assert.doesNotMatch(without[`${SHOP}app/ServiceDefinition.java`], /document/i);
+  assert.doesNotMatch(without['apps/api/pom.xml'], /mongodb/);
+  assert.deepEqual(Object.keys(without).filter(p => /mongo|documents|platform\/document\//.test(p) && !/conformance/.test(p)), []);
+});
+
+test('the collections are those of a NestJS service, so a project can change its language and keep its documents', () => {
+  const { ir, config: cfg } = project('java-doc-store');
+  const files = r => Object.fromEntries(r.files.map(f => [f.path, f.content]));
+  const own = files(generateJava(ir, cfg, options));
+  const nest = files(generateNest(ir, { ...cfg, backend: { language: 'nodejs', framework: 'nestjs', provider: 'native' } }, options));
+  const collections = JSON.parse(own['apps/api/src/main/resources/contract/documents.generated.json']).collections;
+  assert.ok(collections.length > 1);
+  for (const { name, validator } of collections) assert.ok(nest['apps/api/src/documents/collections.generated.ts'].includes(`name: '${name}', validator: ${JSON.stringify(validator)}`), name);
+  for (const path of ['infrastructure/docker/mongo-init.generated.js', 'disaster-recovery/mongodb/backup-mongodb.generated.sh', 'disaster-recovery/mongodb/restore-mongodb.generated.sh']) assert.equal(own[path], nest[path], path);
+  assert.match(own['disaster-recovery/mongodb/restore-tenant-documents.generated.sh'], /api\.jar" documents restore "\$tenant" "\$side"/);
+  assert.match(own['disaster-recovery/export/export-tenant.generated.sh'], /api\.jar" documents export "\$tenant"/);
+});
+
+test('names and patterns of documents that Java cannot have are refused', () => {
+  const errors = schema => errorsOf(schema, MONGO).join('\n');
+  assert.match(errors('@Document\nentity Double { a Integer }'), /Double: the name is taken in Java/);
+  assert.match(errors('@Embed\nentity Code { text String pattern(/(a)\\1/) }\n@Document\nentity Parcel { name String }\nrelationship OneToOne { Parcel{code} to Code }'), /Parcel\.code\.text: the pattern .* does not work in a Java service/);
 });

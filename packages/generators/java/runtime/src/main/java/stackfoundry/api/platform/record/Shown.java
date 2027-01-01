@@ -6,7 +6,8 @@ import java.util.LinkedHashMap;
 
 /** A record as a caller may see it: its properties in the order of the schema. */
 public final class Shown extends LinkedHashMap<String, Object> {
-    Shown with(String name, Object value) {
+    /** Adds a property. */
+    public Shown with(String name, Object value) {
         put(name, value);
         return this;
     }

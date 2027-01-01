@@ -12,6 +12,7 @@ import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -26,7 +27,7 @@ import stackfoundry.api.platform.web.Json;
 
 /** The engine in TEST_SEARCH_URL, with indexes of its own, and servers that misbehave. */
 class EngineTest {
-    private static final Index NOTES = new Index("Note", "note", "note", Map.of("title", "title", "text", "body"), true, true, "NOT hidden");
+    private static final Index NOTES = new Index("Note", "note", Set.of("title", "text"), true, true, new Table("note", Map.of("title", "title", "text", "body"), "NOT hidden"));
     private static final String OURS = "b7e1c2aa-0000-4000-8000-000000000001";
     private static final String THEIRS = "b7e1c2aa-0000-4000-8000-000000000002";
 

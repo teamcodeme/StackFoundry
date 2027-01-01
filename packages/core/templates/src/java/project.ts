@@ -12,6 +12,7 @@ import { accessRulesRoute } from '../nest/security/access-rules.js';
 import { ADMIN_PERMISSIONS, eventReaders, graphqlReaders, platformPermissions } from '../nest/security/security.js';
 import { GENERATED_HASH, file } from '../nest/shared/code.js';
 import { GENERATED_JAVA, JavaFile, SCAFFOLD_JAVA, call, indent, str, strings } from './code.js';
+import { documentDescriptions } from './documents.js';
 import { entityClasses } from './entity.js';
 import { basePackage, entityPackage } from './names.js';
 import { RUNTIME_FILES, RUNTIME_PACKAGE } from './runtime/embedded.js';
@@ -40,6 +41,9 @@ const STORAGE_LIBRARIES = ['s3', 'sts', 'awssdk'];
 /** What only GraphQL needs (ADR 0112). */
 const GRAPHQL_LIBRARIES = ['graphql-java'];
 
+/** What only a service with documents needs (ADR 0116). */
+const DOCUMENT_LIBRARIES = ['mongodb-driver-sync'];
+
 /** The clients for the providers of models (ADR 0114). The chat completions API needs no library. */
 const ASK_CLIENTS = {
   anthropic: { name: 'claude.Claude', libraries: ['anthropic-java'] },
@@ -57,6 +61,7 @@ function superfluous(m: ProjectModel): (path: string) => boolean {
     ...(m.cache ? [] : ['/platform/cache/redis/']),
     ...(m.storage ? [] : ['/platform/storage/s3/']),
     ...(m.graphql ? [] : ['/platform/graphql/']),
+    ...(m.documents ? [] : ['/platform/document/', '/test/resources/documents/']),
     ...(m.ask ? askClientsWithout(m).map(client => `/platform/ask/${client.name.split('.')[0]}/`) : ['/platform/ask/']),
   ];
   return path => packages.some(folder => path.includes(folder)) || (!m.messaging && path.endsWith('/platform/messaging/BrokerContract.java'));
@@ -72,6 +77,7 @@ function pom(m: ProjectModel, text: string, group: string): string {
     ...(m.cache ? [] : CACHE_LIBRARIES),
     ...(m.storage ? [] : STORAGE_LIBRARIES),
     ...(m.graphql ? [] : GRAPHQL_LIBRARIES),
+    ...(m.documents ? [] : DOCUMENT_LIBRARIES),
     ...askClientsWithout(m).flatMap(client => client.libraries),
   ];
   return unused.reduce((left, library) => left
@@ -138,6 +144,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.graphql ? ['graphql(true)'] : []),
     ...(m.ask ? [`ask(${java.use(`${own}.platform.config.AskProvider`)}.${m.ask.provider.toUpperCase().replace('-', '_')})`] : []),
     ...(m.offline ? ['offline(true)'] : []),
+    ...(m.documents ? ['documents(true)'] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
@@ -149,6 +156,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(movable.length ? [`.${call('tenantTables', movable.map(str))}`] : []),
     `.policies(${policies}.all())`,
     `.${call('entities', entities)}`,
+    ...(m.documents ? [`.documents(${call(`new ${java.use(`${own}.platform.document.DocumentDefinition`)}`, documentDescriptions(m, java))})`] : []),
     ...(hasBroadcast(m) ? [`.${call('broadcasts', broadcastTargets(m).map(target))}`] : []),
     ...(broker ? [`.messaging(${java.use(`${own}.platform.messaging.${m.messaging!.provider}.${broker.name}`)}::new)`] : []),
     ...(m.grpc ? [`.grpc(api -> new ${java.use(`${own}.platform.rpc.Rpc`)}(${java.use(`${own}.platform.rpc.Contract`)}.ofProgram(RemoteMethods.routes()), api))`] : []),
@@ -350,8 +358,9 @@ export function policiesFile(m: ProjectModel): string {
   const platform = platformPermissions(m);
   const rules = m.security.accessRules ? accessRulesRoute(m) : undefined;
   const jobs = jobsRoute(m);
+  const all = [...m.entities, ...(m.documents?.entities ?? [])];
   const lines = [
-    ...m.entities.flatMap(e => e.actions.map(a => permission(`${e.kebab}:${a}`, e.publicActions.includes(a), e.policy.roles[a] ?? []))),
+    ...all.flatMap(e => e.actions.map(a => permission(`${e.kebab}:${a}`, e.publicActions.includes(a), e.policy.roles[a] ?? []))),
     ...ADMIN_PERMISSIONS.map(name => permission(name, false, ['ROLE_ADMIN'])),
     ...(m.observability.metering ? [permission('admin:usage', false, ['ROLE_ADMIN'])] : []),
     ...(m.messaging ? [permission('events:read', false, eventReaders(m))] : []),
@@ -365,8 +374,8 @@ export function policiesFile(m: ProjectModel): string {
     ...(m.jobs ? [permission(jobs.permission, false, [jobs.role])] : []),
     ...(platform.length ? [`.platform(${strings([m.tenancy.platformRole, ...platform])})`] : []),
     ...(rules ? [`.manageRules(${str(rules.permission)})`] : []),
-    ...m.entities.filter(e => e.policy.rows === 'owner').map(e => `.ownRows(${strings([e.kebab, ...e.policy.rowsBypass])})`),
-    ...m.entities.flatMap(e => [...e.fields, ...(e.files ?? [])].filter(f => f.access).flatMap(f =>
+    ...all.filter(e => e.policy.rows === 'owner').map(e => `.ownRows(${strings([e.kebab, ...e.policy.rowsBypass])})`),
+    ...all.flatMap(e => [...e.fields, ...('files' in e ? e.files ?? [] : [])].filter(f => f.access).flatMap(f =>
       // The content type of an image in a column travels with it.
       [f.name, ...('kind' in f && f.kind === 'imageBlob' ? [`${f.name}ContentType`] : [])].flatMap(name => [
         ...(f.access!.read ? [`.readField(${strings([e.kebab, name, ...f.access!.read])})`] : []),

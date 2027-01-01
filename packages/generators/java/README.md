@@ -12,7 +12,7 @@ The design is [ADR 0100](../../../docs/adr/0100-native-java-backend.md).
 Work on the runtime with Java 21 and Maven: `cd runtime && mvn -q test && mvn -q compile spotbugs:check`. Tests that need a
 server are skipped without `TEST_DATABASE_URL` (PostgreSQL), `TEST_MESSAGING_URL` (`nats://` with JetStream, or `mqtt://`),
 `TEST_CACHE_URL` (Redis or Valkey), `TEST_STORAGE_URL` (`http://key:secret@host:port` of an S3-compatible server) and
-`TEST_SEARCH_URL` (`http://user:password@host:port`, Elasticsearch). Building the templates package puts its files into the CLI
+`TEST_SEARCH_URL` (`http://user:password@host:port`, Elasticsearch) and `TEST_MONGO_URL` (MongoDB). Building the templates package puts its files into the CLI
 (`packages/core/templates/embed-runtime.mjs`).
 
 Then generate a fixture and test it as a whole:

@@ -48,7 +48,10 @@ final class Events {
 
     Events(Definition definition, Config config, Database database, Policies policies, Metrics metrics, Tracing tracing, Sagas sagas, Own own) {
         settings = config.messaging();
-        List<Resource> resources = definition.entities().stream().map(Entity::topic).toList();
+        List<Resource> resources = new ArrayList<>(definition.entities().stream().map(Entity::topic).toList());
+        if (definition.documents() != null) {
+            resources.addAll(definition.documents().topics());
+        }
         Catalogue catalogue = new Catalogue(config.project(), settings.prefix(), resources);
         broker = settings.address() == null ? null : definition.connect(settings, config.project());
         feed = new Feed(new Feed.Parts(settings.live(), this::ready, database, policies, catalogue, resources));

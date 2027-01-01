@@ -272,6 +272,7 @@ Part 13 ([ADR 0112](adr/0112-java-graphql.md)): GraphQL.
 Part 14 ([ADR 0113](adr/0113-java-kubernetes-and-cloud-run.md)): Kubernetes and Google Cloud Run.
 Part 15 ([ADR 0114](adr/0114-java-questions-in-plain-language.md)): questions in plain language.
 Part 16 ([ADR 0115](adr/0115-java-offline-clients.md)): offline clients.
+Part 17 ([ADR 0116](adr/0116-java-documents.md)): documents in MongoDB (fixture `java-doc-store`).
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

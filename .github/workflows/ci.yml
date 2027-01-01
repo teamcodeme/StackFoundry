@@ -525,7 +525,7 @@ jobs:
     # java-store through the Claude API and java-tenant-store through chat completions (ADR 0114). Both let devices keep records
     # (ADR 0115). All of them offer MessagePack and access rules (ADR 0106), scheduled jobs (ADR 0107)
     # and metering (ADR 0108); java-store and java-tenant-store also send traces and have a cache (ADR 0109).
-    # java-tenant-store keeps its files in a bucket (ADR 0110). Both find records by their text with Elasticsearch
+    # java-tenant-store keeps its files in a bucket (ADR 0110), and java-doc-store its documents in MongoDB (ADR 0116). All three find records by their text with Elasticsearch
     # (ADR 0111). The npm test of the projects with tenants makes the role that the service needs, and runs the suites with it.
     name: Generated Java app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
@@ -533,7 +533,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [java-store, java-tenant-store, java-schema-store, java-db-store, java-hybrid-store]
+        fixture: [java-store, java-tenant-store, java-schema-store, java-db-store, java-hybrid-store, java-doc-store]
     services:
       postgres:
         image: postgres:17-alpine
@@ -568,6 +568,8 @@ jobs:
       TEST_STORAGE_URL: http://ci:ci-only-password@localhost:8333
       # Search (ADR 0111): the tests of the client, and the conformance suites. Elasticsearch starts below.
       TEST_SEARCH_URL: http://elastic:ci-only-password@localhost:9200
+      # Documents (ADR 0116): the tests of the store, and the conformance suite of java-doc-store. MongoDB starts below.
+      TEST_MONGO_URL: mongodb://ci:ci-only-password@localhost:27017/?authSource=admin
       # Events (ADR 0104): the tests of the broker and the conformance suites. Both brokers start below.
       TEST_MESSAGING_URL: ${{ matrix.fixture == 'java-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
       MESSAGING_URL: ${{ matrix.fixture == 'java-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
@@ -615,6 +617,12 @@ jobs:
         run: |
           docker run -d --name search -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e ELASTIC_PASSWORD=ci-only-password -e xpack.security.http.ssl.enabled=false -e ES_JAVA_OPTS="-Xms512m -Xmx512m" elasticsearch:9.6.0
           for i in $(seq 1 90); do curl -fsS -u elastic:ci-only-password 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' >/dev/null 2>&1 && break; sleep 2; done
+      - name: MongoDB and its database tools
+        if: matrix.fixture == 'java-doc-store'
+        run: |
+          docker run -d --name mongo -p 127.0.0.1:27017:27017 -e MONGO_INITDB_ROOT_USERNAME=ci -e MONGO_INITDB_ROOT_PASSWORD=ci-only-password mongo:8.2
+          for i in $(seq 1 60); do docker exec mongo mongosh --quiet --norc --eval 'db.adminCommand({ ping: 1 }).ok' >/dev/null 2>&1 && break; sleep 2; done
+          command -v mongodump >/dev/null || { sudo docker cp mongo:/usr/bin/mongodump /usr/local/bin/ && sudo docker cp mongo:/usr/bin/mongorestore /usr/local/bin/; }
       - name: S3-compatible object storage, SeaweedFS
         if: matrix.fixture == 'java-tenant-store'
         run: |
@@ -630,7 +638,7 @@ jobs:
         run: |
           npm run migration:run
           TEST_DATABASE_URL="$DATABASE_URL" npm test
-          # No test of the runtime may be left out for want of a database, a broker, a cache, a bucket or a search engine.
+          # No test of the runtime may be left out for want of a database, a broker, a cache, a bucket, a search engine or MongoDB.
           ! grep -lE '<testsuite [^>]*skipped="[1-9]' apps/api/target/surefire-reports/TEST-*.xml
       - name: The conformance suites as a role that owns nothing (ADR 0063)
         if: matrix.fixture == 'java-store'
@@ -1087,7 +1095,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [micro-store, go-micro-store, kube-store, go-kube-store, java-kube-store, doc-store, go-doc-store, hybrid-store, go-hybrid-store]
+        fixture: [micro-store, go-micro-store, kube-store, go-kube-store, java-kube-store, doc-store, go-doc-store, java-doc-store, hybrid-store, go-hybrid-store]
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
     steps:

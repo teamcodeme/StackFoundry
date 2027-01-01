@@ -35,6 +35,7 @@ import stackfoundry.api.platform.record.Rules;
 import stackfoundry.api.platform.saga.Saga;
 import stackfoundry.api.platform.saga.Sagas;
 import stackfoundry.api.platform.search.Engine;
+import stackfoundry.api.platform.search.Index;
 import stackfoundry.api.platform.server.Server;
 import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.status.Monitor;
@@ -96,6 +97,13 @@ class ServiceConfiguration {
         return new Records(database, policies, audit, cache, files, engine, definition.entities(), rules.orderedStream().toList());
     }
 
+    /** Your own components may ask for an ObjectProvider of it. There is none in a project without documents. */
+    @Bean
+    Documents.Open documents(Definition definition, Config config, Database database, Policies policies, Audit audit, Records records, Engine engine) {
+        return config.documents() == null ? null
+            : definition.documents().open(new Documents.Parts(config.documents(), config.project(), database, policies, audit, records, engine, config.messaging() != null));
+    }
+
     @Bean
     Tenants tenants(Database database, Audit audit, Records records, Config config, Schema schema) {
         Provisioner provisioner = schema.provisioner();
@@ -115,8 +123,12 @@ class ServiceConfiguration {
 
     @Bean
     Features features(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit, Metrics metrics,
-        Tracing tracing, Engine engine, ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas, ObjectProvider<Job> jobs, ObjectProvider<Server> server) {
+        Tracing tracing, Engine engine, ObjectProvider<Documents.Open> kept, ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas, ObjectProvider<Job> jobs, ObjectProvider<Server> server) {
         Features features = new Features();
+        Documents.Open documents = kept.getIfAvailable();
+        if (documents != null) {
+            features.documents(documents);
+        }
         if (config.broadcast() != null) {
             features.broadcasts(definition, config, database, records, tenants, policies, audit);
         }
@@ -130,10 +142,14 @@ class ServiceConfiguration {
             features.metering(new Meter(database, config.metering()), audit);
         }
         if (engine.present()) {
-            features.search(config, database, records, engine);
+            List<Index> indexes = new ArrayList<>(records.indexes());
+            if (documents != null) {
+                indexes.addAll(documents.indexes());
+            }
+            features.search(config, database, indexes, engine);
         }
         if (config.graphql() != null) {
-            features.routes.add(definition.questions(config.graphql(), records));
+            features.routes.add(definition.questions(config.graphql(), documents == null ? records : new BothReading(records, documents)));
         }
         if (config.ask() != null) {
             features.routes.add(definition.questions(config.ask(), records));
@@ -165,8 +181,10 @@ class ServiceConfiguration {
 
     @Bean
     Server server(Definition definition, Config config, Metrics metrics, Policies policies, Audit audit, Monitor monitor, Database database, Records records,
-        Tenants tenants, Tracing tracing, Cache cache, Features features, ObjectProvider<Routes> own) {
-        List<Route> routes = new ArrayList<>(health(database));
+        Tenants tenants, Tracing tracing, Cache cache, Features features, ObjectProvider<Documents.Open> documents, ObjectProvider<Routes> own) {
+        List<Runnable> databases = new ArrayList<>(List.of(database::answers));
+        documents.ifAvailable(open -> databases.add(open::answers));
+        List<Route> routes = new ArrayList<>(health(databases));
         routes.addAll(records.routes());
         routes.addAll(new Admin(policies, audit, monitor, database.multiTenant()).routes(config.auditLog()));
         if (database.multiTenant()) {
@@ -185,20 +203,20 @@ class ServiceConfiguration {
     }
 
     /** Answers load balancers: alive, and ready for requests. It tells nothing beyond that. */
-    private static List<Route> health(Database database) {
+    static List<Route> health(List<Runnable> databases) {
         Answer up = Answer.ok(Map.of("status", "up"));
         return List.of(
             Route.get("/health/live").open().noTenant().handle(call -> up),
             Route.get("/health/ready").open().noTenant().handle(call -> {
-                if (!answersInTime(database)) {
+                if (!answerInTime(databases)) {
                     throw Problem.unavailable("Not ready.");
                 }
                 return up;
             }));
     }
 
-    private static boolean answersInTime(Database database) throws InterruptedException {
-        FutureTask<Void> question = new FutureTask<>(database::answers, null);
+    private static boolean answerInTime(List<Runnable> databases) throws InterruptedException {
+        FutureTask<Void> question = new FutureTask<>(() -> databases.forEach(Runnable::run), null);
         Thread asking = Thread.ofVirtual().name("ready").start(question);
         try {
             question.get(READY.toMillis(), TimeUnit.MILLISECONDS);

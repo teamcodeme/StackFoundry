@@ -186,7 +186,7 @@ final class RecordRoutes {
     }
 
     private Answer deleteAll(Call call) {
-        service.delete(Bodies.ids(call.json()));
+        service.delete(Checks.ids(call.json()));
         return Answer.noContent();
     }
 }

@@ -33,11 +33,14 @@ func Descriptor() *document.Entity {
 }
 
 /** What a Go pattern cannot say, at every depth. */
-export const documentPatternProblems = (m: ProjectModel): string[] => {
+export const documentPatternProblems = (m: ProjectModel): string[] => documentPatternProblemsOf(m, 'Go');
+
+/** The patterns that RE2, the library of `where`, cannot work with. */
+export const documentPatternProblemsOf = (m: ProjectModel, where: string): string[] => {
   const problems = (path: string, f: DocumentFieldModel): string[] => {
     const converted = f.pattern === undefined ? undefined : goPattern(f.pattern);
     return [
-      ...(converted?.error ? [`${path}: the pattern ${f.pattern!} does not work in Go: ${converted.error}`] : []),
+      ...(converted?.error ? [`${path}: the pattern ${f.pattern!} does not work in ${where}: ${converted.error}`] : []),
       ...(f.fields ?? []).flatMap(x => problems(`${path}.${x.name}`, x)), ...(f.element?.fields ?? []).flatMap(x => problems(`${path}.${x.name}`, x)),
     ];
   };

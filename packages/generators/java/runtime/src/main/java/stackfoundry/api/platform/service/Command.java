@@ -29,9 +29,18 @@ final class Command {
     /** Works with the database, as any role. */
     static void with(Definition definition, UnaryOperator<String> lookup, PrintStream err, BiConsumer<Config.Database, Database> work) {
         Config.Database settings = Config.database(lookup);
-        Logging logging = Logging.start(new Config.Log(false, "warn", false, "api", "command", false), err); // the answer of the command stays alone in its output
-        try (logging; Database database = Database.open(settings, definition.tenancy())) {
-            untilStopped(() -> work.accept(settings, database));
+        alone(err, () -> {
+            try (Database database = Database.open(settings, definition.tenancy())) {
+                work.accept(settings, database);
+            }
+        });
+    }
+
+    /** Runs work whose answer stays alone in the output of the program: what it has to log goes where errors go. */
+    static void alone(PrintStream err, Runnable work) {
+        Logging logging = Logging.start(new Config.Log(false, "warn", false, "api", "command", false), err);
+        try (logging) {
+            untilStopped(work);
         }
     }
 

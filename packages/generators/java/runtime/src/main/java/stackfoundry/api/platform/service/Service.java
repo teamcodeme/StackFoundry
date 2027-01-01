@@ -37,6 +37,7 @@ public final class Service {
           api migrate --revert n    take back the last n migrations
           api files                 compare the files of the records with the bucket
           api files --orphans       name the objects that no record points at, too
+          api documents ...         copy the documents of a tenant, or queue them for the search
           api health                ask the running service whether it is alive""";
     private static final Duration PATIENCE = Duration.ofSeconds(3);
 
@@ -62,6 +63,8 @@ public final class Service {
                 Command.run(definition, lookup, err, schema -> new TenantCommands(schema, definition.tenancy(), out).run(command.subList(1, command.size())));
             } else if (command.getFirst().equals("files") && definition.hasFiles()) {
                 checkFiles(definition, lookup, out, err, command.subList(1, command.size()));
+            } else if (command.getFirst().equals("documents") && definition.documents() != null) {
+                copyDocuments(definition, lookup, out, err, command.subList(1, command.size()));
             } else if (command.equals(List.of("health"))) {
                 checkHealth(Config.port(lookup));
             } else {
@@ -167,6 +170,18 @@ public final class Service {
                 out.print("All " + result.checked() + " files are in the bucket.\n");
             }
         });
+    }
+
+    /** Works with the documents of whole tenants. Only the queue of the search needs PostgreSQL. */
+    private static void copyDocuments(Definition definition, UnaryOperator<String> lookup, PrintStream out, PrintStream err, List<String> args) {
+        Config.Documents settings = Config.documents(lookup, definition.defaults);
+        String project = definition.defaults.project();
+        if (args.size() == 2 && args.getFirst().equals("reindex")) {
+            Command.with(definition, lookup, err, (postgres, database) ->
+                out.print("queued " + args.getLast() + ": " + definition.documents().reindex(settings, project, database, args.getLast()) + " document(s)\n"));
+        } else {
+            Command.alone(err, () -> definition.documents().copy(settings, project, args, out));
+        }
     }
 
     /** The health check of a container whose image has no other program. */

@@ -67,6 +67,16 @@ public final class Records implements Catalogue {
         return known;
     }
 
+    /** Whether there are records of this name. */
+    public boolean has(String entity) {
+        return scopes.containsKey(entity);
+    }
+
+    /** The service of the entity with this name. */
+    public RecordService of(String entity) {
+        return of(scopes.get(entity).entity.type);
+    }
+
     @Override
     public Shown one(String entity, String id) {
         return readable(entity).kept(Call.recordId(id));
@@ -91,7 +101,7 @@ public final class Records implements Catalogue {
         if (!policies.mayRead(scopes.get(entity).entity.key)) {
             throw Problem.forbidden("You do not have permission to read this resource.");
         }
-        return of(scopes.get(entity).entity.type);
+        return of(entity);
     }
 
     /** The resources whose records belong to tenants: a quota can limit them. */

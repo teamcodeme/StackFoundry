@@ -47,6 +47,7 @@ public final class Definition {
     private Function<Config.Storage, Store> storage;
     private BiFunction<Config.Graphql, Reading, Route> questions;
     private BiFunction<Config.Ask, Catalogue, Route> plainQuestions;
+    private Documents documents;
     private Supplier<List<Migration>> migrations = Migration::all;
 
     /** A service with these defaults, and without entities. */
@@ -126,6 +127,12 @@ public final class Definition {
         return this;
     }
 
+    /** The kinds of records that the service keeps in MongoDB (ADR 0044). */
+    public Definition documents(Documents known) {
+        documents = known;
+        return this;
+    }
+
     /** Uses these migrations instead of the files of the program. */
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
@@ -146,6 +153,11 @@ public final class Definition {
 
     List<Entity<?>> entities() {
         return entities;
+    }
+
+    /** Null in a service that keeps all of its records in PostgreSQL. */
+    Documents documents() {
+        return documents;
     }
 
     List<Target> broadcasts() {

@@ -52,7 +52,7 @@ public record Measure(String fn, Filter field) {
     }
 
     /** The value of a period or a cell without records. */
-    Object nothing() {
+    public Object nothing() {
         return fn.equals("count") ? 0 : null;
     }
 

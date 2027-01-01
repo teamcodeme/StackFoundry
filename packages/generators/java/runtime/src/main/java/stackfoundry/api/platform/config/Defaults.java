@@ -31,6 +31,7 @@ public final class Defaults {
     private boolean graphql;
     private AskProvider ask;
     private boolean offline;
+    private boolean documents;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -171,6 +172,12 @@ public final class Defaults {
         return this;
     }
 
+    /** Keeps the document entities in MongoDB (ADR 0044). */
+    public Defaults documents(boolean offered) {
+        documents = offered;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -276,5 +283,9 @@ public final class Defaults {
 
     boolean offline() {
         return offline;
+    }
+
+    boolean documents() {
+        return documents;
     }
 }

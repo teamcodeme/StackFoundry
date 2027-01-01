@@ -35,6 +35,26 @@ public final class Field {
         return new Field(kind, name, column);
     }
 
+    /** A field of a document, which keeps it under its own name. */
+    public static Field of(FieldKind kind, String name) {
+        return new Field(kind, name, name);
+    }
+
+    /** The name of the property. */
+    public String name() {
+        return name;
+    }
+
+    /** Whether the value is always there. */
+    public boolean isRequired() {
+        return required;
+    }
+
+    /** The value when a body leaves the property out; null without one. */
+    public Object fallback() {
+        return fallback;
+    }
+
     /** A value that is always there. */
     public Field required() {
         required = true;

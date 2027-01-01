@@ -6,7 +6,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -69,7 +68,7 @@ public final class Indexer {
      * Takes the oldest changes out of the queue, after the engine knows them, and returns when to look again. One instance does
      * it at a time: were there two, the older state of a record could reach the engine last.
      */
-    Duration pass() {
+    public Duration pass() {
         Batch batch = database.inTx(Reach.PLATFORM, this::index);
         if (batch.failure != null) {
             LOG.atWarn().addKeyValue("error", batch.failure.getMessage()).log("the search engine is not up to date; changes wait in the queue");
@@ -121,15 +120,6 @@ public final class Indexer {
         if (tenant != null) {
             database.select(tx, tenant); // shows the records of this tenant only
         }
-        Sql statement = new Sql("SELECT id::text, jsonb_strip_nulls(jsonb_build_object(");
-        String before = "";
-        for (Map.Entry<String, String> column : index.columns().entrySet()) {
-            statement.add(before + "?::text, " + Sql.quote(column.getValue()) + "::text", column.getKey());
-            before = ", ";
-        }
-        statement.add("))::text FROM " + Sql.quote(index.table()) + " WHERE id = ANY(?::uuid[]) AND " + index.shown(), ids);
-        Map<String, String> documents = new HashMap<>();
-        tx.each(statement, row -> documents.put(row.text(1), row.text(2)));
-        return documents;
+        return index.source().read(tx, index, tenant, ids);
     }
 }

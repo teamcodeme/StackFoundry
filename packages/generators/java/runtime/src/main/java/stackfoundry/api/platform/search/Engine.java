@@ -153,7 +153,7 @@ public final class Engine implements AutoCloseable {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put(Index.TENANT, Map.of("type", "keyword"));
         fields.put(Index.OWNER, Map.of("type", "keyword"));
-        index.fields().keySet().forEach(field -> fields.put(field, Map.of("type", "text")));
+        index.fields().forEach(field -> fields.put(field, Map.of("type", "text")));
         try {
             call("PUT", path, JSON, Json.bytes(Map.of("settings", Map.of("number_of_shards", 1), "mappings", Map.of("dynamic", "strict", "properties", fields))));
         } catch (EngineException refused) {
@@ -215,7 +215,7 @@ public final class Engine implements AutoCloseable {
         if (index.owned() && owner != null) {
             filter.add(Map.of("term", Map.of(Index.OWNER, owner)));
         }
-        Map<String, Object> words = Map.of("query", text, "fields", index.fields().keySet(), "default_operator", "and", "flags", OPERATORS);
+        Map<String, Object> words = Map.of("query", text, "fields", index.fields(), "default_operator", "and", "flags", OPERATORS);
         Map<String, Object> question = Map.of("from", page * size, "size", size, "_source", false, "track_total_hits", COUNTED_HITS, "timeout", settings.timeout().toMillis() + "ms",
             "query", Map.of("bool", Map.of("filter", filter, "must", List.of(Map.of("simple_query_string", words)))));
         JsonNode hits;

@@ -15,9 +15,9 @@ import { basePackage, entityPackage, fieldName, upperFirst } from './names.js';
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const DEFAULT_BLOB_BYTES = 1_048_576;
 const DEFAULT_JSON_BYTES = 65_536;
-const INTEGERS = { integer: ['-2147483648', '2147483647'], long: ['-9007199254740991', '9007199254740991'] } as const;
+export const INTEGERS = { integer: ['-2147483648', '2147483647'], long: ['-9007199254740991', '9007199254740991'] } as const;
 
-const KINDS: Readonly<Record<FieldModel['kind'], string>> = {
+export const KINDS: Readonly<Record<FieldModel['kind'], string>> = {
   string: 'TEXT', text: 'TEXT', enum: 'ENUM', uuid: 'UUID', integer: 'INTEGER', long: 'INTEGER', float: 'REAL', double: 'DOUBLE', decimal: 'DECIMAL', boolean: 'BOOLEAN',
   date: 'DATE', time: 'TIME', instant: 'INSTANT', zonedDateTime: 'INSTANT', duration: 'DURATION', blob: 'BINARY', imageBlob: 'BINARY', json: 'JSON', list: 'LIST',
 };
@@ -26,7 +26,7 @@ const TYPES: Readonly<Partial<Record<FieldModel['kind'], string>>> = {
   uuid: 'java.util.UUID', integer: 'java.lang.Long', long: 'java.lang.Long', float: 'java.lang.Double', double: 'java.lang.Double', decimal: 'java.math.BigDecimal', boolean: 'java.lang.Boolean',
   date: 'java.time.LocalDate', time: 'java.time.LocalTime', instant: 'java.time.Instant', zonedDateTime: 'java.time.Instant', json: 'tools.jackson.databind.JsonNode',
 };
-const OPERATORS: Readonly<Record<string, string>> = {
+export const OPERATORS: Readonly<Record<string, string>> = {
   equals: 'EQUALS', notEquals: 'NOT_EQUALS', in: 'IN', contains: 'CONTAINS', gt: 'GREATER', gte: 'AT_LEAST', lt: 'LESS', lte: 'AT_MOST', specified: 'SPECIFIED',
 };
 
@@ -191,7 +191,7 @@ function descriptionSteps(e: EntityModel, m: ProjectModel, file: JavaFile): stri
 
 const display = (r: RelationModel): string => (r.displayField && r.displayField !== 'id' ? str(r.displayField) : 'null');
 
-type Platform = (name: string) => string;
+export type Platform = (name: string) => string;
 
 function fieldsOf(f: FieldModel, m: ProjectModel, platform: Platform): string[] {
   const kind = (name: string) => `${platform('record.FieldKind')}.${name}`;
@@ -219,13 +219,15 @@ function fieldsOf(f: FieldModel, m: ProjectModel, platform: Platform): string[] 
 }
 
 /** The default in the type of the stored value (see FieldKind). */
-function defaultValue(f: FieldModel): string | undefined {
-  if (f.tsDefault === undefined || f.version) return undefined;
-  switch (f.kind) {
-    case 'integer': case 'long': return `${f.tsDefault}L`;
-    case 'float': case 'double': return `${f.tsDefault}d`;
-    case 'boolean': return f.tsDefault;
-    default: return str(String(exampleValue(f.tsDefault)));
+const defaultValue = (f: FieldModel): string | undefined => (f.version ? undefined : fallbackOf(f.kind, f.tsDefault));
+
+export function fallbackOf(kind: string, value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  switch (kind) {
+    case 'integer': case 'long': return `${value}L`;
+    case 'float': case 'double': return `${value}d`;
+    case 'boolean': return value;
+    default: return str(String(exampleValue(value)));
   }
 }
 

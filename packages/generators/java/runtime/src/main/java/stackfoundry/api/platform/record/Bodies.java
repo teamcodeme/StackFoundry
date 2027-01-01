@@ -8,19 +8,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.TextForm;
 import tools.jackson.databind.JsonNode;
 
 /** Checks the bodies of requests about the records of one entity. */
 final class Bodies {
-    /** The most records that one request changes. */
-    static final int MOST_RECORDS = 100;
     private static final int MOST_LINKS = 1000;
-    private static final int LARGEST_VERSION = Integer.MAX_VALUE;
 
     private final Entity<?> entity;
 
@@ -50,14 +45,10 @@ final class Bodies {
     /** Checks {"items": [...]}. withId tells whether each item names a record. */
     List<Change> items(JsonNode body, Mode mode, boolean withId) {
         Checks checks = new Checks();
-        JsonNode items = only(checks, body, "items");
-        if (items != null && (!items.isArray() || items.isEmpty() || items.size() > MOST_RECORDS)) {
-            checks.refuse("items must be an array of 1 to %d records", MOST_RECORDS);
-        }
-        checks.check();
+        List<JsonNode> items = checks.items(body);
         List<Change> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        for (JsonNode item : Objects.requireNonNull(items)) {
+        for (JsonNode item : items) {
             checks.prefix("items." + out.size() + ".");
             if (!item.isObject()) {
                 checks.refuse("the record must be an object");
@@ -82,44 +73,6 @@ final class Bodies {
         return out;
     }
 
-    /** Checks {"ids": [...]}: 1 to 100 different ids. */
-    static List<String> ids(JsonNode body) {
-        Checks checks = new Checks();
-        JsonNode sent = only(checks, body, "ids");
-        List<String> ids = sent == null ? null : ids(checks, sent);
-        checks.check();
-        return ids;
-    }
-
-    static List<String> ids(Checks checks, JsonNode sent) {
-        List<String> ids = checks.ids("ids", sent, 1, MOST_RECORDS);
-        if (ids != null && Set.copyOf(ids).size() != ids.size()) {
-            checks.refuse("ids must not name a record twice");
-        }
-        return ids;
-    }
-
-    /** The only property that a body may have. */
-    static JsonNode only(Checks checks, JsonNode body, String name) {
-        if (!body.isObject()) {
-            checks.refuse("the body must be an object");
-            return null;
-        }
-        strangers(checks, body, Set.of(name));
-        if (!body.has(name)) {
-            checks.refuse("%s is required", name);
-        }
-        return body.get(name);
-    }
-
-    static void strangers(Checks checks, JsonNode body, Set<String> known) {
-        for (String name : new TreeSet<>(body.propertyNames())) {
-            if (!known.contains(name)) {
-                checks.refuse("property %s should not exist", TextForm.brief(name));
-            }
-        }
-    }
-
     private Change record(Checks checks, JsonNode body, Mode mode, Set<String> alsoKnown) {
         Set<String> known = new HashSet<>(alsoKnown);
         Values values = new Values();
@@ -130,7 +83,7 @@ final class Bodies {
                 field(checks, field, body.get(field.name), mode, values);
             } else if (mode == Mode.PARTIAL) {
                 known.add(field.name);
-                version = version(checks, field.name, body.get(field.name));
+                version = checks.version(field.name, body.get(field.name));
             }
         }
         for (Field field : entity.fields) {
@@ -144,7 +97,7 @@ final class Bodies {
             field(checks, reference.required() ? id.required() : id, body.get(reference.property()), mode, values);
         }
         Map<String, List<String>> links = links(checks, body, known);
-        strangers(checks, body, known);
+        checks.strangers(body, known);
         return new Change(null, values, links, version);
     }
 
@@ -164,14 +117,6 @@ final class Bodies {
                 values.put(field.name, value);
             }
         }
-    }
-
-    private static Long version(Checks checks, String name, JsonNode sent) {
-        if (sent == null || !sent.isIntegralNumber() || !sent.canConvertToInt() || sent.longValue() < 1 || sent.longValue() > LARGEST_VERSION) {
-            checks.refuse("%s must be the version of the record that you read", name);
-            return null;
-        }
-        return sent.longValue();
     }
 
     /** Only the relations that the body names. Their ids are sorted, and each is there once. */

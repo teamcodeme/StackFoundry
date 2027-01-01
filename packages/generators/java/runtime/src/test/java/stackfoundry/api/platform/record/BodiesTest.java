@@ -126,9 +126,9 @@ class BodiesTest {
 
     @Test
     void aListOfIdsNamesEachRecordOnce() {
-        assertThat(Bodies.ids(Json.read("{\"ids\":[\"" + ONE.toUpperCase() + "\"]}"))).containsExactly(ONE);
+        assertThat(Checks.ids(Json.read("{\"ids\":[\"" + ONE.toUpperCase() + "\"]}"))).containsExactly(ONE);
         for (String ids : List.of("null", "[]", "[1]", "[\"" + ONE + "\",\"" + ONE + "\"]")) {
-            assertThatThrownBy(() -> Bodies.ids(Json.read("{\"ids\":" + ids + "}"))).as(ids).isInstanceOf(Problem.class);
+            assertThatThrownBy(() -> Checks.ids(Json.read("{\"ids\":" + ids + "}"))).as(ids).isInstanceOf(Problem.class);
         }
     }
 }

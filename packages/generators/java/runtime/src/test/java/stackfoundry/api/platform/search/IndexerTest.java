@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,7 +30,7 @@ class IndexerTest {
     private static final String TENANT = "00000000-0000-4000-8000-00000000000a";
     private static final String OTHER = "00000000-0000-4000-8000-00000000000b";
     private static final Duration INTERVAL = Duration.ofSeconds(1);
-    private static final Index NOTES = new Index("Note", "note", "note", Map.of("title", "title", "text", "body"), true, false, "NOT hidden");
+    private static final Index NOTES = new Index("Note", "note", Set.of("title", "text"), true, false, new Table("note", Map.of("title", "title", "text", "body"), "NOT hidden"));
     private static final String SCHEMA = """
         CREATE TABLE note (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, title text NOT NULL, body text, hidden boolean NOT NULL DEFAULT false);
         ALTER TABLE note ENABLE ROW LEVEL SECURITY;

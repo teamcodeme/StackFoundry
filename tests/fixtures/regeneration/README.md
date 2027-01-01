@@ -21,6 +21,6 @@ migration rollback test.
   backends. The CI job makes a tenant with its own schema or database first, and looks for the new table in it.
 - `doc-store`: add a column to the relational entity of a project with MongoDB documents (ADR 0044); the document
   collections keep their data and validators.
-- `go-doc-store`: the same change on the Go backend, in the `generated-go` CI job.
+- `go-doc-store`, `java-doc-store`: the same change on the Go and Java backends, in the CI jobs `generated-go` and `generated-java`.
 
 `tests/cli/regeneration.test.mjs` checks that these plans are what CI expects.

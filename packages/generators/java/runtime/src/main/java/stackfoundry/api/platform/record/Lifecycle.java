@@ -140,7 +140,7 @@ final class Lifecycle {
 
     private static List<String> receivers(JsonNode body) {
         Checks checks = new Checks();
-        JsonNode sent = Bodies.only(checks, body, "receivers");
+        JsonNode sent = checks.only(body, "receivers");
         if (sent != null && (!sent.isArray() || sent.isEmpty() || sent.size() > MOST_RECEIVERS || sent.values().stream().anyMatch(item -> !item.isString()))) {
             checks.refuse("receivers must be an array of 1 to %d texts", MOST_RECEIVERS);
         }

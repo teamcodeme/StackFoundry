@@ -29,6 +29,17 @@ export function javaFiles(m: nest.ProjectModel): RenderedFile[] {
     source(folder, rules, java.entityRules(e, m));
   }
 
+  if (m.documents) {
+    put(`${api}src/main/resources/contract/documents.generated.json`, java.documentsDocument(m));
+    for (const d of m.documents.entities) source(java.documentPackage(d, m), java.documentClass(d), java.documentDescription(d, m));
+    put('infrastructure/docker/mongo-init.generated.js', nest.mongoInit(m));
+    put('disaster-recovery/mongodb/backup-mongodb.generated.sh', nest.mongoBackupScript(m), true);
+    put('disaster-recovery/mongodb/restore-mongodb.generated.sh', nest.mongoRestoreScript(m), true);
+    if (nest.tenantCollections(m).length) put('disaster-recovery/mongodb/restore-tenant-documents.generated.sh', nest.restoreTenantDocumentsScript(m), true);
+    put('disaster-recovery/runbooks/mongodb-recovery.md', nest.mongoRunbook(m));
+    put('tests/generated/disaster-recovery/documents-restore.test.ts', nest.serviceDocumentsRestoreTest(m));
+  }
+
   if (m.messaging) {
     source(`${own}.app`, 'OwnEventHandlers', java.eventHandlersFile(m));
     source(`${own}.app`, 'OwnSagas', java.sagasFile(m));
@@ -66,7 +77,7 @@ export function javaFiles(m: nest.ProjectModel): RenderedFile[] {
     put('disaster-recovery/runbooks/serverless-recovery.md', nest.cloudRunRunbook(m));
   }
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
-  if (m.tenancy.mode !== 'single' || m.serverless) put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));
+  if (m.tenancy.mode !== 'single' || m.serverless || m.documents) put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));
   if (m.tenancy.mode !== 'single') {
     put('tests/generated/support/tenant-service.ts', nest.tenantServiceSupport(m));
     if (m.tenancy.mode === 'schema') put('tests/generated/tenancy/tenant-schemas.test.ts', nest.serviceTenantSchemasTest(m));

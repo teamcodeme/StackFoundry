@@ -7,6 +7,10 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import stackfoundry.api.platform.problem.Problem;
 import stackfoundry.api.platform.query.TextForm;
@@ -15,6 +19,8 @@ import tools.jackson.databind.JsonNode;
 
 /** Reads the values of a body and collects every problem, so that the caller can mend them all at once. */
 public final class Checks {
+    /** The most records that one request changes. */
+    static final int MOST_RECORDS = 100;
     private static final int MOST_ITEMS = 1000;
     private static final double LARGEST_INTEGER = 9_007_199_254_740_991.0;
 
@@ -24,6 +30,26 @@ public final class Checks {
     /** Comes before the name in the problems that follow. */
     public void prefix(String text) {
         prefix = text;
+    }
+
+    /** Checks what lies inside a property: its name, and a dot, then come before every name in a problem. */
+    public <T> T within(String name, Supplier<T> work) {
+        return under(prefix + name + ".", work);
+    }
+
+    /** Checks one value of a list, whose problems are about each of them. */
+    public <T> T each(Supplier<T> work) {
+        return under("each value in " + prefix, work);
+    }
+
+    private <T> T under(String longer, Supplier<T> work) {
+        String outside = prefix;
+        prefix = longer;
+        try {
+            return work.get();
+        } finally {
+            prefix = outside;
+        }
     }
 
     /** Adds a problem. */
@@ -36,6 +62,65 @@ public final class Checks {
         if (!problems.isEmpty()) {
             throw Problem.invalid(problems);
         }
+    }
+
+    /** Refuses every property of a body that is not one of these. */
+    public void strangers(JsonNode body, Set<String> known) {
+        for (String name : new TreeSet<>(body.propertyNames())) {
+            if (!known.contains(name)) {
+                refuse("property %s should not exist", TextForm.brief(name));
+            }
+        }
+    }
+
+    /** The only property that a body may have; null without it. */
+    JsonNode only(JsonNode body, String name) {
+        if (!body.isObject()) {
+            refuse("the body must be an object");
+            return null;
+        }
+        strangers(body, Set.of(name));
+        if (!body.has(name)) {
+            refuse("%s is required", name);
+        }
+        return body.get(name);
+    }
+
+    /** The records of a bulk request, {"items": [...]}: 1 to 100. */
+    public List<JsonNode> items(JsonNode body) {
+        JsonNode items = only(body, "items");
+        if (items != null && (!items.isArray() || items.isEmpty() || items.size() > MOST_RECORDS)) {
+            refuse("items must be an array of 1 to %d records", MOST_RECORDS);
+        }
+        check();
+        return List.copyOf(Objects.requireNonNull(items).values());
+    }
+
+    /** The ids of a bulk request, {"ids": [...]}: 1 to 100 different ones. */
+    public static List<String> ids(JsonNode body) {
+        Checks checks = new Checks();
+        JsonNode sent = checks.only(body, "ids");
+        List<String> ids = sent == null ? null : checks.recordIds(sent);
+        checks.check();
+        return ids;
+    }
+
+    /** 1 to 100 different ids; null when they are none. */
+    List<String> recordIds(JsonNode sent) {
+        List<String> ids = ids("ids", sent, 1, MOST_RECORDS);
+        if (ids != null && Set.copyOf(ids).size() != ids.size()) {
+            refuse("ids must not name a record twice");
+        }
+        return ids;
+    }
+
+    /** The version of the record that a change is based on; null when it is none. */
+    public Long version(String name, JsonNode sent) {
+        if (sent == null || !sent.isIntegralNumber() || !sent.canConvertToInt() || sent.longValue() < 1) {
+            refuse("%s must be the version of the record that you read", name);
+            return null;
+        }
+        return sent.longValue();
     }
 
     /** Checks a value that is not null and returns it in the type of its kind; null when it has a problem. */

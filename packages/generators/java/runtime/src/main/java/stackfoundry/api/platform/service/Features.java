@@ -17,6 +17,7 @@ import stackfoundry.api.platform.jobs.Runner;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.record.Records;
 import stackfoundry.api.platform.search.Engine;
+import stackfoundry.api.platform.search.Index;
 import stackfoundry.api.platform.search.Indexer;
 import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.task.Loop;
@@ -80,11 +81,18 @@ final class Features {
         dependencies.addAll(all.dependencies());
     }
 
+    /** Records in MongoDB (ADR 0044). */
+    void documents(Documents.Open documents) {
+        routes.addAll(documents.routes());
+        loops.add(documents.loop());
+        dependencies.add(new Dependency("documents", "mongodb", documents::answers));
+    }
+
     /** Telling the search engine about changes (ADR 0034). */
-    void search(Config config, Database database, Records records, Engine engine) {
+    void search(Config config, Database database, List<Index> indexes, Engine engine) {
         dependencies.add(new Dependency("search", "elasticsearch", engine::answers));
         if (config.search().indexer()) {
-            loops.add(new Indexer(database, engine, records.indexes(), config.search(), config.project()).loop());
+            loops.add(new Indexer(database, engine, indexes, config.search(), config.project()).loop());
         }
     }
 

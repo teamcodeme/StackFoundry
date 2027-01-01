@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,7 @@ import stackfoundry.api.platform.request.Principal;
 import stackfoundry.api.platform.request.Request;
 import stackfoundry.api.platform.search.Engine;
 import stackfoundry.api.platform.search.Index;
+import stackfoundry.api.platform.search.Table;
 import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.web.Json;
 import stackfoundry.api.platform.web.Parameters;
@@ -132,7 +134,7 @@ class RecordSearchTest {
     @Test
     void theEngineKeepsWhatAListShows() {
         assertThat(records(engine).indexes()).containsExactly(
-            new Index("Note", "note", "note", Map.of("text", "text"), false, true, "\"deleted_at\" IS NULL AND NOT \"is_draft\""));
+            new Index("Note", "note", Set.of("text"), false, true, new Table("note", Map.of("text", "text"), "\"deleted_at\" IS NULL AND NOT \"is_draft\"")));
     }
 
     private int refusal(Engine with, String query) {

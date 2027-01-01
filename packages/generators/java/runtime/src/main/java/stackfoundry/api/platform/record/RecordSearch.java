@@ -15,6 +15,7 @@ import stackfoundry.api.platform.request.Request;
 import stackfoundry.api.platform.search.Engine;
 import stackfoundry.api.platform.search.EngineException;
 import stackfoundry.api.platform.search.Index;
+import stackfoundry.api.platform.search.Table;
 
 /** Finds records by their text (ADR 0034). The engine chooses, and the database shows. */
 final class RecordSearch {
@@ -33,7 +34,7 @@ final class RecordSearch {
         Entity<?> entity = scope.entity;
         Map<String, String> fields = entity.search.stream().collect(Collectors.toMap(name -> name, name -> entity.field(name).column));
         String shown = (entity.softDelete ? Sql.quote(Entity.DELETED_AT) + " IS NULL" : "TRUE") + (entity.draftable ? " AND NOT " + Sql.quote("is_draft") : "");
-        return new Index(entity.name, entity.key, entity.table, fields, scope.ofTenants(), entity.owned, shown);
+        return new Index(entity.name, entity.key, fields.keySet(), scope.ofTenants(), entity.owned, new Table(entity.table, fields, shown));
     }
 
     /** One page of what the engine finds, without the records that a list would not show this caller. */

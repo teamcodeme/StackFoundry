@@ -72,7 +72,7 @@ final class Transitions {
             throw Problem.badRequest("The body must be an object.");
         }
         Checks checks = new Checks();
-        List<String> ids = Bodies.ids(checks, body.get("ids"));
+        List<String> ids = checks.recordIds(body.get("ids"));
         JsonNode field = body.get("field");
         State state = scope.entity.states.stream().filter(known -> field != null && field.isString() && field.stringValue().equals(known.field())).findFirst().orElse(null);
         if (state == null) {
@@ -83,7 +83,7 @@ final class Transitions {
             checks.refuse("to is required");
         }
         Move move = new Move(ids, Objects.requireNonNull(state).field(), body.has("to") ? value(checks, state, body.get("to")) : null, from(checks, state, body.get("from")), remarks(checks, body.get("remarks")));
-        Bodies.strangers(checks, body, Set.of("ids", "field", "to", "from", "remarks"));
+        checks.strangers(body, Set.of("ids", "field", "to", "from", "remarks"));
         checks.check();
         return move;
     }
@@ -92,8 +92,8 @@ final class Transitions {
         if (sent == null || sent.isNull()) {
             return null;
         }
-        if (!sent.isArray() || sent.isEmpty() || sent.size() > Bodies.MOST_RECORDS) {
-            checks.refuse("from must be an array of 1 to %d values", Bodies.MOST_RECORDS);
+        if (!sent.isArray() || sent.isEmpty() || sent.size() > Checks.MOST_RECORDS) {
+            checks.refuse("from must be an array of 1 to %d values", Checks.MOST_RECORDS);
             return null;
         }
         List<Object> out = new ArrayList<>(); // contains(null) must be allowed
