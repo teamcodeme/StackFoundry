@@ -32,6 +32,8 @@ public final class Defaults {
     private AskProvider ask;
     private boolean offline;
     private boolean documents;
+    private List<String> references = List.of();
+    private boolean referencesOverGrpc;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -178,6 +180,13 @@ public final class Defaults {
         return this;
     }
 
+    /** Points at records of these services (ADR 0035), and asks them over gRPC (ADR 0046) or REST. */
+    public Defaults references(boolean overGrpc, String... services) {
+        referencesOverGrpc = overGrpc;
+        references = List.of(services);
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -287,5 +296,13 @@ public final class Defaults {
 
     boolean documents() {
         return documents;
+    }
+
+    List<String> references() {
+        return references;
+    }
+
+    boolean referencesOverGrpc() {
+        return referencesOverGrpc;
     }
 }

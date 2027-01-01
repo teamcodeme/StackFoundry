@@ -134,7 +134,7 @@ class BroadcastTest {
         Entity<Note> note = new Entity<>(Note.class, "note", "notes", "note").convert(Note::read, Note::write)
             .fields(Field.of(FieldKind.TEXT, "title", "title").required().length(0, 200), Field.of(FieldKind.TEXT, "secret", "secret"))
             .references(new Reference("shelf", "shelfId", "shelf_id", "Note", null, false));
-        Records records = new Records(database, policies, audit, new Cache(null, null, true), new Files(null, true), new Engine(null), List.of(note), List.of(new NoteRules(before)));
+        Records records = new Records(database, policies, audit, new Cache(null, null, true), new Files(null, true), new Engine(null), null, List.of(note), List.of(new NoteRules(before)));
         Config.Broadcast settings = new Config.Broadcast(true, Duration.ofMillis(20), Duration.ofMillis(10), 4, Duration.ofHours(1));
         List<Target> targets = List.of(new Target(Note.class, List.of("title"), List.of("shelfId")));
         Broadcasts broadcasts = new Broadcasts(database);

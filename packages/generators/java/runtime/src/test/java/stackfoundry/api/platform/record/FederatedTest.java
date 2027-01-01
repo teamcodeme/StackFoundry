@@ -81,7 +81,7 @@ class FederatedTest {
             .list(ListSpec.pages(50).filter("title", "title", ValueKind.STRING, Op.EQUALS).filter("secret", "secret", ValueKind.STRING, Op.EQUALS).sortable("title", "title"));
         PolicySet policies = new PolicySet().platform("PLATFORM", "platform:federated").permission("platform:federated", "PLATFORM")
             .readField("note", "secret", "ADMIN");
-        return new Records(database, new Policies(policies, Map.of()), new Audit(database, new Metrics("shop", "test", ""), true), new Cache(null, null, true), new Files(null, true), new Engine(null), List.of(note), List.of());
+        return new Records(database, new Policies(policies, Map.of()), new Audit(database, new Metrics("shop", "test", ""), true), new Cache(null, null, true), new Files(null, true), new Engine(null), null, List.of(note), List.of());
     }
 
     private static Route federated(Records records) {

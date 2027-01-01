@@ -96,7 +96,7 @@ class RecordFilesTest {
         }
         Entity<Customer> customer = customer().draftable().personal(Personal.replaced("name", "", 50), Personal.cleared("photo"));
         Records records = new Records(test.get(), new Policies(policies, Map.of()), new Audit(test.get(), new Metrics("shop", "test", "dev"), true), new Cache(null, null, false),
-            new Files(store, false), new Engine(null), List.of(customer, ARCHIVE), List.of(rules));
+            new Files(store, false), new Engine(null), null, List.of(customer, ARCHIVE), List.of(rules));
         records.routes().forEach(route -> routes.put(route.method() + " " + route.path(), route));
     }
 

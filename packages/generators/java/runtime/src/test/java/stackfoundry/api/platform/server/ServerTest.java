@@ -30,6 +30,7 @@ import stackfoundry.api.platform.cache.CacheServer;
 import stackfoundry.api.platform.config.AuthMode;
 import stackfoundry.api.platform.config.CacheKind;
 import stackfoundry.api.platform.config.Config;
+import stackfoundry.api.platform.config.References;
 import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.policy.PolicySet;
@@ -59,10 +60,14 @@ class ServerTest {
     }
 
     private static Server start(Config.RateLimit limit, boolean withTenants, boolean messagePack, AccessRules rules, Cache cache, Route... more) {
+        return start(limit, withTenants, messagePack, rules, cache, null, more);
+    }
+
+    private static Server start(Config.RateLimit limit, boolean withTenants, boolean messagePack, AccessRules rules, Cache cache, References references, Route... more) {
         Config.Log log = new Config.Log(true, "error", false, "shop-api", "test", false);
         Config config = new Config(false, "shop", "dev", log, "127.0.0.1", 0, 0, true, List.of("https://shop.example"), limit, 64, null,
             new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null, null, null, null, null, null, null, null, null,
-            withTenants ? Duration.ofDays(90) : null, null);
+            withTenants ? Duration.ofDays(90) : null, null, references);
         Metrics metrics = new Metrics("shop", "test", "dev");
         List<Route> routes = new java.util.ArrayList<>(List.of(
             Route.get("/open").open().handle(call -> Answer.ok(Map.of("ip", Request.current().address()))),
@@ -130,6 +135,17 @@ class ServerTest {
         assertThat(none.getStatus()).isEqualTo(401);
         assertThat(none.getHeader("WWW-Authenticate")).isEqualTo("Bearer");
         assertThat(none.getContentType()).startsWith("application/problem+json");
+    }
+
+    @Test
+    void theTokenIsKeptOnlyToAskOtherServices() throws Exception {
+        Route shown = Route.get("/token").handle(call -> Answer.ok(Map.of("token", String.valueOf(Request.current().token()))));
+        String header = bearer("admin");
+        try (Server alone = start(new Config.RateLimit(false, 0), shown);
+            Server pointing = start(new Config.RateLimit(false, 0), false, false, null, new Cache(null, null, false), new References(Map.of(), false, Duration.ofSeconds(1), null), shown)) {
+            assertThat(ask(alone, "GET", "/api/token", null, header).getContentAsString()).isEqualTo("{\"token\":\"null\"}");
+            assertThat(ask(pointing, "GET", "/api/token", null, header).getContentAsString()).isEqualTo("{\"token\":\"" + header.replace("Authorization: Bearer ", "") + "\"}");
+        }
     }
 
     @Test

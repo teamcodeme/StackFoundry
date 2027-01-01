@@ -137,7 +137,7 @@ class SyncTest {
         PolicySet policies = new PolicySet().permission("note:read", "USER", "ADMIN").permission("note:create", "ADMIN").permission("note:update", "ADMIN")
             .permission("note:delete", "ADMIN").permission("plain:read", "USER", "ADMIN", "OTHER").readField("note", "secret", "ADMIN");
         Audit audit = new Audit(test.get(), new Metrics("shop", "test", "dev"), false);
-        Records records = new Records(test.get(), new Policies(policies, Map.of()), audit, new Cache(null, null, true), new Files(null, true), new Engine(null),
+        Records records = new Records(test.get(), new Policies(policies, Map.of()), audit, new Cache(null, null, true), new Files(null, true), new Engine(null), null,
             List.of(new Entity<>(Note.class, "note", "notes", "note").fields(TITLE, SECRET).list(ListSpec.pages(50)).offline("1"),
                 new Entity<>(Plain.class, "plain", "plains", "note").fields(TITLE).list(ListSpec.pages(50)).offline("1"),
                 new Entity<>(Online.class, "note", "onlines", "note").fields(TITLE, SECRET).list(ListSpec.pages(50))), List.of());

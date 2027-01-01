@@ -37,7 +37,7 @@ final class Writer {
 
     /** Stores new records and returns them. */
     List<Shown> create(List<Change> changes) {
-        changes.forEach(this::dropWhatIsReadOnly);
+        prepare(changes);
         return finish("create", scope.inTx(tx -> changes.stream().map(change -> create(tx, change)).toList()));
     }
 
@@ -46,7 +46,7 @@ final class Writer {
         if (terms.key() == null) {
             return create(List.of(change)).getFirst();
         }
-        dropWhatIsReadOnly(change);
+        prepare(List.of(change));
         boolean repeated = scope.inTx(tx -> {
             if (repeats.created(tx, terms.key())) {
                 return true;
@@ -59,7 +59,7 @@ final class Writer {
 
     /** Changes one record, unless the same request has changed it already. */
     Shown change(Change change, Step step, Terms terms) {
-        dropWhatIsReadOnly(change);
+        prepare(List.of(change));
         boolean repeated = scope.inTx(tx -> {
             if (repeats.written(tx, change.id(), terms)) {
                 return true;
@@ -72,7 +72,7 @@ final class Writer {
 
     /** Changes records and returns them. */
     List<Shown> change(List<Change> changes, Step step) {
-        changes.forEach(this::dropWhatIsReadOnly);
+        prepare(changes);
         List<String> ids = changes.stream().map(Change::id).toList();
         scope.inTx(tx -> {
             rows.lockAll(tx, ids);
@@ -85,6 +85,15 @@ final class Writer {
     private List<Shown> finish(String action, List<String> ids) {
         ids.forEach(id -> scope.committed(action, id, null));
         return reader.findAll(ids);
+    }
+
+    /** What comes before the transaction, so that no connection to the database waits for another service. */
+    private void prepare(List<Change> changes) {
+        changes.forEach(this::dropWhatIsReadOnly);
+        for (ForeignReference reference : scope.entity.foreign) {
+            changes.stream().map(change -> (String) change.values().get(reference.property())).filter(Objects::nonNull).distinct()
+                .forEach(id -> scope.others().check(reference, id));
+        }
     }
 
     /** Drops the properties that the caller may not set (field policies) and records the attempt. The stored values are kept. */

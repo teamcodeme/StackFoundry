@@ -72,7 +72,7 @@ class TenantRecordsTest {
             List.of("read", "create", "update", "delete").forEach(action -> policies.permission(entity + ":" + action, "admin"));
         }
         Audit audit = new Audit(test.get(), new Metrics("shop", "test", "dev"), true);
-        records = new Records(test.get(), new Policies(policies, Map.of()), audit, new Cache(null, null, true), new Files(null, true), new Engine(null), List.of(COUNTRY, CUSTOMER), List.of());
+        records = new Records(test.get(), new Policies(policies, Map.of()), audit, new Cache(null, null, true), new Files(null, true), new Engine(null), null, List.of(COUNTRY, CUSTOMER), List.of());
     }
 
     @AfterEach

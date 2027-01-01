@@ -22,6 +22,8 @@ public final class Request {
     private Principal principal;
     private Tenant tenant;
     private Trace trace;
+    private String token;
+    private boolean isService;
 
     /** A request that nobody has signed in for yet. */
     public Request(String id, String address) {
@@ -48,6 +50,35 @@ public final class Request {
                 CURRENT.set(before);
             }
         }
+    }
+
+    /**
+     * The same request as work of this service itself, for a job or the handler of an event: records of other services are then
+     * read with the account of this service (ADR 0046). Never use it for the request of a user, who would get the access of the
+     * service.
+     */
+    public Request asService() {
+        Request own = new Request(id, address);
+        own.principal = principal;
+        own.tenant = tenant;
+        own.trace = trace;
+        own.isService = true;
+        return own;
+    }
+
+    /** Whether this is work of the service itself. */
+    public boolean actsAsService() {
+        return isService;
+    }
+
+    /** The access token of the caller. It is null unless this service asks others on their behalf, and must never be logged. */
+    public String token() {
+        return token;
+    }
+
+    /** Keeps the access token, once it has been checked. */
+    public void token(String checked) {
+        token = checked;
     }
 
     /** The id of the request; empty outside of one. */

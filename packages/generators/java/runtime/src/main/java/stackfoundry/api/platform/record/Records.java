@@ -32,17 +32,23 @@ public final class Records implements Catalogue {
     final Cache cache;
     final Files files;
     final Engine engine;
+    final ForeignRecords others;
     private final Map<String, Scope> scopes = new LinkedHashMap<>();
     private final Map<Class<?>, RecordService> services = new LinkedHashMap<>();
 
-    /** Prepares the services of the entities. */
-    public Records(Database database, Policies policies, Audit audit, Cache cache, Files files, Engine engine, List<Entity<?>> entities, List<Rules<?>> rules) {
+    /**
+     * Prepares the services of the entities.
+     *
+     * @param others null in a service that points at no records of other services
+     */
+    public Records(Database database, Policies policies, Audit audit, Cache cache, Files files, Engine engine, ForeignRecords others, List<Entity<?>> entities, List<Rules<?>> rules) {
         this.database = database;
         this.policies = policies;
         this.audit = audit;
         this.cache = cache;
         this.files = files;
         this.engine = engine;
+        this.others = others;
         entities.forEach(entity -> scopes.put(entity.name, new Scope(this, entity, Hooks.of(entity, rules))));
         Semaphore exports = new Semaphore(MOST_EXPORTS);
         for (Entity<?> entity : entities) {

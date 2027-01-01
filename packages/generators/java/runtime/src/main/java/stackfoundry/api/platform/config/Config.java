@@ -31,11 +31,13 @@ import javax.crypto.SecretKey;
  * @param ask null in a service without questions in plain language
  * @param syncRetention how long devices that keep records may be away (ADR 0077); null in a service without them
  * @param documents null in a service that keeps all of its records in PostgreSQL
+ * @param references null in a service that points at no records of other services
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
     List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
     Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh, Jobs jobs,
-    Metering metering, Tracing tracing, Cache cache, Storage storage, Search search, Graphql graphql, Ask ask, Duration syncRetention, Documents documents) {
+    Metering metering, Tracing tracing, Cache cache, Storage storage, Search search, Graphql graphql, Ask ask, Duration syncRetention, Documents documents,
+    References references) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -260,7 +262,8 @@ public record Config(boolean production, String project, String generator, Log l
             defaults.graphql() ? graphql(settings, production) : null,
             defaults.ask() == null ? null : AskSettings.load(settings, defaults.ask(), production),
             defaults.offline() ? Duration.ofDays(settings.integer("SYNC_RETENTION_DAYS", 90, 1, 3650)) : null,
-            defaults.documents() ? DocumentSettings.load(settings, defaults.project(), production) : null);
+            defaults.documents() ? DocumentSettings.load(settings, defaults.project(), production) : null,
+            defaults.references().isEmpty() ? null : References.load(settings, defaults, production));
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */

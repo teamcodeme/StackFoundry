@@ -47,4 +47,19 @@ class RequestTest {
     void methodsThatCallersMakeUpAreCountedTogether(String sent, String counted) {
         assertThat(Request.method(sent)).isEqualTo(counted);
     }
+
+    @Test
+    void workOfTheServiceItselfForgetsTheTokenOfTheCaller() {
+        Request request = new Request("r-1", "10.0.0.1");
+        request.principal(new Principal("ann", List.of(), Instant.MAX, Map.of()));
+        request.tenant(new Tenant("t1", List.of(), Map.of(), false));
+        request.token("a.b.c");
+        request.asService().run(() -> {
+            assertThat(List.of(Request.current().id(), Request.subject(), Request.tenantId())).containsExactly("r-1", "ann", "t1");
+            assertThat(Request.current().actsAsService()).isTrue();
+            assertThat(Request.current().token()).isNull();
+        });
+        assertThat(request.actsAsService()).isFalse();
+        assertThat(request.token()).isEqualTo("a.b.c");
+    }
 }

@@ -86,7 +86,7 @@ class RecordSearchTest {
 
     private Records records(Engine with) {
         PolicySet policies = new PolicySet().permission("note:read", "user", "admin").ownRows("note", "admin").readField("note", "secret", "admin");
-        return new Records(test.get(), new Policies(policies, Map.of()), new Audit(test.get(), new Metrics("shop", "test", "dev"), true), new Cache(null, null, false), new Files(null, false), with,
+        return new Records(test.get(), new Policies(policies, Map.of()), new Audit(test.get(), new Metrics("shop", "test", "dev"), true), new Cache(null, null, false), new Files(null, false), with, null,
             List.of(NOTE), List.of());
     }
 

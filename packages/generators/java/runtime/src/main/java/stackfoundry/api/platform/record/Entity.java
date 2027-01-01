@@ -48,6 +48,7 @@ public final class Entity<T> {
     List<Field> fields = List.of();
     List<FileField> files = List.of();
     List<Reference> references = List.of();
+    List<ForeignReference> foreign = List.of();
     List<Links> links = List.of();
     String version;
     boolean audited;
@@ -124,6 +125,12 @@ public final class Entity<T> {
 
     public Entity<T> references(Reference... all) {
         references = List.of(all);
+        return this;
+    }
+
+    /** The fields that hold ids of records of other services (ADR 0035). */
+    public Entity<T> foreign(ForeignReference... all) {
+        foreign = List.of(all);
         return this;
     }
 

@@ -377,7 +377,7 @@ class ServiceTest {
 
     @Test
     void aReaderKnowsWhichDatabaseHasAnEntity() {
-        Records records = new Records(test.get(), new Policies(new PolicySet(), Map.of()), null, new Cache(null, null, false), new Files(null, false), new Engine(null),
+        Records records = new Records(test.get(), new Policies(new PolicySet(), Map.of()), null, new Cache(null, null, false), new Files(null, false), new Engine(null), null,
             List.of(new Entity<>(Shelf.class, "shelf", "shelves", "shelf")), List.of());
         BothReading both = new BothReading(records, new MemoryDocuments());
         assertThat(both.one("Patient", "1").id()).isEqualTo("Patient 1");

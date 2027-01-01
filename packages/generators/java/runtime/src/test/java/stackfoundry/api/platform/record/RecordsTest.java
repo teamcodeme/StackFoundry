@@ -158,7 +158,7 @@ class RecordsTest {
             }
         }
         Audit audit = new Audit(test.get(), new Metrics("shop", "test", "dev"), true);
-        records = new Records(test.get(), new Policies(policies, Map.of()), audit, cache(), new Files(null, false), new Engine(null), List.of(CATEGORY, TAG, NOTE, PRODUCT), List.of(new ProductRules()));
+        records = new Records(test.get(), new Policies(policies, Map.of()), audit, cache(), new Files(null, false), new Engine(null), null, List.of(CATEGORY, TAG, NOTE, PRODUCT), List.of(new ProductRules()));
         records.routes().forEach(route -> routes.put(route.method() + " " + route.path(), route));
         EVENTS.clear();
     }

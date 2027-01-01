@@ -248,6 +248,9 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
         }
         try {
             Request.current().principal(parts.verifier.verify(found.group(1)));
+            if (parts.config.references() != null) {
+                Request.current().token(found.group(1)); // to ask other services on behalf of the caller
+            }
         } catch (InvalidTokenException refused) {
             parts.audit.security("authentication.invalid", false, null);
             throw Problem.unauthorized("Invalid or expired token.");

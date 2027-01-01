@@ -15,12 +15,14 @@ import stackfoundry.api.platform.cache.CacheServer;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.config.Defaults;
 import stackfoundry.api.platform.config.Messaging;
+import stackfoundry.api.platform.config.References;
 import stackfoundry.api.platform.database.Migration;
 import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.messaging.Broker;
 import stackfoundry.api.platform.policy.PolicySet;
 import stackfoundry.api.platform.record.Catalogue;
 import stackfoundry.api.platform.record.Entity;
+import stackfoundry.api.platform.record.ForeignRecords;
 import stackfoundry.api.platform.record.Reading;
 import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.storage.Store;
@@ -48,6 +50,7 @@ public final class Definition {
     private BiFunction<Config.Graphql, Reading, Route> questions;
     private BiFunction<Config.Ask, Catalogue, Route> plainQuestions;
     private Documents documents;
+    private Function<References, ForeignRecords> references;
     private Supplier<List<Migration>> migrations = Migration::all;
 
     /** A service with these defaults, and without entities. */
@@ -133,6 +136,12 @@ public final class Definition {
         return this;
     }
 
+    /** What asks other services about their records, from its settings (ADR 0035). */
+    public Definition references(Function<References, ForeignRecords> made) {
+        references = made;
+        return this;
+    }
+
     /** Uses these migrations instead of the files of the program. */
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
@@ -158,6 +167,11 @@ public final class Definition {
     /** Null in a service that keeps all of its records in PostgreSQL. */
     Documents documents() {
         return documents;
+    }
+
+    /** Null in a service that points at no records of other services. */
+    ForeignRecords others(References settings) {
+        return settings == null ? null : references.apply(settings);
     }
 
     List<Target> broadcasts() {

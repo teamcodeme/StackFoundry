@@ -30,6 +30,7 @@ import stackfoundry.api.platform.offline.Sync;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.policy.PolicyExtensions;
 import stackfoundry.api.platform.problem.Problem;
+import stackfoundry.api.platform.record.ForeignRecords;
 import stackfoundry.api.platform.record.Records;
 import stackfoundry.api.platform.record.Rules;
 import stackfoundry.api.platform.saga.Saga;
@@ -91,10 +92,16 @@ class ServiceConfiguration {
         return new Engine(config.search());
     }
 
+    /** There is none in a service that points at no records of other services. */
+    @Bean
+    ForeignRecords others(Definition definition, Config config) {
+        return definition.others(config.references());
+    }
+
     @Bean
     Records records(Definition definition, Database database, Policies policies, Audit audit, Cache cache, Files files, Engine engine,
-        ObjectProvider<Rules<?>> rules) {
-        return new Records(database, policies, audit, cache, files, engine, definition.entities(), rules.orderedStream().toList());
+        ObjectProvider<ForeignRecords> others, ObjectProvider<Rules<?>> rules) {
+        return new Records(database, policies, audit, cache, files, engine, others.getIfAvailable(), definition.entities(), rules.orderedStream().toList());
     }
 
     /** Your own components may ask for an ObjectProvider of it. There is none in a project without documents. */

@@ -60,6 +60,10 @@ final class Scope {
         return records.engine;
     }
 
+    ForeignRecords others() {
+        return records.others;
+    }
+
     /** The name that the cache has for these records. */
     Resource resource() {
         return new Resource(entity.resource, entity.global);

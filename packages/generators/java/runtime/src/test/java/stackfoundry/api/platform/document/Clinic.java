@@ -119,7 +119,7 @@ final class Clinic implements AutoCloseable {
         Policies policies = new Policies(new PolicySet().permission("clinic:read", "DOCTOR").permission("patient:read", "DOCTOR", "CLERK").permission("visit:read", "DOCTOR")
             .ownRows("visit", "HEAD").readField("patient", "salary", "HEAD").writeField("patient", "salary", "HEAD").platform("PLATFORM"), Map.of());
         Audit audit = new Audit(test.get(), new Metrics("clinic", "test", ""), true);
-        records = new Records(test.get(), policies, audit, new Cache(null, null, true), new Files(null, true), new Engine(null),
+        records = new Records(test.get(), policies, audit, new Cache(null, null, true), new Files(null, true), new Engine(null), null,
             List.of(new Entity<>(Place.class, "clinic", "clinics", "note").fields(Field.of(FieldKind.TEXT, "title").required().length(1, 200)).list(ListSpec.pages(50))), List.of());
         definition = new DocumentDefinition(patient().search(searched), visit());
         documents = definition.open(new Documents.Parts(settings, "test", test.get(), policies, audit, records, engine, true), plans());
