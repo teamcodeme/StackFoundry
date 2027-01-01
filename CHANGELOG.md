@@ -2,11 +2,6 @@
 
 ## Unreleased
 - Go backend, part 21 (ADR 0098): `mode: fullstack` works for Go services, with the Angular, React and Next.js apps of NestJS services. With `auth.mode: jwt` the service keeps its own users: `POST /api/auth/login`, `/refresh` and `/logout`, and `apps/api/bin/api users` for operators. Password hashes and tables are those of NestJS services.
-- Conformance suites for the account of the caller and for users of the service, for every language.
-- Fix: in NestJS services with their own users, a sign-in with a NUL character in the username gave 500; it is now 401, as for every other wrong name.
-- The API contract names the answer 403 of `GET /api/account` in projects with tenants. Services gave it before, but the contract did not say so.
-- Fix: the CI workflow of a Go project with `auth.mode: keycloak` called a script that such a project does not have.
-- `stackfoundry generate` names the language of the service in its summary, also for full-stack projects.
 - Go backend, part 20 (ADR 0097): gateway topologies work with Go services, with the gateway, composer, managed gateway, Compose files and Helm chart of NestJS services. A record may point at a record of another service, and each write asks that service with the token of the caller, over gRPC or REST.
 - Conformance suite for references between services, for every language. The runner uses two more ports, `CONFORMANCE_PORT` + 5 and + 6.
 - The API contract names the answer 503 for writes that check a record in another service. Services gave it before, but the contract did not say so.
@@ -15,6 +10,7 @@
 - Fix: in NestJS services, `restore-tenant-documents.generated.sh` and its tool deleted the live documents of the tenant when the database to restore from was misspelt or empty. They now refuse a database without collections. Generate again to get the fix.
 - Fix: a Go project with an entity called `Broadcast`, `Chat`, `Database`, `Jobs`, `Messaging`, `Policy` or `Server`, among others, could fail to compile, because its package had the name of another one.
 - Go backend, part 18 (ADR 0095): `tenancy.federation` works for Go services. Platform administrators read the records of many tenants in one list (`GET /api/<resource>/federated`, shared tables), and save one record in many tenants (`POST /api/<resource>/broadcast`, every mode with tenants), with a result for each, as in NestJS services.
+- Fixed: the gateway with a management API, and NestJS services, could stop when PostgreSQL closed a connection at the moment it was handed out, for example while the database restarts. Generate again to get the fix.
 - Go backend, part 17 (ADR 0094): `tenancy.mode: database` and `hybrid` work for Go services. Every tenant, or each tenant that you choose, has a PostgreSQL database of its own, with the migrations, restore and export of NestJS services. `apps/api/bin/api tenants` makes, lists, upgrades and moves them.
 - The API contract of projects with `tenancy.mode: database` or `hybrid` names the answer 503, which a tenant gets while its database is moved or upgraded.
 - The Helm chart takes the command for databases of tenants from `values.yaml` (`tenantsCommand`). If you keep a values file of your own that replaces a whole component, add it there.

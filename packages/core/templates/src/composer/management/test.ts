@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto';
 import dns from 'node:dns';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createTcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -24,6 +25,7 @@ import { readCatalog } from '../src/management/discovery.generated.mjs';
 import { loadCatalog } from '../src/management/index.generated.mjs';
 import { migrate } from '../src/management/migrate.generated.mjs';
 import { router } from '../src/management/router.generated.mjs';
+import { StoreUnavailable, createStore } from '../src/management/store.generated.mjs';
 import { buildServer, loadCompositions } from '../src/server.generated.mjs';
 
 const OWNER = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
@@ -618,6 +620,32 @@ describe('the management API', { skip: OWNER ? false : 'set TEST_DATABASE_URL to
     const fields = { id: { filters: ['equals'], sortable: 'yes', extra: 1 } };
     assert.deepEqual(readCatalog(JSON.stringify({ things: { entity: 'Thing', fields, url: 'http://evil.example' } })), { things: { entity: 'Thing', fields: { id: { filters: ['equals'], sortable: false } } } });
     for (const odd of ['', '[]', '{}', '{"things": {}}', '{"../x": {"entity": "X", "fields": {"id": {"filters": []}}}}', '{"things": {"entity": "X", "fields": {"id": {"filters": ["like"]}}}}', '{"things": {"entity": "X", "fields": {"id": {"filters": [], "parameter": "a&b"}}}}', '{"__proto__": {"entity": "X", "fields": {"id": {"filters": []}}}}']) assert.throws(() => readCatalog(odd), /cannot be read/, odd);
+  });
+
+  it('outlives a store that closes a connection while it is in use', async () => {
+    // A stand-in that says goodbye in the same packet as its answer, as PostgreSQL may do when it restarts.
+    const part = (type, body) => { const head = Buffer.alloc(5); head.write(type); head.writeInt32BE(body.length + 4, 1); return Buffer.concat([head, body]); };
+    const bye = part('E', Buffer.from('SFATAL\0C57P01\0Mterminating connection due to administrator command\0\0'));
+    const ready = part('Z', Buffer.from('I'));
+    for (const early of [true, false]) {
+      const server = createTcpServer(socket => {
+        socket.on('error', () => {});
+        socket.once('data', () => {
+          socket.write(Buffer.concat([part('R', Buffer.alloc(4)), ready].concat(early ? [bye] : [])));
+          socket.once('data', () => socket.write(Buffer.concat([part('C', Buffer.from('SELECT 0\0')), ready, bye])));
+        });
+      });
+      const address = await listen(server);
+      const store = createStore({ url: address.replace('http:', 'postgres:') + '/x', ssl: false }, { warn() {} });
+      try {
+        if (early) await assert.rejects(store.query('SELECT 1'), StoreUnavailable);
+        else assert.deepEqual(await store.query('SELECT 1'), []);
+        await new Promise(r => { setImmediate(r); });
+      } finally {
+        await store.close();
+        server.close();
+      }
+    }
   });
 
   it('keeps serving while the store is down, and says so to administrators', async () => {

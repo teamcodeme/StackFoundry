@@ -244,3 +244,21 @@ func TestATenantMovesBetweenTheSharedTablesAndItsOwnDatabase(t *testing.T) {
 		want(t, painted(t, db, as(mover, true)), "blue", "red", "white")
 	})
 }
+
+func TestADatabaseThatWasJustRestoredIsUsedAtOnce(t *testing.T) {
+	ctx := t.Context()
+	db := dbtest.OpenWithDatabases(t, database.OwnDatabases)
+	owner := dbtest.Owner(t, db)
+	id := newTenant(t, db, "restored", "provisioning")
+	if _, err := database.NewMigrator(owner, migrations(t, colours)).Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dbtest.Provisioner(t, db, migrations(t, colours)).Migrate(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 { // the pool holds connections that the server has ended and that it has no reason to doubt yet
+		paint(t, db, as(id, true), "red")
+		dbtest.One[int](t, owner, "SELECT count(pg_terminate_backend(pid, 1000)) FROM pg_stat_activity WHERE datname = $1", database.NameOf(id))
+	}
+	want(t, painted(t, db, as(id, true)), "red", "red", "red", "red", "red")
+}
