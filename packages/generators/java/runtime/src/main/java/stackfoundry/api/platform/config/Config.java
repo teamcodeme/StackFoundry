@@ -26,11 +26,12 @@ import javax.crypto.SecretKey;
  * @param tracing null in a service without tracing
  * @param cache null without a cache
  * @param storage null in a service without file fields
+ * @param search null without an engine: changes wait in the queue
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
     List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
     Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh, Jobs jobs,
-    Metering metering, Tracing tracing, Cache cache, Storage storage) {
+    Metering metering, Tracing tracing, Cache cache, Storage storage, Search search) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -167,6 +168,26 @@ public record Config(boolean production, String project, String generator, Log l
         }
     }
 
+    /**
+     * The engine behind the search of records (ADR 0034).
+     *
+     * @param url holds no user and password
+     * @param apiKey is used instead of a user
+     * @param caFile the certificates of a private authority; null for the public ones
+     * @param prefix begins the name of every index, so that several services can share an engine
+     * @param refresh makes changes visible at once. It slows the engine down, and is for tests.
+     * @param indexer false where another process tells the engine about changes
+     * @param interval how often the queue is looked at
+     */
+    public record Search(String url, String user, String password, String apiKey, String caFile, String prefix, boolean refresh, Duration timeout, boolean indexer,
+        Duration interval, int batch) {
+        /** Without the credentials, because settings can end up in a log. */
+        @Override
+        public String toString() {
+            return prefix + " at " + url;
+        }
+    }
+
     /** Reads every setting. lookup is System::getenv, or a stand-in for tests. */
     public static Config load(UnaryOperator<String> lookup, Defaults defaults) {
         Settings settings = new Settings(lookup);
@@ -189,7 +210,8 @@ public record Config(boolean production, String project, String generator, Log l
             defaults.jobs() ? jobs(settings) : null, defaults.metering() ? metering(settings) : null,
             defaults.tracing() ? TracingSettings.load(settings, defaults.project(), production) : null,
             defaults.cache() == null ? null : CacheSettings.load(settings, defaults, production),
-            defaults.storage() ? StorageSettings.load(settings, production) : null);
+            defaults.storage() ? StorageSettings.load(settings, production) : null,
+            defaults.search() ? SearchSettings.load(settings, defaults.project(), production) : null);
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */

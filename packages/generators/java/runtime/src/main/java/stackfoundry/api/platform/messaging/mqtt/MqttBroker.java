@@ -23,9 +23,9 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import stackfoundry.api.platform.config.Authority;
 import stackfoundry.api.platform.config.Messaging;
 import stackfoundry.api.platform.messaging.Audience;
-import stackfoundry.api.platform.messaging.Authority;
 import stackfoundry.api.platform.messaging.Broker;
 import stackfoundry.api.platform.messaging.BrokerException;
 import stackfoundry.api.platform.messaging.Consumer;
@@ -69,7 +69,7 @@ public final class MqttBroker implements Broker {
     public MqttBroker(Messaging settings, String name) {
         this.settings = settings;
         this.name = name;
-        secure = settings.address().tls() ? MqttClientSslConfig.builder().trustManagerFactory(Authority.trust(settings.authority())).build() : null;
+        secure = settings.address().tls() ? MqttClientSslConfig.builder().trustManagerFactory(Authority.trust("MESSAGING_TLS_CA_FILE", settings.authority())).build() : null;
     }
 
     @Override

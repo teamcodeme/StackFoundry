@@ -49,7 +49,7 @@ public final class ListSpec {
         return sortable.get(name);
     }
 
-    int maxPageSize() {
+    public int maxPageSize() {
         return maxPageSize;
     }
 }

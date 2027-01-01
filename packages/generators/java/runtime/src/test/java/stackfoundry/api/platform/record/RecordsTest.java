@@ -29,6 +29,7 @@ import stackfoundry.api.platform.query.Op;
 import stackfoundry.api.platform.query.ValueKind;
 import stackfoundry.api.platform.request.Principal;
 import stackfoundry.api.platform.request.Request;
+import stackfoundry.api.platform.search.Engine;
 import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.web.Answer;
 import stackfoundry.api.platform.web.Call;
@@ -155,7 +156,7 @@ class RecordsTest {
             }
         }
         Audit audit = new Audit(test.get(), new Metrics("shop", "test", "dev"), true);
-        records = new Records(test.get(), new Policies(policies, Map.of()), audit, cache(), new Files(null, false), List.of(CATEGORY, TAG, NOTE, PRODUCT), List.of(new ProductRules()));
+        records = new Records(test.get(), new Policies(policies, Map.of()), audit, cache(), new Files(null, false), new Engine(null), List.of(CATEGORY, TAG, NOTE, PRODUCT), List.of(new ProductRules()));
         records.routes().forEach(route -> routes.put(route.method() + " " + route.path(), route));
         EVENTS.clear();
     }

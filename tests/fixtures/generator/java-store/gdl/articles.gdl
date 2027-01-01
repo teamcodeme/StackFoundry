@@ -2,7 +2,7 @@
  * Knowledge-base articles: the go-duck entity features (ADR 0025). Audit stamps and history, soft delete with
  * restore, drafts that publish into their original, read receipts, and the archived / isActive flags.
  */
-@Audited @SoftDelete @Draftable @TrackViews @ArchiveStatus @ActiveStatus
+@Audited @SoftDelete @Draftable @TrackViews @ArchiveStatus @ActiveStatus @Searchable
 entity Article {
     string(120) slug required unique
     string(200) title required

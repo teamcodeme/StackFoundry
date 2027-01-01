@@ -33,6 +33,7 @@ import stackfoundry.api.platform.record.Records;
 import stackfoundry.api.platform.record.Rules;
 import stackfoundry.api.platform.saga.Saga;
 import stackfoundry.api.platform.saga.Sagas;
+import stackfoundry.api.platform.search.Engine;
 import stackfoundry.api.platform.server.Server;
 import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.status.Monitor;
@@ -84,8 +85,14 @@ class ServiceConfiguration {
     }
 
     @Bean
-    Records records(Definition definition, Database database, Policies policies, Audit audit, Cache cache, Files files, ObjectProvider<Rules<?>> rules) {
-        return new Records(database, policies, audit, cache, files, definition.entities(), rules.orderedStream().toList());
+    Engine engine(Config config) {
+        return new Engine(config.search());
+    }
+
+    @Bean
+    Records records(Definition definition, Database database, Policies policies, Audit audit, Cache cache, Files files, Engine engine,
+        ObjectProvider<Rules<?>> rules) {
+        return new Records(database, policies, audit, cache, files, engine, definition.entities(), rules.orderedStream().toList());
     }
 
     @Bean
@@ -107,7 +114,7 @@ class ServiceConfiguration {
 
     @Bean
     Features features(Definition definition, Config config, Database database, Records records, Tenants tenants, Policies policies, Audit audit, Metrics metrics,
-        Tracing tracing, ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas, ObjectProvider<Job> jobs, ObjectProvider<Server> server) {
+        Tracing tracing, Engine engine, ObjectProvider<Sagas> sagas, ObjectProvider<EventHandler> handlers, ObjectProvider<Saga<?>> ownSagas, ObjectProvider<Job> jobs, ObjectProvider<Server> server) {
         Features features = new Features();
         if (config.broadcast() != null) {
             features.broadcasts(definition, config, database, records, tenants, policies, audit);
@@ -120,6 +127,9 @@ class ServiceConfiguration {
         }
         if (config.metering() != null) {
             features.metering(new Meter(database, config.metering()), audit);
+        }
+        if (engine.present()) {
+            features.search(config, database, records, engine);
         }
         if (config.messaging() != null) {
             features.events(new Events(definition, config, database, policies, metrics, tracing, sagas.getObject(), new Events.Own(handlers, ownSagas)));

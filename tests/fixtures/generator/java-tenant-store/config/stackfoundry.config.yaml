@@ -57,6 +57,8 @@ integrations:
   cache: valkey
   # File fields in a private bucket, read through links that soon end (ADR 0050, 0110).
   storage: s3
+  # Full-text search (ADR 0034, 0111) of @Searchable entities: tenants and owners find only their own records.
+  search: elasticsearch
 # Work on a schedule (ADR 0071, 0107).
 jobs: true
 observability:

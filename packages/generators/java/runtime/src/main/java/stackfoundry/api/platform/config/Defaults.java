@@ -27,6 +27,7 @@ public final class Defaults {
     private CacheKind cache;
     private boolean cacheEncrypted;
     private boolean storage;
+    private boolean search;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -143,6 +144,12 @@ public final class Defaults {
         return this;
     }
 
+    /** Finds records by their text (ADR 0034). */
+    public Defaults search(boolean offered) {
+        search = offered;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -232,5 +239,9 @@ public final class Defaults {
 
     boolean storage() {
         return storage;
+    }
+
+    boolean search() {
+        return search;
     }
 }

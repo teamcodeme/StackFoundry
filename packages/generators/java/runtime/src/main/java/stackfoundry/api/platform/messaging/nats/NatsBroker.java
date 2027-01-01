@@ -26,9 +26,9 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import stackfoundry.api.platform.config.Authority;
 import stackfoundry.api.platform.config.Messaging;
 import stackfoundry.api.platform.messaging.Audience;
-import stackfoundry.api.platform.messaging.Authority;
 import stackfoundry.api.platform.messaging.Broker;
 import stackfoundry.api.platform.messaging.BrokerException;
 import stackfoundry.api.platform.messaging.Consumer;
@@ -69,7 +69,7 @@ public final class NatsBroker implements Broker {
             options.userInfo(address.user().toCharArray(), (address.password() == null ? "" : address.password()).toCharArray());
         }
         if (address.tls()) {
-            options.sslContext(Authority.context(settings.authority()));
+            options.sslContext(Authority.context("MESSAGING_TLS_CA_FILE", settings.authority()));
         }
     }
 

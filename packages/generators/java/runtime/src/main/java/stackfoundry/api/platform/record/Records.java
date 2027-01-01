@@ -11,6 +11,8 @@ import stackfoundry.api.platform.audit.Audit;
 import stackfoundry.api.platform.cache.Cache;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.policy.Policies;
+import stackfoundry.api.platform.search.Engine;
+import stackfoundry.api.platform.search.Index;
 import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.web.Route;
 
@@ -26,16 +28,18 @@ public final class Records {
     final Audit audit;
     final Cache cache;
     final Files files;
+    final Engine engine;
     private final Map<String, Scope> scopes = new LinkedHashMap<>();
     private final Map<Class<?>, RecordService> services = new LinkedHashMap<>();
 
     /** Prepares the services of the entities. */
-    public Records(Database database, Policies policies, Audit audit, Cache cache, Files files, List<Entity<?>> entities, List<Rules<?>> rules) {
+    public Records(Database database, Policies policies, Audit audit, Cache cache, Files files, Engine engine, List<Entity<?>> entities, List<Rules<?>> rules) {
         this.database = database;
         this.policies = policies;
         this.audit = audit;
         this.cache = cache;
         this.files = files;
+        this.engine = engine;
         entities.forEach(entity -> scopes.put(entity.name, new Scope(this, entity, Hooks.of(entity, rules))));
         Semaphore exports = new Semaphore(MOST_EXPORTS);
         for (Entity<?> entity : entities) {
@@ -63,6 +67,11 @@ public final class Records {
     /** The resources whose records belong to tenants: a quota can limit them. */
     public List<String> ofTenants() {
         return scopes.values().stream().map(scope -> scope.entity).filter(entity -> !entity.global && !entity.readOnly).map(entity -> entity.resource).sorted().toList();
+    }
+
+    /** What the search engine keeps of the entities that can be searched. */
+    public List<Index> indexes() {
+        return scopes.values().stream().filter(scope -> !scope.entity.search.isEmpty()).map(RecordSearch::index).toList();
     }
 
     /** The operations of every entity. */

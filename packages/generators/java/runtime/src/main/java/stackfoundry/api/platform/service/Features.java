@@ -16,6 +16,8 @@ import stackfoundry.api.platform.jobs.JobRoutes;
 import stackfoundry.api.platform.jobs.Runner;
 import stackfoundry.api.platform.policy.Policies;
 import stackfoundry.api.platform.record.Records;
+import stackfoundry.api.platform.search.Engine;
+import stackfoundry.api.platform.search.Indexer;
 import stackfoundry.api.platform.status.Dependency;
 import stackfoundry.api.platform.task.Loop;
 import stackfoundry.api.platform.tenant.Tenants;
@@ -76,6 +78,14 @@ final class Features {
         routes.addAll(all.routes());
         loops.addAll(all.loops());
         dependencies.addAll(all.dependencies());
+    }
+
+    /** Telling the search engine about changes (ADR 0034). */
+    void search(Config config, Database database, Records records, Engine engine) {
+        dependencies.add(new Dependency("search", "elasticsearch", engine::answers));
+        if (config.search().indexer()) {
+            loops.add(new Indexer(database, engine, records.indexes(), config.search(), config.project()).loop());
+        }
     }
 
     /** Reads over gRPC (ADR 0037), for browsers too when the environment says so (ADR 0051). */

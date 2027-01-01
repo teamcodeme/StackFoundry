@@ -30,7 +30,7 @@ public final class RecordService {
         files = new RecordFiles(scope, rows, reader, writer);
         Tools tools = new Tools(scope, rows, reader, writer, lifecycle);
         routes = new RecordRoutes(scope, this, reader, lifecycle, tools, new Transitions(scope, rows, reader, writer), new Exporter(scope, rows, reader, exports), new RecordReports(scope),
-            new Federation(scope, rows, reader), files);
+            new Federation(scope, rows, reader), files, new RecordSearch(scope, rows, reader));
     }
 
     /** The name of the records in addresses. */

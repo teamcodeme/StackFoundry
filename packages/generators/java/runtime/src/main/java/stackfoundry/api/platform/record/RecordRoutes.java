@@ -25,10 +25,11 @@ final class RecordRoutes {
     private final RecordReports reports;
     private final Federation federation;
     private final RecordFiles files;
+    private final RecordSearch search;
     private final Kept kept;
 
     RecordRoutes(Scope scope, RecordService service, Reader reader, Lifecycle lifecycle, Tools tools, Transitions transitions, Exporter exporter, RecordReports reports, Federation federation,
-        RecordFiles files) {
+        RecordFiles files, RecordSearch search) {
         this.scope = scope;
         this.service = service;
         this.reader = reader;
@@ -39,6 +40,7 @@ final class RecordRoutes {
         this.reports = reports;
         this.federation = federation;
         this.files = files;
+        this.search = search;
         kept = new Kept(scope, reader);
     }
 
@@ -76,6 +78,9 @@ final class RecordRoutes {
                 about(Route.post(path("/bulk-delete")), Action.DELETE, call -> deleted(Bodies.ids(call.json())))));
         }
         out.addAll(files.routes());
+        if (!scope.entity.search.isEmpty()) {
+            out.add(about(Route.get(path("/search")), Action.READ, parameters(search::find)));
+        }
         return out.stream().map(route -> scope.policies().isPublic(route.permission()) ? route.open() : route).toList();
     }
 

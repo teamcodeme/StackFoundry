@@ -66,8 +66,8 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 });
 
 for (const [name, selected] of [
-  ['java-store', { tenancy: 'single', cache: 'redis', messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
-  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', broadcast: true, messaging: 'mqtt', storage: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-store', { tenancy: 'single', cache: 'redis', search: true, messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', search: true, broadcast: true, messaging: 'mqtt', storage: true, grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
   ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true }],
@@ -374,4 +374,15 @@ test('security settings of the project reach the service', () => {
   const docker = generated('entity A { name String }')['apps/api/Dockerfile.generated'];
   assert.match(docker, /^USER 65532:65532$/m);
   assert.match(docker, /distroless\/java21-debian12:nonroot/);
+});
+
+test('a search looks through the texts that every reader may see, in the entities that ask for it', () => {
+  const schema = '@Searchable @SoftDelete\nentity Person { name String required, notes TextBlob, secret String, age Integer }\nentity Place { name String }';
+  const files = generated(schema, 'integrations: { search: elasticsearch }\nsecurity: { policies: { Person: { fields: { secret: { read: [ROLE_ADMIN] } } } } }\n');
+  assert.match(files[`${SHOP}app/ServiceDefinition.java`], /\.search\(true\)/);
+  assert.match(files[`${SHOP}modules/core/person/PersonDescription.java`], /\.search\("name", "notes"\)/);
+  assert.doesNotMatch(files[`${SHOP}modules/core/place/PlaceDescription.java`], /\.search\(/);
+  assert.match(files['disaster-recovery/search/reindex.generated.sh'], /^all=\(Person\)$/m);
+  assert.ok(files['disaster-recovery/runbooks/search-recovery.md']);
+  assert.doesNotMatch(generated(schema.replace('@Searchable ', ''))[`${SHOP}app/ServiceDefinition.java`], /\.search\(/);
 });

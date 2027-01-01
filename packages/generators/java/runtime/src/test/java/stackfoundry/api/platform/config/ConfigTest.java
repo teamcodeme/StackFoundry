@@ -193,6 +193,29 @@ class ConfigTest {
         assertThat(bucket(exempt).endpoint()).isEqualTo("http://storage:8333");
     }
 
+    private static Config.Search engine(String... settings) {
+        return load(shop().search(true), settings).search();
+    }
+
+    @Test
+    void recordsAreFoundByAnEngine() {
+        Config.Search search = engine("SEARCH_URL=https://api:p%40s+s@search.example:9200/engine/");
+        assertThat(search).isEqualTo(new Config.Search("https://search.example:9200/engine", "api", "p@s+s", null, null, "shop", false, Duration.ofSeconds(3), true, Duration.ofSeconds(1), 200));
+        assertThat(search.toString()).as("settings can end up in a log").doesNotContain("p@s+s");
+        assertThat(engine()).as("changes wait in the queue").isNull();
+        assertThat(load(shop(), "SEARCH_URL=https://search").search()).as("a project without search").isNull();
+        assertThat(engine("NODE_ENV=production", "DATABASE_SSL=true", "METRICS_TOKEN=" + "m".repeat(32), "SEARCH_URL=http://search:9200", "SEARCH_API_KEY=k",
+            "SEARCH_TLS_EXEMPT_PRIVATE_NETWORK=true").url()).isEqualTo("http://search:9200");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"SEARCH_URL=ftp://u:secret@search|must be an http(s) URL", "SEARCH_URL=http://u:secret@search|must use https://", "SEARCH_URL=https://secret@search|needs a user and password",
+        "SEARCH_INDEX_PREFIX=Secret*|1 to 48 lower-case letters"})
+    void badSearchSettingsAreRefusedWithoutRepeatingThem(String setting, String reason) {
+        assertThatExceptionOfType(ConfigException.class).isThrownBy(() -> engine("NODE_ENV=production", "DATABASE_SSL=true", "METRICS_TOKEN=" + "m".repeat(32), setting))
+            .withMessageContaining(reason).satisfies(refused -> assertThat(refused.getMessage().toLowerCase(java.util.Locale.ROOT)).doesNotContain("secret"));
+    }
+
     @Test
     void aServiceRunsWithoutABrokerInDevelopment() {
         Messaging messaging = load(shop().messaging(BrokerKind.NATS)).messaging();

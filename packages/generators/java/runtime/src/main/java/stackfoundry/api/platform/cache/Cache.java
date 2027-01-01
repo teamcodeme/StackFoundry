@@ -11,10 +11,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
@@ -23,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.request.Request;
+import stackfoundry.api.platform.task.TimeLimit;
 import stackfoundry.api.platform.web.Json;
 import tools.jackson.databind.JsonNode;
 
@@ -32,6 +30,7 @@ import tools.jackson.databind.JsonNode;
  * may see what, so a caller must have passed every check before {@link #read}.
  */
 public final class Cache implements AutoCloseable {
+    private static final String NAME = "cache";
     /** Longer answers are not kept. */
     private static final int LARGEST = 512 << 10;
     /** How long a request waits for the server. */
@@ -129,7 +128,7 @@ public final class Cache implements AutoCloseable {
         }
         String key = settings.prefix() + ":rate:" + digest(who);
         try {
-            return Duration.ofMillis(within(PATIENCE, () -> server.run(COUNT, key, List.of(Long.toString(window.toMillis()), Integer.toString(limit)))));
+            return Duration.ofMillis(TimeLimit.within(PATIENCE, NAME, () -> server.run(COUNT, key, List.of(Long.toString(window.toMillis()), Integer.toString(limit)))));
         } catch (ExecutionException | TimeoutException failed) {
             failed("the cache cannot count requests; this replica counts for itself", failed);
             return null;
@@ -187,7 +186,7 @@ public final class Cache implements AutoCloseable {
             keys.add(versionKey(space, resource));
         }
         try {
-            List<String> versions = within(PATIENCE, () -> server.get(keys));
+            List<String> versions = TimeLimit.within(PATIENCE, NAME, () -> server.get(keys));
             List<String> without = new ArrayList<>();
             for (int i = 0; i < keys.size(); i++) {
                 if (versions.get(i) == null) {
@@ -208,7 +207,7 @@ public final class Cache implements AutoCloseable {
 
     /** Gives resources a version that none of them ever had: with one from before, old answers would come back. */
     private void renew(List<String> keys, Duration patience) throws ExecutionException, TimeoutException {
-        within(patience, () -> {
+        TimeLimit.within(patience, NAME, () -> {
             keys.forEach(key -> server.set(key, UUID.randomUUID().toString(), VERSION_LIFETIME));
             return null;
         });
@@ -217,7 +216,7 @@ public final class Cache implements AutoCloseable {
     private <T> T find(String key, Function<JsonNode, T> restore) {
         String value;
         try {
-            value = within(PATIENCE, () -> server.get(List.of(key))).getFirst();
+            value = TimeLimit.within(PATIENCE, NAME, () -> server.get(List.of(key))).getFirst();
         } catch (ExecutionException | TimeoutException failed) {
             failed("the cache cannot be read; answers come from the database", failed);
             return null;
@@ -243,37 +242,12 @@ public final class Cache implements AutoCloseable {
         }
         try {
             String sealed = seal.close(key, text);
-            within(PATIENCE, () -> {
+            TimeLimit.within(PATIENCE, NAME, () -> {
                 server.set(key, sealed, settings.lifetime());
                 return null;
             });
         } catch (GeneralSecurityException | ExecutionException | TimeoutException failed) {
             failed("the cache cannot be written", failed);
-        }
-    }
-
-    /**
-     * Runs work in a thread of its own, which is stopped when it takes too long. An interrupt of the current thread is kept
-     * for later: the wait is short, and a stored change must be told even when a job has just run out of time.
-     */
-    private static <T> T within(Duration patience, Callable<T> work) throws ExecutionException, TimeoutException {
-        FutureTask<T> task = new FutureTask<>(work);
-        Thread thread = Thread.ofVirtual().name("cache").start(task);
-        long ends = System.nanoTime() + patience.toNanos();
-        boolean interrupted = false;
-        try {
-            while (true) {
-                try {
-                    return task.get(ends - System.nanoTime(), TimeUnit.NANOSECONDS);
-                } catch (InterruptedException later) {
-                    interrupted = true;
-                }
-            }
-        } finally {
-            thread.interrupt();
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
         }
     }
 

@@ -59,6 +59,7 @@ public final class Entity<T> {
     ListSpec list = ListSpec.pages(100);
     List<String> includes = List.of();
     List<String> suggest = List.of();
+    List<String> search = List.of();
     List<String> unique = List.of();
     List<String> mustChange = List.of();
     List<String> copied = List.of();
@@ -186,6 +187,12 @@ public final class Entity<T> {
     /** The fields that offer their values while somebody types. */
     public Entity<T> suggest(String... names) {
         suggest = List.of(names);
+        return this;
+    }
+
+    /** The texts that a search looks through (ADR 0034). Every reader of the entity may see them. */
+    public Entity<T> search(String... names) {
+        search = List.of(names);
         return this;
     }
 

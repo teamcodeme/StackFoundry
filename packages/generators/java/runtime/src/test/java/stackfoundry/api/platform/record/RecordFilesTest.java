@@ -33,6 +33,7 @@ import stackfoundry.api.platform.query.ListSpec;
 import stackfoundry.api.platform.request.Principal;
 import stackfoundry.api.platform.request.Request;
 import stackfoundry.api.platform.request.Tenant;
+import stackfoundry.api.platform.search.Engine;
 import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.storage.MemoryStore;
 import stackfoundry.api.platform.web.Answer;
@@ -95,7 +96,7 @@ class RecordFilesTest {
         }
         Entity<Customer> customer = customer().draftable().personal(Personal.replaced("name", "", 50), Personal.cleared("photo"));
         Records records = new Records(test.get(), new Policies(policies, Map.of()), new Audit(test.get(), new Metrics("shop", "test", "dev"), true), new Cache(null, null, false),
-            new Files(store, false), List.of(customer, ARCHIVE), List.of(rules));
+            new Files(store, false), new Engine(null), List.of(customer, ARCHIVE), List.of(rules));
         records.routes().forEach(route -> routes.put(route.method() + " " + route.path(), route));
     }
 

@@ -45,6 +45,8 @@ integrations:
   messaging: nats
   # Kept answers, encrypted and apart per tenant, and one rate limit for all replicas (ADR 0026, 0065, 0109).
   cache: redis
+  # Records found by their text (ADR 0034, 0111): @Searchable entities, kept up to date through a queue table.
+  search: elasticsearch
 # Work on a schedule (ADR 0071, 0107).
 jobs: true
 observability:

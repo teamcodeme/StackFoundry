@@ -114,6 +114,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.observability.tracing ? ['tracing(true)'] : []),
     ...(m.cache ? [`cache(${java.use(`${own}.platform.config.CacheKind`)}.${m.cache.provider.toUpperCase()}, ${security.encryptionAtRest})`] : []),
     ...(m.storage ? ['storage(true)'] : []),
+    ...(m.search ? ['search(true)'] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;

@@ -311,6 +311,12 @@ public final class Database implements AutoCloseable {
         }));
     }
 
+    /** Selects a tenant for the rest of a transaction that began for the service itself. */
+    public void select(Tx tx, String tenant) {
+        confine();
+        tenancy.select(tx, tenant);
+    }
+
     /** Every tenant that has tables, and where they are. */
     public List<Tenant> tenants() {
         String placement = tenancy == Tenancy.SOME_OWN_DATABASES ? "placement" : "'shared'";

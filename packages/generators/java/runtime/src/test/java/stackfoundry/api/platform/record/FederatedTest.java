@@ -32,6 +32,7 @@ import stackfoundry.api.platform.query.Sql;
 import stackfoundry.api.platform.query.ValueKind;
 import stackfoundry.api.platform.request.Principal;
 import stackfoundry.api.platform.request.Request;
+import stackfoundry.api.platform.search.Engine;
 import stackfoundry.api.platform.storage.Files;
 import stackfoundry.api.platform.web.Call;
 import stackfoundry.api.platform.web.Json;
@@ -80,7 +81,7 @@ class FederatedTest {
             .list(ListSpec.pages(50).filter("title", "title", ValueKind.STRING, Op.EQUALS).filter("secret", "secret", ValueKind.STRING, Op.EQUALS).sortable("title", "title"));
         PolicySet policies = new PolicySet().platform("PLATFORM", "platform:federated").permission("platform:federated", "PLATFORM")
             .readField("note", "secret", "ADMIN");
-        return new Records(database, new Policies(policies, Map.of()), new Audit(database, new Metrics("shop", "test", ""), true), new Cache(null, null, true), new Files(null, true), List.of(note), List.of());
+        return new Records(database, new Policies(policies, Map.of()), new Audit(database, new Metrics("shop", "test", ""), true), new Cache(null, null, true), new Files(null, true), new Engine(null), List.of(note), List.of());
     }
 
     private static Route federated(Records records) {

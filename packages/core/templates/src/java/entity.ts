@@ -5,6 +5,7 @@ import { includableRelations } from '../nest/entity/includes.js';
 import { featureFilters, filterKind, sortableOf } from '../nest/entity/model-files.js';
 import { isBinary, ownerMany, ownerSingle } from '../nest/entity/types.js';
 import { recordToolsOf, type RecordToolsModel } from '../nest/records/model.js';
+import { searchFields } from '../nest/search/search.js';
 import { exampleValue } from '../nest/shared/code.js';
 import { GENERATED_JAVA, JavaFile, SCAFFOLD_JAVA, call, doc, indent, str, strings } from './code.js';
 import { enumPackage } from './enums.js';
@@ -173,6 +174,7 @@ function descriptionSteps(e: EntityModel, m: ProjectModel, file: JavaFile): stri
     ...(e.receiptTable ? [`receipts(${str(pgName(e.receiptTable))})`] : []),
     `list(${listSpec(e, m, platform, list)})`,
     ...names('includes', includableRelations(e, m).map(r => r.name)),
+    ...names('search', m.search && f.searchable ? searchFields(e).map(x => x.name) : []),
     ...names('suggest', tools.suggest),
     ...names('unique', tools.unique),
     ...when(tools.clone || tools.mustChange.length > 0, `clones(${list(tools.clone ? tools.copied.map(([property]) => property) : [])}, ${list(tools.mustChange)})`),
