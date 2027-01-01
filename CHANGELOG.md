@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Java backend, part 10 (ADR 0109): `integrations.cache: redis` and `valkey` work for Java services: kept answers for reads, encrypted and apart per tenant, and one rate limit for all replicas, with the settings and guarantees of NestJS and Go services. Without the server, answers come from the database. A project without a cache has none of its library.
 - Java backend, part 9 (ADR 0108): `observability.metering` and `observability.tracing` work for Java services: who uses which route how much, and OpenTelemetry traces through requests and events, with the tables, reports, settings and spans of NestJS and Go services. A project without tracing has none of its libraries.
 - Java backend, part 8 (ADR 0107): `jobs: true` works for Java services: components that implement `Job` run on a schedule, once over all replicas and for each tenant if you want, with the tables, API, settings and metrics of NestJS and Go services.
 - Java backend, part 7 (ADR 0106): `api.messagepack` and `security.accessRules` work for Java services: bodies and answers as MessagePack next to JSON, and rules that administrators make while the service runs, as in NestJS and Go services.

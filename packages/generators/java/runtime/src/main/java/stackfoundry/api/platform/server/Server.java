@@ -22,6 +22,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import stackfoundry.api.platform.access.AccessRules;
 import stackfoundry.api.platform.audit.Audit;
+import stackfoundry.api.platform.cache.Cache;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.logging.Logging;
 import stackfoundry.api.platform.metrics.Metrics;
@@ -72,7 +73,7 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
 
     private final transient Parts parts;
     private final transient Router router;
-    private final transient Limiter limiter = new Limiter();
+    private final transient Limiter limiter;
     private final transient CountDownLatch closing = new CountDownLatch(1);
 
     /**
@@ -85,7 +86,7 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
      * @param usage null in a service that does not count its use
      */
     public record Parts(Config config, Metrics metrics, Verifier verifier, Policies policies, Audit audit, Monitor monitor, Tenants tenants, AccessRules rules, byte[] contract,
-        Meter usage, Tracing tracing) {
+        Meter usage, Tracing tracing, Cache cache) {
     }
 
     /** Serves these routes, and the API docs where the settings allow them. */
@@ -96,6 +97,7 @@ public final class Server extends HttpServlet implements Reads, AutoCloseable {
             all.addAll(Docs.routes(parts.contract));
         }
         router = new Router(all);
+        limiter = new Limiter(parts.cache);
     }
 
     /** Ends the streams, which would otherwise keep the service from stopping. */

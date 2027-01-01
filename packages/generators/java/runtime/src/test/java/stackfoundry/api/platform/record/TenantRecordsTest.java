@@ -14,6 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import stackfoundry.api.platform.audit.Audit;
+import stackfoundry.api.platform.cache.Cache;
 import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.database.TestDatabase;
 import stackfoundry.api.platform.metrics.Metrics;
@@ -69,7 +70,7 @@ class TenantRecordsTest {
             List.of("read", "create", "update", "delete").forEach(action -> policies.permission(entity + ":" + action, "admin"));
         }
         Audit audit = new Audit(test.get(), new Metrics("shop", "test", "dev"), true);
-        records = new Records(test.get(), new Policies(policies, Map.of()), audit, List.of(COUNTRY, CUSTOMER), List.of());
+        records = new Records(test.get(), new Policies(policies, Map.of()), audit, new Cache(null, null, true), List.of(COUNTRY, CUSTOMER), List.of());
     }
 
     @AfterEach

@@ -53,6 +53,8 @@ api:
 integrations:
   # Events between services (ADR 0031, 0104): outbox, event handlers, sagas and live events over MQTT 5.
   messaging: mqtt
+  # Kept answers, encrypted and apart per tenant, and one rate limit for all replicas (ADR 0026, 0065, 0109).
+  cache: valkey
 # Work on a schedule (ADR 0071, 0107).
 jobs: true
 observability:

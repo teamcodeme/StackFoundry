@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import stackfoundry.api.platform.audit.Audit;
+import stackfoundry.api.platform.cache.Cache;
+import stackfoundry.api.platform.cache.Resource;
 import stackfoundry.api.platform.database.Reach;
 import stackfoundry.api.platform.database.Tenancy;
 import stackfoundry.api.platform.database.Tx;
@@ -32,9 +34,25 @@ final class Scope {
         columns = entity.columns();
     }
 
-    /** Runs a change of records in one transaction: all of it, or nothing. */
+    /** Runs a change of records in one transaction: all of it, or nothing. Then no kept answer shows them any more. */
     <T> T inTx(Function<Tx, T> work) {
-        return records.database.inTx(reach(), work);
+        T out = records.database.inTx(reach(), work);
+        changed();
+        return out;
+    }
+
+    /** Makes the kept answers that show these records out of date. */
+    void changed() {
+        cache().changed(resource());
+    }
+
+    Cache cache() {
+        return records.cache;
+    }
+
+    /** The name that the cache has for these records. */
+    Resource resource() {
+        return new Resource(entity.resource, entity.global);
     }
 
     /** Runs statements that change nothing. */

@@ -52,6 +52,10 @@
       <version>${re2j.version}</version>
     </dependency>
     <dependency>
+      <groupId>redis.clients</groupId>
+      <artifactId>jedis</artifactId>
+    </dependency>
+    <dependency>
       <groupId>io.nats</groupId>
       <artifactId>jnats</artifactId>
       <version>${jnats.version}</version>

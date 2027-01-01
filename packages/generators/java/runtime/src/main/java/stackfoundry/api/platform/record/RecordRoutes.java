@@ -24,6 +24,7 @@ final class RecordRoutes {
     private final Exporter exporter;
     private final RecordReports reports;
     private final Federation federation;
+    private final Kept kept;
 
     RecordRoutes(Scope scope, RecordService service, Reader reader, Lifecycle lifecycle, Tools tools, Transitions transitions, Exporter exporter, RecordReports reports, Federation federation) {
         this.scope = scope;
@@ -35,6 +36,7 @@ final class RecordRoutes {
         this.exporter = exporter;
         this.reports = reports;
         this.federation = federation;
+        kept = new Kept(scope, reader);
     }
 
     List<Route> all() {
@@ -139,7 +141,7 @@ final class RecordRoutes {
     private Answer page(Call call) {
         SortedMap<String, List<String>> raw = call.query();
         List<String> include = reader.includes(raw.remove("include"));
-        Page page = reader.page(ListQuery.parse(raw, scope.entity.list, scope.hidden()));
+        Page page = kept.page(raw, ListQuery.parse(raw, scope.entity.list, scope.hidden()));
         reader.expand(page.items(), include);
         return Answer.ok(page);
     }
@@ -147,7 +149,7 @@ final class RecordRoutes {
     private Answer one(Call call) {
         String id = call.id();
         List<String> include = reader.includes(call.query().get("include"));
-        Shown record = reader.find(id);
+        Shown record = kept.find(id);
         reader.expand(List.of(record), include);
         return Answer.ok(record);
     }

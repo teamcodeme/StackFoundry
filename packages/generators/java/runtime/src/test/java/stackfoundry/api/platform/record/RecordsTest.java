@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import stackfoundry.api.platform.audit.Audit;
+import stackfoundry.api.platform.cache.Cache;
 import stackfoundry.api.platform.database.TestDatabase;
 import stackfoundry.api.platform.database.Tx;
 import stackfoundry.api.platform.metrics.Metrics;
@@ -62,7 +63,7 @@ class RecordsTest {
     private static final class Note {
     }
 
-    private static final class Product {
+    static final class Product {
         private String name;
 
         static Product read(Values values) {
@@ -126,9 +127,18 @@ class RecordsTest {
         .dependents(Dependent.drafts("Product", "draftOf", Effect.DELETES, "draft_of_id")).personal(Personal.replaced("contact", "@example.com", 60))
         .timeline().trends().pivot().states(State.of("status", "NEW", "SOLD"));
 
-    private TestDatabase test;
+    TestDatabase test;
     private Records records;
     private final Map<String, Route> routes = new LinkedHashMap<>();
+
+    Records records() {
+        return records;
+    }
+
+    /** The cache of the records; none here. */
+    Cache cache() {
+        return new Cache(null, null, false);
+    }
 
     @BeforeEach
     void open() {
@@ -144,7 +154,7 @@ class RecordsTest {
             }
         }
         Audit audit = new Audit(test.get(), new Metrics("shop", "test", "dev"), true);
-        records = new Records(test.get(), new Policies(policies, Map.of()), audit, List.of(CATEGORY, TAG, NOTE, PRODUCT), List.of(new ProductRules()));
+        records = new Records(test.get(), new Policies(policies, Map.of()), audit, cache(), List.of(CATEGORY, TAG, NOTE, PRODUCT), List.of(new ProductRules()));
         records.routes().forEach(route -> routes.put(route.method() + " " + route.path(), route));
         EVENTS.clear();
     }
@@ -157,7 +167,7 @@ class RecordsTest {
     }
 
     /** Sends a request to a route, as a caller with one role. The answer went through JSON, as a caller gets it. */
-    private JsonNode ask(String role, String route, String id, String query, String body) {
+    JsonNode ask(String role, String route, String id, String query, String body) {
         Request request = new Request("request-1", "10.0.0.1");
         request.principal(new Principal(role, List.of(role), Instant.MAX, Map.of()));
         MockHttpServletRequest sent = new MockHttpServletRequest();
@@ -186,21 +196,21 @@ class RecordsTest {
         return (JsonNode) out[0];
     }
 
-    private JsonNode admin(String route, String id, String body) {
+    JsonNode admin(String route, String id, String body) {
         return ask("admin", route, id, null, body);
     }
 
-    private JsonNode find(String route, String query) {
+    JsonNode find(String route, String query) {
         return ask("admin", route, null, query, null);
     }
 
-    private Problem refused(Runnable work) {
+    Problem refused(Runnable work) {
         Throwable error = catchThrowable(work::run);
         assertThat(error).isNotNull();
         return Problem.from(error);
     }
 
-    private String made(String route, String body) {
+    String made(String route, String body) {
         return admin(route, null, body).get("id").stringValue();
     }
 

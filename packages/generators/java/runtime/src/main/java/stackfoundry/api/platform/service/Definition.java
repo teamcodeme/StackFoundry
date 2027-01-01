@@ -10,6 +10,8 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.core.io.ClassPathResource;
 import stackfoundry.api.platform.broadcast.Target;
+import stackfoundry.api.platform.cache.Cache;
+import stackfoundry.api.platform.cache.CacheServer;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.config.Defaults;
 import stackfoundry.api.platform.config.Messaging;
@@ -36,6 +38,7 @@ public final class Definition {
     private BiFunction<Messaging, String, Broker> broker;
     private Function<Reads, Remote> remote;
     private BiFunction<Config.Tracing, String, Tracing> collector;
+    private Function<Config.Cache, CacheServer> cache;
     private Supplier<List<Migration>> migrations = Migration::all;
 
     /** A service with these defaults, and without entities. */
@@ -91,6 +94,12 @@ public final class Definition {
         return this;
     }
 
+    /** What connects to the cache, from its settings (ADR 0026). */
+    public Definition cache(Function<Config.Cache, CacheServer> connection) {
+        cache = connection;
+        return this;
+    }
+
     /** Uses these migrations instead of the files of the program. */
     Definition migrations(List<Migration> known) {
         migrations = () -> known;
@@ -128,6 +137,11 @@ public final class Definition {
             return new Passing(settings != null && settings.trustParent());
         }
         return collector.apply(settings, config.log().environment());
+    }
+
+    /** A cache that keeps nothing when the environment names no server. */
+    Cache cache(Config.Cache settings) {
+        return new Cache(settings == null ? null : cache.apply(settings), settings, tenancy != Tenancy.NONE);
     }
 
     Remote remote(Reads api) {

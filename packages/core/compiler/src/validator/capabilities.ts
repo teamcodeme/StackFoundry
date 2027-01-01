@@ -147,6 +147,7 @@ const javaRules: Record<string, CapabilityRule> = {
   'entity.tenancy': SUPPORTED, 'tenancy.single': SUPPORTED, 'tenancy.shared': SUPPORTED, 'tenancy.schema': SUPPORTED, 'tenancy.database': SUPPORTED, 'tenancy.hybrid': SUPPORTED,
   'tenancy.federation': SUPPORTED, 'feature.federated': SUPPORTED,
   'integration.messaging.nats': SUPPORTED, 'integration.messaging.mqtt': SUPPORTED, 'api.grpc': SUPPORTED, 'api.messagepack': SUPPORTED,
+  'integration.cache.redis': SUPPORTED, 'integration.cache.valkey': SUPPORTED,
   'deployment.docker': SUPPORTED, 'integration.apiManager.wso2': SUPPORTED, 'mobile.ionic': SUPPORTED,
   'security.level.high': SUPPORTED, 'security.level.standard': SUPPORTED, 'security.encryptionAtRest': SUPPORTED,
   'security.auditLog': SUPPORTED, 'security.rateLimiting': SUPPORTED, 'security.secrets.env': SUPPORTED,

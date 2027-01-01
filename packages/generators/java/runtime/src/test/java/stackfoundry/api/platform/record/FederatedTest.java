@@ -16,6 +16,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import stackfoundry.api.platform.audit.Audit;
+import stackfoundry.api.platform.cache.Cache;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.DatabaseException;
@@ -78,7 +79,7 @@ class FederatedTest {
             .list(ListSpec.pages(50).filter("title", "title", ValueKind.STRING, Op.EQUALS).filter("secret", "secret", ValueKind.STRING, Op.EQUALS).sortable("title", "title"));
         PolicySet policies = new PolicySet().platform("PLATFORM", "platform:federated").permission("platform:federated", "PLATFORM")
             .readField("note", "secret", "ADMIN");
-        return new Records(database, new Policies(policies, Map.of()), new Audit(database, new Metrics("shop", "test", ""), true), List.of(note), List.of());
+        return new Records(database, new Policies(policies, Map.of()), new Audit(database, new Metrics("shop", "test", ""), true), new Cache(null, null, true), List.of(note), List.of());
     }
 
     private static Route federated(Records records) {

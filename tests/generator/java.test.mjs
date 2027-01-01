@@ -66,8 +66,8 @@ for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'jav
 });
 
 for (const [name, selected] of [
-  ['java-store', { tenancy: 'single', messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
-  ['java-tenant-store', { tenancy: 'shared', broadcast: true, messaging: 'mqtt', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-store', { tenancy: 'single', cache: 'redis', messaging: 'nats', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
+  ['java-tenant-store', { tenancy: 'shared', cache: 'valkey', broadcast: true, messaging: 'mqtt', grpc: true, messagePack: true, accessRules: true, jobs: true, metering: true, tracing: true }],
   ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true }],
@@ -103,7 +103,7 @@ test('the runtime arrives complete, with its tests, in the packages of the proje
   const files = generated('entity A { name String }');
   const sources = readdirSync(new URL('src/', runtime), { recursive: true }).filter(p => p.endsWith('.java'));
   assert.ok(sources.some(p => p.endsWith('Test.java')));
-  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\//.test(path); // only a project with events, gRPC or tracing has them
+  const optional = path => /messaging\/(nats|mqtt)\/|\/BrokerContract\.java$|platform\/rpc\/|tracing\/otlp\/|cache\/redis\//.test(path); // only a project with events, gRPC, tracing or a cache has them
   for (const path of sources) assert.equal(`apps/api/src/${path.replace('stackfoundry/api', 'shop/api')}` in files, !optional(path), path);
   assert.match(files['apps/api/pom.xml'], /<groupId>shop<\/groupId>/);
   assert.match(files['apps/api/pom.xml'], /<start-class>shop\.api\.Application<\/start-class>/);
@@ -156,7 +156,6 @@ test('names of the schema that Java uses too do not clash', () => {
 
 test('what the Java backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
-    ['integrations: { cache: redis }\n', 'integrations.cache'],
     ['api: { graphql: true }\n', 'api.graphql'],
     ['offline: { entities: all }\n', 'offline'],
     ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
@@ -212,6 +211,23 @@ test('metering and tracing: reports for administrators, and the library of OpenT
     assert.doesNotMatch(files[`${SHOP}app/ServiceDefinition.java`], /tracing|Collector/);
   }
   assert.doesNotMatch(generated(schema)[`${SHOP}security/AccessPolicies.java`], /usage/);
+});
+
+test('the cache: its server, encrypted where the data at rest is, and the library only where a project has one', () => {
+  const schema = 'entity Order { note String }';
+  const files = (cache, more = '') => generated(schema, `${cache ? `integrations: { cache: ${cache} }\n` : ''}${more}`);
+  const definition = `${SHOP}app/ServiceDefinition.java`;
+  const connection = `${SHOP}platform/cache/redis/Redis.java`;
+  const [redis, valkey, none] = [files('redis'), files('valkey'), files()];
+  assert.match(redis[definition], /\.cache\(CacheKind\.REDIS, true\)[^]*\.cache\(Redis::new\)/);
+  assert.match(valkey[definition], /\.cache\(CacheKind\.VALKEY, true\)[^]*\.cache\(Redis::new\)/);
+  assert.match(files('redis', 'security: { level: standard, acceptReducedSecurity: true, encryptionAtRest: false }\n')[definition], /\.cache\(CacheKind\.REDIS, false\)/);
+  assert.match(redis['apps/api/pom.xml'], /<artifactId>jedis</);
+  assert.ok(redis[connection]);
+  assert.doesNotMatch(none['apps/api/pom.xml'], /jedis/);
+  assert.equal(none[connection], undefined);
+  assert.ok(none[`${SHOP}platform/cache/Cache.java`], 'the platform itself does not change');
+  assert.doesNotMatch(none[definition], /cache|Redis/i);
 });
 
 test('tenants: the platform is out of reach of their administrators, and a service without tenants has none of it', () => {

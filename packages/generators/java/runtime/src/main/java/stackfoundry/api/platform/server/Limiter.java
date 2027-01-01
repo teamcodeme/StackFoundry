@@ -6,13 +6,22 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import stackfoundry.api.platform.cache.Cache;
 
-/** Counts the requests of each client to each route, minute by minute, for this instance alone. */
+/**
+ * Counts the requests of each client to each route, minute by minute. The cache counts for all replicas; while it does not,
+ * each replica counts for itself (ADR 0065): the limit gets looser, but never goes away.
+ */
 final class Limiter {
     private static final Duration WINDOW = Duration.ofMinutes(1);
 
     private final Map<Visitor, Visits> seen = new HashMap<>();
+    private final Cache shared;
     private Instant swept = Instant.MIN;
+
+    Limiter(Cache shared) {
+        this.shared = shared;
+    }
 
     private record Visitor(String route, String client) {
     }
@@ -27,14 +36,24 @@ final class Limiter {
     }
 
     /** Counts a request to a route that takes limit of them, and returns how many seconds to wait; 0 when it may pass. */
-    synchronized long wait(String route, String address, int limit, Instant now) {
+    long wait(String route, String address, int limit, Instant now) {
+        String client = Clients.network(address);
+        Duration wait = shared.count(client + " " + route, WINDOW, limit);
+        return seconds(wait == null ? alone(new Visitor(route, client), limit, now) : wait);
+    }
+
+    private static long seconds(Duration wait) {
+        return Math.ceilDiv(wait.toMillis(), 1000L);
+    }
+
+    private synchronized Duration alone(Visitor who, int limit, Instant now) {
         if (!now.isBefore(swept.equals(Instant.MIN) ? now : swept.plus(WINDOW))) {
             seen.values().removeIf(visits -> !now.isBefore(visits.ends));
             swept = now;
         }
-        Visits visits = seen.compute(new Visitor(route, Clients.network(address)),
+        Visits visits = seen.compute(who,
             (visitor, known) -> known == null || !now.isBefore(known.ends) ? new Visits(now.plus(WINDOW)) : known);
-        return ++visits.count <= limit ? 0 : Math.ceilDiv(Duration.between(now, visits.ends).toMillis(), 1000L);
+        return ++visits.count <= limit ? Duration.ZERO : Duration.between(now, visits.ends);
     }
 
     synchronized int remembered() {

@@ -45,6 +45,14 @@ public final class RecordService {
         return routes.all();
     }
 
+    /**
+     * Makes the kept answers that show these records out of date. Every change through this service does it. Call it after
+     * your own code has changed the table itself, or answers may be old for CACHE_TTL_SECONDS.
+     */
+    public void changed() {
+        scope.changed();
+    }
+
     /** One record, or a 404. */
     public Shown find(String id) {
         return reader.find(id);

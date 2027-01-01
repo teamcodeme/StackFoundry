@@ -27,12 +27,16 @@ const GRPC_LIBRARIES = ['grpc-netty', 'grpc-protobuf', 'grpc-services', 'protobu
 /** What only a service that sends spans needs (ADR 0108). */
 const TRACING_LIBRARIES = ['opentelemetry-sdk-trace', 'opentelemetry-exporter-otlp', 'opentelemetry-exporter-sender-jdk'];
 
+/** What only a service with a cache needs (ADR 0109): Redis and Valkey understand the same commands. */
+const CACHE_LIBRARIES = ['jedis'];
+
 /** Whether a file of the runtime is of no use to the project. */
 function superfluous(m: ProjectModel): (path: string) => boolean {
   const packages = [
     ...brokersWithout(m).map(name => `/platform/messaging/${name}/`),
     ...(m.grpc ? [] : ['/platform/rpc/', '/test/resources/grpc/']),
     ...(m.observability.tracing ? [] : ['/platform/tracing/otlp/']),
+    ...(m.cache ? [] : ['/platform/cache/redis/']),
   ];
   return path => packages.some(folder => path.includes(folder)) || (!m.messaging && path.endsWith('/platform/messaging/BrokerContract.java'));
 }
@@ -40,7 +44,12 @@ function superfluous(m: ProjectModel): (path: string) => boolean {
 /** pom.xml with the group of the project, and without the libraries that it does not use. */
 function pom(m: ProjectModel, text: string, group: string): string {
   const own = text.replace('<groupId>stackfoundry</groupId>', `<groupId>${group}</groupId>`);
-  const unused = [...brokersWithout(m).map(name => BROKERS[name].library), ...(m.grpc ? [] : GRPC_LIBRARIES), ...(m.observability.tracing ? [] : TRACING_LIBRARIES)];
+  const unused = [
+    ...brokersWithout(m).map(name => BROKERS[name].library),
+    ...(m.grpc ? [] : GRPC_LIBRARIES),
+    ...(m.observability.tracing ? [] : TRACING_LIBRARIES),
+    ...(m.cache ? [] : CACHE_LIBRARIES),
+  ];
   return unused.reduce((left, library) => left
     .replace(new RegExp(` *<${library}\\.version>.*\\n`), '')
     .replace(new RegExp(` *<dependency>\\n *<groupId>[^<]*</groupId>\\n *<artifactId>${library}</artifactId>[^]*?</dependency>\\n`), ''), own);
@@ -98,6 +107,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.jobs ? ['jobs(true)'] : []),
     ...(m.observability.metering ? ['metering(true)'] : []),
     ...(m.observability.tracing ? ['tracing(true)'] : []),
+    ...(m.cache ? [`cache(${java.use(`${own}.platform.config.CacheKind`)}.${m.cache.provider.toUpperCase()}, ${security.encryptionAtRest})`] : []),
   ];
   const entities = m.entities.map(e => `${java.use(`${entityPackage(m, e.kebab)}.${entityClasses(e).description}`)}.entity()`);
   const list = (names: readonly string[]) => `${java.use('java.util.List')}.of(${strings(names)})`;
@@ -113,6 +123,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(broker ? [`.messaging(${java.use(`${own}.platform.messaging.${m.messaging!.provider}.${broker.name}`)}::new)`] : []),
     ...(m.grpc ? [`.grpc(api -> new ${java.use(`${own}.platform.rpc.Rpc`)}(${java.use(`${own}.platform.rpc.Contract`)}.ofProgram(RemoteMethods.routes()), api))`] : []),
     ...(m.observability.tracing ? [`.tracing(${java.use(`${own}.platform.tracing.otlp.Collector`)}::new)`] : []),
+    ...(m.cache ? [`.cache(${java.use(`${own}.platform.cache.redis.Redis`)}::new)`] : []),
   ];
   return java.text(GENERATED_JAVA, `/** Puts this service together. */
 public final class ServiceDefinition {

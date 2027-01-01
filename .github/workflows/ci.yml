@@ -522,8 +522,8 @@ jobs:
     # that is there already (ADR 0101). java-db-store has a database for each tenant, and java-hybrid-store shared tables with databases
     # for some (ADR 0102). java-store sends its events through NATS JetStream and java-tenant-store through an MQTT 5 broker
     # (ADR 0104); both offer gRPC (ADR 0105). All of them offer MessagePack and access rules (ADR 0106), scheduled jobs (ADR 0107)
-    # and metering (ADR 0108); java-store and java-tenant-store also send traces. The npm test of the projects with tenants makes the role
-    # that the service needs, and runs the suites with it.
+    # and metering (ADR 0108); java-store and java-tenant-store also send traces and have a cache (ADR 0109). The npm
+    # test of the projects with tenants makes the role that the service needs, and runs the suites with it.
     name: Generated Java app (${{ matrix.fixture }}, PostgreSQL 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -545,11 +545,22 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
+      # The cache of java-store and java-tenant-store (ADR 0109): the service, its unit tests and the conformance suites use it.
+      valkey:
+        image: valkey/valkey:8.1-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     env:
       APP_DIR: /tmp/${{ matrix.fixture }}
       NODE_ENV: test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
       DATABASE_SSL: 'false'
+      TEST_CACHE_URL: redis://localhost:6379
       # Events (ADR 0104): the tests of the broker and the conformance suites. Both brokers start below.
       TEST_MESSAGING_URL: ${{ matrix.fixture == 'java-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
       MESSAGING_URL: ${{ matrix.fixture == 'java-tenant-store' && 'mqtt://ci:ci-only-password@localhost:1883' || 'nats://ci:ci-only-password@localhost:4222' }}
@@ -603,7 +614,7 @@ jobs:
         run: |
           npm run migration:run
           TEST_DATABASE_URL="$DATABASE_URL" npm test
-          # No test of the runtime may be left out for want of a database or a broker.
+          # No test of the runtime may be left out for want of a database, a broker or a cache.
           ! grep -lE '<testsuite [^>]*skipped="[1-9]' apps/api/target/surefire-reports/TEST-*.xml
       - name: The conformance suites as a role that owns nothing (ADR 0063)
         if: matrix.fixture == 'java-store'

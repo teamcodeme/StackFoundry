@@ -265,6 +265,7 @@ Part 6 ([ADR 0105](adr/0105-java-grpc.md)): the read-only gRPC API and gRPC-Web.
 Part 7 ([ADR 0106](adr/0106-java-messagepack-and-access-rules.md)): MessagePack and access rules.
 Part 8 ([ADR 0107](adr/0107-java-scheduled-jobs.md)): scheduled jobs.
 Part 9 ([ADR 0108](adr/0108-java-metering-and-tracing.md)): usage metering and tracing.
+Part 10 ([ADR 0109](adr/0109-java-cache-and-shared-rate-limits.md)): cache and shared rate limits.
 
 **Exit criteria.**
 - Each backend profile passes the same black-box suite, generated from the IR, for every required feature in

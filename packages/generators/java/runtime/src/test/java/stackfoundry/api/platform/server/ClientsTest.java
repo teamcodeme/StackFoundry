@@ -9,6 +9,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import stackfoundry.api.platform.cache.Cache;
 
 class ClientsTest {
     private static final Instant NOW = Instant.ofEpochSecond(1_700_000_000);
@@ -27,7 +28,7 @@ class ClientsTest {
 
     @Test
     void theLimitCountsPerClientRouteAndMinute() {
-        Limiter limiter = new Limiter();
+        Limiter limiter = new Limiter(new Cache(null, null, false));
         assertThat(limiter.wait("GET /a", "2001:db8::1", 2, NOW)).isZero();
         assertThat(limiter.wait("GET /a", "2001:db8::2", 2, NOW)).isZero();
         assertThat(limiter.wait("GET /a", "2001:db8::3", 2, NOW.plusSeconds(30))).as("one network counts as one client").isEqualTo(30);

@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 import stackfoundry.api.platform.admin.Admin;
 import stackfoundry.api.platform.audit.Audit;
+import stackfoundry.api.platform.cache.Cache;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.database.Database;
 import stackfoundry.api.platform.database.Provisioner;
@@ -72,8 +73,13 @@ class ServiceConfiguration {
     }
 
     @Bean
-    Records records(Definition definition, Database database, Policies policies, Audit audit, ObjectProvider<Rules<?>> rules) {
-        return new Records(database, policies, audit, definition.entities(), rules.orderedStream().toList());
+    Cache cache(Definition definition, Config config) {
+        return definition.cache(config.cache());
+    }
+
+    @Bean
+    Records records(Definition definition, Database database, Policies policies, Audit audit, Cache cache, ObjectProvider<Rules<?>> rules) {
+        return new Records(database, policies, audit, cache, definition.entities(), rules.orderedStream().toList());
     }
 
     @Bean
@@ -119,15 +125,18 @@ class ServiceConfiguration {
     }
 
     @Bean
-    Monitor monitor(Config config, Database database, Features features) {
+    Monitor monitor(Config config, Database database, Cache cache, Features features) {
         List<Dependency> needed = new ArrayList<>(List.of(new Dependency("database", "postgresql", database::answers)));
+        if (cache.present()) {
+            needed.add(new Dependency("cache", config.cache().kind().text(), cache::answers));
+        }
         needed.addAll(features.dependencies);
         return new Monitor(config.log(), needed.toArray(Dependency[]::new));
     }
 
     @Bean
     Server server(Definition definition, Config config, Metrics metrics, Policies policies, Audit audit, Monitor monitor, Database database, Records records,
-        Tenants tenants, Tracing tracing, Features features, ObjectProvider<Routes> own) {
+        Tenants tenants, Tracing tracing, Cache cache, Features features, ObjectProvider<Routes> own) {
         List<Route> routes = new ArrayList<>(health(database));
         routes.addAll(records.routes());
         routes.addAll(new Admin(policies, audit, monitor, database.multiTenant()).routes(config.auditLog()));
@@ -138,7 +147,7 @@ class ServiceConfiguration {
         own.orderedStream().forEach(more -> routes.addAll(more.routes()));
         byte[] contract = config.apiDocs() ? definition.contract() : null;
         return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), policies, audit, monitor, database.multiTenant() ? tenants : null, features.rules, contract,
-            features.usage, tracing), routes);
+            features.usage, tracing, cache), routes);
     }
 
     @Bean

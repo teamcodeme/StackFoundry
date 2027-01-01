@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import javax.crypto.SecretKey;
 
 /**
  * Every setting of the service, read from the environment. An invalid or insecure one stops the service at start-up instead
@@ -23,11 +24,12 @@ import java.util.regex.Pattern;
  * @param jobs null in a service without scheduled jobs
  * @param metering null in a service that does not count its use
  * @param tracing null in a service without tracing
+ * @param cache null without a cache
  */
 public record Config(boolean production, String project, String generator, Log log, String host, int port, int trustProxy, boolean apiDocs,
     List<String> corsOrigins, RateLimit rateLimit, long bodyLimit, Database database, Auth auth, boolean auditLog, Metrics metrics, Broadcast broadcast,
     Messaging messaging, Grpc grpc, boolean messagePack, Duration rulesRefresh, Jobs jobs,
-    Metering metering, Tracing tracing) {
+    Metering metering, Tracing tracing, Cache cache) {
     private static final int DEFAULT_PORT = 3000;
     /** The web view of an Ionic app on iOS (ADR 0056) has the one origin that is not http. */
     private static final String IOS_APP = "capacitor://localhost";
@@ -128,6 +130,22 @@ public record Config(boolean production, String project, String generator, Log l
         }
     }
 
+    /**
+     * Keeps answers for a short time, and counts requests for all replicas (ADR 0026, 0065).
+     *
+     * @param url may hold the password
+     * @param lifetime how long an answer stays at most
+     * @param prefix begins every key, so that several services can share a server
+     * @param key encrypts the values; null leaves them as they are
+     */
+    public record Cache(CacheKind kind, String url, Duration lifetime, String prefix, SecretKey key) {
+        /** Without the address and the key, because settings can end up in a log. */
+        @Override
+        public String toString() {
+            return kind + " " + prefix;
+        }
+    }
+
     /** Reads every setting. lookup is System::getenv, or a stand-in for tests. */
     public static Config load(UnaryOperator<String> lookup, Defaults defaults) {
         Settings settings = new Settings(lookup);
@@ -148,7 +166,8 @@ public record Config(boolean production, String project, String generator, Log l
             defaults.messaging() == null ? null : Messaging.load(settings, defaults, production), defaults.grpc() ? Grpc.load(settings, production) : null,
             defaults.messagePack(), defaults.accessRules() ? settings.milliseconds("ACCESS_RULES_REFRESH_MS", 5000, 100, 60_000) : null,
             defaults.jobs() ? jobs(settings) : null, defaults.metering() ? metering(settings) : null,
-            defaults.tracing() ? TracingSettings.load(settings, defaults.project(), production) : null);
+            defaults.tracing() ? TracingSettings.load(settings, defaults.project(), production) : null,
+            defaults.cache() == null ? null : CacheSettings.load(settings, defaults, production));
     }
 
     /** Reads the settings of the database only: migrations and backups must not need the secrets of the application. */

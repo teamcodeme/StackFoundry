@@ -6,9 +6,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -104,6 +108,49 @@ class ConfigTest {
     void tracingDoesNotStartWithAWrongSetting(String setting) {
         assertThatExceptionOfType(ConfigException.class).isThrownBy(() -> load(shop().tracing(true), setting)).withMessageStartingWith(setting.substring(0, setting.indexOf('=')).replace("_ENDPOINT", ""))
             .withMessageNotContaining("hidden");
+    }
+
+    private static final SecretKey CACHE_KEY = new SecretKeySpec(new byte[32], "AES");
+    private static final String SEALED = "CACHE_ENCRYPTION_KEY=" + Base64.getEncoder().encodeToString(new byte[32]);
+
+    private static Defaults cached() {
+        return shop().cache(CacheKind.VALKEY, true);
+    }
+
+    @Test
+    void aCacheIsKeptWhereTheEnvironmentNamesOne() {
+        Config.Cache cache = load(cached(), "CACHE_URL=redis://:hidden@cache:6379", SEALED, "CACHE_TTL_SECONDS=5", "CACHE_KEY_PREFIX=shop:blue").cache();
+        assertThat(cache).isEqualTo(new Config.Cache(CacheKind.VALKEY, "redis://:hidden@cache:6379", Duration.ofSeconds(5), "shop:blue", CACHE_KEY));
+        assertThat(cache.toString()).as("settings can end up in a log").doesNotContain("hidden");
+        assertThat(load(cached()).cache()).as("without an address there is none").isNull();
+        assertThat(load(cached(), "CACHE_URL=redis://cache", SEALED).cache()).extracting(Config.Cache::prefix, Config.Cache::lifetime).containsExactly("sf:shop", Duration.ofMinutes(1));
+        assertThat(load(shop(), "CACHE_URL=nonsense").cache()).as("a project without a cache").isNull();
+        assertThat(load(shop().cache(CacheKind.REDIS, false), "CACHE_URL=redis://cache").cache().key()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"http://hidden, , ", "redis://, , ", "redis://:hidden%zz@cache, , ", "redis://cache/hidden, , ", "redis://cache, CACHE_ENCRYPTION_KEY, ''",
+        "redis://cache, CACHE_ENCRYPTION_KEY, hidden", "redis://cache, CACHE_ENCRYPTION_KEY, aGlkZGVu", "redis://cache, CACHE_KEY_PREFIX, a b",
+        "redis://cache, CACHE_TTL_SECONDS, 0", "redis://cache, CACHE_TTL_SECONDS, 3601"})
+    void aCacheDoesNotStartWithAWrongSetting(String address, String name, String value) {
+        assertThatExceptionOfType(ConfigException.class).isThrownBy(() -> load(cached(), "CACHE_URL=" + address, SEALED, name == null ? "X=" : name + "=" + value))
+            .withMessageContaining(name == null ? "CACHE_URL" : name).withMessageNotContaining("hidden").withMessageNotContaining("aGlkZGVu");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"rediss://cache:6379, password", "redis://:secret@cache:6379, rediss://", "rediss://:secret@cache:6379, ", "rediss://shop:secret@cache, "})
+    void inProductionACacheHasAPasswordAndTls(String address, String mentions) {
+        String[] production = {"NODE_ENV=production", "DATABASE_SSL=true", "METRICS_TOKEN=" + "m".repeat(32), SEALED, "CACHE_URL=" + address};
+        if (mentions == null) {
+            assertThat(load(cached(), production).cache().url()).isEqualTo(address);
+        } else {
+            refused(mentions, cached(), production);
+        }
+        String[] exempt = Arrays.copyOf(production, production.length + 1);
+        exempt[production.length] = "CACHE_TLS_EXEMPT_PRIVATE_NETWORK=true";
+        if ("rediss://".equals(mentions)) {
+            assertThat(load(cached(), exempt).cache()).isNotNull();
+        }
     }
 
     @Test

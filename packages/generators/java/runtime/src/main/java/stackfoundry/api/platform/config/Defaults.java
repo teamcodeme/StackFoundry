@@ -24,6 +24,8 @@ public final class Defaults {
     private boolean jobs;
     private boolean metering;
     private boolean tracing;
+    private CacheKind cache;
+    private boolean cacheEncrypted;
 
     /** The project with this name offers nothing yet. */
     public Defaults(String project) {
@@ -127,6 +129,13 @@ public final class Defaults {
         return this;
     }
 
+    /** Keeps answers in such a server (ADR 0026). When they are encrypted, it needs a key. */
+    public Defaults cache(CacheKind server, boolean encrypted) {
+        cache = server;
+        cacheEncrypted = encrypted;
+        return this;
+    }
+
     /** The name of the project. */
     public String project() {
         return project;
@@ -203,5 +212,14 @@ public final class Defaults {
 
     boolean tracing() {
         return tracing;
+    }
+
+    /** Null in a project without a cache. */
+    CacheKind cache() {
+        return cache;
+    }
+
+    boolean cacheEncrypted() {
+        return cacheEncrypted;
     }
 }

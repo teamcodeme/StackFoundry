@@ -25,7 +25,10 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import stackfoundry.api.platform.access.AccessRules;
 import stackfoundry.api.platform.audit.Audit;
+import stackfoundry.api.platform.cache.Cache;
+import stackfoundry.api.platform.cache.CacheServer;
 import stackfoundry.api.platform.config.AuthMode;
+import stackfoundry.api.platform.config.CacheKind;
 import stackfoundry.api.platform.config.Config;
 import stackfoundry.api.platform.metrics.Metrics;
 import stackfoundry.api.platform.policy.Policies;
@@ -52,9 +55,13 @@ class ServerTest {
     }
 
     private static Server start(Config.RateLimit limit, boolean withTenants, boolean messagePack, AccessRules rules, Route... more) {
+        return start(limit, withTenants, messagePack, rules, new Cache(null, null, false), more);
+    }
+
+    private static Server start(Config.RateLimit limit, boolean withTenants, boolean messagePack, AccessRules rules, Cache cache, Route... more) {
         Config.Log log = new Config.Log(true, "error", false, "shop-api", "test", false);
         Config config = new Config(false, "shop", "dev", log, "127.0.0.1", 0, 0, true, List.of("https://shop.example"), limit, 64, null,
-            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null, null, null, null);
+            new Config.Auth(AuthMode.JWT, "shop", "shop-api", null, SECRET, null, Duration.ZERO), false, null, null, null, null, messagePack, null, null, null, null, null);
         Metrics metrics = new Metrics("shop", "test", "dev");
         List<Route> routes = new java.util.ArrayList<>(List.of(
             Route.get("/open").open().handle(call -> Answer.ok(Map.of("ip", Request.current().address()))),
@@ -81,7 +88,7 @@ class ServerTest {
             }))));
         routes.addAll(List.of(more));
         return new Server(new Server.Parts(config, metrics, new Verifier(config.auth()), new Policies(new PolicySet().permission("order:read", "admin"), Map.of()),
-            new Audit(null, metrics, false), new Monitor(log), withTenants ? new Tenants(null, new Audit(null, metrics, false), List.of(), null) : null, rules, "{\"openapi\":\"3.1.0\"}".getBytes(StandardCharsets.UTF_8), null, TRACING), routes);
+            new Audit(null, metrics, false), new Monitor(log), withTenants ? new Tenants(null, new Audit(null, metrics, false), List.of(), null) : null, rules, "{\"openapi\":\"3.1.0\"}".getBytes(StandardCharsets.UTF_8), null, TRACING, cache), routes);
     }
 
     private static final Tracing TRACING = new Passing(true);
@@ -297,6 +304,58 @@ class ServerTest {
         entered.await();
         stopping.close();
         assertThat(caller.join(Duration.ofSeconds(10))).isTrue();
+    }
+
+    /** Counts for all replicas, with a wait that the test chooses; null is a server that is away. */
+    private static final class Counting implements CacheServer {
+        private Long wait = 0L;
+        private final List<String> asked = new java.util.ArrayList<>();
+
+        @Override
+        public List<String> get(List<String> keys) {
+            throw new AssertionError("nothing is read");
+        }
+
+        @Override
+        public void set(String key, String value, Duration lifetime) {
+            throw new AssertionError("nothing is kept");
+        }
+
+        @Override
+        public long run(String script, String key, List<String> arguments) {
+            asked.add(key + " " + arguments);
+            return wait;
+        }
+
+        @Override
+        public void answers() {
+            // It is there.
+        }
+
+        @Override
+        public void close() {
+            // Nothing is open.
+        }
+    }
+
+    @Test
+    void aLimitCountsForAllReplicasWhileTheirServerAnswers() throws Exception {
+        Counting counting = new Counting();
+        Config.Cache settings = new Config.Cache(CacheKind.REDIS, "redis://cache", Duration.ofMinutes(1), "sf:shop", null);
+        try (Server limited = start(new Config.RateLimit(true, 3), false, false, null, new Cache(counting, settings, false))) {
+            for (int i = 0; i < 4; i++) {
+                assertThat(ask(limited, "GET", "/api/open", null).getStatus()).as("the server decides").isEqualTo(200);
+            }
+            assertThat(ask(limited, "POST", "/api/dear", null).getStatus()).isEqualTo(204);
+            assertThat(counting.asked.getFirst()).matches("sf:shop:rate:[0-9a-f]{64} \\[60000, 3]");
+            assertThat(counting.asked.getLast()).as("another route with a limit of its own").endsWith(" [60000, 2]").doesNotStartWith(counting.asked.getFirst().substring(0, 76));
+            counting.wait = 1500L;
+            MockHttpServletResponse refused = ask(limited, "GET", "/api/open", null);
+            assertThat(refused.getStatus()).isEqualTo(429);
+            assertThat(refused.getHeader("Retry-After")).isEqualTo("2");
+            counting.wait = null;
+            assertThat(passed(limited, "GET", "/api/open")).as("the limit gets looser, but never goes away").isEqualTo(3);
+        }
     }
 
     @Test
