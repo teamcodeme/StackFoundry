@@ -9,8 +9,7 @@ const LATER: readonly (readonly [name: string, asked: (m: Model) => boolean])[] 
   ['persistence.document', m => m.documents !== undefined],
   ['ai', m => m.ask !== undefined],
   ['offline', m => m.offline !== undefined],
-  ['deployment.kubernetes', m => m.kubernetes],
-  ['deployment.serverless', m => m.serverless !== undefined],
+  ['deployment.serverless: aws-lambda', m => m.serverless === 'aws-lambda'],
 ];
 
 export function problemsOf(m: Model): string[] {

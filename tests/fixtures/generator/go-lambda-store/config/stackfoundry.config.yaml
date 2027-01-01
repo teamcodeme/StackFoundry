@@ -1,5 +1,5 @@
 # Fixture project for the Go generator on AWS Lambda (P5, ADR 0099): tenants in one database, files, GraphQL, MessagePack,
-# offline clients, access rules at runtime and traces. The generated-go-serverless CI job runs it with a stand-in for Lambda.
+# offline clients, access rules at runtime and traces. The generated-serverless CI job runs it with a stand-in for Lambda.
 configVersion: 1
 project:
   name: go-lambda-store

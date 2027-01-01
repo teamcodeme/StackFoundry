@@ -71,21 +71,26 @@ test('kubernetes: a single full-stack app gets a hardened chart, the namespace, 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('kubernetes: a Go service gets the same chart, with the user and the commands of its own image', () => {
-  const dir = project('go-kube-store');
+for (const [language, name, memory, migrate, settings] of [
+  ['Go', 'go-kube-store', '512Mi', ['/app/api', 'migrate'], 'apps/api/internal/platform/config'],
+  ['Java', 'java-kube-store', '768Mi', ['java', '-jar', '/app/api.jar', 'migrate'], 'apps/api/src/main/java/javakubestore/api/platform/config'],
+]) test(`kubernetes: a ${language} service gets the same chart, with the user and the commands of its own image`, () => {
+  const dir = project(name);
   try {
     const out = cli(dir, 'generate');
     assert.equal(out.exitCode, 0, out.stderr);
-    const chart = 'deploy/helm/go-kube-store';
+    const chart = `deploy/helm/${name}`;
     for (const f of FILES) assert.ok(existsSync(at(dir, `${chart}/${f}`)), f);
 
     // The chart runs the image as the user that the image was built for.
     const values = read(dir, `${chart}/values.yaml`);
     const user = /^USER (\d+):\d+$/m.exec(read(dir, 'apps/api/Dockerfile.generated'))[1];
     assert.match(values, new RegExp(`\\n    uid: ${user}\\n`));
-    assert.match(values, /migrateCommand:\n +- "\/app\/api"\n +- migrate\n/);
+    assert.match(values, new RegExp(`\\n +limits:\\n +memory: "${memory}"\\n`));
+    const command = /migrateCommand:\n((?: +- \S+\n)+)/.exec(values)[1].match(/[^\s"]+(?="?\n)/g);
+    assert.deepEqual(command, migrate);
     // Every plain setting of the chart is one that the service reads.
-    const config = execFileSync('grep', ['-rhoE', '"[A-Z][A-Z0-9_]+"', at(dir, 'apps/api/internal/platform/config')], { encoding: 'utf8' });
+    const config = execFileSync('grep', ['-rhoE', '"[A-Z][A-Z0-9_]+"', at(dir, settings)], { encoding: 'utf8' });
     const env = /\n    env:\n((?: {6}\S.*\n)+)/.exec(values)[1].match(/[A-Z][A-Z0-9_]+(?=:)/g);
     assert.ok(env.includes('GRPC_ENABLED') && env.includes('METRICS_PORT'), env.join());
     for (const name of env) assert.ok(config.includes(`"${name}"`), `${name} is not read by the service`);

@@ -45,6 +45,8 @@ export interface Stack {
   readonly containerUser: string;
   /** Its numeric id: Pod Security `restricted` accepts only a number that is not 0. */
   readonly containerUid: number;
+  /** The memory that a container of the service may use. */
+  readonly containerMemory: string;
   /** AWS Lambda (ADR 0054): the runtime and what it starts, and how a script in the project folder fills `$out`. */
   readonly lambda: { readonly runtime: string; readonly handler: string; readonly contents: string; readonly build: readonly string[]; readonly ownAuthority: readonly [setting: string, value: string] };
   /** For operators: how the service learns about a certificate authority of your own. */
@@ -102,6 +104,7 @@ const NODE: Stack = {
   sonarExclusions: ['**/node_modules/**', '**/dist/**', '**/dist-test/**', '**/coverage/**'],
   containerUser: 'node (non-root)',
   containerUid: 1000,
+  containerMemory: '512Mi',
   lambda: {
     runtime: 'nodejs22.x',
     handler: 'dist/serverless/lambda.generated.handler',
@@ -181,6 +184,7 @@ const GO: Stack = {
   sonarExclusions: ['**/node_modules/**', 'apps/api/bin/**', '**/coverage/**'],
   containerUser: 'nonroot (uid 65532, no shell in the image)',
   containerUid: 65532,
+  containerMemory: '512Mi',
   lambda: {
     runtime: 'provided.al2023',
     handler: 'bootstrap',
@@ -273,6 +277,7 @@ function java(m: Pick<ProjectModel, 'name'>): Stack {
     sonarExclusions: ['**/node_modules/**', 'apps/api/target/**', '**/coverage/**'],
     containerUser: 'nonroot (uid 65532, no shell in the image)',
     containerUid: 65532,
+    containerMemory: '768Mi', // 60% of it is the heap (see the Dockerfile)
     // AWS Lambda is refused for Java until its part is written.
     lambda: { runtime: 'java21', handler: '', contents: 'with its libraries', build: [], ownAuthority: ['SSL_CERT_FILE', '/var/task/certificates/authority.pem'] },
     ownAuthority: 'is not in the image, mount a trust store with its certificate as a secret and add `-Djavax.net.ssl.trustStore` to the command',

@@ -115,6 +115,7 @@ export function definitionFile(m: ProjectModel): string {
     ...(m.grpc ? ['grpc(true)'] : []),
     ...(m.messagePack ? ['messagePack(true)'] : []),
     ...(m.security.accessRules ? ['accessRules(true)'] : []),
+    ...(m.serverless === 'google-cloud-run' ? ['cloudLogging(true)'] : []),
     ...(m.jobs ? ['jobs(true)'] : []),
     ...(m.observability.metering ? ['metering(true)'] : []),
     ...(m.observability.tracing ? ['tracing(true)'] : []),
@@ -387,7 +388,8 @@ EXPOSE 3000
 # Commands name the program themselves, such as: java -jar /app/api.jar migrate
 ENTRYPOINT []
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["java", "-XX:TieredStopAtLevel=1", "-jar", "/app/api.jar", "health"]
-CMD ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/api.jar"]
+# The heap gets 60% of the memory of the container; the rest is for classes, compiled code, threads and network buffers.
+CMD ["java", "-XX:MaxRAMPercentage=60", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/api.jar"]
 `);
 }
 

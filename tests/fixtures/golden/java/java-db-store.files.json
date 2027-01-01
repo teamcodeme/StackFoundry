@@ -5,7 +5,7 @@
   ".github/workflows/security.generated.yml": "generated 4a029ce2cb87295c98862aea82652434d6997f1288de56a21c4aee600cf437f1",
   ".gitignore": "shared 081c03483e50e6f65031ba4633dac18d3999a7c7ae2c414ab2f2d11f532e49ff",
   "AGENTS.md": "shared 83dd4786b0fd20d0b58bf3ff6c4e07460ac1cce6f4053ab7294c18949ddedc89",
-  "apps/api/Dockerfile.generated": "generated 6413a3aac828901961bd5930429393758ceddae4eb5647897a8162126579592d",
+  "apps/api/Dockerfile.generated": "generated 55550636fb8bd2cf44f390f23c984fa2a0d64a58193df883c38220109461f30c",
   "apps/api/Dockerfile.generated.dockerignore": "generated e5b73b9414c4a622a9257442c081d2c7adeb9061c5c15f0115e81138d1b4483c",
   "apps/api/pom.xml": "shared 213452a5056928073de3ec14de828ba5b89ec8b4aae5e0ee4e6a7275148330c8",
   "apps/api/spotbugs-exclude.xml": "shared 6c188461e05e5368a4a6e74433c7903dc6a32fa6b6980cdade80e8d0a762a328",

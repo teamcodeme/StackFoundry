@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Java backend, part 14 (ADR 0113): `deployment.kubernetes: true` and `deployment.serverless: google-cloud-run` work for Java services, with the Helm chart, secret stores, deploy script, drills and runbooks of NestJS and Go services. A Java container gets 768 MB, and its heap may use 60% of it instead of 75%.
 - Java backend, part 13 (ADR 0112): `api.graphql: true` works for Java services: `POST /api/graphql` answers questions with the schema, settings, limits and error codes of NestJS and Go services, and every field reads what a GET shows the same caller. A project without GraphQL has none of its library.
 - Java backend, part 12 (ADR 0111): `integrations.search: elasticsearch` works for Java services: `GET /api/<resource>/search` finds records of `@Searchable` entities by their text, with the queue, indexes, settings and guarantees of NestJS and Go services. The engine chooses and the database shows, so an old index never shows a record to the wrong caller. No library was added.
 - Java backend, part 11 (ADR 0110): `integrations.storage: s3` works for Java services: `Blob` and `ImageBlob` fields are files in a private bucket, with the routes, keys, settings and links of NestJS and Go services, and `java -jar target/api.jar files [--orphans]` compares rows and bucket after a restore. A project without storage has none of the AWS libraries.

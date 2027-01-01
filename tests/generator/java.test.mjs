@@ -23,7 +23,7 @@ function config(extra = '', name = 'shop') {
 function project(name) {
   const base = new URL(`${name}/`, fixtures);
   const parsed = parseConfig(read('config/stackfoundry.config.yaml', base), 'stackfoundry.config.yaml');
-  const gdl = readdirSync(new URL('gdl/', base)).filter(f => f.endsWith('.gdl')).sort();
+  const gdl = readdirSync(base, { recursive: true }).filter(f => /^gdl\/.*\.gdl$/.test(f)).map(f => f.slice(4)).sort();
   const compiled = compile([{ file: 'jdl/store.jdl', source: read('jdl/store.jdl', base) }, ...gdl.map(f => ({ file: `gdl/${f}`, source: read(`gdl/${f}`, base) }))]);
   assert.ok(parsed.ok && compiled.ok);
   return { ir: compiled.ir, config: parsed.config };
@@ -35,7 +35,7 @@ function generated(schema, extra = '', name = 'shop') {
 }
 const errorsOf = (schema, extra = '') => generateJava(ok('m.jdl', schema), config(extra), options).errors ?? [];
 
-for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'java-db-store', 'java-hybrid-store']) test(`${name} output matches the golden file list and hashes`, () => {
+for (const name of ['java-store', 'java-tenant-store', 'java-schema-store', 'java-db-store', 'java-hybrid-store', 'java-kube-store', 'java-run-store']) test(`${name} output matches the golden file list and hashes`, () => {
   const goldenFile = new URL(`../fixtures/golden/java/${name}.files.json`, import.meta.url);
   const { ir, config: cfg } = project(name);
   const r = generateJava(ir, cfg, options);
@@ -71,6 +71,8 @@ for (const [name, selected] of [
   ['java-schema-store', { tenancy: 'schema', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-db-store', { tenancy: 'database', messagePack: true, accessRules: true, jobs: true, metering: true }],
   ['java-hybrid-store', { tenancy: 'hybrid', broadcast: true, messagePack: true, accessRules: true, jobs: true, metering: true }],
+  ['java-kube-store', { tenancy: 'single', cache: 'valkey', messaging: 'nats', grpc: true, tracing: true, kubernetes: true }],
+  ['java-run-store', { tenancy: 'shared', cache: 'valkey', messaging: 'nats', storage: true, jobs: true, cloudRun: true }],
 ]) test(`${name} holds exactly the files that the layout plans`, () => {
   const { ir, config: cfg } = project(name);
   const { files } = generateJava(ir, cfg, options);
@@ -78,7 +80,7 @@ for (const [name, selected] of [
   const selection = { mode: 'api', backend: BACKEND, ...selected, javaPackage: root };
   const planned = planProjectLayout(selection);
   const base = `apps/api/src/main/java/${root}/`;
-  const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery)\//.test(p) && !p.startsWith(`${base}modules/`) && !p.startsWith(`${base}enums/`)
+  const unplanned = files.map(f => f.path).filter(p => /^(apps\/api|tests|disaster-recovery|infrastructure\/serverless)\//.test(p) && !p.startsWith(`${base}modules/`) && !p.startsWith(`${base}enums/`)
     && !planned.some(x => x.path === p || (x.path.endsWith('/') && p.startsWith(x.path))));
   assert.deepEqual(unplanned, []);
   const entity = planEntityLayout('core', 'product-order', selection, { className: 'ProductOrder' }).filter(x => x.path.startsWith('apps/api/'));
@@ -157,7 +159,7 @@ test('names of the schema that Java uses too do not clash', () => {
 test('what the Java backend does not offer yet is refused by name, never left out silently', () => {
   for (const [extra, name] of [
     ['offline: { entities: all }\n', 'offline'],
-    ['security: { secrets: { provider: kubernetes } }\ndeployment: { kubernetes: true }\n', 'deployment.kubernetes'],
+    ['deployment: { serverless: aws-lambda }\nsecurity: { secrets: { provider: aws-secrets-manager } }\n', 'deployment.serverless: aws-lambda'],
     ['mode: fullstack\nfrontend: { framework: react }\n', 'mode: fullstack'],
   ]) {
     const errors = errorsOf('entity A { name String }', extra);

@@ -57,9 +57,16 @@ export function javaFiles(m: nest.ProjectModel): RenderedFile[] {
   }
   if (m.security.accessRules) put('disaster-recovery/runbooks/access-rules.md', nest.accessRulesRunbook(m));
   if (nest.hasBroadcast(m)) put('disaster-recovery/runbooks/broadcasts.md', nest.broadcastRunbook(m));
+  if (m.serverless === 'google-cloud-run') {
+    put('infrastructure/serverless/service.generated.yaml', nest.cloudRunService(m));
+    put('infrastructure/serverless/migrate-job.generated.yaml', nest.cloudRunMigrateJob(m));
+    put('infrastructure/serverless/deploy.generated.sh', nest.cloudRunDeployScript(m), true);
+    put('tests/generated/serverless/cloud-run.test.ts', nest.cloudRunTest(m));
+    put('disaster-recovery/runbooks/serverless-recovery.md', nest.cloudRunRunbook(m));
+  }
   put('tests/generated/disaster-recovery/migration-rollback.test.ts', nest.migrationRollbackTest(m));
+  if (m.tenancy.mode !== 'single' || m.serverless) put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));
   if (m.tenancy.mode !== 'single') {
-    put('tests/generated/support/service-database.ts', nest.serviceDatabaseSupport(m));
     put('tests/generated/support/tenant-service.ts', nest.tenantServiceSupport(m));
     if (m.tenancy.mode === 'schema') put('tests/generated/tenancy/tenant-schemas.test.ts', nest.serviceTenantSchemasTest(m));
     else if (m.tenancy.mode === 'database') put('tests/generated/tenancy/tenant-databases.test.ts', nest.serviceTenantDatabasesTest(m));

@@ -1,5 +1,5 @@
 # Fixture project for the Go generator on Google Cloud Run (P5, ADR 0090): tenants in one database, Keycloak, events over
-# NATS, a cache, files and scheduled jobs. The generated-go-serverless CI job starts it with the settings of the service.
+# NATS, a cache, files and scheduled jobs. The generated-serverless CI job starts it with the settings of the service.
 configVersion: 1
 project:
   name: go-run-store

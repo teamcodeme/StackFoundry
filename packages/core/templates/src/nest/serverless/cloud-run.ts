@@ -7,6 +7,7 @@ import { hasBroadcast } from '../broadcast/model.js';
 import type { ProjectModel } from '../model.js';
 import { GENERATED_HASH, GENERATED_TS, file, lines } from '../shared/code.js';
 import { stackOf } from '../shared/stack.js';
+import { programCall } from '../tests/service-parts.js';
 
 /** Work between requests: events, the search index, usage counts, scheduled jobs and broadcasts need an instance that is always running. */
 const worksBetweenRequests = (m: ProjectModel): boolean => Boolean(m.messaging || m.search || m.observability.metering || m.jobs || hasBroadcast(m));
@@ -100,7 +101,7 @@ export function cloudRunService(m: ProjectModel): string {
     '          resources:',
     '            limits:',
     "              cpu: '1'",
-    '              memory: 512Mi',
+    `              memory: ${stackOf(m).containerMemory}`,
     '          startupProbe:',
     '            httpGet:',
     '              path: /api/health/ready',
@@ -147,7 +148,7 @@ export function cloudRunMigrateJob(m: ProjectModel): string {
     '              resources:',
     '                limits:',
     "                  cpu: '1'",
-    '                  memory: 512Mi',
+    `                  memory: ${stackOf(m).containerMemory}`,
     '              env:',
     ...env(m, { NODE_ENV: 'production', APP_ENVIRONMENT: '__ENVIRONMENT__' }, [['DATABASE_URL', OWNER_SECRET]], '                '),
   ));
@@ -308,7 +309,7 @@ const NODE_TEST: TestParts = {
 };
 
 /** A service that is one program gets a database and a role of its own. */
-const PROGRAM_TEST: TestParts = {
+const PROGRAM_TEST: Omit<TestParts, 'start'> = {
   imports: "import { after, before, describe, it } from 'node:test';\nimport { capable, createServiceDatabase, program, root, type ServiceDatabase } from '../support/service-database.ts';\n",
   root: 'root',
   suite: "{ skip: capable() ? false : 'needs DATABASE_URL (CREATEDB, CREATEROLE), psql and a built API (npm run build)' }, ",
@@ -316,12 +317,11 @@ const PROGRAM_TEST: TestParts = {
   before: '  before(() => { database = createServiceDatabase(); });\n',
   close: ' database?.remove();',
   databaseUrl: 'database.serviceUrl',
-  start: 'program, [], { ',
 };
 
 /** tests/generated/serverless/cloud-run.test.ts */
 export function cloudRunTest(m: ProjectModel): string {
-  const parts = stackOf(m).language === 'nodejs' ? NODE_TEST : PROGRAM_TEST;
+  const parts = stackOf(m).language === 'nodejs' ? NODE_TEST : { ...PROGRAM_TEST, start: `${programCall(m)}, { ` };
   const secured = m.tenancy.mode !== 'single' ? '/api/platform/tenants' : '/api/admin/policies';
   return file(`${GENERATED_TS}
 // Google Cloud Run (ADR 0067) for ${m.title}, without Google: the files the deploy script fills in, and the API as its own

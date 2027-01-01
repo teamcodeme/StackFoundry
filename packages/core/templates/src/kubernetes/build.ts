@@ -68,7 +68,7 @@ function apiComponent(m: ProjectModel, over: Partial<KubeComponent> & Pick<KubeC
     ...(m.documents ? { documents: true } : {}),
     ...(m.ask ? { modelProvider: true } : {}),
     upstreams: [],
-    memory: '512Mi',
+    memory: stackOf(m).containerMemory,
     cpu: '100m',
     ...over,
   };

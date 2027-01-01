@@ -94,17 +94,21 @@ test('serverless: Google Cloud Run runs the container image, with pinned version
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('serverless: a Go service runs on Google Cloud Run with the same files, and commands of its own', () => {
-  const dir = project('go-run-store');
+for (const [language, name, memory, migrate, definition, severity, authority] of [
+  ['Go', 'go-run-store', '512Mi', '/app/api, migrate', 'apps/api/internal/app/app.generated.go', /CloudLogging: +true/, /SSL_CERT_FILE/],
+  ['Java', 'java-run-store', '768Mi', 'java, -jar, /app/api.jar, migrate', 'apps/api/src/main/java/javarunstore/api/app/ServiceDefinition.java', /\.cloudLogging\(true\)/, /javax\.net\.ssl\.trustStore/],
+]) test(`serverless: a ${language} service runs on Google Cloud Run with the same files, and commands of its own`, () => {
+  const dir = project(name);
   try {
     const r = cli(dir, 'generate');
     assert.equal(r.exitCode, 0, r.stderr);
     assert.match(read(dir, 'infrastructure/serverless/service.generated.yaml'), /minScale: '1'/);
-    assert.match(read(dir, 'infrastructure/serverless/migrate-job.generated.yaml'), /command: \[\/app\/api, migrate\]/);
+    for (const f of ['service', 'migrate-job']) assert.ok(read(dir, `infrastructure/serverless/${f}.generated.yaml`).includes(`memory: ${memory}\n`), f);
+    assert.ok(read(dir, 'infrastructure/serverless/migrate-job.generated.yaml').includes(`command: [${migrate}]`));
     assert.ok(statSync(at(dir, 'infrastructure/serverless/deploy.generated.sh')).mode & 0o100, 'the deploy script is executable');
-    assert.match(read(dir, 'apps/api/internal/app/app.generated.go'), /CloudLogging: +true/);
+    assert.match(read(dir, definition), severity);
     const runbook = read(dir, 'disaster-recovery/runbooks/serverless-recovery.md');
-    assert.match(runbook, /SSL_CERT_FILE/);
+    assert.match(runbook, authority);
     assert.doesNotMatch(runbook, /Node\.js|NODE_EXTRA/);
     assert.match(read(dir, 'package.json'), /"test": ".*test:serverless/);
     assert.match(cli(dir, 'generate').stdout, /Nothing changed\./);
